@@ -56,10 +56,10 @@ class ListProducts extends ListRecords
                     ProductResource::listContextParameters(),
                 )),
             Action::make('import_products')
-                ->label('Імпортувати товари')
+                ->label(__('product_import.action'))
                 ->icon('heroicon-o-arrow-up-tray')
-                ->disabled()
-                ->tooltip('Імпорт Excel / CSV буде підключено окремим етапом.'),
+                ->url(fn (): string => ProductResource::getUrl('import'))
+                ->visible(fn (): bool => ProductImport::canAccess()),
         ];
     }
 }

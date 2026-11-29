@@ -1,0 +1,45 @@
+.product-import-grid .tabulator {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: .8125rem;
+}
+.product-import-grid .tabulator-header {
+    background: rgb(249 250 251);
+    color: inherit;
+    border-bottom-color: rgb(229 231 235);
+}
+.dark .product-import-grid .tabulator-header {
+    background: rgb(17 24 39);
+    border-bottom-color: rgb(55 65 81);
+}
+.product-import-grid .tabulator-row {
+    background: transparent;
+    color: inherit;
+    border-bottom-color: rgb(229 231 235);
+}
+.dark .product-import-grid .tabulator-row {
+    border-bottom-color: rgb(55 65 81);
+}
+.product-import-grid .tabulator-row.tabulator-row-even {
+    background: rgb(249 250 251 / .65);
+}
+.dark .product-import-grid .tabulator-row.tabulator-row-even {
+    background: rgb(17 24 39 / .55);
+}
+.product-import-grid .tabulator-cell {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.product-import-grid .tabulator-footer {
+    background: rgb(249 250 251);
+    color: inherit;
+}
+.dark .product-import-grid .tabulator-footer {
+    background: rgb(17 24 39);
+}
+@media (max-width: 640px) {
+    .product-import-grid .tabulator {
+        font-size: .75rem;
+    }
+}

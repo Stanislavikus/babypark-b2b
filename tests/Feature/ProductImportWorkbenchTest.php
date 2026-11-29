@@ -1,0 +1,456 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\UserRole;
+use App\Filament\Resources\ProductResource\Pages\ProductImport;
+use App\Models\FieldBinding;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Models\WorkspaceImportAlias;
+use App\Services\ProductImport\ProductImportWorkbench;
+use App\Support\Workspace\WorkspaceContext;
+use Database\Seeders\FieldDefinitionSeeder;
+use Database\Seeders\WorkspaceSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
+use RuntimeException;
+use Tests\TestCase;
+use ZipArchive;
+
+class ProductImportWorkbenchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $user;
+
+    private Workspace $workspace;
+
+    /** @var list<string> */
+    private array $temporaryFiles = [];
+
+    private ProductImportWorkbench $workbench;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(WorkspaceSeeder::class);
+        $this->workspace = Workspace::query()->where('is_default', true)->firstOrFail();
+        app(WorkspaceContext::class)->reset();
+        $this->user = User::factory()->create();
+        $this->workbench = app(ProductImportWorkbench::class);
+        Storage::fake('local');
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->temporaryFiles as $path) {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+
+        parent::tearDown();
+    }
+
+    public function test_utf8_bom_csv_preserves_identifiers_validates_all_errors_and_keeps_corrections_separate(): void
+    {
+        $csv = "\xEF\xBB\xBFSKU;Name;Price;GTIN\r\n"
+            ."0000123;\"Коляска; \"\"Комфорт\"\"\";12 345,50;04812345678901\r\n"
+            ."0000124;;12,3.4;00123456789012\r\n"
+            ."SKU-03;Автокрісло Demo;4599,99;04812345678918\r\n";
+        $path = $this->temporaryFile($csv);
+        $before = $this->catalogSnapshot();
+
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'supplier.csv');
+        $preview = $this->workbench->preview($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';');
+
+        $this->assertSame(['SKU', 'Name', 'Price', 'GTIN'], $preview['headers']);
+        $this->assertSame(2, $preview['sample'][0]['source_row']);
+        $this->assertSame('Коляска; "Комфорт"', $preview['sample'][0]['values'][1]);
+
+        $this->workbench->buildDraft(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            'CSV',
+            1,
+            'UTF-8',
+            ';',
+            ',',
+            $this->mapping(),
+        );
+
+        $firstPage = $this->workbench->grid($this->user, $this->workspace, $started['id'], [
+            'page' => 1,
+            'size' => 1,
+        ], '', false);
+        $samePage = $this->workbench->grid($this->user, $this->workspace, $started['id'], [
+            'page' => 1,
+            'size' => 1,
+        ], '', false);
+        $secondPage = $this->workbench->grid($this->user, $this->workspace, $started['id'], [
+            'page' => 2,
+            'size' => 1,
+        ], '', false);
+
+        $this->assertSame(3, $firstPage['total_rows']);
+        $this->assertSame(3, $firstPage['last_page']);
+        $this->assertSame($firstPage['data'][0]['row_key'], $samePage['data'][0]['row_key']);
+        $this->assertSame(2, $firstPage['data'][0]['source_row']);
+        $this->assertSame('0000123', $firstPage['data'][0]['col_0']);
+        $this->assertSame(3, $secondPage['data'][0]['source_row']);
+        $this->assertStringContainsString('invalid number', mb_strtolower($secondPage['data'][0]['_errors_text']));
+
+        $errorRows = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', true);
+        $this->assertSame(1, $errorRows['total_rows']);
+        $this->assertGreaterThanOrEqual(2, count($errorRows['data'][0]['_errors']));
+
+        $sorted = $this->workbench->grid($this->user, $this->workspace, $started['id'], [
+            'page' => 1,
+            'size' => 10,
+            'sorters' => [['field' => 'col_0', 'dir' => 'desc']],
+        ], '', false);
+        $this->assertSame('SKU-03', $sorted['data'][0]['col_0']);
+
+        $filtered = $this->workbench->grid($this->user, $this->workspace, $started['id'], [
+            'page' => 1,
+            'size' => 10,
+            'filter' => [['field' => 'col_1', 'type' => 'like', 'value' => 'Автокрісло']],
+        ], '', false);
+        $this->assertSame(1, $filtered['total_rows']);
+        $this->assertSame(4, $filtered['data'][0]['source_row']);
+
+        $this->workbench->updateCell($this->user, $this->workspace, $started['id'], $secondPage['data'][0]['row_key'], 'col_1', 'Ліжечко');
+        $this->workbench->updateCell($this->user, $this->workspace, $started['id'], $secondPage['data'][0]['row_key'], 'col_2', '1 234,50');
+        $this->assertSame(1, $this->workbench->bulkReplace($this->user, $this->workspace, $started['id'], 'col_1', 'АВТО', 'Товар'));
+
+        $summary = $this->workbench->summary($this->user, $this->workspace, $started['id']);
+        $this->assertSame(3, $summary['ready']);
+        $this->assertSame(0, $summary['errors']);
+        $this->assertGreaterThan(0, $summary['browser_payload_bytes']);
+        $correctedRows = $this->workbench->grid($this->user, $this->workspace, $started['id'], ['page' => 1, 'size' => 10], '', false);
+        $this->assertStringContainsString('1234.50', $correctedRows['data'][1]['_normalized_text']);
+
+        $directory = 'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'];
+        $this->assertSame($csv, Storage::disk('local')->get($directory.'/source.csv'));
+        $originalRows = array_map(
+            fn (string $line): array => json_decode($line, true),
+            array_filter(explode("\n", trim(Storage::disk('local')->get($directory.'/rows.jsonl')))),
+        );
+        $fixes = json_decode(Storage::disk('local')->get($directory.'/corrections.json'), true);
+        $this->assertSame('12,3.4', $originalRows[1]['original'][2]);
+        $this->assertSame('1 234,50', $fixes[$secondPage['data'][0]['row_key']][2]);
+        $this->assertSame('12,3.4', $originalRows[1]['original'][2], 'Edits must not replace the original staged value.');
+        $this->assertSame($before, $this->catalogSnapshot(), 'Preview and draft edits must not write to catalogue tables.');
+    }
+
+    public function test_windows_1251_and_supplier_profiles_are_scoped_to_user_and_workspace(): void
+    {
+        $utf8 = "Артикул;Назва\r\n000045;Демо\r\n";
+        $windows1251 = iconv('UTF-8', 'Windows-1251', $utf8);
+        $this->assertIsString($windows1251);
+        $path = $this->temporaryFile($windows1251);
+
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'supplier-cp1251.csv');
+        $this->assertSame('Windows-1251', $started['suggested_encoding']);
+        $this->assertSame(';', $started['suggested_delimiter']);
+
+        $preview = $this->workbench->preview($this->user, $this->workspace, $started['id'], 'CSV', 1, 'Windows-1251', ';');
+        $this->assertSame(['Артикул', 'Назва'], $preview['headers']);
+
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'Windows-1251', ';', ',', []);
+        $this->workbench->saveProfile($this->user, $this->workspace, 'Supplier CP1251', [
+            'sheet' => 'CSV',
+            'header_row' => 1,
+            'encoding' => 'Windows-1251',
+            'delimiter' => ';',
+            'decimal_separator' => ',',
+            'mapping' => [0 => 'binding-sku'],
+            'unit_conversions' => [1 => 'g_to_kg'],
+        ]);
+
+        $profiles = $this->workbench->profiles($this->user, $this->workspace);
+        $this->assertCount(1, $profiles);
+        $profile = array_values($profiles)[0];
+        $this->assertSame('CSV', $profile['sheet']);
+        $this->assertSame(1, $profile['header_row']);
+        $this->assertSame('Windows-1251', $profile['encoding']);
+        $this->assertSame(';', $profile['delimiter']);
+        $this->assertSame(',', $profile['decimal_separator']);
+        $this->assertSame([0 => 'binding-sku'], $profile['mapping']);
+        $this->assertSame([1 => 'g_to_kg'], $profile['unit_conversions']);
+
+        $otherUser = User::factory()->create();
+        $this->assertSame([], $this->workbench->profiles($otherUser, $this->workspace));
+
+        try {
+            $this->workbench->sessionInfo($otherUser, $this->workspace, $started['id']);
+            $this->fail('Another user must not read this import session.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        $otherWorkspace = new Workspace(['name' => 'Other workspace']);
+        $otherWorkspace->setAttribute('id', (string) Str::uuid());
+        try {
+            $this->workbench->sessionInfo($this->user, $otherWorkspace, $started['id']);
+            $this->fail('Another workspace must not read this import session.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+    }
+
+    public function test_xlsx_supports_multiple_sheets_late_headers_and_preserves_excel_row_number(): void
+    {
+        $path = $this->temporaryFile('');
+        $writer = new XlsxWriter;
+        $writer->openToFile($path);
+        $writer->getCurrentSheet()->setName('Инструкция');
+        $writer->addRow(Row::fromValues(['Инструкция по прайсу']));
+        $writer->addRow(Row::fromValues(['Не импортировать эти данные']));
+        $writer->addNewSheetAndMakeItCurrent();
+        $writer->getCurrentSheet()->setName('Прайс поставщика');
+        $writer->addRow(Row::fromValues(['Прайс на 29.11.2026']));
+        $writer->addRow(Row::fromValues(['Валюта: UAH']));
+        $writer->addRow(Row::fromValues(['SKU', 'Name', 'Price']));
+        $writer->addRow(Row::fromValues(['0000789', 'Коляска Demo', '1234,50']));
+        $writer->close();
+
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'xlsx', 'supplier.xlsx');
+        $this->assertSame(['Инструкция', 'Прайс поставщика'], $started['sheets']);
+        $this->assertSame(3, $this->workbench->suggestHeaderRowForSheet(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            'Прайс поставщика',
+            'UTF-8',
+            ',',
+        ));
+
+        $preview = $this->workbench->preview($this->user, $this->workspace, $started['id'], 'Прайс поставщика', 3, 'UTF-8', ',');
+        $this->assertSame(['SKU', 'Name', 'Price'], $preview['headers']);
+        $this->assertSame(4, $preview['sample'][0]['source_row']);
+
+        $this->workbench->buildDraft(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            'Прайс поставщика',
+            3,
+            'UTF-8',
+            ',',
+            ',',
+            $this->mapping([0 => 'sku', 1 => 'name', 2 => 'price']),
+        );
+        $page = $this->workbench->grid($this->user, $this->workspace, $started['id'], ['page' => 1, 'size' => 10], '', false);
+        $this->assertSame(4, $page['data'][0]['source_row']);
+        $this->assertSame('0000789', $page['data'][0]['col_0']);
+    }
+
+    public function test_livewire_cannot_turn_client_file_state_into_a_local_storage_path(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $this->actingAs($this->user);
+
+        Livewire::test(ProductImport::class)
+            ->set('data.source_file', '../../.env')
+            ->call('inspectSource')
+            ->assertSet('sourceSessionId', null);
+
+        $this->assertSame([], Storage::disk('local')->allFiles('product-imports'));
+    }
+
+    public function test_unit_conversion_is_previewed_without_changing_the_original_value(): void
+    {
+        $csv = "Weight;Name\r\n8500;Коляска Demo\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'weight.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', [
+            0 => ['binding_id' => 'fixture-weight', 'code' => 'weight', 'label' => 'Weight', 'data_type' => 'decimal', 'required' => false, 'object_type' => 'product_variant', 'unit' => 'g_to_kg'],
+            1 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
+        ]);
+
+        $page = $this->workbench->grid($this->user, $this->workspace, $started['id'], ['page' => 1, 'size' => 10], '', false);
+        $directory = 'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'];
+
+        $this->assertSame('8500', $page['data'][0]['col_0']);
+        $this->assertSame('Weight: 8.5 kg', $page['data'][0]['_normalized_text']);
+        $this->assertSame($csv, Storage::disk('local')->get($directory.'/source.csv'));
+        $this->assertSame(1, $this->workbench->summary($this->user, $this->workspace, $started['id'])['ready']);
+    }
+
+    public function test_report_csv_neutralizes_formula_like_source_values(): void
+    {
+        $csv = "SKU;Name;Price\r\n=1+1;Widget;1234,50\r\n+2;Widget Two;999,00\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'formula-like.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', ',', []);
+
+        $report = $this->workbench->reportCsv($this->user, $this->workspace, $started['id']);
+
+        $this->assertStringContainsString("'=1+1", $report);
+        $this->assertStringContainsString("'+2", $report);
+    }
+
+    public function test_invalid_extensions_oversize_and_unsafe_xlsx_are_rejected_before_staging(): void
+    {
+        $path = $this->temporaryFile('not a workbook');
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $path, 'xls', 'supplier.xls'));
+
+        $oversizePath = $this->temporaryFile('');
+        $stream = fopen($oversizePath, 'wb');
+        $this->assertIsResource($stream);
+        ftruncate($stream, ProductImportWorkbench::MAX_FILE_BYTES + 1);
+        fclose($stream);
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $oversizePath, 'csv', 'oversize.csv'));
+
+        $corrupt = $this->temporaryFile('plain text');
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $corrupt, 'xlsx', 'corrupt.xlsx'));
+
+        $macro = $this->zipFile(['xl/vbaProject.bin' => 'synthetic macro marker']);
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $macro, 'xlsx', 'macro.xlsx'));
+
+        $formula = $this->zipFile([
+            '[Content_Types].xml' => '<Types/>',
+            'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c><f>SUM(A1:A2)</f><v>3</v></c></row></sheetData></worksheet>',
+        ]);
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $formula, 'xlsx', 'formula.xlsx'));
+
+        $zipBomb = $this->zipFile(['xl/sharedStrings.xml' => str_repeat('A', 1_000_000)]);
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $zipBomb, 'xlsx', 'zip-bomb.xlsx'));
+    }
+
+    public function test_workspace_aliases_match_only_in_the_current_workspace(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        app(WorkspaceContext::class)->reset();
+        $options = $this->workbench->fieldOptions();
+        $this->assertArrayHasKey(ProductImportWorkbench::PRICE_TARGET_ID, $options);
+        $this->assertSame(ProductImportWorkbench::PRICE_TARGET_ID, $this->workbench->suggestMappings(['price'])[0]);
+        $this->assertSame(
+            ProductImportWorkbench::PRICE_TARGET_ID,
+            $this->workbench->suggestMappings(['Ціна'], [0 => ProductImportWorkbench::PRICE_TARGET_ID])[0],
+        );
+
+        $sku = FieldBinding::query()
+            ->where('object_type', 'product_variant')
+            ->whereHas('fieldDefinition', fn ($query) => $query->where('code', 'sku'))
+            ->firstOrFail();
+
+        $otherWorkspace = Workspace::query()->create([
+            'name' => 'Other import workspace',
+            'is_default' => false,
+        ]);
+
+        WorkspaceImportAlias::withoutWorkspaceScope()->create([
+            'workspace_id' => $otherWorkspace->id,
+            'field_binding_id' => $sku->id,
+            'alias_name' => 'Артикул поставщика',
+            'source' => 'supplier-b',
+        ]);
+
+        $this->assertNull($this->workbench->suggestMappings(['Артикул поставщика'])[0]);
+
+        WorkspaceImportAlias::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'field_binding_id' => $sku->id,
+            'alias_name' => 'Артикул поставщика',
+            'source' => 'supplier-a',
+        ]);
+
+        $this->assertSame((string) $sku->id, (string) $this->workbench->suggestMappings(['Артикул поставщика'])[0]);
+
+        $name = FieldBinding::query()
+            ->where('object_type', 'product')
+            ->whereHas('fieldDefinition', fn ($query) => $query->where('code', 'name'))
+            ->firstOrFail();
+        $localizedName = $name->fieldDefinition->localizedLabel('uk');
+        $this->assertSame((string) $name->id, (string) $this->workbench->suggestMappings([$localizedName])[0]);
+    }
+
+    private function mapping(array $codes = [0 => 'sku', 1 => 'name', 2 => 'price', 3 => 'gtin']): array
+    {
+        $mapping = [];
+        foreach ($codes as $column => $code) {
+            $mapping[$column] = [
+                'binding_id' => 'test-'.$code,
+                'code' => $code,
+                'label' => ucfirst($code),
+                'data_type' => $code === 'price' ? 'decimal' : 'text',
+                'required' => in_array($code, ['name', 'price'], true),
+                'object_type' => 'product',
+                'unit' => 'none',
+            ];
+        }
+
+        return $mapping;
+    }
+
+    private function temporaryFile(string $contents): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'product-import-poc-');
+        $this->assertIsString($path);
+        file_put_contents($path, $contents);
+        $this->temporaryFiles[] = $path;
+
+        return $path;
+    }
+
+    /** @param array<string, string> $entries */
+    private function zipFile(array $entries): string
+    {
+        $path = $this->temporaryFile('');
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true);
+        foreach ($entries as $name => $contents) {
+            $zip->addFromString($name, $contents);
+            $zip->setCompressionName($name, ZipArchive::CM_DEFLATE, 9);
+        }
+        $zip->close();
+
+        return $path;
+    }
+
+    private function expectRuntimeErrorFor(callable $callback): void
+    {
+        try {
+            $callback();
+            $this->fail('Expected an unsafe or unsupported input to be rejected.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+    }
+
+    /** @return array<string, int|null> */
+    private function catalogSnapshot(): array
+    {
+        $tables = [
+            'products',
+            'product_variants',
+            'product_field_values',
+            'variant_field_values',
+            'prices',
+            'price_lists',
+            'price_list_items',
+            'stocks',
+            'inventory_locations',
+            'inventory_records',
+            'product_prices',
+            'product_stocks',
+        ];
+        $counts = [];
+        foreach ($tables as $table) {
+            $counts[$table] = Schema::hasTable($table) ? DB::table($table)->count() : null;
+        }
+
+        return $counts;
+    }
+}

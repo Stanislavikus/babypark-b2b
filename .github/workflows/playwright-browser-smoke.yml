@@ -172,6 +172,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload Product Import visual acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-import-visual-acceptance
+          path: |
+            test-results/browser-smoke/product-import-*.png
+            test-results/browser-smoke/product-import-*-metrics.json
+            test-results/browser-smoke/product-import-failure-trace.zip
+            test-results/browser-smoke/product-import-10000-failure-trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
