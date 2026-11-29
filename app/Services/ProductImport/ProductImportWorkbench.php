@@ -646,6 +646,10 @@ final class ProductImportWorkbench
             fclose($handle);
         }
 
+        if (str_starts_with((string) $sample, "\xEF\xBB\xBF")) {
+            return 'UTF-8';
+        }
+
         return mb_check_encoding((string) $sample, 'UTF-8') ? 'UTF-8' : 'Windows-1251';
     }
 

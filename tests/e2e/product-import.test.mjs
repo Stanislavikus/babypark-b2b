@@ -205,6 +205,13 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
       'The row must display all its independent missing-name and invalid-price errors.');
 
     await page.getByRole('button', { name: 'Лише рядки з помилками', exact: true }).click();
+    await page.getByRole('button', { name: 'Показати всі рядки', exact: true })
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll('.tabulator-row')];
+      return rows.length === 1 && rows[0].textContent.includes('0000124');
+    }, null, { timeout: 15_000 });
+    await Promise.all(livewire.tasks);
     const filteredBadRow = page.locator('.tabulator-row').filter({ hasText: '0000124' }).first();
     await filteredBadRow.waitFor({ state: 'visible', timeout: 15_000 });
 
@@ -335,6 +342,8 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
     await signIn(page);
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-10000.csv');
+    assert.equal(await page.getByLabel(/^Кодування CSV/).last().inputValue(), 'UTF-8',
+      'The UTF-8 BOM must take precedence when the sample ends inside a Cyrillic character.');
     await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
     assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '2',
       'Header detection must find a later CSV header row.');
@@ -434,7 +443,7 @@ test('Windows-1251 CSV requires explicit encoding confirmation', { timeout: 90_0
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-cp1251.csv');
 
-    assert.equal(await page.getByLabel('Кодування CSV').last().inputValue(), 'Windows-1251');
+    assert.equal(await page.getByLabel(/^Кодування CSV/).last().inputValue(), 'Windows-1251');
     const confirmation = page.getByLabel('Підтверджую вибране кодування CSV').last();
     assert.equal(await confirmation.isChecked(), false);
 

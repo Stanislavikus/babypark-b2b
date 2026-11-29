@@ -153,6 +153,18 @@ class ProductImportWorkbenchTest extends TestCase
         $this->assertSame($before, $this->catalogSnapshot(), 'Preview and draft edits must not write to catalogue tables.');
     }
 
+    public function test_utf8_bom_remains_authoritative_when_detection_sample_ends_mid_character(): void
+    {
+        $header = "\xEF\xBB\xBFАртикул;Назва\r\n";
+        $paddingLength = 65_535 - strlen($header);
+        $csv = $header.str_repeat('A', $paddingLength)."А\r\n";
+        $path = $this->temporaryFile($csv);
+
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'large-utf8-bom.csv');
+
+        $this->assertSame('UTF-8', $started['suggested_encoding']);
+    }
+
     public function test_windows_1251_and_supplier_profiles_are_scoped_to_user_and_workspace(): void
     {
         $utf8 = "Артикул;Назва\r\n000045;Демо\r\n";
