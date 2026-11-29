@@ -7,7 +7,23 @@ document.addEventListener('alpine:init', () => {
     table: null,
     tableReady: false,
     initialDataLoaded: false,
+    refreshPending: false,
     livewireListenerCleanup: null,
+    async refreshGrid() {
+        if (!this.table || !this.tableReady || !this.initialDataLoaded) {
+            this.refreshPending = true;
+            return;
+        }
+
+        this.refreshPending = false;
+
+        if (this.table.getPage() > 1) {
+            await this.table.setPage(1);
+            return;
+        }
+
+        await this.table.replaceData();
+    },
     init() {
         if (!this.$refs.table || this.table) return;
 
@@ -52,7 +68,14 @@ document.addEventListener('alpine:init', () => {
                 },
             },
             locale,
-            tableBuilt: () => { this.tableReady = true; },
+            tableBuilt: () => {
+                this.tableReady = true;
+                if (this.refreshPending) void this.refreshGrid();
+            },
+            dataLoaded: () => {
+                this.initialDataLoaded = true;
+                if (this.refreshPending) void this.refreshGrid();
+            },
             cellEdited: async (cell) => {
                 try {
                     const row = cell.getRow();
@@ -65,17 +88,7 @@ document.addEventListener('alpine:init', () => {
             },
         }, [AjaxModule, EditModule, FilterModule, FormatModule, PageModule, ResponsiveLayoutModule, SortModule]);
 
-        this.table.on('dataLoaded', () => { this.initialDataLoaded = true; });
-
-        this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', async () => {
-            // The first ajaxURL response already reflects the new draft; wait until it is loaded before refreshing.
-            if (!this.table || !this.tableReady || !this.initialDataLoaded) return;
-            if (this.table.getPage() > 1) {
-                await this.table.setPage(1);
-                return;
-            }
-            await this.table.replaceData();
-        });
+        this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', () => this.refreshGrid());
     },
     destroy() {
         this.livewireListenerCleanup?.();
@@ -84,6 +97,7 @@ document.addEventListener('alpine:init', () => {
         this.table = null;
         this.tableReady = false;
         this.initialDataLoaded = false;
+        this.refreshPending = false;
     },
     }));
 }, { once: true });

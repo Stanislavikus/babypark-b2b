@@ -204,6 +204,21 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     assert.ok(rowErrors.split('\n').filter(Boolean).length >= 2,
       'The row must display all its independent missing-name and invalid-price errors.');
 
+    await Promise.all(livewire.tasks);
+    const gridLifecycle = await page.locator('.product-import-grid').evaluate(element => {
+      const state = element._x_dataStack?.[0];
+      return state ? {
+        tableReady: state.tableReady,
+        initialDataLoaded: state.initialDataLoaded,
+        refreshPending: state.refreshPending,
+      } : null;
+    });
+    assert.deepEqual(gridLifecycle, {
+      tableReady: true,
+      initialDataLoaded: true,
+      refreshPending: false,
+    }, 'The Tabulator lifecycle must be ready before interactive refreshes.');
+    const beforeErrorFilter = livewire.updates.length;
     await page.getByRole('button', { name: 'Лише рядки з помилками', exact: true }).click();
     await page.getByRole('button', { name: 'Показати всі рядки', exact: true })
       .waitFor({ state: 'visible', timeout: 15_000 });
@@ -212,6 +227,8 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
       return rows.length === 1 && rows[0].textContent.includes('0000124');
     }, null, { timeout: 15_000 });
     await Promise.all(livewire.tasks);
+    assert.ok(livewire.updates.length >= beforeErrorFilter + 2,
+      'Filtering must complete the Livewire state update and a separate remote grid refresh.');
     const filteredBadRow = page.locator('.tabulator-row').filter({ hasText: '0000124' }).first();
     await filteredBadRow.waitFor({ state: 'visible', timeout: 15_000 });
 
@@ -386,19 +403,21 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
 
     await Promise.all(livewire.tasks);
     const updatesBeforeSearch = livewire.updates.length;
-    await page.getByLabel('Пошук у чернетці').last().fill('Синтетичний товар 09999');
+    await page.getByLabel('Пошук у чернетці').last().fill('Синтетичний товар 05000');
     await page.waitForFunction(() => {
       const rows = document.querySelectorAll('.tabulator-row');
-      return rows.length > 0 && [...rows].some(row => row.textContent.includes('SKU-09999'));
+      return rows.length > 0 && [...rows].some(row => row.textContent.includes('SKU-05000'));
     }, null, { timeout: 30_000 });
 
     await Promise.all(livewire.tasks);
     const searchResponses = livewire.updates.slice(updatesBeforeSearch);
     const searchPageRows = await page.locator('.tabulator-row').count();
-    const searchResponseBytes = searchResponses.at(-1)?.decoded_body_bytes ?? null;
+    const searchResponseBytes = searchResponses.length
+      ? Math.max(...searchResponses.map(response => response.decoded_body_bytes))
+      : null;
     assert.ok(searchPageRows > 0 && searchPageRows <= 50, 'Only one filtered server page may be returned.');
-    assert.ok(searchResponseBytes !== null && searchResponseBytes < 1_000_000,
-      'The filtered grid response must remain below 1 MB.');
+    assert.ok(searchResponseBytes !== null && searchResponseBytes > 0 && searchResponseBytes < 1_000_000,
+      'The completed remote search responses must remain below 1 MB.');
 
     await advanceWizard(page);
     await page.getByText('Готові рядки', { exact: true }).waitFor({ state: 'visible' });
