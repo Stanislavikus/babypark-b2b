@@ -1,5 +1,5 @@
 <div class="space-y-2">
-    <x-filament::button type="button" icon="heroicon-o-magnifying-glass" wire:click="inspectSource" wire:loading.attr="disabled" wire:target="inspectSource,data.source_file" @disabled(blank($this->data['source_file'] ?? null))>
+    <x-filament::button type="button" icon="heroicon-o-magnifying-glass" wire:click="inspectSource" wire:loading.attr="disabled" wire:target="inspectSource,data.source_file" :disabled="blank($this->data['source_file'] ?? null)">
         {{ __('product_import.inspect_source') }}
     </x-filament::button>
     @if ($this->sourceFileName !== '')
