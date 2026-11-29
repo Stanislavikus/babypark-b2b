@@ -31,7 +31,7 @@ async function signIn(page) {
 }
 
 async function selectOption(page, label, optionPattern) {
-  const control = page.getByLabel(label).first();
+  const control = page.getByLabel(label).last();
   await control.waitFor({ state: 'visible', timeout: 15_000 });
   const tagName = await control.evaluate(element => element.tagName.toLowerCase());
 
@@ -55,7 +55,7 @@ async function selectOption(page, label, optionPattern) {
 }
 
 async function selectMappedField(page, sourceLabel, targetPattern) {
-  const control = page.getByLabel(new RegExp(sourceLabel)).first();
+  const control = page.getByLabel(new RegExp(sourceLabel)).last();
   await control.waitFor({ state: 'visible', timeout: 15_000 });
   const tagName = await control.evaluate(element => element.tagName.toLowerCase());
 
@@ -108,6 +108,12 @@ async function uploadAndInspect(page, filePath, fileName) {
     .waitFor({ state: 'visible', timeout: 20_000 });
 }
 
+function unitRuleControls(page) {
+  return page.locator('.fi-fo-select-wrp.fi-fo-field')
+    .filter({ hasText: 'Перетворення одиниць' })
+    .locator('select.fi-select-input');
+}
+
 function attachLivewireMetrics(page) {
   const updates = [];
   const tasks = [];
@@ -158,14 +164,14 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
 
     await uploadAndInspect(page, demoPath, 'babypark-import-demo.xlsx');
     await selectOption(page, 'Аркуш', /Прайс постачальника/);
-    await page.getByLabel('Рядок заголовків').fill('3');
+    await page.getByLabel('Рядок заголовків').last().fill('3');
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
 
     await page.getByText(/Артикул/).first().waitFor({ state: 'visible' });
-    const beforeBack = await page.getByLabel(/Артикул/).first().inputValue().catch(() => null);
+    const beforeBack = await page.getByLabel(/Артикул/).last().inputValue().catch(() => null);
     await previousWizardStep(page);
-    assert.equal(await page.getByLabel('Рядок заголовків').inputValue(), '3',
+    assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '3',
       'Returning to the file step must preserve the chosen header row.');
     assert.ok(beforeBack === null || typeof beforeBack === 'string');
     await advanceWizard(page);
@@ -180,7 +186,7 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
       'Product-level fields must be identified beside their labels.');
     assert.ok(levelLabels.some(text => /Ціна.*Варіант/.test(text)),
       'The domain-owned price target must be identified as variant-level.');
-    const unitRules = page.getByLabel('Перетворення одиниць');
+    const unitRules = unitRuleControls(page);
     assert.equal(await unitRules.count(), 5);
     await unitRules.nth(4).selectOption('g_to_kg');
 
@@ -220,9 +226,9 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await page.getByRole('button', { name: 'Показати всі рядки', exact: true }).click();
     const correctedRow = page.locator('.tabulator-row').filter({ hasText: '0000124' }).first();
     await correctedRow.waitFor({ state: 'visible', timeout: 15_000 });
-    await page.getByLabel('Колонка для виправлення').selectOption('col_1');
-    await page.getByLabel('Знайти').fill('Demo');
-    await page.getByLabel('Замінити на').fill('Демо');
+    await page.getByLabel('Колонка для виправлення').last().selectOption('col_1');
+    await page.getByLabel('Знайти').last().fill('Demo');
+    await page.getByLabel('Замінити на').last().fill('Демо');
     await page.getByRole('button', { name: 'Застосувати до чернетки', exact: true }).click();
     await page.getByText(/Оновлено рядків:/).waitFor({ state: 'visible', timeout: 15_000 });
     await page.waitForFunction(() => {
@@ -252,9 +258,9 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
 
     await advanceWizard(page);
     await page.getByText('Готові рядки', { exact: true }).waitFor({ state: 'visible' });
-    await page.getByLabel('Зберегти профіль постачальника').click();
-    await page.getByLabel('Назва профілю').fill('Постачальник Demo');
-    await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').check();
+    await page.getByLabel('Зберегти профіль постачальника').last().click();
+    await page.getByLabel('Назва профілю').last().fill('Постачальник Demo');
+    await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').last().check();
     await page.getByRole('button', { name: 'Підтвердити попередній перегляд', exact: true }).click();
     await page.getByText(/Попередній перегляд завершено/, { exact: false }).waitFor({ state: 'visible', timeout: 20_000 });
 
@@ -263,12 +269,12 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
       'The current preview draft resets after refresh; the supplier profile remains available.');
     await selectOption(page, 'Профіль постачальника', /Постачальник Demo/);
     await uploadAndInspect(page, demoPath, 'babypark-import-demo.xlsx');
-    assert.equal(await page.getByLabel('Рядок заголовків').inputValue(), '3');
-    assert.match(await page.getByLabel('Аркуш').first().inputValue(), /Прайс постачальника/,
+    assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '3');
+    assert.match(await page.getByLabel('Аркуш').last().inputValue(), /Прайс постачальника/,
       'The supplier profile must restore the selected workbook sheet.');
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
-    assert.equal(await page.getByLabel('Перетворення одиниць').nth(4).inputValue(), 'g_to_kg',
+    assert.equal(await unitRuleControls(page).nth(4).inputValue(), 'g_to_kg',
       'The supplier profile must restore its unit conversion rule.');
     await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
@@ -329,8 +335,8 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
     await signIn(page);
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-10000.csv');
-    await page.getByLabel('Підтверджую вибране кодування CSV').check();
-    assert.equal(await page.getByLabel('Рядок заголовків').inputValue(), '2',
+    await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
+    assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '2',
       'Header detection must find a later CSV header row.');
     await selectOption(page, 'Роздільник CSV', /Крапка з комою/);
     await selectOption(page, 'Десятковий роздільник', /Кома/);
@@ -357,7 +363,7 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
 
     await Promise.all(livewire.tasks);
     const updatesBeforeSearch = livewire.updates.length;
-    await page.getByLabel('Пошук у чернетці').fill('Синтетичний товар 09999');
+    await page.getByLabel('Пошук у чернетці').last().fill('Синтетичний товар 09999');
     await page.waitForFunction(() => {
       const rows = document.querySelectorAll('.tabulator-row');
       return rows.length > 0 && [...rows].some(row => row.textContent.includes('SKU-09999'));
@@ -428,8 +434,8 @@ test('Windows-1251 CSV requires explicit encoding confirmation', { timeout: 90_0
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-cp1251.csv');
 
-    assert.equal(await page.getByLabel('Кодування CSV').inputValue(), 'Windows-1251');
-    const confirmation = page.getByLabel('Підтверджую вибране кодування CSV');
+    assert.equal(await page.getByLabel('Кодування CSV').last().inputValue(), 'Windows-1251');
+    const confirmation = page.getByLabel('Підтверджую вибране кодування CSV').last();
     assert.equal(await confirmation.isChecked(), false);
 
     await advanceWizard(page);
