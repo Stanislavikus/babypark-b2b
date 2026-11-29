@@ -98,9 +98,12 @@ async function previousWizardStep(page) {
 
 async function uploadAndInspect(page, filePath, fileName) {
   await page.locator('input[type="file"]').first().setInputFiles(filePath);
-  await page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true })
-    .waitFor({ state: 'visible', timeout: 20_000 });
-  await page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true }).click();
+  await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
+    .last().waitFor({ state: 'visible', timeout: 30_000 });
+  const inspectButton = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
+  await inspectButton.waitFor({ state: 'visible', timeout: 20_000 });
+  assert.equal(await inspectButton.isEnabled(), true, 'Inspection must be available only after the file upload completes.');
+  await inspectButton.click();
   await page.getByText('Перевірено: ' + fileName, { exact: true })
     .waitFor({ state: 'visible', timeout: 20_000 });
 }
@@ -109,7 +112,7 @@ function attachLivewireMetrics(page) {
   const updates = [];
   const tasks = [];
   page.on('response', response => {
-    if (new URL(response.url()).pathname !== '/livewire/update') return;
+    if (!/^\/livewire(?:-[^/]+)?\/update$/.test(new URL(response.url()).pathname)) return;
     tasks.push(response.body().then(body => {
       updates.push({
         status: response.status(),
@@ -127,8 +130,14 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'uk-UA', colorScheme: 'light', acceptDownloads: true });
   const page = await context.newPage();
   const pageErrors = [];
+  const serverErrors = [];
   const livewire = attachLivewireMetrics(page);
   page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('response', response => {
+    if (response.status() >= 500) {
+      serverErrors.push({ status: response.status(), url: response.url() });
+    }
+  });
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   let passed = false;
 
@@ -137,6 +146,8 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     const response = await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     assert.equal(response?.status(), 200);
     await page.getByRole('heading', { name: 'Імпорт товарів', exact: true }).waitFor({ state: 'visible' });
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(serverErrors, [], 'Opening the import page must not request draft data before a draft exists.');
     await page.screenshot({ path: root + '/product-import-upload-desktop.png', fullPage: true });
 
     const downloadPromise = page.waitForEvent('download');

@@ -1,3 +1,4 @@
+@if ($this->parseMetrics !== [])
 <div class="space-y-4">
     <div class="flex flex-wrap items-center gap-3">
         <x-filament::input.wrapper class="min-w-64 flex-1">
@@ -57,3 +58,4 @@
 
     <p class="text-xs text-gray-500 dark:text-gray-400">{{ __('product_import.originals_immutable') }}</p>
 </div>
+@endif
