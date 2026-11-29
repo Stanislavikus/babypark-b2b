@@ -31,7 +31,7 @@ async function signIn(page) {
 }
 
 async function selectOption(page, label, optionPattern) {
-  const control = page.getByRole('combobox', { name: label, exact: true }).last();
+  const control = page.getByLabel(label).filter({ visible: true }).last();
   await control.waitFor({ state: 'visible', timeout: 15_000 });
   const tagName = await control.evaluate(element => element.tagName.toLowerCase());
 
