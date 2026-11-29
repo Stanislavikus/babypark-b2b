@@ -1,4 +1,4 @@
-import { Tabulator, AjaxModule, EditModule, FilterModule, FormatModule, PageModule, ResponsiveLayoutModule, SortModule } from 'tabulator-tables';
+import { Tabulator, AjaxModule, EditModule, FilterModule, FormatModule, FrozenColumnsModule, PageModule, ResponsiveLayoutModule, SortModule } from 'tabulator-tables';
 import 'tabulator-tables/dist/css/tabulator.min.css';
 import '../css/product-import.css';
 
@@ -68,14 +68,6 @@ document.addEventListener('alpine:init', () => {
                 },
             },
             locale,
-            tableBuilt: () => {
-                this.tableReady = true;
-                if (this.refreshPending) void this.refreshGrid();
-            },
-            dataLoaded: () => {
-                this.initialDataLoaded = true;
-                if (this.refreshPending) void this.refreshGrid();
-            },
             cellEdited: async (cell) => {
                 try {
                     const row = cell.getRow();
@@ -86,7 +78,16 @@ document.addEventListener('alpine:init', () => {
                     if (this.table && this.tableReady) await this.table.replaceData();
                 }
             },
-        }, [AjaxModule, EditModule, FilterModule, FormatModule, PageModule, ResponsiveLayoutModule, SortModule]);
+        }, [AjaxModule, EditModule, FilterModule, FormatModule, FrozenColumnsModule, PageModule, ResponsiveLayoutModule, SortModule]);
+
+        this.table.on('tableBuilt', () => {
+            this.tableReady = true;
+            if (this.refreshPending) void this.refreshGrid();
+        });
+        this.table.on('dataProcessed', () => {
+            this.initialDataLoaded = true;
+            if (this.refreshPending) void this.refreshGrid();
+        });
 
         this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', () => this.refreshGrid());
     },
