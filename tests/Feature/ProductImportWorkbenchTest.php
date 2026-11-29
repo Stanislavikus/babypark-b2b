@@ -107,7 +107,8 @@ class ProductImportWorkbenchTest extends TestCase
         $this->assertSame(2, $firstPage['data'][0]['source_row']);
         $this->assertSame('0000123', $firstPage['data'][0]['col_0']);
         $this->assertSame(3, $secondPage['data'][0]['source_row']);
-        $this->assertStringContainsString('invalid number', mb_strtolower($secondPage['data'][0]['_errors_text']));
+        $this->assertStringContainsString('12,3.4', $secondPage['data'][0]['_errors_text'],
+            'The decimal error should retain the original source value regardless of the active UI locale.');
 
         $errorRows = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', true);
         $this->assertSame(1, $errorRows['total_rows']);
