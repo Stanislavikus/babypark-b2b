@@ -29,10 +29,10 @@ final class ProductImportWorkbench
     {
         $extension = strtolower($extension);
         $size = @filesize($sourcePath);
-        if (!in_array($extension, ['xlsx', 'csv'], true)) {
+        if (! in_array($extension, ['xlsx', 'csv'], true)) {
             throw new RuntimeException(__('product_import.errors.unsupported_file'));
         }
-        if (!is_int($size) || $size < 1 || $size > self::MAX_FILE_BYTES) {
+        if (! is_int($size) || $size < 1 || $size > self::MAX_FILE_BYTES) {
             throw new RuntimeException(__('product_import.errors.file_size'));
         }
         if ($extension === 'xlsx') {
@@ -125,7 +125,7 @@ final class ProductImportWorkbench
     {
         $meta = $this->session($user, $workspace, $id);
         $path = $this->sourcePath($workspace, $user, $meta);
-        if ($meta['extension'] === 'xlsx' && !in_array($sheet, $this->sheetNames($path, $meta['extension']), true)) {
+        if ($meta['extension'] === 'xlsx' && ! in_array($sheet, $this->sheetNames($path, $meta['extension']), true)) {
             throw new RuntimeException(__('product_import.errors.sheet'));
         }
 
@@ -449,7 +449,7 @@ final class ProductImportWorkbench
         $rows = [];
         foreach ($this->readDraftRows($directory) as $record) {
             $row = $this->formatRecord($record, $meta, $fixes[$record['row_key']] ?? []);
-            if (($errorsOnly && $row['_error_count'] === 0) || ($search !== '' && !$this->matchesSearch($row, $search)) || !$this->matchesFilters($row, $filters)) {
+            if (($errorsOnly && $row['_error_count'] === 0) || ($search !== '' && ! $this->matchesSearch($row, $search)) || ! $this->matchesFilters($row, $filters)) {
                 continue;
             }
             $rows[] = $row;
@@ -479,7 +479,7 @@ final class ProductImportWorkbench
     {
         $meta = $this->session($user, $workspace, $id);
         $this->assertDraft($meta);
-        if (!preg_match('/^col_(\d+)$/', $field, $matches) || !array_key_exists((int) $matches[1], $meta['headers']) || !is_scalar($value) || mb_strlen((string) $value) > 5000) {
+        if (! preg_match('/^col_(\d+)$/', $field, $matches) || ! array_key_exists((int) $matches[1], $meta['headers']) || ! is_scalar($value) || mb_strlen((string) $value) > 5000) {
             throw new RuntimeException(__('product_import.errors.edit_field'));
         }
         $directory = $this->directory($workspace, $user, $id);
@@ -498,11 +498,11 @@ final class ProductImportWorkbench
     {
         $meta = $this->session($user, $workspace, $id);
         $this->assertDraft($meta);
-        if (!preg_match('/^col_(\d+)$/', $field, $matches) || trim($find) === '' || mb_strlen($find) > 500 || mb_strlen($replace) > 500) {
+        if (! preg_match('/^col_(\d+)$/', $field, $matches) || trim($find) === '' || mb_strlen($find) > 500 || mb_strlen($replace) > 500) {
             throw new RuntimeException(__('product_import.errors.bulk'));
         }
         $index = (int) $matches[1];
-        if (!array_key_exists($index, $meta['headers'])) {
+        if (! array_key_exists($index, $meta['headers'])) {
             throw new RuntimeException(__('product_import.errors.bulk'));
         }
         $directory = $this->directory($workspace, $user, $id);
@@ -627,7 +627,7 @@ final class ProductImportWorkbench
     private function decimal(string $value, string $separator): ?string
     {
         $value = preg_replace('/[\x{00A0}\s]+/u', '', trim($value)) ?? '';
-        if ($value === '' || preg_match('/[^0-9,.\-]/u', $value) || substr_count($value, '-') > 1 || (str_contains($value, '-') && !str_starts_with($value, '-'))) {
+        if ($value === '' || preg_match('/[^0-9,.\-]/u', $value) || substr_count($value, '-') > 1 || (str_contains($value, '-') && ! str_starts_with($value, '-'))) {
             return null;
         }
         $negative = str_starts_with($value, '-');
@@ -635,7 +635,7 @@ final class ProductImportWorkbench
         if ($separator === ',') {
             if (str_contains($unsigned, ',') && str_contains($unsigned, '.')) {
                 [$whole, $fraction] = explode(',', $unsigned, 2);
-                if (!preg_match('/^\d{1,3}(?:\.\d{3})+$/', $whole) || !preg_match('/^\d+$/', $fraction)) {
+                if (! preg_match('/^\d{1,3}(?:\.\d{3})+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
                     return null;
                 }
                 $unsigned = str_replace('.', '', $whole).'.'.$fraction;
@@ -644,12 +644,12 @@ final class ProductImportWorkbench
                     return null;
                 }
                 [$whole, $fraction] = explode(',', $unsigned, 2);
-                if (!preg_match('/^\d+$/', $whole) || !preg_match('/^\d+$/', $fraction)) {
+                if (! preg_match('/^\d+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
                     return null;
                 }
                 $unsigned = $whole.'.'.$fraction;
             } elseif (str_contains($unsigned, '.')) {
-                if (!preg_match('/^\d{1,3}(?:\.\d{3})+$/', $unsigned)) {
+                if (! preg_match('/^\d{1,3}(?:\.\d{3})+$/', $unsigned)) {
                     return null;
                 }
                 $unsigned = str_replace('.', '', $unsigned);
@@ -657,12 +657,12 @@ final class ProductImportWorkbench
         } else {
             if (str_contains($unsigned, '.') && str_contains($unsigned, ',')) {
                 [$whole, $fraction] = explode('.', $unsigned, 2);
-                if (!preg_match('/^\d{1,3}(?:,\d{3})+$/', $whole) || !preg_match('/^\d+$/', $fraction)) {
+                if (! preg_match('/^\d{1,3}(?:,\d{3})+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
                     return null;
                 }
                 $unsigned = str_replace(',', '', $whole).'.'.$fraction;
             } elseif (str_contains($unsigned, ',')) {
-                if (!preg_match('/^\d{1,3}(?:,\d{3})+$/', $unsigned)) {
+                if (! preg_match('/^\d{1,3}(?:,\d{3})+$/', $unsigned)) {
                     return null;
                 }
                 $unsigned = str_replace(',', '', $unsigned);
@@ -705,11 +705,11 @@ final class ProductImportWorkbench
 
     private function allowedSorter(mixed $sorter, array $headers): ?array
     {
-        if (!is_array($sorter)) {
+        if (! is_array($sorter)) {
             return null;
         }
         $field = (string) ($sorter['field'] ?? '');
-        if ($field !== 'source_row' && (!preg_match('/^col_(\d+)$/', $field, $matches) || !array_key_exists((int) $matches[1], $headers))) {
+        if ($field !== 'source_row' && (! preg_match('/^col_(\d+)$/', $field, $matches) || ! array_key_exists((int) $matches[1], $headers))) {
             return null;
         }
         $direction = strtolower((string) ($sorter['dir'] ?? 'asc'));
@@ -719,12 +719,12 @@ final class ProductImportWorkbench
 
     private function allowedFilters(mixed $filters, array $headers): array
     {
-        if (!is_array($filters)) {
+        if (! is_array($filters)) {
             return [];
         }
         $allowed = [];
         foreach (array_slice($filters, 0, 12) as $filter) {
-            if (!is_array($filter)) {
+            if (! is_array($filter)) {
                 continue;
             }
             $field = (string) ($filter['field'] ?? '');
@@ -741,7 +741,7 @@ final class ProductImportWorkbench
     private function matchesFilters(array $row, array $filters): bool
     {
         foreach ($filters as [$field, $needle]) {
-            if (!str_contains(mb_strtolower((string) ($row[$field] ?? '')), $needle)) {
+            if (! str_contains(mb_strtolower((string) ($row[$field] ?? '')), $needle)) {
                 return false;
             }
         }
@@ -837,7 +837,7 @@ final class ProductImportWorkbench
             if ($nonempty < 2) {
                 continue;
             }
-            $score = $nonempty * 3 + count(array_unique(array_map('mb_strtolower', $values))) * 2 + count(array_filter($values, fn ($value) => !is_numeric($value)));
+            $score = $nonempty * 3 + count(array_unique(array_map('mb_strtolower', $values))) * 2 + count(array_filter($values, fn ($value) => ! is_numeric($value)));
             if ($score > $scoreBest) {
                 $scoreBest = $score;
                 $best = $record['line'];
@@ -895,7 +895,7 @@ final class ProductImportWorkbench
 
     private function auditWorkbook(string $path): void
     {
-        if (!class_exists(ZipArchive::class)) {
+        if (! class_exists(ZipArchive::class)) {
             throw new RuntimeException(__('product_import.errors.zip_missing'));
         }
         $zip = new ZipArchive;
@@ -909,7 +909,7 @@ final class ProductImportWorkbench
             }
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $stat = $zip->statIndex($i);
-                if (!is_array($stat)) {
+                if (! is_array($stat)) {
                     throw new RuntimeException(__('product_import.errors.invalid_workbook'));
                 }
                 $name = (string) ($stat['name'] ?? '');
@@ -928,9 +928,9 @@ final class ProductImportWorkbench
                         throw new RuntimeException(__('product_import.errors.invalid_workbook'));
                     }
                     $tail = '';
-                    while (!feof($stream)) {
+                    while (! feof($stream)) {
                         $chunk = fread($stream, 8192);
-                        if (!is_string($chunk)) {
+                        if (! is_string($chunk)) {
                             break;
                         }
                         $buffer = $tail.$chunk;
@@ -987,7 +987,7 @@ final class ProductImportWorkbench
 
     private function directory(Workspace $workspace, User $user, string $id): string
     {
-        if (!Str::isUuid($id)) {
+        if (! Str::isUuid($id)) {
             throw new RuntimeException(__('product_import.errors.session'));
         }
 
@@ -1011,7 +1011,7 @@ final class ProductImportWorkbench
 
     private function assertDraft(array $meta): void
     {
-        if (!($meta['draft_ready'] ?? false)) {
+        if (! ($meta['draft_ready'] ?? false)) {
             throw new RuntimeException(__('product_import.errors.draft_missing'));
         }
     }
@@ -1052,7 +1052,7 @@ final class ProductImportWorkbench
 
     private function readJson(string $path, array $fallback): array
     {
-        if (!Storage::disk('local')->exists($path)) {
+        if (! Storage::disk('local')->exists($path)) {
             return $fallback;
         }
         $value = json_decode(Storage::disk('local')->get($path), true);
