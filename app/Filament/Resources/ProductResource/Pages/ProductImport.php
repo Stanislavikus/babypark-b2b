@@ -69,6 +69,12 @@ class ProductImport extends ResourcePage implements HasForms
 
     public bool $errorsOnly = false;
 
+    public string $bulkColumn = '';
+
+    public string $bulkFind = '';
+
+    public string $bulkReplacement = '';
+
     public ?string $completionMessage = null;
 
     public static function canAccess(array $parameters = []): bool
@@ -482,7 +488,7 @@ class ProductImport extends ResourcePage implements HasForms
         try {
             $count = app(ProductImportWorkbench::class)->bulkReplace(
                 $this->actor(), $this->workspace(), (string) $this->sourceSessionId,
-                (string) ($this->data['bulk_column'] ?? ''), (string) ($this->data['bulk_find'] ?? ''), (string) ($this->data['bulk_replace'] ?? ''),
+                $this->bulkColumn, $this->bulkFind, $this->bulkReplacement,
             );
             Notification::make()->title(__('product_import.bulk_updated', ['count' => $count]))->success()->send();
             $this->dispatch('product-import-grid-refresh');

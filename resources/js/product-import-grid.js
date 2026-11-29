@@ -5,6 +5,8 @@ import '../css/product-import.css';
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
     table: null,
+    tableReady: false,
+    livewireListenerCleanup: null,
     init() {
         if (!this.$refs.table || this.table) return;
 
@@ -49,26 +51,35 @@ document.addEventListener('alpine:init', () => {
                 },
             },
             locale,
+            tableBuilt: () => { this.tableReady = true; },
             cellEdited: async (cell) => {
                 try {
                     const row = cell.getRow();
                     await wire.call('updateDraftCell', row.getData().row_key, cell.getField(), cell.getValue());
-                    await this.table.replaceData();
+                    if (this.table && this.tableReady) await this.table.replaceData();
                 } catch (error) {
                     console.error('Product import draft edit failed', error);
-                    await this.table.replaceData();
+                    if (this.table && this.tableReady) await this.table.replaceData();
                 }
             },
         }, [AjaxModule, EditModule, FilterModule, FormatModule, PageModule, ResponsiveLayoutModule, SortModule]);
 
-        window.Livewire.on('product-import-grid-refresh', async () => {
-            if (!this.table) return;
+        this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', async () => {
+            // The initial ajaxURL load already contains the new draft; avoid replacing data before Tabulator finishes building.
+            if (!this.table || !this.tableReady) return;
             if (this.table.getPage() > 1) {
                 await this.table.setPage(1);
                 return;
             }
             await this.table.replaceData();
         });
+    },
+    destroy() {
+        this.livewireListenerCleanup?.();
+        this.livewireListenerCleanup = null;
+        this.table?.destroy();
+        this.table = null;
+        this.tableReady = false;
     },
     }));
 }, { once: true });

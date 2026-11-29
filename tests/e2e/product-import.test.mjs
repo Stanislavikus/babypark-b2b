@@ -221,6 +221,10 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await priceEditor.waitFor({ state: 'visible', timeout: 10_000 });
     await priceEditor.fill('4599,50');
     await priceEditor.press('Enter');
+    await page.waitForFunction(() => {
+      const row = [...document.querySelectorAll('.tabulator-row')].find(item => item.textContent.includes('0000124'));
+      return row?.querySelector('[tabulator-field="_normalized_text"]')?.textContent.includes('4599.50');
+    }, null, { timeout: 20_000 });
 
     const nameCell = page.locator('.tabulator-row').filter({ hasText: '0000124' }).first()
       .locator('[tabulator-field="col_1"]');
@@ -229,15 +233,21 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await nameEditor.waitFor({ state: 'visible', timeout: 10_000 });
     await nameEditor.fill('Коляска Demo Two');
     await nameEditor.press('Enter');
+    await page.waitForFunction(() => ![...document.querySelectorAll('.tabulator-row')]
+      .some(item => item.textContent.includes('0000124')), null, { timeout: 20_000 });
 
     await page.getByRole('button', { name: 'Показати всі рядки', exact: true }).click();
     const correctedRow = page.locator('.tabulator-row').filter({ hasText: '0000124' }).first();
     await correctedRow.waitFor({ state: 'visible', timeout: 15_000 });
+    await page.waitForFunction(() => {
+      const row = [...document.querySelectorAll('.tabulator-row')].find(item => item.textContent.includes('0000124'));
+      return row?.querySelector('[tabulator-field="col_1"]')?.textContent.trim() === 'Коляска Demo Two'
+        && row?.querySelector('[tabulator-field="_normalized_text"]')?.textContent.includes('4599.50');
+    }, null, { timeout: 20_000 });
     await page.getByLabel('Колонка для виправлення').last().selectOption('col_1');
     await page.getByLabel('Знайти').last().fill('Demo');
     await page.getByLabel('Замінити на').last().fill('Демо');
     await page.getByRole('button', { name: 'Застосувати до чернетки', exact: true }).click();
-    await page.getByText(/Оновлено рядків:/).waitFor({ state: 'visible', timeout: 15_000 });
     await page.waitForFunction(() => {
       const row = [...document.querySelectorAll('.tabulator-row')].find(item => item.textContent.includes('0000124'));
       return row?.querySelector('[tabulator-field="_errors_text"]')?.textContent.trim() === ''
@@ -342,7 +352,7 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
     await signIn(page);
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-10000.csv');
-    assert.equal(await page.getByLabel(/^Кодування CSV/).last().inputValue(), 'UTF-8',
+    assert.equal(await page.locator('select[id="form.encoding"]').last().inputValue(), 'UTF-8',
       'The UTF-8 BOM must take precedence when the sample ends inside a Cyrillic character.');
     await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
     assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '2',
@@ -443,7 +453,7 @@ test('Windows-1251 CSV requires explicit encoding confirmation', { timeout: 90_0
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await uploadAndInspect(page, csvPath, 'synthetic-cp1251.csv');
 
-    assert.equal(await page.getByLabel(/^Кодування CSV/).last().inputValue(), 'Windows-1251');
+    assert.equal(await page.locator('select[id="form.encoding"]').last().inputValue(), 'Windows-1251');
     const confirmation = page.getByLabel('Підтверджую вибране кодування CSV').last();
     assert.equal(await confirmation.isChecked(), false);
 

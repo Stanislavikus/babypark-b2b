@@ -21,7 +21,7 @@
         <label class="text-sm">
             <span class="mb-1 block font-medium">{{ __('product_import.bulk_column') }}</span>
             <x-filament::input.wrapper>
-                <x-filament::input.select wire:model="data.bulk_column">
+                <x-filament::input.select wire:model="bulkColumn">
                     @foreach ($this->gridColumns() as $column)
                         @if (str_starts_with($column['field'] ?? '', 'col_'))
                             <option value="{{ $column['field'] }}">{{ $column['title'] }}</option>
@@ -33,13 +33,13 @@
         <label class="text-sm">
             <span class="mb-1 block font-medium">{{ __('product_import.bulk_find') }}</span>
             <x-filament::input.wrapper>
-                <x-filament::input type="text" wire:model="data.bulk_find" />
+                <x-filament::input type="text" wire:model="bulkFind" />
             </x-filament::input.wrapper>
         </label>
         <label class="text-sm">
             <span class="mb-1 block font-medium">{{ __('product_import.bulk_replace') }}</span>
             <x-filament::input.wrapper>
-                <x-filament::input type="text" wire:model="data.bulk_replace" />
+                <x-filament::input type="text" wire:model="bulkReplacement" />
             </x-filament::input.wrapper>
         </label>
         <div class="sm:col-span-3 sm:flex sm:justify-end">
