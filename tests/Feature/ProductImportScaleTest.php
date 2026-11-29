@@ -114,7 +114,7 @@ class ProductImportScaleTest extends TestCase
         $this->assertSame(1_000, $page['last_page']);
         $this->assertCount(50, $page['data']);
         $this->assertLessThan(1_000_000, $payloadBytes, 'The page payload must contain only the requested 50-row page.');
-        $this->assertSame(50, $metrics['rows']);
+        $this->assertSame(50_000, $metrics['rows']);
 
         @unlink($source);
         Storage::disk('local')->deleteDirectory('product-imports/'.$workspace->getKey().'/'.$user->getAuthIdentifier());
