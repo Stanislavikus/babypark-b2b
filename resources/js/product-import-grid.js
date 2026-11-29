@@ -6,6 +6,7 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
     table: null,
     tableReady: false,
+    initialDataLoaded: false,
     livewireListenerCleanup: null,
     init() {
         if (!this.$refs.table || this.table) return;
@@ -64,9 +65,11 @@ document.addEventListener('alpine:init', () => {
             },
         }, [AjaxModule, EditModule, FilterModule, FormatModule, PageModule, ResponsiveLayoutModule, SortModule]);
 
+        this.table.on('dataLoaded', () => { this.initialDataLoaded = true; });
+
         this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', async () => {
-            // The initial ajaxURL load already contains the new draft; avoid replacing data before Tabulator finishes building.
-            if (!this.table || !this.tableReady) return;
+            // The first ajaxURL response already reflects the new draft; wait until it is loaded before refreshing.
+            if (!this.table || !this.tableReady || !this.initialDataLoaded) return;
             if (this.table.getPage() > 1) {
                 await this.table.setPage(1);
                 return;
@@ -80,6 +83,7 @@ document.addEventListener('alpine:init', () => {
         this.table?.destroy();
         this.table = null;
         this.tableReady = false;
+        this.initialDataLoaded = false;
     },
     }));
 }, { once: true });

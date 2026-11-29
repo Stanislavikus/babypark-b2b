@@ -370,6 +370,10 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
     const paginator = page.locator('.tabulator-paginator');
     await paginator.waitFor({ state: 'visible' });
     await page.locator('.tabulator-page[data-page="last"]').click();
+    await page.locator('.tabulator-row').filter({ hasText: 'SKU-09951' }).waitFor({ state: 'visible', timeout: 30_000 });
+    await page.locator('.tabulator-tableholder').last().evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+    });
     await page.locator('.tabulator-row').filter({ hasText: 'SKU-10000' }).waitFor({ state: 'visible', timeout: 30_000 });
     assert.ok((await page.locator('.tabulator-row').filter({ hasText: 'SKU-10000' }).innerText()).includes('10002'),
       'The last remote page must preserve the original CSV line number.');
@@ -462,6 +466,7 @@ test('Windows-1251 CSV requires explicit encoding confirmation', { timeout: 90_0
     assert.equal(await confirmation.isChecked(), false);
 
     await confirmation.check();
+    await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
     await page.getByText('Артикул', { exact: false }).first().waitFor({ state: 'visible' });
     assert.match(await page.locator('body').innerText(), /Коляска Demo/);
