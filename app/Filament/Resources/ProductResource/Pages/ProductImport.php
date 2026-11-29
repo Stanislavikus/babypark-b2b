@@ -208,7 +208,9 @@ class ProductImport extends ResourcePage implements HasForms
                         Placeholder::make('summary')
                             ->hiddenLabel()
                             ->content(fn () => new HtmlString(view('filament.product-import.summary', ['summary' => $this->currentSummary()])->render())),
-                        Toggle::make('save_profile')->label(__('product_import.save_profile')),
+                        Toggle::make('save_profile')
+                            ->label(__('product_import.save_profile'))
+                            ->live(),
                         TextInput::make('profile_name')
                             ->label(__('product_import.profile_name'))
                             ->visible(fn (Get $get): bool => (bool) $get('save_profile'))
