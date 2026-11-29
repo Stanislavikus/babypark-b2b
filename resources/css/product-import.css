@@ -9,6 +9,29 @@
     color: inherit;
     border-bottom-color: rgb(229 231 235);
 }
+.product-import-grid .tabulator .tabulator-header .tabulator-col {
+    background: rgb(249 250 251);
+    color: rgb(31 41 55);
+    border-right-color: rgb(229 231 235);
+}
+.dark .product-import-grid .tabulator .tabulator-header .tabulator-col {
+    background: rgb(17 24 39);
+    color: rgb(243 244 246);
+    border-right-color: rgb(55 65 81);
+}
+.product-import-grid .tabulator .tabulator-header .tabulator-col .tabulator-col-title {
+    color: inherit;
+}
+.product-import-grid .tabulator .tabulator-header .tabulator-header-filter input {
+    color: rgb(31 41 55);
+    background: rgb(255 255 255);
+    border-color: rgb(209 213 219);
+}
+.dark .product-import-grid .tabulator .tabulator-header .tabulator-header-filter input {
+    color: rgb(243 244 246);
+    background: rgb(31 41 55);
+    border-color: rgb(75 85 99);
+}
 .dark .product-import-grid .tabulator-header {
     background: rgb(17 24 39);
     border-bottom-color: rgb(55 65 81);

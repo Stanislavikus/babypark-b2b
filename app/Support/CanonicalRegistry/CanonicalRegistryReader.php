@@ -135,7 +135,7 @@ class CanonicalRegistryReader
                 && $applicability['channel_or_state'] !== $row['channel']) {
                 continue;
             }
-            if (! in_array($applicability['context_type'], ['global', 'channel'], true)) {
+            if (!in_array($applicability['context_type'], ['global', 'channel'], true)) {
                 continue;
             }
 
@@ -156,7 +156,7 @@ class CanonicalRegistryReader
         }
 
         $path = rtrim($this->dataPath, '/').'/'.$filename;
-        if (! is_file($path)) {
+        if (!is_file($path)) {
             return $this->datasets[$filename] = [];
         }
 

@@ -78,6 +78,30 @@ async function selectMappedField(page, sourceLabel, targetPattern) {
   await textOption.click();
 }
 
+function contrastRatio(foreground, background) {
+  const luminance = color => {
+    const channels = [...color.matchAll(/\d+(?:\.\d+)?/g)].slice(0, 3).map(match => Number(match[0]) / 255);
+    const [red, green, blue] = channels.map(channel => channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2);
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const values = [luminance(foreground), luminance(background)].sort((left, right) => right - left);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
+async function assertTabulatorHeaderContrast(page, theme) {
+  const colors = await page.locator('.product-import-grid .tabulator-header .tabulator-col').first().evaluate(element => {
+    const title = element.querySelector('.tabulator-col-title');
+    return {
+      foreground: getComputedStyle(title).color,
+      background: getComputedStyle(element).backgroundColor,
+    };
+  });
+  const ratio = contrastRatio(colors.foreground, colors.background);
+  assert.ok(ratio >= 4.5, `${theme} Tabulator header contrast is ${ratio.toFixed(2)}:1.`);
+}
+
 async function advanceWizard(page) {
   const nativeButton = page.locator('.fi-fo-wizard-next-btn').last();
   if (await nativeButton.count()) {
@@ -277,17 +301,33 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.locator('html').evaluate(element => element.classList.add('dark'));
     await page.setViewportSize({ width: 390, height: 844 });
-    const mobileWidth = await page.evaluate(() => ({
+    const mobileDarkWidth = await page.evaluate(() => ({
       viewport: window.innerWidth,
       document: document.documentElement.scrollWidth,
     }));
-    assert.ok(mobileWidth.document <= mobileWidth.viewport + 1,
-      'The import workbench must not create page-level horizontal overflow on mobile.');
+    assert.ok(mobileDarkWidth.document <= mobileDarkWidth.viewport + 1,
+      'The import workbench must not create page-level horizontal overflow on mobile in dark mode.');
+    await assertTabulatorHeaderContrast(page, 'Mobile dark');
     await page.screenshot({ path: root + '/product-import-review-mobile-dark.png', fullPage: true });
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await assertTabulatorHeaderContrast(page, 'Desktop dark');
+    await page.screenshot({ path: root + '/product-import-review-desktop-dark.png', fullPage: true });
 
     await page.emulateMedia({ colorScheme: 'light' });
     await page.locator('html').evaluate(element => element.classList.remove('dark'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileLightWidth = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth,
+    }));
+    assert.ok(mobileLightWidth.document <= mobileLightWidth.viewport + 1,
+      'The import workbench must not create page-level horizontal overflow on mobile in light mode.');
+    await assertTabulatorHeaderContrast(page, 'Mobile light');
+    await page.screenshot({ path: root + '/product-import-review-mobile-light.png', fullPage: true });
+
     await page.setViewportSize({ width: 1440, height: 960 });
+    await assertTabulatorHeaderContrast(page, 'Desktop light');
     await page.screenshot({ path: root + '/product-import-review-desktop-light.png', fullPage: true });
 
     await advanceWizard(page);

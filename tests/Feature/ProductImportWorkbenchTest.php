@@ -221,6 +221,35 @@ class ProductImportWorkbenchTest extends TestCase
         }
     }
 
+    public function test_unauthorized_role_cannot_open_product_import_page(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Warehouse])->save();
+        $this->actingAs($this->user);
+
+        Livewire::test(ProductImport::class)->assertForbidden();
+    }
+
+    public function test_livewire_workspace_state_cannot_read_another_workspace_import_session(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $this->actingAs($this->user);
+
+        $otherWorkspace = new Workspace(['name' => 'Other workspace']);
+        $otherWorkspace->setAttribute('id', (string) Str::uuid());
+        $path = $this->temporaryFile("SKU;Name\r\n000456;Foreign draft\r\n");
+        $started = $this->workbench->begin($this->user, $otherWorkspace, $path, 'csv', 'foreign.csv');
+
+        try {
+            Livewire::test(ProductImport::class)
+                ->set('sourceSessionId', $started['id'])
+                ->set('data.workspace_id', (string) $otherWorkspace->getKey())
+                ->call('gridData');
+            $this->fail('A client-supplied workspace ID must not authorize a foreign import session.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame(__('product_import.errors.session'), $exception->getMessage());
+        }
+    }
+
     public function test_xlsx_supports_multiple_sheets_late_headers_and_preserves_excel_row_number(): void
     {
         $path = $this->temporaryFile('');
@@ -315,6 +344,8 @@ class ProductImportWorkbenchTest extends TestCase
 
     public function test_invalid_extensions_oversize_and_unsafe_xlsx_are_rejected_before_staging(): void
     {
+        $before = $this->catalogSnapshot();
+
         $path = $this->temporaryFile('not a workbook');
         $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $path, 'xls', 'supplier.xls'));
 
@@ -339,6 +370,8 @@ class ProductImportWorkbenchTest extends TestCase
 
         $zipBomb = $this->zipFile(['xl/sharedStrings.xml' => str_repeat('A', 1_000_000)]);
         $this->expectRuntimeErrorFor(fn () => $this->workbench->begin($this->user, $this->workspace, $zipBomb, 'xlsx', 'zip-bomb.xlsx'));
+
+        $this->assertSame($before, $this->catalogSnapshot(), 'Rejected files must not write to catalogue tables.');
     }
 
     public function test_workspace_aliases_match_only_in_the_current_workspace(): void

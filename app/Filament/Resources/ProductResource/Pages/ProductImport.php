@@ -155,7 +155,7 @@ class ProductImport extends ResourcePage implements HasForms
                             ->searchable()
                             ->live()
                             ->afterStateUpdated(function ($state): void {
-                                if (! $this->sourceSessionId || ! is_string($state)) {
+                                if (!$this->sourceSessionId || !is_string($state)) {
                                     return;
                                 }
 
@@ -276,11 +276,11 @@ class ProductImport extends ResourcePage implements HasForms
             if (is_array($file)) {
                 $file = reset($file);
             }
-            if (! $file) {
+            if (!$file) {
                 throw new \RuntimeException(__('product_import.errors.choose_file'));
             }
 
-            if (! ($file instanceof TemporaryUploadedFile)) {
+            if (!($file instanceof TemporaryUploadedFile)) {
                 throw new \RuntimeException(__('product_import.errors.choose_file'));
             }
             $path = $file->getRealPath();
@@ -294,12 +294,12 @@ class ProductImport extends ResourcePage implements HasForms
             $this->sheetOptions = array_combine($result['sheets'], $result['sheets']) ?: [];
             $this->data['sheet'] = $this->data['sheet'] ?: ($result['sheets'][0] ?? null);
             $profileSelected = isset($this->profiles[$this->data['supplier_profile'] ?? '']);
-            if (! $profileSelected) {
+            if (!$profileSelected) {
                 $this->data['header_row'] = (string) $result['suggested_header_row'];
                 $this->data['encoding'] = $result['suggested_encoding'];
                 $this->data['delimiter'] = $result['suggested_delimiter'] ?? null;
                 $this->data['decimal_separator'] = $this->isCsv ? null : '.';
-                $this->data['encoding_confirmed'] = ! $this->isCsv;
+                $this->data['encoding_confirmed'] = !$this->isCsv;
             }
             if ($extension === 'csv') {
                 $this->data['sheet'] = 'CSV';
@@ -313,7 +313,7 @@ class ProductImport extends ResourcePage implements HasForms
     private function applyProfile(string $key): void
     {
         $this->guard();
-        if (! isset($this->profiles[$key])) {
+        if (!isset($this->profiles[$key])) {
             return;
         }
         $profile = $this->profiles[$key];
@@ -327,10 +327,10 @@ class ProductImport extends ResourcePage implements HasForms
 
     private function assertSourceInspected(): void
     {
-        if (! $this->sourceSessionId) {
+        if (!$this->sourceSessionId) {
             throw ValidationException::withMessages(['data.source_file' => __('product_import.errors.inspect_first')]);
         }
-        if ($this->isCsv && ! ($this->data['encoding_confirmed'] ?? false)) {
+        if ($this->isCsv && !($this->data['encoding_confirmed'] ?? false)) {
             throw ValidationException::withMessages(['data.encoding_confirmed' => __('product_import.errors.confirm_encoding')]);
         }
     }
@@ -363,7 +363,7 @@ class ProductImport extends ResourcePage implements HasForms
             if ($id === null || $id === '') {
                 continue;
             }
-            if (! is_string($id) || ! ctype_digit((string) $column) || ! array_key_exists((int) $column, $this->headers)) {
+            if (!is_string($id) || !ctype_digit((string) $column) || !array_key_exists((int) $column, $this->headers)) {
                 throw ValidationException::withMessages(['data.mapping' => __('product_import.errors.mapping_target')]);
             }
             $columnsByBinding[$id][] = (string) $column;
@@ -412,7 +412,7 @@ class ProductImport extends ResourcePage implements HasForms
             }
 
             $binding = $bindings->get((string) $id);
-            if (! $binding || ! $binding->fieldDefinition) {
+            if (!$binding || !$binding->fieldDefinition) {
                 continue;
             }
             $field = $binding->fieldDefinition;
@@ -490,7 +490,7 @@ class ProductImport extends ResourcePage implements HasForms
     public function toggleErrorsOnly(): void
     {
         $this->guard();
-        $this->errorsOnly = ! $this->errorsOnly;
+        $this->errorsOnly = !$this->errorsOnly;
         $this->dispatch('product-import-grid-refresh');
     }
 
@@ -522,7 +522,7 @@ class ProductImport extends ResourcePage implements HasForms
     public function currentSummary(): array
     {
         $this->guard();
-        if (! $this->sourceSessionId) {
+        if (!$this->sourceSessionId) {
             return [];
         }
         try {
@@ -537,7 +537,7 @@ class ProductImport extends ResourcePage implements HasForms
     public function finishPreview(): void
     {
         $this->guard();
-        if (! ($this->data['confirm_preview'] ?? false)) {
+        if (!($this->data['confirm_preview'] ?? false)) {
             throw ValidationException::withMessages(['data.confirm_preview' => __('product_import.errors.confirm_preview')]);
         }
         if (($this->data['save_profile'] ?? false) === true) {
@@ -563,7 +563,7 @@ class ProductImport extends ResourcePage implements HasForms
     {
         $this->guard();
         $path = tempnam(sys_get_temp_dir(), 'babypark-import-demo-');
-        if (! is_string($path)) {
+        if (!is_string($path)) {
             abort(500);
         }
         $writer = new XlsxWriter;
