@@ -2,7 +2,8 @@ import { Tabulator, AjaxModule, EditModule, FilterModule, FormatModule, PageModu
 import 'tabulator-tables/dist/css/tabulator.min.css';
 import '../css/product-import.css';
 
-window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
+document.addEventListener('alpine:init', () => {
+    window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
     table: null,
     init() {
         if (!this.$refs.table || this.table) return;
@@ -69,4 +70,5 @@ window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
             await this.table.replaceData();
         });
     },
-}));
+    }));
+}, { once: true });

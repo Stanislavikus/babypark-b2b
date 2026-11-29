@@ -36,6 +36,12 @@ class AdminPanelProvider extends PanelProvider
                 'primary' => Brand::primaryColor(),
             ])
             ->viteTheme('resources/css/filament/theme.css')
+            ->renderHook(
+                PanelsRenderHook::HEAD_END,
+                fn () => request()->is('admin/products/import')
+                    ? view('filament.product-import.assets')
+                    : null,
+            )
             ->maxContentWidth(Width::Full)
             ->sidebarCollapsibleOnDesktop()
             ->renderHook(

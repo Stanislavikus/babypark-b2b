@@ -31,6 +31,7 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -540,7 +541,7 @@ class ProductImport extends ResourcePage implements HasForms
         Notification::make()->title(__('product_import.preview_done'))->body($this->completionMessage)->success()->send();
     }
 
-    public function downloadDemo(): StreamedResponse
+    public function downloadDemo(): BinaryFileResponse
     {
         $this->guard();
         $path = tempnam(sys_get_temp_dir(), 'babypark-import-demo-');
