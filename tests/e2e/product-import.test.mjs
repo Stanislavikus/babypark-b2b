@@ -304,7 +304,7 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await selectOption(page, 'Профіль постачальника', /Постачальник Demo/);
     await uploadAndInspect(page, demoPath, 'babypark-import-demo.xlsx');
     assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '3');
-    assert.match(await page.getByLabel('Аркуш').last().inputValue(), /Прайс постачальника/,
+    assert.match(await page.getByLabel('Аркуш').filter({ visible: true }).last().innerText(), /Прайс постачальника/,
       'The supplier profile must restore the selected workbook sheet.');
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
