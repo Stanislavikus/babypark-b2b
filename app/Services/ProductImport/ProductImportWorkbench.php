@@ -6,6 +6,7 @@ use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
+use App\Support\CanonicalRegistry\CanonicalRegistryReader;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Csv\CharsetConverter;
@@ -154,6 +155,8 @@ final class ProductImportWorkbench
     {
         $bindings = $this->eligibleBindings();
         $bindingsById = $bindings->keyBy(fn (FieldBinding $binding): string => (string) $binding->getKey());
+        $bindingsByCode = $bindings->groupBy(fn (FieldBinding $binding): string => (string) ($binding->fieldDefinition?->code ?? ''));
+        $globalAliases = collect($this->verifiedGlobalAliases());
         $aliases = WorkspaceImportAlias::query()->get()
             ->filter(fn (WorkspaceImportAlias $alias): bool => $bindingsById->has((string) $alias->field_binding_id));
         $result = [];
@@ -166,6 +169,27 @@ final class ProductImportWorkbench
             }
 
             $match = $bindings->first(fn (FieldBinding $binding): bool => $this->normalizeLabel((string) ($binding->fieldDefinition?->code ?? '')) === $needle);
+            if ($match === null) {
+                $globalCodes = $globalAliases
+                    ->filter(fn (array $alias): bool => $this->normalizeLabel((string) $alias['alias']) === $needle)
+                    ->pluck('internal_code')
+                    ->filter()
+                    ->unique()
+                    ->values();
+                if ($globalCodes->count() === 1) {
+                    $globalCode = (string) $globalCodes->first();
+                    if ($globalCode === 'price') {
+                        $result[$index] = self::PRICE_TARGET_ID;
+
+                        continue;
+                    }
+
+                    $globalMatches = $bindingsByCode->get($globalCode, collect());
+                    if ($globalMatches->count() === 1) {
+                        $match = $globalMatches->first();
+                    }
+                }
+            }
             if ($match === null) {
                 $match = $bindings->first(fn (FieldBinding $binding): bool => collect($binding->fieldDefinition?->localized_labels ?? [])
                     ->contains(fn ($label): bool => $this->normalizeLabel((string) $label) === $needle));
@@ -187,6 +211,134 @@ final class ProductImportWorkbench
         }
 
         return $result;
+    }
+
+    /**
+     * Fuzzy candidates are returned separately and are never applied as mappings.
+     *
+     * @param  array<int|string, mixed>  $currentMappings
+     * @return array<int|string, string>
+     */
+    public function suggestFuzzyMappings(array $headers, array $currentMappings = []): array
+    {
+        $bindings = $this->eligibleBindings();
+        $bindingsByCode = $bindings->groupBy(fn (FieldBinding $binding): string => (string) ($binding->fieldDefinition?->code ?? ''));
+        $labelsByTarget = [];
+        foreach ($bindings as $binding) {
+            $definition = $binding->fieldDefinition;
+            if ($definition === null) {
+                continue;
+            }
+            $target = (string) $binding->getKey();
+            $labelsByTarget[$target][] = (string) $definition->code;
+            foreach ($definition->localized_labels ?? [] as $label) {
+                if (is_string($label)) {
+                    $labelsByTarget[$target][] = $label;
+                }
+            }
+        }
+
+        foreach ($this->verifiedGlobalAliases() as $alias) {
+            $code = (string) $alias['internal_code'];
+            if ($code === 'price') {
+                $target = self::PRICE_TARGET_ID;
+            } else {
+                $matchingBindings = $bindingsByCode->get($code, collect());
+                if ($matchingBindings->count() !== 1) {
+                    continue;
+                }
+                $target = (string) $matchingBindings->first()->getKey();
+            }
+            $labelsByTarget[$target][] = (string) $alias['alias'];
+        }
+
+        $result = [];
+        foreach ($headers as $index => $header) {
+            if (isset($currentMappings[$index]) && $currentMappings[$index] !== '') {
+                continue;
+            }
+            $needle = $this->normalizeLabel((string) $header);
+            if (mb_strlen($needle) < 3) {
+                continue;
+            }
+
+            $matches = [];
+            foreach ($labelsByTarget as $target => $labels) {
+                foreach ($labels as $label) {
+                    $candidate = $this->normalizeLabel((string) $label);
+                    if (mb_strlen($candidate) < 3 || $candidate === $needle) {
+                        continue;
+                    }
+                    if ($this->isOneUnicodeEditApart($needle, $candidate)) {
+                        $matches[(string) $target] = true;
+
+                        break;
+                    }
+                }
+                if (count($matches) > 1) {
+                    break;
+                }
+            }
+            if (count($matches) === 1) {
+                $result[$index] = (string) array_key_first($matches);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return list<array<string, string>>
+     */
+    private function verifiedGlobalAliases(): array
+    {
+        return array_values(array_filter(
+            app(CanonicalRegistryReader::class)->aliases(),
+            static fn (array $alias): bool => ($alias['scope'] ?? '') === 'global'
+                && ($alias['verification_status'] ?? '') === 'verified'
+                && trim((string) ($alias['alias'] ?? '')) !== ''
+                && trim((string) ($alias['internal_code'] ?? '')) !== '',
+        ));
+    }
+
+    private function isOneUnicodeEditApart(string $left, string $right): bool
+    {
+        $leftCharacters = mb_str_split($left);
+        $rightCharacters = mb_str_split($right);
+        $leftLength = count($leftCharacters);
+        $rightLength = count($rightCharacters);
+        if (abs($leftLength - $rightLength) > 1 || min($leftLength, $rightLength) < 3) {
+            return false;
+        }
+
+        $leftIndex = 0;
+        $rightIndex = 0;
+        $edits = 0;
+        while ($leftIndex < $leftLength && $rightIndex < $rightLength) {
+            if ($leftCharacters[$leftIndex] === $rightCharacters[$rightIndex]) {
+                $leftIndex++;
+                $rightIndex++;
+
+                continue;
+            }
+
+            if (++$edits > 1) {
+                return false;
+            }
+            if ($leftLength > $rightLength) {
+                $leftIndex++;
+            } elseif ($leftLength < $rightLength) {
+                $rightIndex++;
+            } else {
+                $leftIndex++;
+                $rightIndex++;
+            }
+        }
+        if ($leftIndex < $leftLength || $rightIndex < $rightLength) {
+            $edits++;
+        }
+
+        return $edits === 1;
     }
 
     public function profiles(User $user, Workspace $workspace): array

@@ -32,6 +32,7 @@ return [
     'delimiters' => ['comma' => 'Comma (,)', 'semicolon' => 'Semicolon (;)', 'tab' => 'Tab', 'pipe' => 'Pipe (|)'],
     'decimals' => ['comma' => 'Comma (12,50)', 'dot' => 'Dot (12.50)'],
     'mapping_intro' => 'Source columns map to dictionary fields. The product or variant level appears beside each field.',
+    'fuzzy_suggestion' => 'Possible match: :field. Review it and select it manually.',
     'skip_column' => 'Do not import this column',
     'product' => 'Product',
     'variant' => 'Variant',

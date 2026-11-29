@@ -26,6 +26,7 @@ use Filament\Schemas\Components\Wizard\Step;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -58,6 +59,8 @@ class ProductImport extends ResourcePage implements HasForms
     public array $sampleRows = [];
 
     public array $fieldOptions = [];
+
+    public array $fuzzyMappingSuggestions = [];
 
     public array $profiles = [];
 
@@ -222,7 +225,9 @@ class ProductImport extends ResourcePage implements HasForms
                     ]),
             ])
                 ->skippable(false)
-                ->submitAction(new HtmlString('<x-filament::button type="submit">'.e(__('product_import.complete_preview')).'</x-filament::button>')),
+                ->submitAction(new HtmlString(Blade::render(
+                    '<x-filament::button type="submit">'.e(__('product_import.complete_preview')).'</x-filament::button>',
+                ))),
         ])->statePath('data');
     }
 
@@ -243,6 +248,9 @@ class ProductImport extends ResourcePage implements HasForms
                 ->label($header.($samples !== '' ? ' — '.$samples : ''))
                 ->options($this->fieldOptions)
                 ->placeholder(__('product_import.skip_column'))
+                ->helperText(isset($this->fuzzyMappingSuggestions[$index])
+                    ? __('product_import.fuzzy_suggestion', ['field' => $this->fieldOptions[$this->fuzzyMappingSuggestions[$index]] ?? ''])
+                    : null)
                 ->searchable()
                 ->live();
             $components[] = Select::make('unit_conversions.'.$index)
@@ -339,8 +347,10 @@ class ProductImport extends ResourcePage implements HasForms
         $this->headers = $preview['headers'];
         $this->sampleRows = $preview['sample'];
         $profile = $this->profiles[$this->data['supplier_profile'] ?? ''] ?? [];
-        $suggestions = app(ProductImportWorkbench::class)->suggestMappings($this->headers, $profile['mapping'] ?? []);
-        $this->data['mapping'] = $this->data['mapping'] ?: $suggestions;
+        $workbench = app(ProductImportWorkbench::class);
+        $automaticMappings = $workbench->suggestMappings($this->headers, $profile['mapping'] ?? []);
+        $this->data['mapping'] = $this->data['mapping'] ?: $automaticMappings;
+        $this->fuzzyMappingSuggestions = $workbench->suggestFuzzyMappings($this->headers, $this->data['mapping'] ?? []);
         $this->data['unit_conversions'] = $this->data['unit_conversions'] ?: ($profile['unit_conversions'] ?? []);
     }
 

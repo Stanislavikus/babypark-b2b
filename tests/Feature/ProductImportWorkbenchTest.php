@@ -389,6 +389,34 @@ class ProductImportWorkbenchTest extends TestCase
         $this->assertSame((string) $name->id, (string) $this->workbench->suggestMappings([$localizedName])[0]);
     }
 
+    public function test_verified_global_aliases_match_and_fuzzy_suggestions_are_not_applied(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        app(WorkspaceContext::class)->reset();
+
+        $name = FieldBinding::query()
+            ->where('object_type', 'product')
+            ->whereHas('fieldDefinition', fn ($query) => $query->where('code', 'name'))
+            ->firstOrFail();
+        $sku = FieldBinding::query()
+            ->where('object_type', 'product_variant')
+            ->whereHas('fieldDefinition', fn ($query) => $query->where('code', 'sku'))
+            ->firstOrFail();
+
+        $mappings = $this->workbench->suggestMappings(['Наименование', 'Артикул', 'РРЦ']);
+        $this->assertSame((string) $name->id, (string) $mappings[0]);
+        $this->assertSame((string) $sku->id, (string) $mappings[1]);
+        $this->assertSame(ProductImportWorkbench::PRICE_TARGET_ID, $mappings[2]);
+
+        $fuzzyHeader = 'Наименоване';
+        $automaticMappings = $this->workbench->suggestMappings([$fuzzyHeader]);
+        $this->assertNull($automaticMappings[0], 'A one-character typo must not silently select a dictionary field.');
+
+        $fuzzySuggestions = $this->workbench->suggestFuzzyMappings([$fuzzyHeader], $automaticMappings);
+        $this->assertSame((string) $name->id, (string) $fuzzySuggestions[0]);
+        $this->assertSame([], $this->workbench->suggestFuzzyMappings([$fuzzyHeader], [0 => $name->id]));
+    }
+
     private function mapping(array $codes = [0 => 'sku', 1 => 'name', 2 => 'price', 3 => 'gtin']): array
     {
         $mapping = [];

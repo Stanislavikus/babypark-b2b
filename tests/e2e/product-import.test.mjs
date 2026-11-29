@@ -348,6 +348,42 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
   }
 });
 
+test('verified aliases map automatically and fuzzy suggestions require manual confirmation', { timeout: 90_000 }, async () => {
+  const before = catalogSnapshot();
+  await mkdir(root, { recursive: true });
+  const csvPath = root + '/fuzzy-mapping.csv';
+  await writeFile(csvPath, '\uFEFFАртикул;Наименоване;РРЦ\r\n0000007;Тестовий товар;150,50\r\n', 'utf8');
+
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'uk-UA' });
+  const page = await context.newPage();
+
+  try {
+    await signIn(page);
+    await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
+    await uploadAndInspect(page, csvPath, 'fuzzy-mapping.csv');
+    await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
+    await selectOption(page, 'Десятковий роздільник', /Кома/);
+    await advanceWizard(page);
+
+    const fuzzyField = page.locator('.fi-fo-field').filter({ hasText: 'Наименоване' }).first();
+    await page.getByText(/Можлива відповідність: .*Назва.*Товар.*вручну\./)
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    const unassigned = fuzzyField.getByText('Не імпортувати цю колонку', { exact: true });
+    await unassigned.waitFor({ state: 'visible' });
+    assert.equal(await unassigned.count(), 1, 'Fuzzy matching must leave the field unmapped until the operator confirms it.');
+    await page.screenshot({ path: root + '/product-import-fuzzy-mapping-uk.png', fullPage: true });
+
+    await selectMappedField(page, 'Наименоване', /Назва.*Товар/);
+    await unassigned.waitFor({ state: 'hidden' });
+    await advanceWizard(page);
+    await page.locator('.tabulator-row').filter({ hasText: '0000007' }).first().waitFor({ state: 'visible', timeout: 30_000 });
+    assert.deepEqual(catalogSnapshot(), before, 'Mapping and preview must not write to the catalogue.');
+  } finally {
+    await browser.close();
+  }
+});
+
 test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { timeout: 180_000 }, async () => {
   const before = catalogSnapshot();
   await mkdir(root, { recursive: true });
