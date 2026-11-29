@@ -8,9 +8,14 @@ use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
+use App\Models\WorkspacePermission;
+use App\Models\WorkspaceRole;
+use App\Models\WorkspaceUser;
 use App\Services\ProductImport\ProductImportWorkbench;
 use App\Support\Workspace\WorkspaceContext;
+use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\FieldDefinitionSeeder;
+use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -221,17 +226,72 @@ class ProductImportWorkbenchTest extends TestCase
         }
     }
 
-    public function test_unauthorized_role_cannot_open_product_import_page(): void
+    public function test_workspace_member_with_manage_products_can_open_product_import_page(): void
     {
-        $this->user->forceFill(['role' => UserRole::Warehouse])->save();
+        $this->user->forceFill(['role' => UserRole::Manager])->save();
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $this->actingAs($this->user);
+
+        Livewire::test(ProductImport::class)->assertSee(__('product_import.title'));
+    }
+
+    public function test_legacy_admin_without_manage_products_cannot_read_import_profiles_or_staging(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $otherWorkspace = Workspace::query()->create([
+            'name' => 'Foreign import workspace',
+            'is_default' => false,
+        ]);
+        $storage = Storage::disk('local');
+        $profilePath = 'product-import-profiles/'.$otherWorkspace->getKey().'/'.$this->user->getAuthIdentifier().'.json';
+        $stagingPath = 'product-imports/'.$otherWorkspace->getKey().'/'.$this->user->getAuthIdentifier().'/forged/session.json';
+        $storage->put($profilePath, json_encode(['secret' => 'foreign supplier profile']));
+        $storage->put($stagingPath, json_encode(['secret' => 'foreign staging session']));
+        $profileAbsolutePath = $storage->path($profilePath);
+        $stagingAbsolutePath = $storage->path($stagingPath);
+
+        Storage::shouldReceive('disk')->never();
+        $this->actingAs($this->user);
+
+        Livewire::test(ProductImport::class)->assertForbidden();
+
+        $this->assertFileExists($profileAbsolutePath);
+        $this->assertFileExists($stagingAbsolutePath);
+    }
+
+    public function test_manage_products_permission_in_another_workspace_does_not_grant_current_workspace_access(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $otherWorkspace = Workspace::query()->create([
+            'name' => 'Authorized foreign workspace',
+            'is_default' => false,
+        ]);
+        $this->grantWorkspacePermission($otherWorkspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
         $this->actingAs($this->user);
 
         Livewire::test(ProductImport::class)->assertForbidden();
     }
 
+    public function test_livewire_actions_recheck_permission_before_reading_tampered_import_state(): void
+    {
+        $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $membership = $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $this->actingAs($this->user);
+
+        $component = Livewire::test(ProductImport::class)
+            ->set('sourceSessionId', (string) Str::uuid())
+            ->set('data.workspace_id', (string) Str::uuid());
+
+        DB::table('workspace_user_roles')->where('workspace_user_id', $membership->getKey())->delete();
+
+        Storage::shouldReceive('disk')->never();
+        $component->call('gridData')->assertForbidden();
+    }
+
     public function test_livewire_workspace_state_cannot_read_another_workspace_import_session(): void
     {
         $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
         $this->actingAs($this->user);
 
         $otherWorkspace = new Workspace(['name' => 'Other workspace']);
@@ -300,6 +360,7 @@ class ProductImportWorkbenchTest extends TestCase
     public function test_livewire_cannot_turn_client_file_state_into_a_local_storage_path(): void
     {
         $this->user->forceFill(['role' => UserRole::Admin])->save();
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
         $this->actingAs($this->user);
 
         Livewire::test(ProductImport::class)
@@ -466,6 +527,38 @@ class ProductImportWorkbenchTest extends TestCase
         }
 
         return $mapping;
+    }
+
+    private function grantWorkspacePermission(Workspace $workspace, User $user, string $code): WorkspaceUser
+    {
+        $this->seed(WorkspaceRbacPermissionSeeder::class);
+
+        $membership = WorkspaceUser::query()->create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'is_active' => true,
+        ]);
+
+        $role = WorkspaceRole::query()->create([
+            'workspace_id' => $workspace->id,
+            'name' => 'Product import editor '.Str::uuid(),
+        ]);
+
+        $permission = WorkspacePermission::query()->where('code', $code)->sole();
+
+        DB::table('workspace_user_roles')->insert([
+            'workspace_id' => $workspace->id,
+            'workspace_user_id' => $membership->id,
+            'workspace_role_id' => $role->id,
+        ]);
+
+        DB::table('workspace_role_permissions')->insert([
+            'workspace_id' => $workspace->id,
+            'workspace_role_id' => $role->id,
+            'workspace_permission_id' => $permission->id,
+        ]);
+
+        return $membership;
     }
 
     private function temporaryFile(string $contents): string

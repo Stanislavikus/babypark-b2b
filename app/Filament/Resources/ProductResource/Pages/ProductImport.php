@@ -2,13 +2,14 @@
 
 namespace App\Filament\Resources\ProductResource\Pages;
 
-use App\Enums\UserRole;
 use App\Filament\Resources\ProductResource;
 use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\ProductImport\ProductImportWorkbench;
+use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
+use App\Support\Workspace\WorkspacePermissions;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
@@ -83,10 +84,21 @@ class ProductImport extends ResourcePage implements HasForms
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
+        if (! $user instanceof User || ! $user->is_active) {
+            return false;
+        }
 
-        return $user instanceof User && $user->is_active && in_array($user->role, [
-            UserRole::Admin, UserRole::Manager, UserRole::Merchandiser, UserRole::Director, UserRole::Programmer,
-        ], true);
+        try {
+            $workspace = app(WorkspaceContext::class)->current();
+
+            return app(WorkspaceAuthorization::class)->allows(
+                $user,
+                $workspace,
+                WorkspacePermissions::MANAGE_PRODUCTS,
+            );
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public function getTitle(): string|Htmlable
