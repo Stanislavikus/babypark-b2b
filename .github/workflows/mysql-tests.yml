@@ -139,7 +139,11 @@ jobs:
         run: php artisan test
 
       - name: Git diff check
-        run: git diff --check
+        run: |
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+          git fetch --no-tags --depth=1 origin "$base_sha" "$head_sha"
+          git diff --check "$base_sha" "$head_sha"
 
       - name: Upload Product Import benchmark evidence
         if: always()
