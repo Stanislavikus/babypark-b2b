@@ -1,5 +1,3 @@
-[Reading 536 lines from start (total: 536 lines, 0 remaining)]
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
