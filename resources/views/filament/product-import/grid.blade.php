@@ -8,8 +8,8 @@
                 wire:model.live.debounce.400ms="gridSearch"
             />
         </x-filament::input.wrapper>
-        <x-filament::button type="button" color="{{ $errorsOnly ? 'danger' : 'gray' }}" icon="heroicon-o-exclamation-triangle" wire:click="toggleErrorsOnly">
-            {{ $errorsOnly ? __('product_import.show_all_rows') : __('product_import.show_error_rows') }}
+        <x-filament::button type="button" color="{{ $this->errorsOnly ? 'danger' : 'gray' }}" icon="heroicon-o-exclamation-triangle" wire:click="toggleErrorsOnly">
+            {{ $this->errorsOnly ? __('product_import.show_all_rows') : __('product_import.show_error_rows') }}
         </x-filament::button>
         <x-filament::button type="button" color="gray" icon="heroicon-o-document-arrow-down" wire:click="downloadReport">
             {{ __('product_import.download_report') }}
