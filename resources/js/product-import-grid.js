@@ -24,12 +24,26 @@ document.addEventListener('alpine:init', () => {
 
         await this.table.replaceData();
     },
+    async persistEditedCell(cell) {
+        try {
+            const row = cell.getRow();
+            await wire.call('updateDraftCell', row.getData().row_key, cell.getField(), cell.getValue());
+            if (this.table && this.tableReady) await this.table.replaceData();
+        } catch (error) {
+            console.error('Product import draft edit failed', error);
+            if (this.table && this.tableReady) await this.table.replaceData();
+        }
+    },
     init() {
         if (!this.$refs.table || this.table) return;
 
         const allColumns = [
             { title: labels.source_row, field: 'source_row', width: 95, frozen: true, headerFilter: 'input', headerFilterPlaceholder: labels.filter },
-            ...columns.map((column) => ({ ...column, headerFilterPlaceholder: labels.filter })),
+            ...columns.map((column) => ({
+                ...column,
+                headerFilterPlaceholder: labels.filter,
+                cellEdited: (cell) => this.persistEditedCell(cell),
+            })),
             { title: labels.errors, field: '_errors_text', minWidth: 240, formatter: 'textarea', headerFilter: 'input', headerFilterPlaceholder: labels.filter, headerFilterFunc: 'like' },
             { title: labels.normalized, field: '_normalized_text', minWidth: 190, formatter: 'textarea' },
             { title: labels.warnings, field: '_warnings_text', minWidth: 200, formatter: 'textarea' },
@@ -68,16 +82,6 @@ document.addEventListener('alpine:init', () => {
                 },
             },
             locale,
-            cellEdited: async (cell) => {
-                try {
-                    const row = cell.getRow();
-                    await wire.call('updateDraftCell', row.getData().row_key, cell.getField(), cell.getValue());
-                    if (this.table && this.tableReady) await this.table.replaceData();
-                } catch (error) {
-                    console.error('Product import draft edit failed', error);
-                    if (this.table && this.tableReady) await this.table.replaceData();
-                }
-            },
         }, [AjaxModule, EditModule, FilterModule, FormatModule, FrozenColumnsModule, PageModule, ResponsiveLayoutModule, SortModule]);
 
         this.table.on('tableBuilt', () => {

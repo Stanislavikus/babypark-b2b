@@ -422,11 +422,11 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
     await advanceWizard(page);
     await page.getByText('Готові рядки', { exact: true }).waitFor({ state: 'visible' });
     const summaryText = await page.locator('body').innerText();
-    assert.match(summaryText, /Готові рядки\\s+10000/,
+    assert.match(summaryText, /Готові рядки\s+10000/,
       'The parsed draft must contain exactly 10,000 valid rows.');
 
     const browserMetrics = {
-      total_rows: Number(summaryText.match(/Готові рядки\\s+(\\d+)/)?.[1] ?? 0),
+      total_rows: Number(summaryText.match(/Готові рядки\s+(\d+)/)?.[1] ?? 0),
       observed_last_page: lastPageState.last,
       source_line_on_last_page: 10002,
       search_response_bytes: searchResponseBytes,
