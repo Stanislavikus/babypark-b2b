@@ -132,11 +132,11 @@ jobs:
           /usr/bin/time -v php artisan test tests/Feature/ProductImportScaleTest.php --no-ansi 2>&1 | tee test-results/product-import/50k.log
           cat test-results/product-import/50k.json
 
+      - name: Pint
+        run: vendor/bin/pint --test --verbose --format=json --output-to-file=test-results/product-import/pint-report.json --output-format=json
+
       - name: Full test suite (MySQL)
         run: php artisan test
-
-      - name: Pint
-        run: vendor/bin/pint --test
 
       - name: Git diff check
         run: git diff --check

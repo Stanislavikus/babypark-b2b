@@ -530,6 +530,56 @@ test('10,000-row UTF-8 CSV uses remote pagination and returns a single page', { 
 });
 
 
+
+test('duplicate source headers expose mapping conflicts and remain independently editable', { timeout: 90_000 }, async () => {
+  const before = catalogSnapshot();
+  await mkdir(root, { recursive: true });
+  const csvPath = root + '/duplicate-headers.csv';
+  await writeFile(csvPath, '\uFEFFSKU;SKU;Name\r\n0000007;0000008;Тестовий товар\r\n', 'utf8');
+
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'uk-UA' });
+  const page = await context.newPage();
+  let passed = false;
+
+  try {
+    await signIn(page);
+    await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
+    await uploadAndInspect(page, csvPath, 'duplicate-headers.csv');
+    await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
+    await selectOption(page, 'Роздільник CSV', /Крапка з комою/);
+    await selectOption(page, 'Десятковий роздільник', /Кома/);
+    await advanceWizard(page);
+
+    await selectMappedField(page, 'SKU.*0000007', /SKU.*Варіант/);
+    await selectMappedField(page, 'SKU.*0000008', /SKU.*Варіант/);
+    await advanceWizard(page);
+
+    const conflict = page.getByText('Це поле вже зіставлено з іншою вихідною колонкою.', { exact: true });
+    await conflict.first().waitFor({ state: 'visible', timeout: 15_000 });
+    assert.equal(await conflict.count(), 2,
+      'Both duplicate source columns must show the mapping conflict before any draft is built.');
+
+    await selectMappedField(page, 'SKU.*0000008', /GTIN.*Варіант/);
+    await advanceWizard(page);
+    const row = page.locator('.tabulator-row').filter({ hasText: 'Тестовий товар' }).first();
+    await row.waitFor({ state: 'visible', timeout: 30_000 });
+    const rowText = await row.innerText();
+    assert.match(rowText, /0000007/);
+    assert.match(rowText, /0000008/);
+    assert.match(rowText, /Тестовий товар/);
+    assert.deepEqual(catalogSnapshot(), before,
+      'Resolving a mapping conflict and building the draft must not mutate the catalogue.');
+    passed = true;
+  } catch (error) {
+    await page.screenshot({ path: root + '/product-import-duplicate-headers-failure.png', fullPage: true }).catch(() => {});
+    throw error;
+  } finally {
+    await browser.close();
+  }
+});
+
+
 test('Windows-1251 CSV requires explicit encoding confirmation', { timeout: 90_000 }, async () => {
   const csvPath = root + '/synthetic-cp1251.csv';
   const utf8Csv = 'Артикул;Назва;Ціна\r\n000045;Коляска Demo;1234,50\r\n';
