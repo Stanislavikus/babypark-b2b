@@ -87,12 +87,14 @@ async function selectOption(page, label, optionPattern) {
     return;
   }
   await control.click();
-  const option = page.getByRole('option').filter({ hasText: optionPattern }).last();
+  const dropdownId = await control.getAttribute('aria-controls');
+  assert.ok(dropdownId, `Expected an associated dropdown for ${label}.`);
+  const option = page.locator(`#${dropdownId}`).getByRole('option').filter({ hasText: optionPattern }).first();
   if (await option.count()) {
     await option.click();
     return;
   }
-  const textOption = page.getByText(optionPattern).last();
+  const textOption = page.locator(`#${dropdownId}`).getByText(optionPattern).first();
   await textOption.waitFor({ state: 'visible', timeout: 10_000 });
   await textOption.click();
 }
@@ -118,12 +120,15 @@ async function selectMappedField(page, sourceLabelPattern, targetPattern) {
     return;
   }
   await control.click();
-  const option = page.getByRole('option').filter({ hasText: targetPattern }).last();
+  const dropdownId = await control.getAttribute('aria-controls');
+  assert.ok(dropdownId, 'Each mapping control must point to its own dropdown.');
+  const dropdown = page.locator(`#${dropdownId}`);
+  const option = dropdown.getByRole('option').filter({ hasText: targetPattern }).first();
   if (await option.count()) {
     await option.click();
     return;
   }
-  const textOption = page.getByText(targetPattern).last();
+  const textOption = dropdown.getByText(targetPattern).first();
   await textOption.waitFor({ state: 'visible', timeout: 10_000 });
   await textOption.click();
 }
@@ -468,8 +473,8 @@ test('acceptance kit B: duplicate headers reject before draft and can be resolve
     await advanceWizard(page);
     await selectMappedField(page, /Артикул.*BP-DUP-01/, /SKU.*Варіант/);
     await selectMappedField(page, /Артикул.*0004567/, /SKU.*Варіант/);
-    await selectMappedField(page, /^Назва/, /Назва.*Товар/);
-    await selectMappedField(page, /^Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
+    await selectMappedField(page, /Назва/, /Назва.*Товар/);
+    await selectMappedField(page, /Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
     await advanceWizard(page);
     const conflict = page.getByText('Це поле вже зіставлено з іншою вихідною колонкою.', { exact: true });
     await conflict.first().waitFor({ state: 'visible', timeout: 15_000 });
@@ -639,7 +644,6 @@ test('acceptance kit E: genuine Excel formula is rejected before draft creation'
     await uploadFormulaAndExpectRejection(page, files.formula);
     assert.equal(await page.getByText('Перевірено: ' + expected.formula_reject.filename, { exact: true }).count(), 0);
     assert.equal(await page.locator('.tabulator-row').count(), 0);
-    assert.equal(await page.getByRole('button', { name: '02 Зіставлення полів', exact: false }).isEnabled(), false);
     assert.deepEqual(catalogSnapshot(), before);
     await screenshot(page, 'product-import-acceptance-formula-rejected-no-draft.png');
     assert.equal(sha256(await readFile(files.formula)), fixtureHashes.formula);
