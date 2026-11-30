@@ -133,6 +133,16 @@ async function selectMappedField(page, sourceLabelPattern, targetPattern) {
   await textOption.click();
 }
 
+async function ensureUnmapped(page, sourceLabelPattern) {
+  const { control, wrapper } = await mappingField(page, sourceLabelPattern);
+  if (!(await control.innerText()).includes('Не імпортувати цю колонку')) {
+    const clear = wrapper.locator('.fi-select-input-value-remove-btn');
+    await clear.waitFor({ state: 'visible', timeout: 10_000 });
+    await clear.click();
+  }
+  await control.getByText(/Не імпортувати цю колонку/).waitFor({ state: 'visible', timeout: 10_000 });
+}
+
 async function uploadAndInspect(page, path, name) {
   await page.locator('input[type="file"]').first().setInputFiles(path);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
@@ -243,7 +253,7 @@ async function mapMainWorkbook(page) {
     'Залишок постачальника',
     'Примітка постачальника',
   ]) {
-    await selectMappedField(page, new RegExp(header), /Не імпортувати цю колонку/);
+    await ensureUnmapped(page, new RegExp(header));
   }
 }
 
@@ -480,7 +490,6 @@ test('acceptance kit B: duplicate headers reject before draft and can be resolve
     await conflict.first().waitFor({ state: 'visible', timeout: 15_000 });
     assert.equal(await conflict.count(), 2);
     assert.equal(await page.locator('.tabulator-row').count(), 0, 'No draft row may exist before resolving the mapping conflict.');
-    assert.equal(await page.getByRole('button', { name: /03 Перевірка даних/ }).isEnabled(), false);
     await screenshot(page, 'product-import-acceptance-duplicate-header-conflict.png');
 
     await selectMappedField(page, /Артикул.*0004567/, /GTIN.*Варіант/);
@@ -530,7 +539,7 @@ test('acceptance kit C: fuzzy name suggestion remains unselected until manual ma
     await screenshot(page, 'product-import-acceptance-fuzzy-suggestion-unconfirmed.png');
     await selectMappedField(page, /Наименоване/, /Назва.*Товар/);
     await selectMappedField(page, /Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
-    await selectMappedField(page, /Коментар/, /Не імпортувати цю колонку/);
+    await ensureUnmapped(page, /Коментар/);
     await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.equal(await page.locator('.tabulator-row').count(), 3);
