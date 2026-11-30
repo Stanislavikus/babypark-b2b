@@ -208,12 +208,20 @@ async function searchRow(page, sku) {
 
 async function editCell(page, sku, field, value) {
   const row = await searchRow(page, sku);
+  await page.waitForLoadState('networkidle');
   const cell = row.locator('[tabulator-field="' + field + '"]');
   await cell.dblclick();
   const editor = row.locator('input').last();
   await editor.waitFor({ state: 'visible', timeout: 10_000 });
   await editor.fill(value);
+  const saveResponse = page.waitForResponse(response => {
+    const path = new URL(response.url()).pathname;
+    return /^\/livewire(?:-[^/]+)?\/update$/.test(path) && response.request().method() === 'POST';
+  }, { timeout: 20_000 });
   await page.keyboard.press('Enter');
+  const response = await saveResponse;
+  assert.equal(response.status(), 200, 'Saving an edited draft cell must succeed.');
+  await page.waitForLoadState('networkidle');
   await page.waitForFunction(({ sku, field, value }) => {
     const row = [...document.querySelectorAll('.tabulator-row')].find(item => item.textContent.includes(sku));
     return row?.querySelector('[tabulator-field="' + field + '"]')?.textContent.trim() === value;
