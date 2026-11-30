@@ -36,9 +36,9 @@ async function assertFixtureHashes(expected) {
     cp1251: sha256(await readFile(files.cp1251)),
     formula: sha256(await readFile(files.formula)),
   };
-  assert.equal(actual.workbook, expected.sha256.BabyPark_Complex_Import_Acceptance_28.xlsx);
-  assert.equal(actual.cp1251, expected.sha256.BabyPark_Quoted_CP1251_Acceptance.csv);
-  assert.equal(actual.formula, expected.sha256.BabyPark_Formula_Reject_Test.xlsx);
+  assert.equal(actual.workbook, expected.sha256['BabyPark_Complex_Import_Acceptance_28.xlsx']);
+  assert.equal(actual.cp1251, expected.sha256['BabyPark_Quoted_CP1251_Acceptance.csv']);
+  assert.equal(actual.formula, expected.sha256['BabyPark_Formula_Reject_Test.xlsx']);
   return actual;
 }
 
@@ -98,7 +98,10 @@ async function selectOption(page, label, optionPattern) {
 }
 
 async function selectMappedField(page, sourceLabelPattern, targetPattern) {
-  const control = page.getByLabel(sourceLabelPattern).filter({ visible: true }).last();
+  const field = page.locator('.fi-fo-select-wrp.fi-fo-field')
+    .filter({ has: page.locator('.fi-fo-field-label-content').filter({ hasText: sourceLabelPattern }) })
+    .last();
+  const control = field.getByRole('combobox');
   await control.waitFor({ state: 'visible', timeout: 15_000 });
   const tagName = await control.evaluate(element => element.tagName.toLowerCase());
   if (tagName === 'select') {
@@ -508,9 +511,11 @@ test('acceptance kit C: fuzzy name suggestion remains unselected until manual ma
     await advanceWizard(page);
 
     await selectMappedField(page, /^Артикул/, /SKU.*Варіант/);
-    const fuzzy = page.getByLabel(/^Наименоване/).filter({ visible: true }).last();
-    assert.match(await page.locator('.fi-fo-field').filter({ hasText: 'Наименоване' }).first().innerText(), /Можлива відповідність/);
-    assert.match(await fuzzy.innerText(), /Не імпортувати цю колонку/);
+    const fuzzy = page.locator('.fi-fo-select-wrp.fi-fo-field')
+      .filter({ has: page.locator('.fi-fo-field-label-content').filter({ hasText: /^Наименоване/ }) })
+      .last();
+    assert.match(await fuzzy.innerText(), /Можлива відповідність/);
+    assert.match(await fuzzy.getByRole('combobox').innerText(), /Не імпортувати цю колонку/);
     await screenshot(page, 'product-import-acceptance-fuzzy-suggestion-unconfirmed.png');
     await selectMappedField(page, /^Наименоване/, /Назва.*Товар/);
     await selectMappedField(page, /^Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
