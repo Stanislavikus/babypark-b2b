@@ -213,7 +213,7 @@ async function editCell(page, sku, field, value) {
   const editor = row.locator('input').last();
   await editor.waitFor({ state: 'visible', timeout: 10_000 });
   await editor.fill(value);
-  await editor.press('Enter');
+  await page.keyboard.press('Enter');
   await page.waitForFunction(({ sku, field, value }) => {
     const row = [...document.querySelectorAll('.tabulator-row')].find(item => item.textContent.includes(sku));
     return row?.querySelector('[tabulator-field="' + field + '"]')?.textContent.trim() === value;
