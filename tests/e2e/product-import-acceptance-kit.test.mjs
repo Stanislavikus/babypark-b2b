@@ -97,12 +97,19 @@ async function selectOption(page, label, optionPattern) {
   await textOption.click();
 }
 
-async function selectMappedField(page, sourceLabelPattern, targetPattern) {
-  const field = page.locator('.fi-fo-select-wrp.fi-fo-field')
-    .filter({ has: page.locator('.fi-fo-field-label-content').filter({ hasText: sourceLabelPattern }) })
-    .last();
-  const control = field.getByRole('combobox');
+async function mappingField(page, sourceLabelPattern) {
+  const label = page.locator('.fi-fo-field-label-content').filter({ hasText: sourceLabelPattern }).last();
+  await label.waitFor({ state: 'visible', timeout: 15_000 });
+  const id = await label.locator('xpath=ancestor::label').getAttribute('for');
+  assert.ok(id, 'Each mapping field must have a label-associated control.');
+  const control = page.locator(`button.fi-select-input-btn[id="${id}"]`);
   await control.waitFor({ state: 'visible', timeout: 15_000 });
+  const wrapper = label.locator('xpath=ancestor::*[@data-field-wrapper][1]');
+  return { label, control, wrapper };
+}
+
+async function selectMappedField(page, sourceLabelPattern, targetPattern) {
+  const { control } = await mappingField(page, sourceLabelPattern);
   const tagName = await control.evaluate(element => element.tagName.toLowerCase());
   if (tagName === 'select') {
     const option = control.locator('option').filter({ hasText: targetPattern }).first();
@@ -220,9 +227,9 @@ async function saveMetrics(name, value) {
 }
 
 async function mapMainWorkbook(page) {
-  await selectMappedField(page, /^Артикул/, /SKU.*Варіант/);
-  await selectMappedField(page, /^Назва/, /Назва.*Товар/);
-  await selectMappedField(page, /^Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
+  await selectMappedField(page, /Артикул/, /SKU.*Варіант/);
+  await selectMappedField(page, /Назва/, /Назва.*Товар/);
+  await selectMappedField(page, /Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
   for (const header of [
     'GTIN',
     'Вага \\(г\\)',
@@ -231,7 +238,7 @@ async function mapMainWorkbook(page) {
     'Залишок постачальника',
     'Примітка постачальника',
   ]) {
-    await selectMappedField(page, new RegExp('^' + header), /Не імпортувати цю колонку/);
+    await selectMappedField(page, new RegExp(header), /Не імпортувати цю колонку/);
   }
 }
 
@@ -413,9 +420,9 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
     assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), '3');
     assert.match(await page.getByLabel('Аркуш').filter({ visible: true }).last().innerText(), /Складний прайс/);
     await advanceWizard(page);
-    assert.notEqual(await page.getByLabel(/^Артикул/).filter({ visible: true }).last().innerText(), 'Не імпортувати цю колонку');
-    assert.notEqual(await page.getByLabel(/^Назва/).filter({ visible: true }).last().innerText(), 'Не імпортувати цю колонку');
-    assert.notEqual(await page.getByLabel(/^Ціна/).filter({ visible: true }).last().innerText(), 'Не імпортувати цю колонку');
+    assert.notEqual(await (await mappingField(page, /Артикул/)).control.innerText(), 'Не імпортувати цю колонку');
+    assert.notEqual(await (await mappingField(page, /Назва/)).control.innerText(), 'Не імпортувати цю колонку');
+    assert.notEqual(await (await mappingField(page, /Ціна/)).control.innerText(), 'Не імпортувати цю колонку');
     await screenshot(page, 'product-import-acceptance-main-profile-restored-mapping.png');
     assert.deepEqual(catalogSnapshot(), before);
 
@@ -455,8 +462,9 @@ test('acceptance kit B: duplicate headers reject before draft and can be resolve
   try {
     await uploadAndInspect(page, files.workbook, expected.main_workbook.filename);
     await selectOption(page, 'Аркуш', expected.duplicate_header_sheet.sheet);
-    await page.getByLabel('Рядок заголовків').last().fill(String(expected.duplicate_header_sheet.header_row));
     await selectOption(page, 'Десятковий роздільник', /Кома/);
+    await page.getByLabel('Рядок заголовків').last().fill(String(expected.duplicate_header_sheet.header_row));
+    assert.equal(await page.getByLabel('Рядок заголовків').last().inputValue(), String(expected.duplicate_header_sheet.header_row));
     await advanceWizard(page);
     await selectMappedField(page, /Артикул.*BP-DUP-01/, /SKU.*Варіант/);
     await selectMappedField(page, /Артикул.*0004567/, /SKU.*Варіант/);
@@ -510,16 +518,14 @@ test('acceptance kit C: fuzzy name suggestion remains unselected until manual ma
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
 
-    await selectMappedField(page, /^Артикул/, /SKU.*Варіант/);
-    const fuzzy = page.locator('.fi-fo-select-wrp.fi-fo-field')
-      .filter({ has: page.locator('.fi-fo-field-label-content').filter({ hasText: /^Наименоване/ }) })
-      .last();
-    assert.match(await fuzzy.innerText(), /Можлива відповідність/);
-    assert.match(await fuzzy.getByRole('combobox').innerText(), /Не імпортувати цю колонку/);
+    await selectMappedField(page, /Артикул/, /SKU.*Варіант/);
+    const fuzzy = await mappingField(page, /Наименоване/);
+    assert.match(await fuzzy.wrapper.innerText(), /Можлива відповідність/);
+    assert.match(await fuzzy.control.innerText(), /Не імпортувати цю колонку/);
     await screenshot(page, 'product-import-acceptance-fuzzy-suggestion-unconfirmed.png');
-    await selectMappedField(page, /^Наименоване/, /Назва.*Товар/);
-    await selectMappedField(page, /^Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
-    await selectMappedField(page, /^Коментар/, /Не імпортувати цю колонку/);
+    await selectMappedField(page, /Наименоване/, /Назва.*Товар/);
+    await selectMappedField(page, /Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
+    await selectMappedField(page, /Коментар/, /Не імпортувати цю колонку/);
     await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.equal(await page.locator('.tabulator-row').count(), 3);
@@ -568,9 +574,9 @@ test('acceptance kit D: quoted Windows-1251 CSV requires confirmation and preser
     await screenshot(page, 'product-import-acceptance-cp1251-confirmation-required.png');
     await confirmation.check();
     await advanceWizard(page);
-    await selectMappedField(page, /^Артикул/, /SKU.*Варіант/);
-    await selectMappedField(page, /^Назва/, /Назва.*Товар/);
-    await selectMappedField(page, /^Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
+    await selectMappedField(page, /Артикул/, /SKU.*Варіант/);
+    await selectMappedField(page, /Назва/, /Назва.*Товар/);
+    await selectMappedField(page, /Ціна/, /Ціна \(позиція прайс-листа\).*Варіант/);
     await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.equal(await page.locator('.tabulator-row').count(), 6);
