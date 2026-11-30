@@ -934,11 +934,15 @@ final class ProductImportWorkbench
                             break;
                         }
                         $buffer = $tail.$chunk;
-                        if (preg_match('/<f(?:\s|>)/i', $buffer)) {
+                        if (preg_match('/<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?f(?:\s|>)/i', $buffer)) {
                             fclose($stream);
                             throw new RuntimeException(__('product_import.errors.formulas'));
                         }
-                        $tail = substr($buffer, -16);
+                        $lastTagStart = strrpos($buffer, '<');
+                        $lastTagEnd = strrpos($buffer, '>');
+                        $tail = $lastTagStart !== false && ($lastTagEnd === false || $lastTagStart > $lastTagEnd)
+                            ? substr($buffer, $lastTagStart)
+                            : '';
                     }
                     fclose($stream);
                 }
