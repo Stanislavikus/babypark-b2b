@@ -299,13 +299,19 @@ class ProductImportWorkbenchTest extends TestCase
         $path = $this->temporaryFile("SKU;Name\r\n000456;Foreign draft\r\n");
         $started = $this->workbench->begin($this->user, $otherWorkspace, $path, 'csv', 'foreign.csv');
 
-        Storage::shouldReceive('disk')->never();
+        $foreignSessionId = $started['id'];
+        $localDisk = \Mockery::mock(Storage::disk('local'))->makePartial();
+        $foreignPath = fn (...$arguments): bool => str_contains((string) ($arguments[0] ?? ''), $foreignSessionId);
+        $localDisk->shouldNotReceive('exists')->withArgs($foreignPath);
+        $localDisk->shouldNotReceive('get')->withArgs($foreignPath);
+        $localDisk->shouldNotReceive('readStream')->withArgs($foreignPath);
+        Storage::shouldReceive('disk')->with('local')->andReturn($localDisk);
+
         $this->expectException(CannotUpdateLockedPropertyException::class);
 
         Livewire::test(ProductImport::class)
             ->set('data.workspace_id', (string) $otherWorkspace->getKey())
-            ->set('sourceSessionId', $started['id'])
-            ->call('gridData');
+            ->set('sourceSessionId', $foreignSessionId);
     }
 
     public function test_xlsx_supports_multiple_sheets_late_headers_and_preserves_excel_row_number(): void

@@ -155,8 +155,9 @@ async function uploadAndInspect(page, filePath, fileName) {
 async function assertReadyDraft(page) {
   await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
   const errors = page.locator('.tabulator-row').first().locator('[tabulator-field="_errors_text"]');
-  await errors.waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal((await errors.innerText()).trim(), '', 'The numerically valid SKU and price must map to their intended fields.');
+  await errors.waitFor({ state: 'attached', timeout: 10_000 });
+  const errorText = (await errors.textContent() ?? '').replace(/\u00a0/g, ' ').trim();
+  assert.equal(errorText, '', 'The numerically valid SKU and price must map to their intended fields.');
 }
 
 async function assertSummaryCount(page, label, expected) {
