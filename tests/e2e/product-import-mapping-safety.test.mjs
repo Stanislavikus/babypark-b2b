@@ -368,3 +368,68 @@ test('Product Import invalidates stale mappings and preserves edits when advanci
     await browser.close();
   }
 });
+
+test('Product Import blocks Next and shows feedback when a correction save fails', { timeout: 120_000 }, async () => {
+  const before = catalogSnapshot();
+  await mkdir(root, { recursive: true });
+  execFileSync('php', ['tests/e2e/build-product-import-mapping-fixtures.php', root], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'uk-UA' });
+  const page = await context.newPage();
+  let failedSaves = 0;
+
+  try {
+    await signIn(page);
+    await newImportPage(page);
+    const mappingA = root + '/mapping-a.xlsx';
+    await uploadAndInspect(page, mappingA, 'mapping-a.xlsx');
+    await advanceWizard(page);
+    await ensureMapped(page, /Артикул/, /SKU.*Варіант/);
+    await ensureMapped(page, /Назва/, /Назва.*Товар/);
+    await ensureMapped(page, /Ціна/, /Ціна.*Варіант/);
+    await advanceWizard(page);
+
+    await page.route('**/livewire*/update', async route => {
+      let isCellSave = false;
+      try {
+        isCellSave = route.request().postDataJSON().components?.some(component =>
+          component.calls?.some(call => call.method === 'updateDraftCell'),
+        ) ?? false;
+      } catch {
+        isCellSave = false;
+      }
+
+      if (isCellSave) {
+        failedSaves++;
+        await route.abort('failed');
+        return;
+      }
+
+      await route.continue();
+    });
+
+    const row = page.locator('.tabulator-row').first();
+    await row.waitFor({ state: 'visible', timeout: 20_000 });
+    await row.locator('[tabulator-field="col_1"]').dblclick();
+    const editor = row.locator('input').last();
+    await editor.waitFor({ state: 'visible', timeout: 10_000 });
+    await editor.fill('Unsaved correction');
+    await editor.press('Enter');
+
+    await page.getByRole('alert').filter({ hasText: /Не вдалося зберегти виправлення/ })
+      .waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator('.fi-fo-wizard-next-btn').last().click();
+    await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 10_000 });
+
+    assert.equal(failedSaves, 1, 'The regression must fail the intended draft-cell save request.');
+    assert.equal(await page.getByText('Готові рядки', { exact: true }).filter({ visible: true }).count(), 0,
+      'The wizard must stay on the correction step after a failed save.');
+    assert.deepEqual(catalogSnapshot(), before, 'A failed correction save must remain isolated from the catalogue.');
+  } finally {
+    await browser.close();
+  }
+});

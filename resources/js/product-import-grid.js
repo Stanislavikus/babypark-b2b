@@ -7,10 +7,58 @@ document.addEventListener('alpine:init', () => {
     table: null,
     tableReady: false,
     initialDataLoaded: false,
+    activeGridRequests: 0,
+    pendingEditCount: 0,
+    pendingEditWaiters: [],
+    editSaveQueue: Promise.resolve(),
+    failedEditKeys: [],
+    hasEditError: false,
+    cellEditing: false,
     refreshPending: false,
+    refreshFlushScheduled: false,
     livewireListenerCleanup: null,
+    nextButtonHandler: null,
+    gridIsBusy() {
+        return this.activeGridRequests > 0 || this.pendingEditCount > 0 || this.cellEditing;
+    },
+    waitForPendingEdits() {
+        if (this.pendingEditCount === 0 && !this.cellEditing) return Promise.resolve();
+
+        return new Promise((resolve) => this.pendingEditWaiters.push(resolve));
+    },
+    resolvePendingEditWaiters() {
+        if (this.pendingEditCount > 0 || this.cellEditing) return;
+
+        this.pendingEditWaiters.splice(0).forEach((resolve) => resolve());
+    },
+    schedulePendingRefresh() {
+        if (
+            !this.refreshPending
+            || !this.table
+            || !this.tableReady
+            || !this.initialDataLoaded
+            || this.gridIsBusy()
+            || this.refreshFlushScheduled
+        ) {
+            return;
+        }
+
+        this.refreshFlushScheduled = true;
+        setTimeout(() => {
+            this.refreshFlushScheduled = false;
+
+            if (this.refreshPending && !this.gridIsBusy()) {
+                void this.refreshGrid();
+            }
+        }, 0);
+    },
     async refreshGrid() {
         if (!this.table || !this.tableReady || !this.initialDataLoaded) {
+            this.refreshPending = true;
+            return;
+        }
+
+        if (this.gridIsBusy()) {
             this.refreshPending = true;
             return;
         }
@@ -25,24 +73,68 @@ document.addEventListener('alpine:init', () => {
         await this.table.replaceData();
     },
     async persistEditedCell(cell) {
+        const row = cell.getRow();
+        const rowKey = row.getData().row_key;
+        const field = cell.getField();
+        const value = cell.getValue();
+        const editKey = rowKey + ':' + field;
+
+        this.failedEditKeys = this.failedEditKeys.filter((key) => key !== editKey);
+        this.hasEditError = this.failedEditKeys.length > 0;
+        this.pendingEditCount++;
+
+        const save = this.editSaveQueue.then(() => wire.call('updateDraftCell', rowKey, field, value));
+        this.editSaveQueue = save.catch(() => undefined);
+
         try {
-            const row = cell.getRow();
-            await wire.call('updateDraftCell', row.getData().row_key, cell.getField(), cell.getValue());
-            if (this.table && this.tableReady) await this.table.replaceData();
+            await save;
         } catch (error) {
             console.error('Product import draft edit failed', error);
-            if (this.table && this.tableReady) await this.table.replaceData();
+            this.failedEditKeys = [...new Set([...this.failedEditKeys, editKey])];
+            this.hasEditError = true;
+        } finally {
+            this.pendingEditCount--;
+            this.resolvePendingEditWaiters();
+            this.refreshPending = true;
+            this.schedulePendingRefresh();
         }
     },
     init() {
         if (!this.$refs.table || this.table) return;
+
+        this.nextButtonHandler = (event) => {
+            const target = event.target;
+            const button = target instanceof Element ? target.closest('.fi-fo-wizard-next-btn') : null;
+
+            if (!button || (!this.pendingEditCount && !this.cellEditing && !this.hasEditError)) return;
+
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            if (this.hasEditError) return;
+
+            void this.waitForPendingEdits().then(() => {
+                if (this.hasEditError) return;
+
+                const nextButton = [...document.querySelectorAll('.fi-fo-wizard-next-btn')]
+                    .find((candidate) => candidate.getClientRects().length > 0);
+                nextButton?.click();
+            });
+        };
+        document.addEventListener('click', this.nextButtonHandler, true);
 
         const allColumns = [
             { title: labels.source_row, field: 'source_row', width: 95, frozen: true, headerFilter: 'input', headerFilterPlaceholder: labels.filter },
             ...columns.map((column) => ({
                 ...column,
                 headerFilterPlaceholder: labels.filter,
-                cellEdited: (cell) => this.persistEditedCell(cell),
+                cellEdited: (cell) => {
+                    const save = this.persistEditedCell(cell);
+                    this.cellEditing = false;
+                    this.resolvePendingEditWaiters();
+
+                    return save;
+                },
             })),
             { title: labels.errors, field: '_errors_text', minWidth: 240, formatter: 'textarea', headerFilter: 'input', headerFilterPlaceholder: labels.filter, headerFilterFunc: 'like' },
             { title: labels.normalized, field: '_normalized_text', minWidth: 190, formatter: 'textarea' },
@@ -63,7 +155,16 @@ document.addEventListener('alpine:init', () => {
             sortMode: 'remote',
             filterMode: 'remote',
             ajaxURL: '/product-import-draft',
-            ajaxRequestFunc: (_url, _config, params) => wire.call('gridData', params),
+            ajaxRequestFunc: async (_url, _config, params) => {
+                this.activeGridRequests++;
+
+                try {
+                    return await wire.call('gridData', params);
+                } finally {
+                    this.activeGridRequests--;
+                    this.schedulePendingRefresh();
+                }
+            },
             langs: {
                 [locale]: {
                     pagination: {
@@ -86,11 +187,19 @@ document.addEventListener('alpine:init', () => {
 
         this.table.on('tableBuilt', () => {
             this.tableReady = true;
-            if (this.refreshPending) void this.refreshGrid();
+            this.schedulePendingRefresh();
         });
         this.table.on('dataProcessed', () => {
             this.initialDataLoaded = true;
-            if (this.refreshPending) void this.refreshGrid();
+            this.schedulePendingRefresh();
+        });
+        this.table.on('cellEditing', () => {
+            this.cellEditing = true;
+        });
+        this.table.on('cellEditCancelled', () => {
+            this.cellEditing = false;
+            this.resolvePendingEditWaiters();
+            this.schedulePendingRefresh();
         });
 
         this.livewireListenerCleanup = window.Livewire.on('product-import-grid-refresh', () => this.refreshGrid());
@@ -98,11 +207,25 @@ document.addEventListener('alpine:init', () => {
     destroy() {
         this.livewireListenerCleanup?.();
         this.livewireListenerCleanup = null;
+
+        if (this.nextButtonHandler) {
+            document.removeEventListener('click', this.nextButtonHandler, true);
+            this.nextButtonHandler = null;
+        }
+
         this.table?.destroy();
         this.table = null;
         this.tableReady = false;
         this.initialDataLoaded = false;
+        this.activeGridRequests = 0;
+        this.pendingEditCount = 0;
+        this.pendingEditWaiters = [];
+        this.editSaveQueue = Promise.resolve();
+        this.failedEditKeys = [];
+        this.hasEditError = false;
+        this.cellEditing = false;
         this.refreshPending = false;
+        this.refreshFlushScheduled = false;
     },
     }));
 }, { once: true });

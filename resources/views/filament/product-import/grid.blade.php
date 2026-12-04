@@ -53,6 +53,14 @@
         class="product-import-grid overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-950"
         wire:ignore
     >
+        <div
+            x-cloak
+            x-show="hasEditError"
+            role="alert"
+            class="m-3 rounded-lg border border-danger-300 bg-danger-50 px-3 py-2 text-sm text-danger-700 dark:border-danger-700 dark:bg-danger-950 dark:text-danger-200"
+        >
+            <span x-text="labels.edit_failed"></span>
+        </div>
         <div x-ref="table"></div>
     </div>
 

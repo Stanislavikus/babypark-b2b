@@ -72,6 +72,7 @@ return [
         'all' => 'All',
         'page_size' => 'rows',
         'page_title' => 'Show page',
+        'edit_failed' => 'This correction could not be saved. Check your connection and try again before continuing.',
     ],
     'save_profile' => 'Save supplier profile',
     'profile_name' => 'Profile name',

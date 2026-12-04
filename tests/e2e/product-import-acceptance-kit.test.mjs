@@ -216,7 +216,15 @@ async function editCell(page, sku, field, value) {
   await editor.fill(value);
   const saveResponse = page.waitForResponse(response => {
     const path = new URL(response.url()).pathname;
-    return /^\/livewire(?:-[^/]+)?\/update$/.test(path) && response.request().method() === 'POST';
+    if (!/^\/livewire(?:-[^/]+)?\/update$/.test(path) || response.request().method() !== 'POST') return false;
+
+    try {
+      return response.request().postDataJSON().components?.some(component =>
+        component.calls?.some(call => call.method === 'updateDraftCell'),
+      ) ?? false;
+    } catch {
+      return false;
+    }
   }, { timeout: 20_000 });
   await page.keyboard.press('Enter');
   const response = await saveResponse;
@@ -271,6 +279,10 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
   const fixtureHashes = await assertFixtureHashes(expected);
   const before = catalogSnapshot();
   const { browser, context, page } = await newImportPage();
+  const tabulatorEditWarnings = [];
+  page.on('console', message => {
+    if (message.text().includes('Data Load Response Blocked')) tabulatorEditWarnings.push(message.text());
+  });
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   let passed = false;
 
@@ -369,6 +381,8 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
         await editCell(page, badRow.sku, header === 'Назва' ? 'col_1' : 'col_2', value);
       }
     }
+    assert.deepEqual(tabulatorEditWarnings, [],
+      'Grid refreshes must not interrupt an active correction save.');
     await page.getByLabel('Пошук у чернетці').last().fill('');
     await page.waitForFunction(() => {
       const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
