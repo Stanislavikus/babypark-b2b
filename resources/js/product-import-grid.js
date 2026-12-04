@@ -4,6 +4,7 @@ import '../css/product-import.css';
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('productImportGrid', (wire, columns, locale, labels) => ({
+    labels,
     table: null,
     tableReady: false,
     initialDataLoaded: false,
