@@ -748,7 +748,6 @@ class ProductImport extends ResourcePage implements HasForms
 
         if (($this->data['save_profile'] ?? false) === true) {
             $profileMapping = [];
-            $unitConversions = [];
             foreach ($meta['mapping'] ?? [] as $column => $definition) {
                 $target = ($definition['code'] ?? null) === 'price'
                     ? ProductImportWorkbench::PRICE_TARGET_ID
@@ -757,7 +756,18 @@ class ProductImport extends ResourcePage implements HasForms
                 if (is_string($target) && $target !== '') {
                     $profileMapping[$column] = $target;
                 }
-                $unitConversions[$column] = $definition['unit'] ?? 'none';
+            }
+
+            $submittedUnitConversions = is_array($this->data['unit_conversions'] ?? null)
+                ? $this->data['unit_conversions']
+                : [];
+            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_m', 'cm3_to_m3'];
+            $unitConversions = [];
+            foreach ($meta['headers'] as $column => $_header) {
+                $unit = $submittedUnitConversions[$column] ?? 'none';
+                if (in_array($unit, $allowedUnitConversions, true)) {
+                    $unitConversions[$column] = $unit;
+                }
             }
 
             $workbench->saveProfile(

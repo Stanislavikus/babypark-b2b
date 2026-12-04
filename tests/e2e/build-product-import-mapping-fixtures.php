@@ -5,6 +5,8 @@ declare(strict_types=1);
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
 
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+
 $directory = $argv[1] ?? null;
 if (! is_string($directory) || $directory === '') {
     fwrite(STDERR, "A fixture output directory is required.\n");
