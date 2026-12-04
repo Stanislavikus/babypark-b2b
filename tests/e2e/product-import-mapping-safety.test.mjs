@@ -131,6 +131,14 @@ async function upload(page, filePath) {
     .last().waitFor({ state: 'visible', timeout: 30_000 });
 }
 
+async function removeUploadedFile(page, fileName) {
+  const item = page.locator('.filepond--item').filter({ hasText: fileName }).last();
+  await item.waitFor({ state: 'visible', timeout: 15_000 });
+  await item.hover();
+  await item.locator('.filepond--action-remove-item').click();
+  await item.waitFor({ state: 'detached', timeout: 15_000 });
+}
+
 async function inspectCurrentFile(page, fileName) {
   const inspect = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
   await inspect.waitFor({ state: 'visible', timeout: 15_000 });
@@ -207,16 +215,26 @@ test('Product Import invalidates stale mappings and preserves edits when advanci
     await expectMapping(page, /Ціна/, /Ціна.*Варіант/);
 
     await previousWizardStep(page);
-    await upload(page, mappingB);
-    await page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true })
-      .waitFor({ state: 'visible', timeout: 15_000 });
-    await advanceWizard(page);
-    await page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true })
-      .waitFor({ state: 'visible', timeout: 15_000 });
+    await removeUploadedFile(page, 'mapping-a.xlsx');
     assert.equal(await page.getByText('Перевірено: mapping-a.xlsx', { exact: true }).count(), 0,
-      'Replacing the source must invalidate its inspected status.');
-    assert.equal(await page.locator('.fi-fo-field-label-content').filter({ hasText: 'Артикул' }).count(), 0,
-      'The wizard must not expose the old mapping after source replacement.');
+      'Removing the old FilePond item must invalidate its inspected status.');
+    await upload(page, mappingB);
+    assert.match(
+      await page.locator('.filepond--item').last().innerText(),
+      /mapping-b\.xlsx/,
+      'FilePond must finish uploading the replacement source, not keep the previous item.',
+    );
+    assert.equal(await page.getByText('Перевірено: mapping-a.xlsx', { exact: true }).count(), 0,
+      'A replacement upload must not retain the old inspected status.');
+
+    await advanceWizard(page);
+    assert.equal(
+      await page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true }).isVisible(),
+      true,
+      'Next must remain on the upload step until the replacement source is inspected.',
+    );
+    assert.equal(await page.getByText('Mapping empty', { exact: true }).count(), 0,
+      'The uninspected replacement must not open a stale or empty mapping step.');
 
     await inspectCurrentFile(page, 'mapping-b.xlsx');
     await advanceWizard(page);

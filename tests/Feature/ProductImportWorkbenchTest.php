@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
@@ -279,7 +280,6 @@ class ProductImportWorkbenchTest extends TestCase
         $this->actingAs($this->user);
 
         $component = Livewire::test(ProductImport::class)
-            ->set('sourceSessionId', (string) Str::uuid())
             ->set('data.workspace_id', (string) Str::uuid());
 
         DB::table('workspace_user_roles')->where('workspace_user_id', $membership->getKey())->delete();
@@ -299,15 +299,13 @@ class ProductImportWorkbenchTest extends TestCase
         $path = $this->temporaryFile("SKU;Name\r\n000456;Foreign draft\r\n");
         $started = $this->workbench->begin($this->user, $otherWorkspace, $path, 'csv', 'foreign.csv');
 
-        try {
-            Livewire::test(ProductImport::class)
-                ->set('sourceSessionId', $started['id'])
-                ->set('data.workspace_id', (string) $otherWorkspace->getKey())
-                ->call('gridData');
-            $this->fail('A client-supplied workspace ID must not authorize a foreign import session.');
-        } catch (RuntimeException $exception) {
-            $this->assertSame(__('product_import.errors.session'), $exception->getMessage());
-        }
+        Storage::shouldReceive('disk')->never();
+        $this->expectException(CannotUpdateLockedPropertyException::class);
+
+        Livewire::test(ProductImport::class)
+            ->set('data.workspace_id', (string) $otherWorkspace->getKey())
+            ->set('sourceSessionId', $started['id'])
+            ->call('gridData');
     }
 
     public function test_xlsx_supports_multiple_sheets_late_headers_and_preserves_excel_row_number(): void
