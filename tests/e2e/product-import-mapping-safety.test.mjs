@@ -422,7 +422,7 @@ test('Product Import blocks Next and shows feedback when a correction save fails
 
     await page.getByRole('alert').filter({ hasText: /Не вдалося зберегти виправлення/ })
       .waitFor({ state: 'visible', timeout: 20_000 });
-    await page.locator('.fi-fo-wizard-next-btn').last().click();
+    await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 10_000 });
 
     assert.equal(failedSaves, 1, 'The regression must fail the intended draft-cell save request.');
