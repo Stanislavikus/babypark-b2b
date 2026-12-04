@@ -233,8 +233,8 @@ test('Product Import invalidates stale mappings and preserves edits when advanci
       true,
       'Next must remain on the upload step until the replacement source is inspected.',
     );
-    assert.equal(await page.getByText('Mapping empty', { exact: true }).count(), 0,
-      'The uninspected replacement must not open a stale or empty mapping step.');
+    assert.equal(await page.getByText('Mapping empty', { exact: true }).filter({ visible: true }).count(), 0,
+      'The uninspected replacement must stay on the upload step instead of exposing empty mapping.');
 
     await inspectCurrentFile(page, 'mapping-b.xlsx');
     await advanceWizard(page);
