@@ -346,6 +346,33 @@ final class ProductImportWorkbench
         return $this->readJson($this->profilePath($workspace, $user), []);
     }
 
+    public function mappingStructureSignature(string $sheet, int $headerRow, string $encoding, string $delimiter, array $headers): string
+    {
+        $indexedHeaders = [];
+        foreach ($headers as $index => $header) {
+            $indexedHeaders[] = [(int) $index, (string) $header];
+        }
+        usort($indexedHeaders, fn (array $left, array $right): int => $left[0] <=> $right[0]);
+
+        return hash('sha256', json_encode([
+            'version' => 1,
+            'sheet' => $sheet,
+            'header_row' => max(1, $headerRow),
+            'encoding' => strtoupper(trim($encoding)),
+            'delimiter' => $delimiter,
+            'headers' => $indexedHeaders,
+        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    public function profileMatchesStructure(array $profile, string $structureSignature): bool
+    {
+        $savedSignature = $profile['mapping_structure_signature'] ?? null;
+
+        return is_string($savedSignature)
+            && preg_match('/^[a-f0-9]{64}$/i', $savedSignature) === 1
+            && hash_equals(strtolower($savedSignature), $structureSignature);
+    }
+
     public function saveProfile(User $user, Workspace $workspace, string $name, array $settings): void
     {
         $name = trim(strip_tags($name));
@@ -361,6 +388,10 @@ final class ProductImportWorkbench
             'encoding' => $settings['encoding'] ?? 'UTF-8',
             'delimiter' => $settings['delimiter'] ?? ',',
             'decimal_separator' => $settings['decimal_separator'] ?? '.',
+            'mapping_structure_signature' => is_string($settings['mapping_structure_signature'] ?? null)
+                && preg_match('/^[a-f0-9]{64}$/i', $settings['mapping_structure_signature']) === 1
+                ? strtolower($settings['mapping_structure_signature'])
+                : null,
             'mapping' => $settings['mapping'] ?? [],
             'unit_conversions' => $settings['unit_conversions'] ?? [],
             'updated_at' => now()->toIso8601String(),
@@ -368,13 +399,18 @@ final class ProductImportWorkbench
         $this->writeJson($this->profilePath($workspace, $user), $profiles);
     }
 
-    public function buildDraft(User $user, Workspace $workspace, string $id, string $sheet, int $headerRow, string $encoding, string $delimiter, string $decimalSeparator, array $mapping): array
+    public function buildDraft(User $user, Workspace $workspace, string $id, string $sheet, int $headerRow, string $encoding, string $delimiter, string $decimalSeparator, array $mapping, ?string $mappingStructureSignature = null): array
     {
         $started = hrtime(true);
         $memory = memory_get_usage(true);
         $meta = $this->session($user, $workspace, $id);
         $directory = $this->directory($workspace, $user, $id);
         $path = $this->sourcePath($workspace, $user, $meta);
+        $structurePreview = $this->preview($user, $workspace, $id, $sheet, $headerRow, $encoding, $delimiter);
+        $structureSignature = $this->mappingStructureSignature($sheet, $headerRow, $encoding, $delimiter, $structurePreview['headers']);
+        if ($mappingStructureSignature !== null && ! hash_equals($structureSignature, $mappingStructureSignature)) {
+            throw new RuntimeException(__('product_import.errors.source_changed'));
+        }
         $file = fopen(Storage::disk('local')->path($directory.'/rows.jsonl'), 'wb');
         if ($file === false) {
             throw new RuntimeException(__('product_import.errors.stage'));
@@ -414,6 +450,11 @@ final class ProductImportWorkbench
         if ($headers === []) {
             throw new RuntimeException(__('product_import.errors.header_row'));
         }
+        $actualStructureSignature = $this->mappingStructureSignature($sheet, $headerRow, $encoding, $delimiter, $headers);
+        if (! hash_equals($structureSignature, $actualStructureSignature)) {
+            throw new RuntimeException(__('product_import.errors.source_changed'));
+        }
+        $meta['mapping_structure_signature'] = $structureSignature;
         $meta['sheet'] = $sheet;
         $meta['header_row'] = $headerRow;
         $meta['headers'] = $headers;

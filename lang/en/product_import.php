@@ -108,6 +108,8 @@ return [
         'session' => 'The import session was not found or access is denied.',
         'draft_missing' => 'The draft has not been created yet.',
         'choose_file' => 'Choose a file first.',
+        'profile_structure_mismatch' => 'The saved mapping was not applied because this sheet or column structure differs. Review the suggested field mapping.',
+        'source_changed' => 'The file structure changed after mapping. Return to the file step, inspect it again, and review the field mapping.',
         'inspect_first' => 'Upload the file and inspect its structure before continuing.',
         'confirm_encoding' => 'Confirm Windows-1251 encoding.',
         'confirm_preview' => 'Confirm preview completion.',

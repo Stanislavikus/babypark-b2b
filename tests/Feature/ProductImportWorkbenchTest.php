@@ -435,6 +435,101 @@ class ProductImportWorkbenchTest extends TestCase
         $this->assertSame($before, $this->catalogSnapshot(), 'Rejected files must not write to catalogue tables.');
     }
 
+    public function test_livewire_cannot_replace_the_checked_source_session_id(): void
+    {
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $this->actingAs($this->user);
+
+        $component = Livewire::test(ProductImport::class);
+
+        try {
+            $component->set('sourceSessionId', 'forged-source-session');
+            $this->fail('A browser-provided source session id must be rejected.');
+        } catch (\Throwable $exception) {
+            $this->assertStringContainsString('locked', strtolower($exception->getMessage()));
+            $this->assertNull($component->instance()->sourceSessionId);
+        }
+    }
+
+    public function test_supplier_profile_mapping_requires_the_exact_ordered_source_structure(): void
+    {
+        $headers = ['Артикул', 'Назва', 'Ціна'];
+        $signature = $this->workbench->mappingStructureSignature('Прайс', 3, 'UTF-8', ',', $headers);
+
+        $this->assertSame(
+            $signature,
+            $this->workbench->mappingStructureSignature('Прайс', 3, 'UTF-8', ',', $headers),
+        );
+        $this->assertNotSame(
+            $signature,
+            $this->workbench->mappingStructureSignature('Прайс', 3, 'UTF-8', ',', ['Ціна', 'Назва', 'Артикул']),
+        );
+        $this->assertNotSame(
+            $signature,
+            $this->workbench->mappingStructureSignature('Інший аркуш', 3, 'UTF-8', ',', $headers),
+        );
+        $this->assertNotSame(
+            $signature,
+            $this->workbench->mappingStructureSignature('Прайс', 4, 'UTF-8', ',', $headers),
+        );
+        $this->assertNotSame(
+            $signature,
+            $this->workbench->mappingStructureSignature('Прайс', 3, 'Windows-1251', ',', $headers),
+        );
+
+        $this->assertTrue($this->workbench->profileMatchesStructure([
+            'mapping_structure_signature' => $signature,
+        ], $signature));
+        $this->assertFalse($this->workbench->profileMatchesStructure([
+            'mapping' => [0 => 'binding-sku'],
+        ], $signature), 'Legacy profiles without a saved structure signature must not restore index-based mappings.');
+
+        $this->workbench->saveProfile($this->user, $this->workspace, 'Structure-bound profile', [
+            'sheet' => 'Прайс',
+            'header_row' => 3,
+            'encoding' => 'UTF-8',
+            'delimiter' => ',',
+            'mapping_structure_signature' => $signature,
+            'mapping' => [0 => 'binding-sku'],
+        ]);
+
+        $profile = array_values($this->workbench->profiles($this->user, $this->workspace))[0];
+        $this->assertSame($signature, $profile['mapping_structure_signature']);
+        $this->assertTrue($this->workbench->profileMatchesStructure($profile, $signature));
+    }
+
+    public function test_build_draft_rejects_a_mismatched_structure_before_staging_rows(): void
+    {
+        $path = $this->temporaryFile("Артикул;Назва;Ціна\r\n123456;Demo item;2500.00\r\n");
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'mapping-safety.csv');
+        $wrongSignature = $this->workbench->mappingStructureSignature(
+            'CSV',
+            1,
+            'UTF-8',
+            ';',
+            ['Ціна', 'Назва', 'Артикул'],
+        );
+
+        $this->expectRuntimeErrorFor(fn () => $this->workbench->buildDraft(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            'CSV',
+            1,
+            'UTF-8',
+            ';',
+            '.',
+            [],
+            $wrongSignature,
+        ));
+
+        $session = $this->workbench->sessionInfo($this->user, $this->workspace, $started['id']);
+        $this->assertFalse($session['draft_ready']);
+        $this->assertFalse(Storage::disk('local')->exists(
+            'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'].'/rows.jsonl',
+        ));
+    }
+
     public function test_workspace_aliases_match_only_in_the_current_workspace(): void
     {
         $this->seed(FieldDefinitionSeeder::class);

@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
@@ -47,26 +48,46 @@ class ProductImport extends ResourcePage implements HasForms
 
     public ?array $data = [];
 
+    #[Locked]
     public ?string $sourceSessionId = null;
 
+    #[Locked]
+    public ?string $sourceUploadSha256 = null;
+
+    #[Locked]
+    public ?string $mappingStructureSignature = null;
+
+    #[Locked]
+    public ?string $mappingContextFingerprint = null;
+
+    #[Locked]
     public string $sourceFileName = '';
 
+    #[Locked]
     public bool $isCsv = false;
 
+    #[Locked]
     public array $sheetOptions = [];
 
+    #[Locked]
     public array $headers = [];
 
+    #[Locked]
     public array $sampleRows = [];
 
+    #[Locked]
     public array $fieldOptions = [];
 
+    #[Locked]
     public array $fuzzyMappingSuggestions = [];
 
+    #[Locked]
     public array $profiles = [];
 
+    #[Locked]
     public array $summary = [];
 
+    #[Locked]
     public array $parseMetrics = [];
 
     public string $gridSearch = '';
@@ -158,6 +179,8 @@ class ProductImport extends ResourcePage implements HasForms
                             ])
                             ->maxSize(20480)
                             ->storeFiles(false)
+                            ->live()
+                            ->afterStateUpdated(fn () => $this->invalidateSource())
                             ->required(),
                         ViewField::make('inspect_source')
                             ->view('filament.product-import.inspect'),
@@ -167,11 +190,13 @@ class ProductImport extends ResourcePage implements HasForms
                             ->searchable()
                             ->live()
                             ->afterStateUpdated(function ($state): void {
+                                $this->guard();
+                                $this->invalidateMapping();
+
                                 if (! $this->sourceSessionId || ! is_string($state)) {
                                     return;
                                 }
 
-                                $this->guard();
                                 $this->data['header_row'] = app(ProductImportWorkbench::class)->suggestHeaderRowForSheet(
                                     $this->actor(),
                                     $this->workspace(),
@@ -190,7 +215,10 @@ class ProductImport extends ResourcePage implements HasForms
                             ->options(['UTF-8' => 'UTF-8', 'Windows-1251' => 'Windows-1251'])
                             ->required()
                             ->live()
-                            ->afterStateUpdated(fn () => $this->data['encoding_confirmed'] = false),
+                            ->afterStateUpdated(function (): void {
+                                $this->data['encoding_confirmed'] = false;
+                                $this->invalidateMapping();
+                            }),
                         Checkbox::make('encoding_confirmed')
                             ->label(__('product_import.confirm_encoding'))
                             ->visible(fn (): bool => $this->isCsv)
@@ -198,6 +226,8 @@ class ProductImport extends ResourcePage implements HasForms
                         Select::make('delimiter')
                             ->label(__('product_import.csv_delimiter'))
                             ->options([',' => __('product_import.delimiters.comma'), ';' => __('product_import.delimiters.semicolon'), "\t" => __('product_import.delimiters.tab'), '|' => __('product_import.delimiters.pipe')])
+                            ->live()
+                            ->afterStateUpdated(fn () => $this->invalidateMapping())
                             ->required(),
                         Select::make('decimal_separator')
                             ->label(__('product_import.decimal_separator'))
@@ -283,41 +313,54 @@ class ProductImport extends ResourcePage implements HasForms
     public function inspectSource(): void
     {
         $this->guard();
+        $this->invalidateSource();
+
         try {
-            $file = $this->data['source_file'] ?? null;
-            if (is_array($file)) {
-                $file = reset($file);
-            }
+            $file = $this->uploadedSourceFile();
             if (! $file) {
                 throw new \RuntimeException(__('product_import.errors.choose_file'));
             }
 
-            if (! ($file instanceof TemporaryUploadedFile)) {
-                throw new \RuntimeException(__('product_import.errors.choose_file'));
-            }
             $path = $file->getRealPath();
             $name = $file->getClientOriginalName();
             $extension = strtolower($file->getClientOriginalExtension());
+            $uploadSha256 = is_string($path) ? hash_file('sha256', $path) : false;
+            if (! is_string($path) || ! is_string($uploadSha256)) {
+                throw new \RuntimeException(__('product_import.errors.read_file'));
+            }
 
             $result = app(ProductImportWorkbench::class)->begin($this->actor(), $this->workspace(), $path, $extension, $name);
             $this->sourceSessionId = $result['id'];
+            $this->sourceUploadSha256 = $uploadSha256;
             $this->isCsv = $extension === 'csv';
             $this->sourceFileName = $result['file_name'];
             $this->sheetOptions = array_combine($result['sheets'], $result['sheets']) ?: [];
-            $this->data['sheet'] = $this->data['sheet'] ?: ($result['sheets'][0] ?? null);
+
+            $profile = $this->profiles[$this->data['supplier_profile'] ?? ''] ?? [];
             $profileSelected = isset($this->profiles[$this->data['supplier_profile'] ?? '']);
-            if (! $profileSelected) {
-                $this->data['header_row'] = (string) $result['suggested_header_row'];
-                $this->data['encoding'] = $result['suggested_encoding'];
-                $this->data['delimiter'] = $result['suggested_delimiter'] ?? null;
-                $this->data['decimal_separator'] = $this->isCsv ? null : '.';
-                $this->data['encoding_confirmed'] = ! $this->isCsv;
-            }
-            if ($extension === 'csv') {
-                $this->data['sheet'] = 'CSV';
-            }
+            $profileSheet = (string) ($profile['sheet'] ?? '');
+            $selectedSheet = $profileSelected && in_array($profileSheet, $result['sheets'], true)
+                ? $profileSheet
+                : ($result['sheets'][0] ?? null);
+
+            $this->data['sheet'] = $this->isCsv ? 'CSV' : $selectedSheet;
+            $this->data['header_row'] = (string) ($profileSelected
+                ? max(1, (int) ($profile['header_row'] ?? $result['suggested_header_row']))
+                : $result['suggested_header_row']);
+            $this->data['encoding'] = $profileSelected
+                ? (string) ($profile['encoding'] ?? $result['suggested_encoding'])
+                : $result['suggested_encoding'];
+            $this->data['delimiter'] = $profileSelected
+                ? (string) ($profile['delimiter'] ?? $result['suggested_delimiter'] ?? ',')
+                : ($result['suggested_delimiter'] ?? ',');
+            $this->data['decimal_separator'] = $profileSelected
+                ? ($profile['decimal_separator'] ?? '.')
+                : ($this->isCsv ? null : '.');
+            $this->data['encoding_confirmed'] = ! $this->isCsv || ($this->data['encoding'] ?? 'UTF-8') === 'UTF-8';
+
             Notification::make()->title(__('product_import.file_checked'))->success()->send();
         } catch (Throwable $exception) {
+            $this->invalidateSource();
             Notification::make()->title(__('product_import.error_title'))->body($exception->getMessage())->danger()->send();
         }
     }
@@ -328,18 +371,67 @@ class ProductImport extends ResourcePage implements HasForms
         if (! isset($this->profiles[$key])) {
             return;
         }
+
         $profile = $this->profiles[$key];
-        foreach (['sheet', 'header_row', 'encoding', 'delimiter', 'decimal_separator', 'mapping', 'unit_conversions'] as $field) {
+        foreach (['sheet', 'header_row', 'encoding', 'delimiter', 'decimal_separator'] as $field) {
             if (array_key_exists($field, $profile)) {
                 $this->data[$field] = $profile[$field];
             }
         }
+        $this->data['mapping'] = [];
+        $this->data['unit_conversions'] = [];
+        $this->invalidateMapping();
         $this->data['encoding_confirmed'] = ($profile['encoding'] ?? 'UTF-8') === 'UTF-8';
+    }
+
+    private function uploadedSourceFile(): ?TemporaryUploadedFile
+    {
+        $file = $this->data['source_file'] ?? null;
+        if (is_array($file)) {
+            $file = reset($file);
+        }
+
+        return $file instanceof TemporaryUploadedFile ? $file : null;
+    }
+
+    private function invalidateSource(): void
+    {
+        $this->sourceSessionId = null;
+        $this->sourceUploadSha256 = null;
+        $this->sourceFileName = '';
+        $this->isCsv = false;
+        $this->sheetOptions = [];
+        $this->invalidateMapping();
+        $this->data['sheet'] = null;
+        $this->data['header_row'] = 1;
+    }
+
+    private function invalidateMapping(): void
+    {
+        $this->mappingStructureSignature = null;
+        $this->mappingContextFingerprint = null;
+        $this->headers = [];
+        $this->sampleRows = [];
+        $this->fuzzyMappingSuggestions = [];
+        $this->summary = [];
+        $this->parseMetrics = [];
+        $this->completionMessage = null;
+        $this->data['mapping'] = [];
+        $this->data['unit_conversions'] = [];
     }
 
     private function assertSourceInspected(): void
     {
-        if (! $this->sourceSessionId) {
+        $file = $this->uploadedSourceFile();
+        $path = $file?->getRealPath();
+        $currentUploadSha256 = is_string($path) ? hash_file('sha256', $path) : false;
+
+        if (
+            ! $this->sourceSessionId
+            || ! is_string($currentUploadSha256)
+            || ! is_string($this->sourceUploadSha256)
+            || ! hash_equals($this->sourceUploadSha256, $currentUploadSha256)
+        ) {
             throw ValidationException::withMessages(['data.source_file' => __('product_import.errors.inspect_first')]);
         }
         if ($this->isCsv && ! ($this->data['encoding_confirmed'] ?? false)) {
@@ -350,25 +442,97 @@ class ProductImport extends ResourcePage implements HasForms
     private function prepareMapping(): void
     {
         $this->guard();
+        $this->assertSourceInspected();
+
+        $sheet = (string) ($this->data['sheet'] ?? 'CSV');
         $headerRow = max(1, (int) ($this->data['header_row'] ?? 1));
-        $preview = app(ProductImportWorkbench::class)->preview(
-            $this->actor(), $this->workspace(), $this->sourceSessionId,
-            (string) ($this->data['sheet'] ?? 'CSV'), $headerRow,
-            (string) ($this->data['encoding'] ?? 'UTF-8'), (string) ($this->data['delimiter'] ?? ','),
+        $encoding = (string) ($this->data['encoding'] ?? 'UTF-8');
+        $delimiter = (string) ($this->data['delimiter'] ?? ',');
+        $workbench = app(ProductImportWorkbench::class);
+        $preview = $workbench->preview(
+            $this->actor(), $this->workspace(), (string) $this->sourceSessionId,
+            $sheet, $headerRow, $encoding, $delimiter,
         );
         $this->headers = $preview['headers'];
         $this->sampleRows = $preview['sample'];
+
+        $structureSignature = $workbench->mappingStructureSignature($sheet, $headerRow, $encoding, $delimiter, $this->headers);
+        $contextFingerprint = hash('sha256', $this->sourceSessionId."\0".$structureSignature);
+        $preserveConfirmedMapping = is_string($this->mappingContextFingerprint)
+            && hash_equals($this->mappingContextFingerprint, $contextFingerprint);
+
         $profile = $this->profiles[$this->data['supplier_profile'] ?? ''] ?? [];
-        $workbench = app(ProductImportWorkbench::class);
-        $automaticMappings = $workbench->suggestMappings($this->headers, $profile['mapping'] ?? []);
-        $this->data['mapping'] = $this->data['mapping'] ?: $automaticMappings;
-        $this->fuzzyMappingSuggestions = $workbench->suggestFuzzyMappings($this->headers, $this->data['mapping'] ?? []);
-        $this->data['unit_conversions'] = $this->data['unit_conversions'] ?: ($profile['unit_conversions'] ?? []);
+        $profileSelected = isset($this->profiles[$this->data['supplier_profile'] ?? '']);
+        $profileMatchesStructure = $profileSelected
+            && $workbench->profileMatchesStructure($profile, $structureSignature);
+
+        if ($preserveConfirmedMapping) {
+            $mapping = $this->data['mapping'] ?? [];
+            $unitConversions = $this->data['unit_conversions'] ?? [];
+        } elseif ($profileMatchesStructure) {
+            $profileMapping = is_array($profile['mapping'] ?? null) ? $profile['mapping'] : [];
+            $profileUnits = is_array($profile['unit_conversions'] ?? null) ? $profile['unit_conversions'] : [];
+            $mapping = array_intersect_key($profileMapping, array_fill_keys(array_keys($this->headers), true));
+            $unitConversions = array_intersect_key($profileUnits, array_fill_keys(array_keys($this->headers), true));
+        } else {
+            $mapping = $workbench->suggestMappings($this->headers);
+            $unitConversions = [];
+
+            if ($profileSelected) {
+                Notification::make()
+                    ->title(__('product_import.profile_structure_mismatch'))
+                    ->warning()
+                    ->send();
+            }
+        }
+
+        $this->data['mapping'] = $mapping;
+        $this->data['unit_conversions'] = $unitConversions;
+        $this->fuzzyMappingSuggestions = $workbench->suggestFuzzyMappings($this->headers, $mapping);
+        $this->mappingStructureSignature = $structureSignature;
+        $this->mappingContextFingerprint = $contextFingerprint;
     }
 
     private function buildDraft(): void
     {
         $this->guard();
+        $this->assertSourceInspected();
+
+        $sheet = (string) ($this->data['sheet'] ?? 'CSV');
+        $headerRow = max(1, (int) ($this->data['header_row'] ?? 1));
+        $encoding = (string) ($this->data['encoding'] ?? 'UTF-8');
+        $delimiter = (string) ($this->data['delimiter'] ?? ',');
+        $workbench = app(ProductImportWorkbench::class);
+        $preview = $workbench->preview(
+            $this->actor(), $this->workspace(), (string) $this->sourceSessionId,
+            $sheet, $headerRow, $encoding, $delimiter,
+        );
+        $freshStructureSignature = $workbench->mappingStructureSignature(
+            $sheet,
+            $headerRow,
+            $encoding,
+            $delimiter,
+            $preview['headers'],
+        );
+        $freshContextFingerprint = hash('sha256', $this->sourceSessionId."\0".$freshStructureSignature);
+
+        if (
+            ! is_string($this->mappingStructureSignature)
+            || ! hash_equals($this->mappingStructureSignature, $freshStructureSignature)
+            || ! is_string($this->mappingContextFingerprint)
+            || ! hash_equals($this->mappingContextFingerprint, $freshContextFingerprint)
+            || $this->headers !== $preview['headers']
+        ) {
+            $this->data['mapping'] = [];
+            $this->data['unit_conversions'] = [];
+            $this->mappingStructureSignature = null;
+            $this->mappingContextFingerprint = null;
+
+            throw ValidationException::withMessages(['data.mapping' => __('product_import.errors.source_changed')]);
+        }
+
+        $this->headers = $preview['headers'];
+        $this->sampleRows = $preview['sample'];
 
         $columnsByBinding = [];
         foreach (($this->data['mapping'] ?? []) as $column => $id) {
@@ -443,6 +607,7 @@ class ProductImport extends ResourcePage implements HasForms
             (string) ($this->data['sheet'] ?? 'CSV'), max(1, (int) ($this->data['header_row'] ?? 1)),
             (string) ($this->data['encoding'] ?? 'UTF-8'), (string) ($this->data['delimiter'] ?? ','),
             (string) ($this->data['decimal_separator'] ?? '.'), $mapping,
+            $this->mappingStructureSignature,
         );
         $this->dispatch('product-import-grid-refresh');
     }
@@ -549,23 +714,67 @@ class ProductImport extends ResourcePage implements HasForms
     public function finishPreview(): void
     {
         $this->guard();
+        $this->assertSourceInspected();
+
         if (! ($this->data['confirm_preview'] ?? false)) {
             throw ValidationException::withMessages(['data.confirm_preview' => __('product_import.errors.confirm_preview')]);
         }
+
+        $workbench = app(ProductImportWorkbench::class);
+        $meta = $workbench->sessionInfo($this->actor(), $this->workspace(), (string) $this->sourceSessionId);
+        if (! ($meta['draft_ready'] ?? false) || ! is_array($meta['headers'] ?? null)) {
+            throw ValidationException::withMessages(['data.confirm_preview' => __('product_import.errors.draft_missing')]);
+        }
+
+        $structureSignature = $workbench->mappingStructureSignature(
+            (string) ($this->data['sheet'] ?? 'CSV'),
+            max(1, (int) ($this->data['header_row'] ?? 1)),
+            (string) ($this->data['encoding'] ?? 'UTF-8'),
+            (string) ($this->data['delimiter'] ?? ','),
+            $meta['headers'],
+        );
+        $contextFingerprint = hash('sha256', $this->sourceSessionId."\0".$structureSignature);
+
+        if (
+            ! is_string($meta['mapping_structure_signature'] ?? null)
+            || ! hash_equals($meta['mapping_structure_signature'], $structureSignature)
+            || ! is_string($this->mappingStructureSignature)
+            || ! hash_equals($this->mappingStructureSignature, $structureSignature)
+            || ! is_string($this->mappingContextFingerprint)
+            || ! hash_equals($this->mappingContextFingerprint, $contextFingerprint)
+        ) {
+            throw ValidationException::withMessages(['data.confirm_preview' => __('product_import.errors.source_changed')]);
+        }
+
         if (($this->data['save_profile'] ?? false) === true) {
-            app(ProductImportWorkbench::class)->saveProfile(
+            $profileMapping = [];
+            $unitConversions = [];
+            foreach ($meta['mapping'] ?? [] as $column => $definition) {
+                $target = ($definition['code'] ?? null) === 'price'
+                    ? ProductImportWorkbench::PRICE_TARGET_ID
+                    : ($definition['binding_id'] ?? null);
+
+                if (is_string($target) && $target !== '') {
+                    $profileMapping[$column] = $target;
+                }
+                $unitConversions[$column] = $definition['unit'] ?? 'none';
+            }
+
+            $workbench->saveProfile(
                 $this->actor(), $this->workspace(), (string) ($this->data['profile_name'] ?? ''),
                 [
-                    'sheet' => $this->data['sheet'] ?? null,
-                    'header_row' => $this->data['header_row'] ?? 1,
-                    'encoding' => $this->data['encoding'] ?? 'UTF-8',
-                    'delimiter' => $this->data['delimiter'] ?? ',',
-                    'decimal_separator' => $this->data['decimal_separator'] ?? '.',
-                    'mapping' => $this->data['mapping'] ?? [],
-                    'unit_conversions' => $this->data['unit_conversions'] ?? [],
+                    'sheet' => $meta['sheet'] ?? null,
+                    'header_row' => $meta['header_row'] ?? 1,
+                    'encoding' => $meta['encoding'] ?? 'UTF-8',
+                    'delimiter' => $meta['delimiter'] ?? ',',
+                    'decimal_separator' => $meta['decimal_separator'] ?? '.',
+                    'mapping_structure_signature' => $meta['mapping_structure_signature'],
+                    'mapping' => $profileMapping,
+                    'unit_conversions' => $unitConversions,
                 ],
             );
         }
+
         $summary = $this->currentSummary();
         $this->completionMessage = __('product_import.completed', ['ready' => $summary['ready'] ?? 0, 'errors' => $summary['errors'] ?? 0]);
         Notification::make()->title(__('product_import.preview_done'))->body($this->completionMessage)->success()->send();
