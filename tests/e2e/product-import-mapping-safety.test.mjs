@@ -135,7 +135,7 @@ async function removeUploadedFile(page, fileName) {
   const item = page.locator('.filepond--item').filter({ hasText: fileName }).last();
   await item.waitFor({ state: 'visible', timeout: 15_000 });
   await item.hover();
-  await item.locator('.filepond--action-remove-item').click();
+  await item.locator('.filepond--action-revert-item-processing').click();
   await item.waitFor({ state: 'detached', timeout: 15_000 });
 }
 
