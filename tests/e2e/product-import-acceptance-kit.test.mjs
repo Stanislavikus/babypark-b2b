@@ -400,6 +400,36 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
       const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
       return state?.table?.getPage() === 1 && state.table.getPageMax() === 2;
     }, null, { timeout: 20_000 });
+
+    const reportBeforeReturnPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Завантажити звіт CSV', exact: true }).click();
+    const reportBeforeReturn = await reportBeforeReturnPromise;
+    const reportBeforeReturnPath = join(root, 'product-import-acceptance-report-before-mapping-return.csv');
+    await reportBeforeReturn.saveAs(reportBeforeReturnPath);
+    const reportBeforeMappingReturn = await readFile(reportBeforeReturnPath, 'utf8');
+
+    await advanceWizard(page);
+    await assertSummary(page, expected.main_workbook.after_corrections.ready, expected.main_workbook.after_corrections.errors);
+    await previousWizardStep(page);
+    await previousWizardStep(page);
+    await screenshot(page, 'product-import-acceptance-main-mapping-return-desktop.png');
+    await advanceWizard(page);
+    await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+
+    const bp105AfterMappingReturn = await searchRow(page, 'BP-105');
+    assert.equal((await bp105AfterMappingReturn.locator('[tabulator-field="col_1"]').innerText()).trim(), 'Товар виправлений');
+    assert.match((await bp105AfterMappingReturn.locator('[tabulator-field="col_2"]').innerText()).trim(), /2299,00/);
+    assert.equal((await bp105AfterMappingReturn.locator('[tabulator-field="_errors_text"]').innerText()).trim(), '');
+    assert.match(await bp105AfterMappingReturn.locator('[tabulator-field="_normalized_text"]').innerText(), /2299\.00/);
+    await page.getByLabel('Пошук у чернетці').last().fill('');
+    await page.waitForFunction(() => {
+      const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
+      return state?.table?.getPage() === 1;
+    }, null, { timeout: 20_000 });
+
+    await advanceWizard(page);
+    await assertSummary(page, expected.main_workbook.after_corrections.ready, expected.main_workbook.after_corrections.errors);
+    await previousWizardStep(page);
     await screenshot(page, 'product-import-acceptance-main-fixed-grid-desktop.png');
 
     await page.emulateMedia({ colorScheme: 'light' });
@@ -429,6 +459,7 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
     const reportPath = join(root, 'product-import-acceptance-main-report.csv');
     await report.saveAs(reportPath);
     const reportText = await readFile(reportPath, 'utf8');
+    assert.equal(reportText, reportBeforeMappingReturn, 'Revisiting unchanged mapping must preserve the exported correction report byte-for-byte.');
     assert.ok(reportText.startsWith('\uFEFF'));
     const fixed103 = reportText.split(/\r?\n/).find(line => line.includes('BP-103')) ?? '';
     const fixed105Line = reportText.split(/\r?\n/).find(line => line.includes('BP-105')) ?? '';
@@ -656,6 +687,64 @@ test('acceptance kit D: quoted Windows-1251 CSV requires confirmation and preser
     throw error;
   } finally {
     await context.tracing.stop(passed ? undefined : { path: join(root, 'product-import-acceptance-cp1251-failure-trace.zip') }).catch(() => {});
+    await browser.close();
+  }
+});
+
+
+test('CSV export protects formula-like supplier headers and preserves the source and mapping labels', { timeout: 120_000 }, async () => {
+  await mkdir(root, { recursive: true });
+  const headers = ['=1+1', '+1+1', '-1+1', '@SUM(A1:A2)', 'Ordinary'];
+  const sourceCsv = '\uFEFF' + headers.join(';') + '\r\n1;2;3;4;safe\r\n';
+  const csvPath = join(root, 'product-import-formula-headers.csv');
+  await writeFile(csvPath, sourceCsv, 'utf8');
+  const sourceHash = sha256(Buffer.from(sourceCsv, 'utf8'));
+  const before = catalogSnapshot();
+  const { browser, context, page } = await newImportPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  let passed = false;
+
+  try {
+    await uploadAndInspect(page, csvPath, 'product-import-formula-headers.csv');
+    await page.getByLabel('Підтверджую вибране кодування CSV').last().check();
+    await page.getByLabel('Рядок заголовків').last().fill('1');
+    await selectOption(page, 'Роздільник CSV', /Крапка з комою/);
+    await selectOption(page, 'Десятковий роздільник', /Кома/);
+    await advanceWizard(page);
+
+    const mappingLabels = await page.locator('.fi-fo-field').allInnerTexts();
+    for (const header of headers) {
+      assert.ok(mappingLabels.some(label => label.includes(header)), 'Mapping UI must retain the original header ' + header + '.');
+    }
+    await screenshot(page, 'product-import-csv-formula-headers-mapping.png');
+    await advanceWizard(page);
+    await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+
+    const reportPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Завантажити звіт CSV', exact: true }).click();
+    const report = await reportPromise;
+    const reportPath = join(root, 'product-import-csv-formula-headers-report.csv');
+    await report.saveAs(reportPath);
+    const reportText = await readFile(reportPath, 'utf8');
+    assert.ok(reportText.startsWith('\uFEFF'));
+    const exportedHeader = reportText.slice(1).split(/\r?\n/)[0].split(',');
+    assert.deepEqual(exportedHeader, [
+      'row_key', 'source_row', 'status', 'errors', 'warnings',
+      "'=1+1", "'+1+1", "'-1+1", "'@SUM(A1:A2)", 'Ordinary',
+    ], 'Every supplier-controlled formula prefix must be neutralized; benign headings stay unchanged.');
+
+    assert.equal(sha256(await readFile(csvPath)), sourceHash, 'Import preview must not modify the original supplier file.');
+    assert.deepEqual(catalogSnapshot(), before, 'CSV preview and report download must remain read-only for catalogue data.');
+    assert.deepEqual(pageErrors, [], 'Formula-like headings must not cause browser errors.');
+    await screenshot(page, 'product-import-csv-formula-headers-review.png');
+    passed = true;
+  } catch (error) {
+    await screenshot(page, 'product-import-csv-formula-headers-failure.png').catch(() => {});
+    throw error;
+  } finally {
+    await context.tracing.stop(passed ? undefined : { path: join(root, 'product-import-csv-formula-headers-failure-trace.zip') }).catch(() => {});
     await browser.close();
   }
 });
