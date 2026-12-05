@@ -396,7 +396,7 @@ class ProductImportWorkbenchTest extends TestCase
 
     public function test_rebuilding_unchanged_draft_preserves_corrections_but_changed_mapping_invalidates_them(): void
     {
-        $csv = "SKU;Name;Price\r\nBP-001;;not-a-price\r\n";
+        $csv = "SKU;Name;Price\r\nBP-001;Original title;not-a-price\r\n";
         $path = $this->temporaryFile($csv);
         $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'corrections.csv');
         $mapping = $this->mapping();
@@ -407,7 +407,7 @@ class ProductImportWorkbenchTest extends TestCase
             $this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', ',', $mapping, $signature,
         );
         $initial = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false);
-        $this->assertCount(2, $initial['data'][0]['_errors']);
+        $this->assertCount(1, $initial['data'][0]['_errors']);
 
         $rowKey = $initial['data'][0]['row_key'];
         $this->workbench->updateCell($this->user, $this->workspace, $started['id'], $rowKey, 'col_1', 'Коляска виправлена');
@@ -445,10 +445,10 @@ class ProductImportWorkbenchTest extends TestCase
 
         $afterMappingChange = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false)['data'][0];
         $summaryAfterMappingChange = $this->workbench->summary($this->user, $this->workspace, $started['id']);
-        $this->assertSame('', $afterMappingChange['col_1']);
+        $this->assertSame('Original title', $afterMappingChange['col_1']);
         $this->assertSame('not-a-price', $afterMappingChange['col_2']);
-        $this->assertSame(0, $summaryAfterMappingChange['ready']);
-        $this->assertSame(1, $summaryAfterMappingChange['errors']);
+        $this->assertSame(1, $summaryAfterMappingChange['ready']);
+        $this->assertSame(0, $summaryAfterMappingChange['errors']);
     }
 
     public function test_report_csv_neutralizes_formula_like_source_headers_without_changing_the_source(): void

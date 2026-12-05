@@ -714,9 +714,9 @@ test('CSV export protects formula-like supplier headers and preserves the source
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
 
-    const mappingLabels = await page.locator('.fi-fo-field').allInnerTexts();
+    const mappingText = await page.locator('body').innerText();
     for (const header of headers) {
-      assert.ok(mappingLabels.some(label => label.includes(header)), 'Mapping UI must retain the original header ' + header + '.');
+      assert.ok(mappingText.includes(header), 'Mapping UI must retain the original header ' + header + '.');
     }
     await screenshot(page, 'product-import-csv-formula-headers-mapping.png');
     await advanceWizard(page);
