@@ -1,0 +1,109 @@
+{
+  "source_head": "0eaf38880c7398ebed2b8395f3f58d592abc8a1b",
+  "fixture_type": "synthetic_only",
+  "main_workbook": {
+    "filename": "BabyPark_Complex_Import_Acceptance_28.xlsx",
+    "sheet": "Складний прайс",
+    "header_row": 3,
+    "total_rows": 28,
+    "initial_ready": 21,
+    "initial_error_rows": 7,
+    "initial_independent_errors": 8,
+    "warning_skus": [
+      "0000007",
+      "0000124"
+    ],
+    "map": {
+      "Артикул": "SKU (Варіант)",
+      "Назва": "Назва (Товар)",
+      "Ціна": "Ціна (позиція прайс-листа)"
+    },
+    "decimal_separator": ",",
+    "bad_rows": [
+      {
+        "sku": "BP-103",
+        "fix": {
+          "Назва": "Ліжечко виправлене"
+        }
+      },
+      {
+        "sku": "BP-104",
+        "fix": {
+          "Ціна": "3499,00"
+        }
+      },
+      {
+        "sku": "BP-105",
+        "fix": {
+          "Назва": "Товар виправлений",
+          "Ціна": "2299,00"
+        }
+      },
+      {
+        "sku": "BP-112",
+        "fix": {
+          "Ціна": "1499,50"
+        }
+      },
+      {
+        "sku": "BP-113",
+        "fix": {
+          "Назва": "Подушка виправлена"
+        }
+      },
+      {
+        "sku": "BP-117",
+        "fix": {
+          "Ціна": "234,56"
+        }
+      },
+      {
+        "sku": "BP-128",
+        "fix": {
+          "Назва": "Пляшечка виправлена"
+        }
+      }
+    ],
+    "after_corrections": {
+      "ready": 28,
+      "errors": 0
+    },
+    "notes": [
+      "Map only Артикул, Назва, Ціна when asserting ready/error counts.",
+      "Do not assume zero or negative prices fail: current PoC validates numeric parsing only.",
+      "SKU numeric-only warnings do not block staging.",
+      "All supplier metadata columns may remain unmapped."
+    ]
+  },
+  "duplicate_header_sheet": {
+    "sheet": "Дубль заголовків",
+    "header_row": 2,
+    "expected": "Mapping both Артикул columns to SKU rejects duplicate target; resolve by mapping second to GTIN (if available) or skipping it."
+  },
+  "manual_mapping_sheet": {
+    "sheet": "Ручне зіставлення",
+    "header_row": 1,
+    "expected": "Наименоване fuzzy suggestion requires explicit manual confirmation."
+  },
+  "cp1251_csv": {
+    "filename": "BabyPark_Quoted_CP1251_Acceptance.csv",
+    "rows": 6,
+    "ready": 4,
+    "error_rows": 2,
+    "delimiter": ";",
+    "encoding": "Windows-1251",
+    "decimal_separator": ",",
+    "header_row": 1,
+    "must_confirm_encoding": true
+  },
+  "formula_reject": {
+    "filename": "BabyPark_Formula_Reject_Test.xlsx",
+    "expected": "Reject XLSX with actual formula without creating draft."
+  },
+  "critical_invariant": "No writes to products/variants/price lists/stocks; no merge/deploy.",
+  "sha256": {
+    "BabyPark_Complex_Import_Acceptance_28.xlsx": "3228b4d573df9b3e0ee2892f337d828a25f4298d523d7726cfdaf036861b82c1",
+    "BabyPark_Quoted_CP1251_Acceptance.csv": "6d7ca32de30159222d100c13ab59675279e04f6dcd77a686b1120f7be49c021d",
+    "BabyPark_Formula_Reject_Test.xlsx": "01585bbce5a6cb80a52495f2187a54ece314feed3bbb772707c801a4b32a77a4"
+  }
+}
