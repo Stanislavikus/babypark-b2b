@@ -394,6 +394,87 @@ class ProductImportWorkbenchTest extends TestCase
         $this->assertSame(1, $this->workbench->summary($this->user, $this->workspace, $started['id'])['ready']);
     }
 
+    public function test_rebuilding_unchanged_draft_preserves_corrections_but_changed_mapping_invalidates_them(): void
+    {
+        $csv = "SKU;Name;Price\r\nBP-001;Original title;not-a-price\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'corrections.csv');
+        $mapping = $this->mapping();
+        $preview = $this->workbench->preview($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';');
+        $signature = $this->workbench->mappingStructureSignature('CSV', 1, 'UTF-8', ';', $preview['headers']);
+
+        $this->workbench->buildDraft(
+            $this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', ',', $mapping, $signature,
+        );
+        $initial = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false);
+        $this->assertCount(1, $initial['data'][0]['_errors']);
+
+        $rowKey = $initial['data'][0]['row_key'];
+        $this->workbench->updateCell($this->user, $this->workspace, $started['id'], $rowKey, 'col_1', 'Коляска виправлена');
+        $this->workbench->updateCell($this->user, $this->workspace, $started['id'], $rowKey, 'col_2', '1999,00');
+
+        $beforeRebuild = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false)['data'][0];
+        $summaryBefore = $this->workbench->summary($this->user, $this->workspace, $started['id']);
+        $reportBefore = $this->workbench->reportCsv($this->user, $this->workspace, $started['id']);
+        $this->assertSame('Коляска виправлена', $beforeRebuild['col_1']);
+        $this->assertSame('1999,00', $beforeRebuild['col_2']);
+        $this->assertStringContainsString('1999.00', $beforeRebuild['_normalized_text']);
+        $this->assertSame(1, $summaryBefore['ready']);
+        $this->assertSame(0, $summaryBefore['errors']);
+
+        $this->workbench->buildDraft(
+            $this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', ',', $mapping, $signature,
+        );
+
+        $afterRebuild = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false)['data'][0];
+        $summaryAfter = $this->workbench->summary($this->user, $this->workspace, $started['id']);
+        $this->assertSame('Коляска виправлена', $afterRebuild['col_1']);
+        $this->assertSame('1999,00', $afterRebuild['col_2']);
+        $this->assertStringContainsString('1999.00', $afterRebuild['_normalized_text']);
+        $this->assertSame('', $afterRebuild['_errors_text']);
+        $this->assertSame(
+            array_intersect_key($summaryBefore, array_flip(['ready', 'errors', 'warnings', 'total'])),
+            array_intersect_key($summaryAfter, array_flip(['ready', 'errors', 'warnings', 'total'])),
+        );
+        $this->assertSame($reportBefore, $this->workbench->reportCsv($this->user, $this->workspace, $started['id']));
+
+        $changedMapping = $this->mapping([0 => 'sku', 1 => 'name', 2 => 'gtin']);
+        $this->workbench->buildDraft(
+            $this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', ',', $changedMapping, $signature,
+        );
+
+        $afterMappingChange = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false)['data'][0];
+        $summaryAfterMappingChange = $this->workbench->summary($this->user, $this->workspace, $started['id']);
+        $this->assertSame('Original title', $afterMappingChange['col_1']);
+        $this->assertSame('not-a-price', $afterMappingChange['col_2']);
+        $this->assertSame(1, $summaryAfterMappingChange['ready']);
+        $this->assertSame(0, $summaryAfterMappingChange['errors']);
+    }
+
+    public function test_report_csv_neutralizes_formula_like_source_headers_without_changing_the_source(): void
+    {
+        $csv = "\xEF\xBB\xBF=1+1;+1+1;-1+1;@SUM(A1:A2);Ordinary\r\n1;2;3;4;safe\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'formula-headers.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', []);
+
+        $report = $this->workbench->reportCsv($this->user, $this->workspace, $started['id']);
+        $headerLine = preg_split('/\r\n|\n|\r/', trim($report))[0];
+        $headers = str_getcsv($headerLine);
+        $meta = $this->workbench->sessionInfo($this->user, $this->workspace, $started['id']);
+        $source = Storage::disk('local')->get(
+            'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'].'/source.csv',
+        );
+
+        $this->assertSame(
+            ['row_key', 'source_row', 'status', 'errors', 'warnings', "'=1+1", "'+1+1", "'-1+1", "'@SUM(A1:A2)", 'Ordinary'],
+            $headers,
+        );
+        $this->assertSame(['=1+1', '+1+1', '-1+1', '@SUM(A1:A2)', 'Ordinary'], array_values($meta['headers']));
+        $this->assertSame($csv, $source);
+        $this->assertSame($csv, file_get_contents($path));
+    }
+
     public function test_report_csv_neutralizes_formula_like_source_values(): void
     {
         $csv = "SKU;Name;Price\r\n=1+1;Widget;1234,50\r\n+2;Widget Two;999,00\r\n";

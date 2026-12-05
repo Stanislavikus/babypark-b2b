@@ -411,6 +411,18 @@ final class ProductImportWorkbench
         if ($mappingStructureSignature !== null && ! hash_equals($structureSignature, $mappingStructureSignature)) {
             throw new RuntimeException(__('product_import.errors.source_changed'));
         }
+
+        $preserveCorrections = ($meta['draft_ready'] ?? false)
+            && is_string($meta['mapping_structure_signature'] ?? null)
+            && hash_equals($meta['mapping_structure_signature'], $structureSignature)
+            && ($meta['sheet'] ?? null) === $sheet
+            && (int) ($meta['header_row'] ?? 0) === $headerRow
+            && strtoupper(trim((string) ($meta['encoding'] ?? ''))) === strtoupper(trim($encoding))
+            && ($meta['delimiter'] ?? null) === $delimiter
+            && ($meta['decimal_separator'] ?? null) === $decimalSeparator
+            && is_array($meta['mapping'] ?? null)
+            && $meta['mapping'] === $mapping;
+
         $file = fopen(Storage::disk('local')->path($directory.'/rows.jsonl'), 'wb');
         if ($file === false) {
             throw new RuntimeException(__('product_import.errors.stage'));
@@ -472,7 +484,9 @@ final class ProductImportWorkbench
             'source_bytes' => $meta['size_bytes'],
         ];
         $this->writeJson($directory.'/session.json', $meta);
-        $this->writeJson($directory.'/corrections.json', []);
+        if (! $preserveCorrections) {
+            $this->writeJson($directory.'/corrections.json', []);
+        }
 
         return $meta['parse_metrics'];
     }
@@ -593,7 +607,10 @@ final class ProductImportWorkbench
         $directory = $this->directory($workspace, $user, $id);
         $fixes = $this->readJson($directory.'/corrections.json', []);
         $stream = fopen('php://temp', 'r+');
-        fputcsv($stream, ['row_key', 'source_row', 'status', 'errors', 'warnings', ...$meta['headers']]);
+        fputcsv($stream, array_map(
+            fn ($value) => $this->protectCsv((string) $value),
+            ['row_key', 'source_row', 'status', 'errors', 'warnings', ...$meta['headers']],
+        ));
         foreach ($this->readDraftRows($directory) as $record) {
             $row = $this->formatRecord($record, $meta, $fixes[$record['row_key']] ?? []);
             $values = [
