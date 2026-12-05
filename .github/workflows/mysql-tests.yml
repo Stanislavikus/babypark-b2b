@@ -121,11 +121,35 @@ jobs:
       - name: Customer rename migration tests (MySQL)
         run: php artisan test --filter=CustomerRenameMigrationTest
 
+      - name: Product Import functional tests (MySQL)
+        run: php artisan test tests/Feature/ProductImportWorkbenchTest.php --no-ansi
+
+      - name: Product Import 50,000-row benchmark (isolated runner)
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/product-import
+          export PRODUCT_IMPORT_BENCHMARK_OUTPUT=test-results/product-import/50k.json
+          /usr/bin/time -v php artisan test tests/Feature/ProductImportScaleTest.php --no-ansi 2>&1 | tee test-results/product-import/50k.log
+          cat test-results/product-import/50k.json
+
+      - name: Pint
+        run: vendor/bin/pint --test --verbose --format=json --output-to-file=test-results/product-import/pint-report.json --output-format=json
+
       - name: Full test suite (MySQL)
         run: php artisan test
 
-      - name: Pint
-        run: vendor/bin/pint --test
-
       - name: Git diff check
-        run: git diff --check
+        run: |
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+          git fetch --no-tags --depth=1 origin "$base_sha" "$head_sha"
+          git diff --check "$base_sha" "$head_sha"
+
+      - name: Upload Product Import benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-import-scale-evidence
+          path: test-results/product-import/
+          if-no-files-found: ignore
+          retention-days: 7

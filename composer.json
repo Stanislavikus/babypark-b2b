@@ -11,7 +11,9 @@
         "guzzlehttp/guzzle": "^7.15.2",
         "laravel/framework": "^13.0",
         "laravel/tinker": "^3.0",
+        "league/csv": "9.28.0",
         "livewire/livewire": "^4.0",
+        "openspout/openspout": "4.32.0",
         "predis/predis": "^3.4",
         "solution-forest/filament-nestable-tree": "^1.0",
         "spatie/laravel-permission": "^6.25"

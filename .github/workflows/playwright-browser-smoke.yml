@@ -112,24 +112,35 @@ jobs:
           php tests/e2e/seed-shared-media.php
           test -s test-results/browser-smoke/fixture.json
 
-      - name: Start local application
+      - name: Run real Chromium smoke tests
         run: |
-          set -euo pipefail
-          PHP_CLI_SERVER_WORKERS=1 nohup php artisan serve --no-reload --host=127.0.0.1 --port=18767 > /tmp/babypark-browser-smoke-server.log 2>&1 &
+          set -uo pipefail
+          PHP_CLI_SERVER_WORKERS=1 php artisan serve --no-reload --host=127.0.0.1 --port=18767 > /tmp/babypark-browser-smoke-server.log 2>&1 &
+          SERVER_PID=$!
+          cleanup_server() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup_server EXIT
+
+          READY=0
           for i in $(seq 1 30); do
             STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18767/admin/login || true)
             if [ "$STATUS" = '200' ]; then
               echo "Isolated application is ready."
-              exit 0
+              READY=1
+              break
             fi
-            sleep 2
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
           done
-          cat /tmp/babypark-browser-smoke-server.log
-          exit 1
+          if [ "$READY" -ne 1 ]; then
+            cat /tmp/babypark-browser-smoke-server.log
+            exit 1
+          fi
 
-      - name: Run real Chromium smoke tests
-        run: |
-          set -uo pipefail
           if node --test --test-concurrency=1 tests/e2e/*.test.mjs; then
             exit 0
           fi
@@ -169,6 +180,19 @@ jobs:
             test-results/browser-smoke/brand-media-picker-filters.png
             test-results/browser-smoke/brand-media-picker-selected.png
             test-results/browser-smoke/brand-media-picker-list-layout.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Product Import visual acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-import-visual-acceptance
+          path: |
+            test-results/browser-smoke/product-import-*.png
+            test-results/browser-smoke/product-import-*-metrics.json
+            test-results/browser-smoke/product-import-failure-trace.zip
+            test-results/browser-smoke/product-import-10000-failure-trace.zip
           if-no-files-found: ignore
           retention-days: 7
 

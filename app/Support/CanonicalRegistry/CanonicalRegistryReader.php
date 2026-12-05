@@ -25,6 +25,14 @@ class CanonicalRegistryReader
     /**
      * @return list<array<string, string>>
      */
+    public function aliases(): array
+    {
+        return $this->load('canonical_product_field_aliases.csv');
+    }
+
+    /**
+     * @return list<array<string, string>>
+     */
     public function mappings(): array
     {
         return $this->load('canonical_product_field_mappings.csv');
