@@ -116,9 +116,14 @@ Evaluate legacy Python worker existing 1 GiB DO machine, lightweight sidecar/wor
 - For every retired module: preserve hash/source copy, callers, reason, regression evidence and reversible record. Never delete merely due to a filename like `-до-`.
 - All prompts, category rules, keyword dictionaries and accepted behavior must have an explicit keep/adapt/retire verdict before implementation.
 
+## Independent study evidence (not decisions)
+
+- [Grok triage — 2026-12-06](research/GROK_INDEPENDENT_STUDY_TRIAGE_2026-12-06.md): beneficial ideas, verified anchors, corrections to unproven vendor assumptions, and questions for independent Sonnet research. No \`[Resolved]\` and no authorization to implement. Add Sonnet triage to this index only after independent evidence review.
+
 ## Decision log
 
 | Date | Decision ID | Owner answer / evidence | Status |
 |---|---|---|---|
-| 2026-12-05 | SEO-ALG-02 | Initial question not yet answered | OPEN |
+| 2026-12-05 | SEO-ALG-02 | Owner prefers transparent capabilities + reusable profiles (B+), including bulk/category assignment; no final role or run-approval decisions yet | PROPOSED / OPEN |
+| 2026-12-06 | SEO-ALG-01/02/09/10/11 | Grok independent study triaged; Sonnet challenge pending, no implementation approval | RESEARCHING |
 
