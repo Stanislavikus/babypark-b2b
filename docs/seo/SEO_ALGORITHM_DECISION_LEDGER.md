@@ -119,6 +119,7 @@ Evaluate legacy Python worker existing 1 GiB DO machine, lightweight sidecar/wor
 ## Independent study evidence (not decisions)
 
 - [Grok triage — 2026-12-06](research/GROK_INDEPENDENT_STUDY_TRIAGE_2026-12-06.md): beneficial ideas, verified anchors, corrections to unproven vendor assumptions, and questions for independent Sonnet research. No \`[Resolved]\` and no authorization to implement. Add Sonnet triage to this index only after independent evidence review.
+- [Owner direction + research workstreams — 2026-12-06](research/OWNER_DIRECTION_AND_RESEARCH_WORKSTREAMS_2026-12-06.md): owner preferences on platform-paid APIs, credits, permissions, optional capped auto-run, no Sheets; added image enhancement, image naming/ALT, model-assisted technical specs, Magento field transport, category prompts, locales and portable legacy cleanup. This is a research input, not implementation GO.
 
 ## Decision log
 
@@ -126,4 +127,5 @@ Evaluate legacy Python worker existing 1 GiB DO machine, lightweight sidecar/wor
 |---|---|---|---|
 | 2026-12-05 | SEO-ALG-02 | Owner prefers transparent capabilities + reusable profiles (B+), including bulk/category assignment; no final role or run-approval decisions yet | PROPOSED / OPEN |
 | 2026-12-06 | SEO-ALG-01/02/09/10/11 | Grok independent study triaged; Sonnet challenge pending, no implementation approval | RESEARCHING |
+| 2026-12-06 | SEO-ALG-01…11 | Owner gave additional business preferences and scope (Media/ALT/specifications/Magento/hosting); assigned independent research streams; language-to-field apply remains unresolved | OWNER DIRECTION / OPEN |
 
