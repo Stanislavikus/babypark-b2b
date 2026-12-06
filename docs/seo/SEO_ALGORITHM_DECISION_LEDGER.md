@@ -121,6 +121,7 @@ Evaluate legacy Python worker existing 1 GiB DO machine, lightweight sidecar/wor
 - [Grok triage — 2026-12-06](research/GROK_INDEPENDENT_STUDY_TRIAGE_2026-12-06.md): beneficial ideas, verified anchors, corrections to unproven vendor assumptions, and questions for independent Sonnet research. No \`[Resolved]\` and no authorization to implement. Add Sonnet triage to this index only after independent evidence review.
 - [Owner direction + research workstreams — 2026-12-06](research/OWNER_DIRECTION_AND_RESEARCH_WORKSTREAMS_2026-12-06.md): owner preferences on platform-paid APIs, credits, permissions, optional capped auto-run, no Sheets; added image enhancement, image naming/ALT, model-assisted technical specs, Magento field transport, category prompts, locales and portable legacy cleanup. This is a research input, not implementation GO.
 - [Sonnet independent study triage — 2026-12-06](research/SONNET_INDEPENDENT_STUDY_TRIAGE_2026-12-06.md): verified useful findings, contested assumptions (preset-only first, omitted rules, cross-locale scalar writes, provider licensing), and evidence dependencies. No `[Resolved]` or code permission.
+- [Separate research chat briefs — 2026-12-06](research/INDEPENDENT_RESEARCH_CHAT_TASKS_2026-12-06.md): seven self-contained source-first research assignments (R1–R7) with standard evidence/READ-ONLY handoff to Sonnet Lead; independent workers do not mutate the ledger.
 
 ## Decision log
 
