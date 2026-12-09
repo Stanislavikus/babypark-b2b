@@ -68,6 +68,15 @@ class AdobeRemoteCatalogScanJob implements ShouldBeUnique, ShouldQueue
             ->firstOrFail();
 
         $scanner->scan($account, $this->executionToken);
+
+        try {
+            AdobeProductAttributeStructureReconcileJob::dispatch(
+                $this->workspaceId,
+                $this->connectorAccountId,
+            );
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     public function failed(?Throwable $exception): void
