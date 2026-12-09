@@ -17,6 +17,7 @@ use App\Models\VariantFieldValue;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Support\ProductStructure\ProductCompletenessGroupProjection;
 use App\Support\ProductStructure\ProductCompletenessProjection;
+use Illuminate\Support\Collection;
 
 final class ProductCompletenessService
 {
@@ -37,18 +38,8 @@ final class ProductCompletenessService
             ->whereKey($product->product_type_id)
             ->firstOrFail();
 
-        $groups = ProductTypeGroupPlacement::withoutWorkspaceScope()
-            ->where('workspace_id', $product->workspace_id)
-            ->where('product_type_id', $type->id)
-            ->with([
-                'attributeGroup' => fn ($query) => $query->withoutGlobalScopes(),
-                'fieldPlacements' => fn ($query) => $query->withoutGlobalScopes()->orderBy('sort_order')->orderBy('id'),
-                'fieldPlacements.fieldBinding' => fn ($query) => $query->withoutGlobalScopes(),
-                'fieldPlacements.fieldBinding.fieldDefinition' => fn ($query) => $query->withoutGlobalScopes(),
-            ])
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->get();
+        $groups = $this->loadGroupPlacements((string) $product->workspace_id, [(string) $type->id])
+            ->get((string) $type->id, collect());
 
         $overrideStates = ProductActiveOptionalGroup::withoutWorkspaceScope()
             ->where('workspace_id', $product->workspace_id)
@@ -62,29 +53,12 @@ final class ProductCompletenessService
             ->orderBy('id')
             ->get();
 
-        $overrideStateMap = $overrideStates->all();
-        $requiredPlacements = $groups
-            ->filter(fn (ProductTypeGroupPlacement $group): bool => $group->attributeGroup?->status === 'active'
-                && $this->groupIsActive($group, $overrideStateMap))
-            ->flatMap(fn (ProductTypeGroupPlacement $group) => $group->fieldPlacements)
-            ->filter(fn ($placement): bool => (bool) $placement->required_for_completeness)
-            ->filter(function ($placement) use ($product): bool {
-                $binding = $placement->fieldBinding;
-                $definition = $binding?->fieldDefinition;
+        [$dynamicProductBindingIds, $dynamicVariantBindingIds] = $this->requiredDynamicBindingIds(
+            $groups,
+            $product,
+            $overrideStates->all(),
+        );
 
-                return $binding instanceof FieldBinding
-                    && $definition instanceof FieldDefinition
-                    && $this->bindingDefinitionIsEligible((string) $product->workspace_id, $binding, $definition);
-            });
-
-        $dynamicProductBindingIds = $requiredPlacements
-            ->filter(fn ($placement): bool => $placement->fieldBinding->object_type === FieldObjectType::Product
-                && $placement->fieldBinding->storage_type === AttributeStorageType::Dynamic)
-            ->pluck('field_binding_id')->unique()->values();
-        $dynamicVariantBindingIds = $requiredPlacements
-            ->filter(fn ($placement): bool => $placement->fieldBinding->object_type === FieldObjectType::ProductVariant
-                && $placement->fieldBinding->storage_type === AttributeStorageType::Dynamic)
-            ->pluck('field_binding_id')->unique()->values();
         $productSlots = ProductFieldValue::withoutWorkspaceScope()
             ->where('workspace_id', $product->workspace_id)
             ->where('product_id', $product->id)
@@ -99,6 +73,125 @@ final class ProductCompletenessService
             ->get()
             ->keyBy(fn (VariantFieldValue $slot): string => $slot->variant_id.':'.$slot->field_binding_id);
 
+        return $this->buildProjection(
+            $product,
+            $type,
+            $groups,
+            $overrideStates,
+            $activeVariants,
+            $productSlots,
+            $variantSlots,
+            $locale,
+        );
+    }
+
+    /**
+     * @param  iterable<int, Product>  $products
+     * @return array<int, ProductCompletenessProjection>
+     */
+    public function projectMany(iterable $products, ?string $locale = null): array
+    {
+        $locale ??= app()->getLocale();
+        $collection = collect($products)->values();
+
+        if ($collection->isEmpty()) {
+            return [];
+        }
+
+        $workspaceIds = $collection->pluck('workspace_id')->unique()->values();
+        if ($workspaceIds->count() !== 1) {
+            throw new \InvalidArgumentException('Completeness projections can only be batched within one workspace.');
+        }
+
+        $workspaceId = (string) $workspaceIds->first();
+        $productIds = $collection->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $typeIds = $collection->pluck('product_type_id')->filter()->map(fn ($id): string => (string) $id)->unique()->values()->all();
+
+        $types = ProductType::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereIn('id', $typeIds)
+            ->get()
+            ->keyBy('id');
+
+        $groupsByTypeId = $this->loadGroupPlacements($workspaceId, $typeIds);
+        $groupPlacementIds = $groupsByTypeId->flatMap(fn (Collection $groups) => $groups->pluck('id'))->values();
+
+        $overridesByProductId = ProductActiveOptionalGroup::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereIn('product_id', $productIds)
+            ->when($groupPlacementIds->isNotEmpty(), fn ($query) => $query->whereIn('product_type_group_placement_id', $groupPlacementIds))
+            ->get()
+            ->groupBy('product_id');
+
+        $variantsByProductId = ProductVariant::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereIn('product_id', $productIds)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get()
+            ->groupBy('product_id');
+
+        $variantIds = $variantsByProductId->flatMap(fn (Collection $variants) => $variants->pluck('id'))->values();
+
+        $productSlotsByProductId = ProductFieldValue::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereIn('product_id', $productIds)
+            ->get()
+            ->groupBy('product_id')
+            ->map(fn (Collection $rows) => $rows->keyBy('field_binding_id'));
+
+        $variantSlots = $variantIds->isEmpty()
+            ? collect()
+            : VariantFieldValue::withoutWorkspaceScope()
+                ->where('workspace_id', $workspaceId)
+                ->whereIn('variant_id', $variantIds)
+                ->get()
+                ->keyBy(fn (VariantFieldValue $slot): string => $slot->variant_id.':'.$slot->field_binding_id);
+
+        $projections = [];
+        foreach ($collection as $product) {
+            $type = $types->get((string) $product->product_type_id);
+            if (! $type instanceof ProductType) {
+                throw new \RuntimeException('Product type missing for completeness projection.');
+            }
+
+            $groups = $groupsByTypeId->get((string) $type->id, collect());
+            $overrideStates = ($overridesByProductId->get($product->id) ?? collect())
+                ->pluck('is_active', 'product_type_group_placement_id');
+            $activeVariants = $variantsByProductId->get($product->id, collect());
+            $productSlots = $productSlotsByProductId->get($product->id, collect());
+
+            $projections[(int) $product->id] = $this->buildProjection(
+                $product,
+                $type,
+                $groups,
+                $overrideStates,
+                $activeVariants,
+                $productSlots,
+                $variantSlots,
+                $locale,
+            );
+        }
+
+        return $projections;
+    }
+
+    /**
+     * @param  Collection<int, ProductTypeGroupPlacement>  $groups
+     * @param  Collection<int, mixed>  $overrideStates
+     * @param  Collection<string|int, ProductFieldValue>  $productSlots
+     * @param  Collection<string, VariantFieldValue>  $variantSlots
+     */
+    private function buildProjection(
+        Product $product,
+        ProductType $type,
+        Collection $groups,
+        Collection $overrideStates,
+        Collection $activeVariants,
+        Collection $productSlots,
+        Collection $variantSlots,
+        string $locale,
+    ): ProductCompletenessProjection {
         $groupProjections = [];
         $missingProductBindingIds = [];
         $missingVariantCells = [];
@@ -205,6 +298,65 @@ final class ProductCompletenessService
             activeOptionalGroupPlacementIds: $activeOptionalGroupPlacementIds,
             inactiveOptionalGroupPlacementIds: $inactiveOptionalGroupPlacementIds,
         );
+    }
+
+    /**
+     * @param  list<string>  $typeIds
+     * @return Collection<string, Collection<int, ProductTypeGroupPlacement>>
+     */
+    private function loadGroupPlacements(string $workspaceId, array $typeIds): Collection
+    {
+        if ($typeIds === []) {
+            return collect();
+        }
+
+        return ProductTypeGroupPlacement::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereIn('product_type_id', $typeIds)
+            ->with([
+                'attributeGroup' => fn ($query) => $query->withoutGlobalScopes(),
+                'fieldPlacements' => fn ($query) => $query->withoutGlobalScopes()->orderBy('sort_order')->orderBy('id'),
+                'fieldPlacements.fieldBinding' => fn ($query) => $query->withoutGlobalScopes(),
+                'fieldPlacements.fieldBinding.fieldDefinition' => fn ($query) => $query->withoutGlobalScopes(),
+            ])
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn (ProductTypeGroupPlacement $group): string => (string) $group->product_type_id);
+    }
+
+    /**
+     * @param  Collection<int, ProductTypeGroupPlacement>  $groups
+     * @param  array<string, mixed>  $overrideStateMap
+     * @return array{0: Collection<int, mixed>, 1: Collection<int, mixed>}
+     */
+    private function requiredDynamicBindingIds(Collection $groups, Product $product, array $overrideStateMap): array
+    {
+        $requiredPlacements = $groups
+            ->filter(fn (ProductTypeGroupPlacement $group): bool => $group->attributeGroup?->status === 'active'
+                && $this->groupIsActive($group, $overrideStateMap))
+            ->flatMap(fn (ProductTypeGroupPlacement $group) => $group->fieldPlacements)
+            ->filter(fn ($placement): bool => (bool) $placement->required_for_completeness)
+            ->filter(function ($placement) use ($product): bool {
+                $binding = $placement->fieldBinding;
+                $definition = $binding?->fieldDefinition;
+
+                return $binding instanceof FieldBinding
+                    && $definition instanceof FieldDefinition
+                    && $this->bindingDefinitionIsEligible((string) $product->workspace_id, $binding, $definition);
+            });
+
+        $dynamicProductBindingIds = $requiredPlacements
+            ->filter(fn ($placement): bool => $placement->fieldBinding->object_type === FieldObjectType::Product
+                && $placement->fieldBinding->storage_type === AttributeStorageType::Dynamic)
+            ->pluck('field_binding_id')->unique()->values();
+
+        $dynamicVariantBindingIds = $requiredPlacements
+            ->filter(fn ($placement): bool => $placement->fieldBinding->object_type === FieldObjectType::ProductVariant
+                && $placement->fieldBinding->storage_type === AttributeStorageType::Dynamic)
+            ->pluck('field_binding_id')->unique()->values();
+
+        return [$dynamicProductBindingIds, $dynamicVariantBindingIds];
     }
 
     private function bindingDefinitionIsEligible(

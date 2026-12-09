@@ -79,6 +79,7 @@ use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
@@ -922,6 +923,32 @@ class ProductResource extends Resource
                         return $query->orderBy('lifecycle_status', $direction)->orderBy('id', $direction);
                     }),
 
+                TextColumn::make('data_state')
+                    ->label('Стан даних')
+                    ->getStateUsing(function (Product $record, ListProducts $livewire): string {
+                        $summary = $livewire->dataStateFor($record);
+                        $indicator = match (true) {
+                            $summary->redIssueCount > 0 => ' 🔴'.$summary->redIssueCount,
+                            $summary->yellowIssueCount > 0 => ' 🟡'.$summary->yellowIssueCount,
+                            default => '',
+                        };
+
+                        return $summary->percentage.'%'.$indicator;
+                    })
+                    ->badge()
+                    ->color(fn (Product $record, ListProducts $livewire): string => match ($livewire->dataStateFor($record)->band) {
+                        'red' => 'danger',
+                        'yellow' => 'warning',
+                        default => 'success',
+                    })
+                    ->tooltip(function (Product $record, ListProducts $livewire): string {
+                        $missing = $livewire->dataStateFor($record)->missing;
+
+                        return $missing === []
+                            ? 'Усі відстежувані поля заповнені'
+                            : 'Відсутні: '.implode(', ', $missing);
+                    }),
+
                 TextColumn::make('sync_channels')
                     ->label(__('product_channels.columns.channels'))
                     ->getStateUsing(fn (Product $record): array => $record->syncChannelSelections
@@ -1026,6 +1053,42 @@ class ProductResource extends Resource
                     ->relationship('brand', 'name')
                     ->multiple()
                     ->preload(),
+
+                TernaryFilter::make('missing_name')
+                    ->label('Без назви')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->where(fn (Builder $inner): Builder => $inner
+                            ->whereNull('products.name')
+                            ->orWhere('products.name', '')),
+                        false: fn (Builder $query): Builder => $query,
+                        blank: fn (Builder $query): Builder => $query,
+                    ),
+
+                TernaryFilter::make('missing_category')
+                    ->label('Без категорії')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereNull('products.category_id'),
+                        false: fn (Builder $query): Builder => $query,
+                        blank: fn (Builder $query): Builder => $query,
+                    ),
+
+                TernaryFilter::make('missing_brand')
+                    ->label('Без бренду')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereNull('products.brand_id'),
+                        false: fn (Builder $query): Builder => $query,
+                        blank: fn (Builder $query): Builder => $query,
+                    ),
+
+                TernaryFilter::make('missing_description')
+                    ->label('Без опису')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->where(fn (Builder $inner): Builder => $inner
+                            ->whereNull('products.description')
+                            ->orWhere('products.description', '')),
+                        false: fn (Builder $query): Builder => $query,
+                        blank: fn (Builder $query): Builder => $query,
+                    ),
 
                 SelectFilter::make('status')
                     ->label('Статус')

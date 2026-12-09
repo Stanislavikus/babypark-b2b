@@ -21,6 +21,8 @@ use App\Models\ProductVariant;
 use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Services\ProductStructure\ProductCompletenessService;
+use App\Support\ProductStructure\ProductCompletenessGroupProjection;
+use App\Support\ProductStructure\ProductCompletenessProjection;
 use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -300,6 +302,129 @@ class ProductCompletenessServiceTest extends TestCase
     }
 
     #[Test]
+    public function project_many_matches_singular_project_field_by_field(): void
+    {
+        $workspace = Workspace::query()->create(['name' => 'Batch Parity Workspace']);
+        $typeAlpha = ProductType::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'code' => 'parity_alpha_'.Str::lower(Str::random(6)),
+            'localized_labels' => ['en' => 'Alpha Type'],
+            'status' => 'active',
+            'is_default' => false,
+            'structure_revision' => 3,
+        ]);
+        $typeBeta = ProductType::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'code' => 'parity_beta_'.Str::lower(Str::random(6)),
+            'localized_labels' => ['en' => 'Beta Type'],
+            'status' => 'active',
+            'is_default' => false,
+            'structure_revision' => 7,
+        ]);
+
+        $alphaGroup = $this->groupPlacement($workspace, $typeAlpha, 'alpha_general');
+        $alphaBinding = $this->dynamicBinding($workspace, 'alpha_material', FieldObjectType::Product);
+        $this->place($workspace, $typeAlpha, $alphaGroup, $alphaBinding, required: true);
+
+        $betaRequiredGroup = $this->groupPlacement($workspace, $typeBeta, 'beta_core');
+        $betaOptionalGroup = $this->groupPlacement($workspace, $typeBeta, 'beta_optional', optional: true, defaultActive: false);
+        $betaProductBinding = $this->dynamicBinding($workspace, 'beta_finish', FieldObjectType::Product);
+        $betaOptionalBinding = $this->dynamicBinding($workspace, 'beta_optional_trait', FieldObjectType::Product);
+        $betaVariantBinding = $this->dynamicBinding($workspace, 'beta_variant_color', FieldObjectType::ProductVariant);
+        $this->place($workspace, $typeBeta, $betaRequiredGroup, $betaProductBinding, required: true);
+        $this->place($workspace, $typeBeta, $betaOptionalGroup, $betaOptionalBinding, required: true);
+        $this->place($workspace, $typeBeta, $betaRequiredGroup, $betaVariantBinding, required: true);
+
+        $alphaMissing = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'PAR-ALPHA-MISS',
+            'name' => 'Alpha Missing Material',
+            'is_active' => true,
+        ]);
+        $alphaMissing->forceFill(['product_type_id' => $typeAlpha->id])->save();
+
+        $alphaComplete = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'PAR-ALPHA-OK',
+            'name' => 'Alpha Complete Material',
+            'is_active' => true,
+        ]);
+        $alphaComplete->forceFill(['product_type_id' => $typeAlpha->id])->save();
+        ProductFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_id' => $alphaComplete->id,
+            'field_binding_id' => $alphaBinding->id,
+            'value_text' => 'cotton',
+        ]);
+
+        $betaWithOptionalGap = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'PAR-BETA-OPT',
+            'name' => 'Beta Optional Gap',
+            'is_active' => true,
+        ]);
+        $betaWithOptionalGap->forceFill(['product_type_id' => $typeBeta->id])->save();
+        ProductActiveOptionalGroup::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_id' => $betaWithOptionalGap->id,
+            'product_type_group_placement_id' => $betaOptionalGroup->id,
+            'is_active' => true,
+        ]);
+        ProductFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_id' => $betaWithOptionalGap->id,
+            'field_binding_id' => $betaProductBinding->id,
+            'value_text' => 'matte',
+        ]);
+        $betaVariantComplete = $this->variant($workspace, $betaWithOptionalGap, true);
+        VariantFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'variant_id' => $betaVariantComplete->id,
+            'field_binding_id' => $betaVariantBinding->id,
+            'value_text' => 'navy',
+        ]);
+
+        $betaVariantGap = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'PAR-BETA-VAR',
+            'name' => 'Beta Variant Gap',
+            'is_active' => true,
+        ]);
+        $betaVariantGap->forceFill(['product_type_id' => $typeBeta->id])->save();
+        ProductFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_id' => $betaVariantGap->id,
+            'field_binding_id' => $betaProductBinding->id,
+            'value_text' => 'gloss',
+        ]);
+        $filledVariant = $this->variant($workspace, $betaVariantGap, true);
+        $emptyVariant = $this->variant($workspace, $betaVariantGap, true);
+        VariantFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'variant_id' => $filledVariant->id,
+            'field_binding_id' => $betaVariantBinding->id,
+            'value_text' => 'red',
+        ]);
+
+        $products = collect([$alphaMissing, $alphaComplete, $betaWithOptionalGap, $betaVariantGap]);
+        $service = app(ProductCompletenessService::class);
+        $batched = $service->projectMany($products, 'uk');
+
+        foreach ($products as $product) {
+            $singular = $service->project($product->fresh(), 'uk');
+            $this->assertProjectionEquals(
+                $singular,
+                $batched[(int) $product->id],
+                'product '.$product->sku,
+            );
+        }
+    }
+
+    #[Test]
     public function projection_query_count_is_bounded_across_many_groups_and_variants(): void
     {
         [$workspace, $type, $product] = $this->fixture(includeGroup: false);
@@ -461,5 +586,46 @@ class ProductCompletenessServiceTest extends TestCase
             'sku' => 'COMP-V-'.Str::upper(Str::random(8)),
             'is_active' => $active,
         ]);
+    }
+
+    private function assertProjectionEquals(
+        ProductCompletenessProjection $expected,
+        ProductCompletenessProjection $actual,
+        string $context,
+    ): void {
+        $this->assertSame($expected->workspaceId, $actual->workspaceId, $context);
+        $this->assertSame($expected->productId, $actual->productId, $context);
+        $this->assertSame($expected->productTypeId, $actual->productTypeId, $context);
+        $this->assertSame($expected->structureRevision, $actual->structureRevision, $context);
+        $this->assertSame($expected->locale, $actual->locale, $context);
+        $this->assertSame($expected->requiredCount, $actual->requiredCount, $context);
+        $this->assertSame($expected->filledCount, $actual->filledCount, $context);
+        $this->assertSame($expected->percentage, $actual->percentage, $context);
+        $this->assertSame($expected->missingProductBindingIds, $actual->missingProductBindingIds, $context);
+        $this->assertSame($expected->missingVariantCells, $actual->missingVariantCells, $context);
+        $this->assertSame($expected->activeOptionalGroupPlacementIds, $actual->activeOptionalGroupPlacementIds, $context);
+        $this->assertSame($expected->inactiveOptionalGroupPlacementIds, $actual->inactiveOptionalGroupPlacementIds, $context);
+
+        $this->assertCount(count($expected->groups), $actual->groups, $context);
+        foreach ($expected->groups as $index => $expectedGroup) {
+            $actualGroup = $actual->groups[$index];
+            $this->assertGroupProjectionEquals($expectedGroup, $actualGroup, $context.' group '.$index);
+        }
+    }
+
+    private function assertGroupProjectionEquals(
+        ProductCompletenessGroupProjection $expected,
+        ProductCompletenessGroupProjection $actual,
+        string $context,
+    ): void {
+        $this->assertSame($expected->groupPlacementId, $actual->groupPlacementId, $context);
+        $this->assertSame($expected->attributeGroupId, $actual->attributeGroupId, $context);
+        $this->assertSame($expected->isOptional, $actual->isOptional, $context);
+        $this->assertSame($expected->isActive, $actual->isActive, $context);
+        $this->assertSame($expected->requiredCount, $actual->requiredCount, $context);
+        $this->assertSame($expected->filledCount, $actual->filledCount, $context);
+        $this->assertSame($expected->percentage, $actual->percentage, $context);
+        $this->assertSame($expected->missingProductBindingIds, $actual->missingProductBindingIds, $context);
+        $this->assertSame($expected->missingVariantCells, $actual->missingVariantCells, $context);
     }
 }
