@@ -26,7 +26,6 @@ use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
@@ -183,47 +182,70 @@ class AdobeProductAttributeStructureReconcileJobTest extends TestCase
     }
 
     #[Test]
-    public function concurrent_dispatches_for_the_same_account_do_not_run_reconcile_in_parallel(): void
+    public function duplicate_dispatches_for_the_same_account_enqueue_only_one_job(): void
     {
         $account = $this->createConnectorAccount();
-        $parallelDetected = false;
-        $inFlight = false;
-        $callCount = 0;
 
-        $transport = new RecordingConnectorHttpTransport(function (ConnectorOutboundRequest $request) use (&$parallelDetected, &$inFlight, &$callCount): ConnectorHttpResult {
+        AdobeProductAttributeStructureReconcileJob::dispatch(
+            (string) $account->workspace_id,
+            (string) $account->id,
+        );
+        AdobeProductAttributeStructureReconcileJob::dispatch(
+            (string) $account->workspace_id,
+            (string) $account->id,
+        );
+
+        $this->assertSame(1, DB::table('jobs')
+            ->where('queue', 'connectors')
+            ->where('payload', 'like', '%AdobeProductAttributeStructureReconcileJob%')
+            ->count());
+    }
+
+    #[Test]
+    public function attribute_structure_reconcile_does_not_run_while_overlap_lock_is_held(): void
+    {
+        $account = $this->createConnectorAccount();
+        $attributeListCalls = 0;
+
+        $transport = new RecordingConnectorHttpTransport(function (ConnectorOutboundRequest $request) use (&$attributeListCalls): ConnectorHttpResult {
             $uri = (string) $request->request->getUri();
 
             if (str_contains($uri, '/V1/products/attributes?')) {
-                if ($inFlight) {
-                    $parallelDetected = true;
-                }
-
-                $inFlight = true;
-                usleep(200_000);
-                $inFlight = false;
-                $callCount++;
+                $attributeListCalls++;
             }
 
             return $this->minimalAttributeStructureResponse($uri);
         });
         $this->app->instance(ConnectorHttpTransport::class, $transport);
 
-        $job = new AdobeProductAttributeStructureReconcileJob(
+        $overlapKey = 'laravel-queue-overlap:'
+            .AdobeProductAttributeStructureReconcileJob::class
+            .':adobe-product-attribute-structure:'
+            .(string) $account->workspace_id
+            .':'
+            .(string) $account->id;
+
+        $lock = Cache::lock($overlapKey, 1100);
+        $this->assertTrue($lock->get());
+
+        AdobeProductAttributeStructureReconcileJob::dispatch(
             (string) $account->workspace_id,
             (string) $account->id,
         );
-
-        Queue::connection('database_connectors')->push(clone $job);
-        Queue::connection('database_connectors')->push(clone $job);
 
         $worker = app('queue.worker')->setCache(Cache::store());
         $options = new WorkerOptions(timeout: 900, sleep: 0, maxTries: 1);
 
         $worker->runNextJob('database_connectors', 'connectors', $options);
-        $worker->runNextJob('database_connectors', 'connectors', $options);
 
-        $this->assertFalse($parallelDetected, 'Attribute structure reconciliation must not overlap for the same connector account.');
-        $this->assertGreaterThanOrEqual(1, $callCount);
+        $lock->release();
+
+        $this->assertSame(0, $attributeListCalls);
+        $this->assertDatabaseCount('failed_jobs', 0);
+        $this->assertSame(0, DB::table('jobs')
+            ->where('queue', 'connectors')
+            ->where('payload', 'like', '%AdobeProductAttributeStructureReconcileJob%')
+            ->count());
     }
 
     #[Test]
@@ -252,7 +274,7 @@ class AdobeProductAttributeStructureReconcileJobTest extends TestCase
             ->where('connector_account_id', $accountA->id)
             ->count());
         $this->assertSame(0, AdobeProductAttributeSet::withoutWorkspaceScope()
-            ->where('workspace_id', $accountB->id)
+            ->where('workspace_id', $workspaceB->id)
             ->where('connector_account_id', $accountB->id)
             ->count());
     }

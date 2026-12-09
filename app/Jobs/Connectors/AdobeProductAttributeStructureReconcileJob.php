@@ -48,7 +48,7 @@ class AdobeProductAttributeStructureReconcileJob implements ShouldBeUnique, Shou
     {
         return [
             (new WithoutOverlapping($this->overlapKey()))
-                ->releaseAfter(30)
+                ->dontRelease()
                 ->expireAfter(1100),
         ];
     }
