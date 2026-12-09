@@ -113,7 +113,6 @@ final class ProductMediaReadService
         $firstClassProductIds = ProductMedia::withoutWorkspaceScope()
             ->where('workspace_id', $workspaceId)
             ->whereIn('product_id', $productIds)
-            ->whereNull('locale')
             ->distinct()
             ->pluck('product_id')
             ->map(fn ($id): int => (int) $id)

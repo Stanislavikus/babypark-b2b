@@ -391,6 +391,30 @@ class MasterProductMediaFoundationTest extends TestCase
     }
 
     #[Test]
+    public function bulk_ordered_urls_matches_singular_when_only_localized_first_class_media_exists(): void
+    {
+        $legacyUrl = 'https://legacy.example.test/only-json.jpg';
+        $product = $this->product([$legacyUrl]);
+        $asset = $this->externalAsset('https://cdn.example.test/localized-only.jpg');
+
+        ProductMedia::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'product_id' => $product->id,
+            'media_asset_id' => $asset->id,
+            'role' => MediaRole::Primary,
+            'sort_order' => 0,
+            'locale' => 'en',
+        ]);
+
+        $readService = app(ProductMediaReadService::class);
+        $singular = $readService->orderedUrls($product);
+        $bulk = $readService->orderedUrlsByProductId(collect([$product->fresh()]))[(int) $product->id];
+
+        $this->assertSame($singular, $bulk);
+        $this->assertSame([], $singular);
+    }
+
+    #[Test]
     public function database_prevents_cross_workspace_product_asset_and_parent_links(): void
     {
         $product = $this->product();
