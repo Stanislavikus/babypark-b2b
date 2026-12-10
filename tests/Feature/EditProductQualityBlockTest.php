@@ -108,7 +108,8 @@ class EditProductQualityBlockTest extends TestCase
             ->assertSeeHtml('href="#bp-product-field-category_id"')
             ->assertSeeHtml('href="#bp-product-field-description"')
             ->assertSeeHtml('href="#bp-product-section-media"')
-            ->assertSeeHtml('href="#bp-product-field-brand_id"')
+            ->assertDontSee('href="#bp-product-field-brand_id"', false)
+            ->assertSee('Заповнюється в 1С')
             ->assertSeeHtml('href="#bp-product-section-characteristics"')
             ->assertSeeHtml('id="bp-product-field-name"')
             ->assertSeeHtml('id="bp-product-field-description"')
@@ -118,6 +119,49 @@ class EditProductQualityBlockTest extends TestCase
             ->assertSeeHtml('id="bp-product-section-characteristics"')
             ->assertSeeHtml('color:#991b1b')
             ->assertSeeHtml('color:#92400e');
+    }
+
+    #[Test]
+    public function quality_block_shows_brand_goto_when_brand_is_editable(): void
+    {
+        [$type, $binding] = $this->typeWithRequiredField();
+        $category = Category::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'name' => 'Brand goto category',
+        ]);
+
+        $product = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => null,
+            'sku' => 'QUALITY-BRAND-GOTO',
+            'name' => 'Editable brand product',
+            'category_id' => $category->id,
+            'brand_id' => null,
+            'description' => 'Has description',
+            'images' => json_encode(['https://cdn.example.test/brand-goto.jpg'], JSON_THROW_ON_ERROR),
+            'is_active' => true,
+        ]);
+        $product->forceFill(['product_type_id' => $type->id])->save();
+        ProductFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'product_id' => $product->id,
+            'field_binding_id' => $binding->id,
+            'value_text' => 'filled',
+        ]);
+
+        ProductVariant::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'product_id' => $product->id,
+            'onec_guid' => null,
+            'sku' => 'QUALITY-BRAND-V',
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($this->admin)
+            ->test(EditProduct::class, ['record' => $product->fresh()->getRouteKey()])
+            ->assertSeeHtml('href="#bp-product-field-brand_id"')
+            ->assertDontSee('bp-product-quality-onec-locked', false);
     }
 
     #[Test]

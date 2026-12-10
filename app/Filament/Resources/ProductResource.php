@@ -2621,11 +2621,18 @@ class ProductResource extends Resource
         $summary = app(ProductListDataStateService::class)
             ->summarizeForProducts(collect([$record]))[(int) $record->id];
 
-        return new HtmlString(self::buildDataQualityPanelHtml($summary));
+        return new HtmlString(self::buildDataQualityPanelHtml(
+            $summary,
+            self::isSourceOwned($record),
+            self::brandAssignmentIsReadOnly($record),
+        ));
     }
 
-    private static function buildDataQualityPanelHtml(ProductListDataStateSummary $summary): string
-    {
+    private static function buildDataQualityPanelHtml(
+        ProductListDataStateSummary $summary,
+        bool $nameReadOnly,
+        bool $brandReadOnly,
+    ): string {
         $badge = match ($summary->band) {
             'red' => ['#991b1b', '#fef2f2', 'border:1px solid #fecaca;'],
             'yellow' => ['#92400e', '#fffbeb', 'border:1px solid #fde68a;'],
@@ -2649,15 +2656,20 @@ class ProductResource extends Resource
         }
 
         $rows = collect($summary->missing)
-            ->map(function (string $label): string {
+            ->map(function (string $label) use ($nameReadOnly, $brandReadOnly): string {
                 $severity = self::dataQualityIssueSeverity($label);
                 $color = $severity === 'yellow' ? '#92400e' : '#991b1b';
                 $targetId = self::dataQualityAnchorId($label);
+                $action = match (true) {
+                    $label === 'Назва' && $nameReadOnly => self::dataQualityOnecLockedNote(),
+                    $label === 'Бренд' && $brandReadOnly => self::dataQualityOnecLockedNote(),
+                    default => self::dataQualityGotoLink($targetId),
+                };
 
                 return '<div class="bp-product-quality-row" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;'.
                     'padding:8px 0;border-bottom:1px solid #f3f4f6;flex-wrap:wrap;max-width:390px;">'.
                     '<span style="flex:1 1 160px;color:'.$color.';word-break:break-word;">'.e($label).'</span>'.
-                    self::dataQualityGotoLink($targetId).
+                    $action.
                     '</div>';
             })
             ->implode('');
@@ -2691,14 +2703,20 @@ class ProductResource extends Resource
         $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}t.scrollIntoView({behavior:'smooth',block:'center'});".
             "const scope=(t.id||'').startsWith('bp-product-field-')?t:(t.closest('.fi-sc-section')||t.parentElement);".
             'if(!scope){return;}'.
-            "const sels=['[contenteditable=true]','textarea','input:not([type=hidden])','select','.fi-select-input-btn','button'];".
-            'let f=null;for(let i=0;i<sels.length;i++){f=scope.querySelector(sels[i]);if(f){break;}}'.
-            'if(f){f.focus({preventScroll:true});}';
+            "const sels=['[contenteditable=true]','textarea','.fi-select-input-btn','select','input:not([type=hidden])','button'];".
+            "const ok=function(el){return el&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.getClientRects().length>0&&!el.closest('.fi-dropdown-panel');};".
+            'for(let i=0;i<sels.length;i++){const nodes=scope.querySelectorAll(sels[i]);for(let j=0;j<nodes.length;j++){if(ok(nodes[j])){nodes[j].focus({preventScroll:true});return;}}}';
 
         return '<a href="#'.$escapedTarget.'" class="bp-product-quality-goto" '.
             'style="flex:0 0 auto;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;'.
             'padding:0 8px;font-size:12px;font-weight:600;color:#2563eb;text-decoration:underline;white-space:nowrap;" '.
             'onclick="'.$script.'">Перейти</a>';
+    }
+
+    private static function dataQualityOnecLockedNote(): string
+    {
+        return '<span class="bp-product-quality-onec-locked" style="flex:0 0 auto;min-height:44px;display:inline-flex;align-items:center;'.
+            'padding:0 8px;font-size:12px;color:#6b7280;white-space:nowrap;">Заповнюється в 1С</span>';
     }
 
     private static function buildChannelWorkspaceHtml(?Product $record): HtmlString
