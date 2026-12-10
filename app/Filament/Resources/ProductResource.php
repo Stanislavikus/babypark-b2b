@@ -273,12 +273,12 @@ class ProductResource extends Resource
                         ->columns(2),
 
                     Section::make('Медіа')
-                        ->extraAttributes([
-                            'class' => 'bp-brand-media-section',
-                            'id' => 'bp-product-section-media',
-                        ], merge: true)
+                        ->extraAttributes(['class' => 'bp-brand-media-section'], merge: true)
                         ->description('Тут зберігаються вихідні зображення товару. Версії, підготовлені для окремих каналів, не дублюються в галереї.')
                         ->schema([
+                            Placeholder::make('quality_anchor_media')
+                                ->hiddenLabel()
+                                ->content(new HtmlString('<span id="bp-product-section-media" aria-hidden="true" style="display:block;height:0;overflow:hidden;"></span>')),
                             Placeholder::make('workspace_media')
                                 ->hiddenLabel()
                                 ->content(fn (?Product $record): HtmlString => self::buildMediaWorkspaceHtml($record)),
@@ -536,9 +536,11 @@ class ProductResource extends Resource
                         ]),
 
                     Section::make('Характеристики')
-                        ->extraAttributes(['id' => 'bp-product-section-characteristics'], merge: true)
                         ->description('Групи визначаються типом товару. Обов’язкові поля показуються першими; поля каналу сюди не дублюються.')
                         ->schema([
+                            Placeholder::make('quality_anchor_characteristics')
+                                ->hiddenLabel()
+                                ->content(new HtmlString('<span id="bp-product-section-characteristics" aria-hidden="true" style="display:block;height:0;overflow:hidden;"></span>')),
                             Placeholder::make('workspace_attributes')
                                 ->hiddenLabel()
                                 ->content(fn (?Product $record): HtmlString => self::buildAttributeGroupsHtml($record)),
@@ -2686,7 +2688,7 @@ class ProductResource extends Resource
     private static function dataQualityGotoLink(string $targetId): string
     {
         $escapedTarget = e($targetId);
-        $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}t.scrollIntoView({behavior:'smooth',block:'center'});const focusable=t.querySelector('input,select,textarea,button,[contenteditable=true],.fi-select-input,[tabindex]');if(focusable){focusable.focus({preventScroll:true});}";
+        $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}const scrollTarget=t.closest('.fi-sc-section')||t;t.scrollIntoView({behavior:'smooth',block:'center'});const scope=t.closest('.fi-sc-section')||t.parentElement;const focusable=scope?.querySelector('input,select,textarea,button,[contenteditable=true],.fi-select-input-btn,[tabindex]:not([tabindex=\'-1\'])');if(focusable){focusable.focus({preventScroll:true});}";
 
         return '<a href="#'.$escapedTarget.'" class="bp-product-quality-goto" '.
             'style="flex:0 0 auto;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;'.
