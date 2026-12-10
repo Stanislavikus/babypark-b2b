@@ -73,18 +73,13 @@ class EditProductQualityBlockTest extends TestCase
     public function quality_block_matches_list_data_state_summary_with_goto_links_and_severity(): void
     {
         [$type, $binding] = $this->typeWithRequiredField();
-        $category = Category::withoutWorkspaceScope()->create([
-            'workspace_id' => $this->workspace->id,
-            'onec_guid' => (string) Str::uuid(),
-            'name' => 'Quality category',
-        ]);
 
         $product = Product::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
             'onec_guid' => (string) Str::uuid(),
             'sku' => 'QUALITY-BLOCK-1',
             'name' => 'Quality block product',
-            'category_id' => $category->id,
+            'category_id' => null,
             'brand_id' => null,
             'description' => null,
             'images' => [],
@@ -104,17 +99,15 @@ class EditProductQualityBlockTest extends TestCase
 
         $this->assertSame('red', $summary->band);
         $this->assertContains('Тканина', $summary->missing);
-        $this->assertContains('Бренд', $summary->missing);
-
         Livewire::actingAs($this->admin)
             ->test(EditProduct::class, ['record' => $product->getRouteKey()])
             ->assertSee('data-testid="product-quality-panel"', false)
             ->assertSee($summary->percentage.'%', false)
             ->assertSee('Тканина')
-            ->assertSee('Бренд')
-            ->assertSee('Опис')
-            ->assertSee('Медіа')
             ->assertSee('Перейти')
+            ->assertSeeHtml('href="#bp-product-field-category_id"')
+            ->assertSeeHtml('href="#bp-product-field-description"')
+            ->assertSeeHtml('href="#bp-product-section-media"')
             ->assertSeeHtml('href="#bp-product-field-brand_id"')
             ->assertSeeHtml('href="#bp-product-section-characteristics"')
             ->assertSeeHtml('id="bp-product-field-name"')
@@ -167,7 +160,8 @@ class EditProductQualityBlockTest extends TestCase
         Livewire::actingAs($this->admin)
             ->test(EditProduct::class, ['record' => $product->getRouteKey()])
             ->assertSee('Усе заповнено')
-            ->assertSee('100%');
+            ->assertSee('100%')
+            ->assertDontSee('bp-product-quality-goto');
     }
 
     #[Test]
@@ -193,8 +187,8 @@ class EditProductQualityBlockTest extends TestCase
         Livewire::actingAs($this->admin)
             ->test(EditProduct::class, ['record' => $product->getRouteKey()])
             ->assertSee($summary->percentage.'%', false)
-            ->assertSee('Категорія')
             ->assertSee('Тканина')
+            ->assertSeeHtml('href="#bp-product-field-category_id"')
             ->assertDontSee($foreignType->code);
     }
 

@@ -2688,7 +2688,12 @@ class ProductResource extends Resource
     private static function dataQualityGotoLink(string $targetId): string
     {
         $escapedTarget = e($targetId);
-        $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}const scrollTarget=t.closest('.fi-sc-section')||t;t.scrollIntoView({behavior:'smooth',block:'center'});const scope=t.closest('.fi-sc-section')||t.parentElement;const focusable=scope?.querySelector('input,select,textarea,button,[contenteditable=true],.fi-select-input-btn,[tabindex]:not([tabindex=\'-1\'])');if(focusable){focusable.focus({preventScroll:true});}";
+        $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}t.scrollIntoView({behavior:'smooth',block:'center'});".
+            "const scope=(t.id||'').startsWith('bp-product-field-')?t:(t.closest('.fi-sc-section')||t.parentElement);".
+            'if(!scope){return;}'.
+            "const sels=['[contenteditable=true]','textarea','input:not([type=hidden])','select','.fi-select-input-btn','button'];".
+            'let f=null;for(let i=0;i<sels.length;i++){f=scope.querySelector(sels[i]);if(f){break;}}'.
+            'if(f){f.focus({preventScroll:true});}';
 
         return '<a href="#'.$escapedTarget.'" class="bp-product-quality-goto" '.
             'style="flex:0 0 auto;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;'.
