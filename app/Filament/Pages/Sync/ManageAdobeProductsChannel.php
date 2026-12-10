@@ -11,6 +11,9 @@ use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\User;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
+use App\Services\Sync\AdobeProductRemoteDeleteAuthorizationService;
+use App\Services\Sync\AdobeProductRemoteDeleteMerchantService;
+use App\Services\Sync\AdobeProductRemoteDeletePreview;
 use App\Services\Sync\AdobeProductsExportLiveAuthorizationService;
 use App\Services\Sync\AdobeProductsExportPreviewAuthorizationService;
 use App\Services\Sync\ProductChannelSelectionService;
@@ -21,6 +24,9 @@ use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandi
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
@@ -34,6 +40,7 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Locked;
 
 class ManageAdobeProductsChannel extends Page implements HasTable
@@ -67,6 +74,8 @@ class ManageAdobeProductsChannel extends Page implements HasTable
     public bool $canRunPreview = false;
 
     public bool $canOpenExecution = false;
+
+    public bool $canExecuteRemoteMagentoActions = false;
 
     public static function canAccess(array $parameters = []): bool
     {
@@ -217,13 +226,16 @@ class ManageAdobeProductsChannel extends Page implements HasTable
                     ->tooltip(__('product_channels.workbench.actions.open'))
                     ->slideOver()
                     ->schema(fn (Schema $schema): Schema => ProductResource::infolist($schema))
-                    ->extraModalFooterActions(fn (Product $record): array => [
-                        Action::make('open_full_page_footer')
-                            ->label(__('product_channels.workbench.actions.open_full'))
-                            ->icon('heroicon-m-arrow-top-right-on-square')
-                            ->color('gray')
-                            ->url(ProductResource::getUrl('view', ['record' => $record])),
-                    ]),
+                    ->extraModalFooterActions(fn (Product $record): array => array_merge(
+                        $this->productRemoteMagentoFooterActions($record),
+                        [
+                            Action::make('open_full_page_footer')
+                                ->label(__('product_channels.workbench.actions.open_full'))
+                                ->icon('heroicon-m-arrow-top-right-on-square')
+                                ->color('gray')
+                                ->url(ProductResource::getUrl('view', ['record' => $record])),
+                        ],
+                    )),
                 Action::make('removeFromChannel')
                     ->label(__('product_channels.actions.remove_single'))
                     ->icon('heroicon-o-trash')
@@ -491,5 +503,180 @@ class ManageAdobeProductsChannel extends Page implements HasTable
             && ($this->canRunPreview
                 || app(AdobeProductsExportLiveAuthorizationService::class)
                     ->isEligibleLiveTarget($user, $workspace, $this->accountId));
+        $this->canExecuteRemoteMagentoActions = app(AdobeProductRemoteDeleteAuthorizationService::class)
+            ->canExecute($user, $workspace, $this->accountId);
+    }
+
+    /** @return array<string, Action> */
+    private function productRemoteMagentoFooterActions(Product $record): array
+    {
+        if (! $this->canExecuteRemoteMagentoActions) {
+            return [];
+        }
+
+        return [
+            'remote_disable_in_magento' => Action::make('remote_disable_in_magento')
+                ->label(__('product_channels.workbench.remote_delete.disable.label'))
+                ->color('gray')
+                ->requiresConfirmation()
+                ->action(function () use ($record): void {
+                    $this->executeRemoteDisable($record);
+                }),
+            'remote_delete_in_magento' => Action::make('remote_delete_in_magento')
+                ->label(__('product_channels.workbench.remote_delete.delete.label'))
+                ->color('danger')
+                ->modalDescription(__('product_channels.workbench.remote_delete.delete.description'))
+                ->schema(fn (): array => $this->remoteDeleteConfirmationSchema($record))
+                ->action(function (array $data) use ($record): void {
+                    $this->executeRemoteDelete($record, (string) ($data['confirmed_sku'] ?? ''));
+                }),
+        ];
+    }
+
+    /** @return array<int, mixed> */
+    private function remoteDeleteConfirmationSchema(Product $record): array
+    {
+        return [
+            Placeholder::make('remote_delete_preview')
+                ->label(__('product_channels.workbench.remote_delete.preview.heading'))
+                ->content(fn (): HtmlString => $this->remoteDeletePreviewHtml($record)),
+            TextInput::make('confirmed_sku')
+                ->label(__('product_channels.workbench.remote_delete.delete.confirm_sku_label'))
+                ->required()
+                ->autocomplete('off'),
+        ];
+    }
+
+    private function remoteDeletePreviewHtml(Product $record): HtmlString
+    {
+        $preview = $this->remoteDeletePreview($record);
+        $lines = [
+            __('product_channels.workbench.remote_delete.preview.sku', ['sku' => $preview->sku]),
+        ];
+
+        if ($preview->name !== null) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.name', ['name' => $preview->name]);
+        }
+
+        if ($preview->entityId !== null) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.entity_id', ['id' => $preview->entityId]);
+        }
+
+        if ($preview->status !== null) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.status', ['status' => $preview->status]);
+        }
+
+        if ($preview->typeId !== null) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.type', ['type' => $preview->typeId]);
+        }
+
+        if ($preview->configurableChildCount !== null) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.child_count', [
+                'count' => $preview->configurableChildCount,
+            ]);
+        }
+
+        foreach ($preview->warningKeys as $warningKey) {
+            $lines[] = __($warningKey);
+        }
+
+        if ($preview->isBlocked()) {
+            $lines[] = __('product_channels.workbench.remote_delete.preview.blocked', [
+                'reason' => (string) $preview->blockingReasonCode,
+            ]);
+        }
+
+        return new HtmlString('<div class="space-y-1 text-sm">'.implode('<br>', array_map(
+            static fn (string $line): string => e($line),
+            $lines,
+        )).'</div>');
+    }
+
+    private function remoteDeletePreview(Product $record): AdobeProductRemoteDeletePreview
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+
+        return app(AdobeProductRemoteDeleteMerchantService::class)->preview(
+            $user,
+            $workspace,
+            $this->accountId,
+            $record,
+        );
+    }
+
+    private function executeRemoteDisable(Product $record): void
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->firstOrFail();
+
+        $result = app(AdobeProductRemoteDeleteMerchantService::class)->disable($user, $workspace, $account, $record);
+
+        Notification::make()
+            ->title(__('product_channels.workbench.remote_delete.disable.notification', [
+                'outcome' => $result->outcome->value,
+            ]))
+            ->success()
+            ->send();
+    }
+
+    private function executeRemoteDelete(Product $record, string $confirmedSku): void
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+
+        $preview = $this->remoteDeletePreview($record);
+
+        if ($preview->isBlocked()) {
+            Notification::make()
+                ->title(__('product_channels.workbench.remote_delete.delete.blocked'))
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        if (! hash_equals($preview->sku, $confirmedSku)) {
+            Notification::make()
+                ->title(__('product_channels.workbench.remote_delete.delete.sku_mismatch'))
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->firstOrFail();
+
+        $result = app(AdobeProductRemoteDeleteMerchantService::class)->delete(
+            $user,
+            $workspace,
+            $account,
+            $record,
+            $confirmedSku,
+        );
+
+        $notification = Notification::make()
+            ->title(__('product_channels.workbench.remote_delete.delete.notification', [
+                'outcome' => $result->outcome->value,
+            ]));
+
+        if ($result->outcome->value === 'synchronized') {
+            $notification->success();
+        } else {
+            $notification->warning();
+        }
+
+        $notification->send();
     }
 }

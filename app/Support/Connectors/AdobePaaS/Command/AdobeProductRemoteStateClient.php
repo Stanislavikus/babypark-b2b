@@ -158,6 +158,22 @@ final class AdobeProductRemoteStateClient
     /**
      * @return array{0: ?ConnectorHttpResult, 1: ?ConnectorTransportException}
      */
+    public function deleteProduct(
+        AdobePaaSRequestContext $context,
+        string $sku,
+    ): array {
+        return $this->send(
+            $this->requestFactory->buildDelete(
+                $context,
+                $sku,
+                $this->newSigningContext(),
+            ),
+        );
+    }
+
+    /**
+     * @return array{0: ?ConnectorHttpResult, 1: ?ConnectorTransportException}
+     */
     public function getConfigurableOptions(
         AdobePaaSRequestContext $context,
         string $parentSku,

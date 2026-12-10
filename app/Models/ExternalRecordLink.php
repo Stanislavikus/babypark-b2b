@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ExternalRecordLinkRemoteCatalogPresence;
 use App\Enums\ExternalRecordLinkTrustOrigin;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
@@ -24,6 +25,7 @@ class ExternalRecordLink extends Model
         'external_identifier',
         'trust_origin',
         'external_record_discriminator',
+        'remote_catalog_presence',
         'established_by_workspace_user_id',
         'established_at',
     ];
@@ -32,6 +34,7 @@ class ExternalRecordLink extends Model
     {
         return [
             'established_at' => 'datetime',
+            'remote_catalog_presence' => ExternalRecordLinkRemoteCatalogPresence::class,
         ];
     }
 

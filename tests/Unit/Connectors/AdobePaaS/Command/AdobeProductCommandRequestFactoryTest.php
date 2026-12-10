@@ -8,6 +8,7 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredState;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaDesiredEntry;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaRole;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductRemoteMediaMetadataEntry;
+use App\Support\Connectors\Exceptions\ConnectorAccountSettingsValidationException;
 use App\Support\Connectors\OAuth1\OAuth1Credentials;
 use App\Support\Connectors\OAuth1\OAuth1RequestSigner;
 use App\Support\Connectors\OAuth1\OAuth1SigningContext;
@@ -74,6 +75,38 @@ class AdobeProductCommandRequestFactoryTest extends TestCase
         $this->assertSame('SKU-TEST-1', $payload['product']['sku']);
         $this->assertSame('simple', $payload['product']['type_id']);
         $this->assertSame(100, $payload['product']['price']);
+    }
+
+    #[Test]
+    public function delete_request_uses_store_scoped_product_path_and_oauth_signature(): void
+    {
+        $request = $this->factory->buildDelete($this->context, 'SKU-TEST-1', $this->signingContext);
+        $expectedUrl = 'https://shop.example.com/rest/default/V1/products/SKU-TEST-1';
+        $expectedAuthorization = (new OAuth1RequestSigner)->sign(
+            'DELETE',
+            $expectedUrl,
+            null,
+            null,
+            $this->context->credentials,
+            $this->signingContext,
+        );
+
+        $this->assertSame('DELETE', $request->getMethod());
+        $this->assertSame($expectedUrl, (string) $request->getUri());
+        self::assertSameOAuth1AuthorizationHeader($expectedAuthorization, $request->getHeaderLine('Authorization'));
+    }
+
+    #[Test]
+    public function delete_request_rejects_reserved_all_store_scope(): void
+    {
+        $context = new AdobePaaSRequestContext(
+            baseUrl: 'https://shop.example.com',
+            storeCode: 'all',
+            credentials: $this->context->credentials,
+        );
+
+        $this->expectException(ConnectorAccountSettingsValidationException::class);
+        $this->factory->buildDelete($context, 'SKU-TEST-1', $this->signingContext);
     }
 
     #[Test]

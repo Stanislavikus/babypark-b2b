@@ -7182,6 +7182,29 @@ PO-2 remains open for later merchant-configurable independent contexts.
 
 Do not silently map internal lifecycle to destructive Adobe deletion.
 
+##### E13a. Explicit merchant-initiated remote delete [Resolved: owner decision 2026-12-10]
+
+Magento V1 may expose **one explicit merchant-initiated remote delete** per platform
+Product. This operation is **manual only**, invoked deliberately from the merchant
+product-channel work surface. It is **never** derived from internal lifecycle events
+(`Product.is_active`, variant deactivation/removal, availability, platform hard-delete,
+scheduler, queue, or bulk paths).
+
+Behavior:
+
+- The platform **does not** delete the `Product` or `ProductVariant` records.
+- The DELETE targets only the Adobe product identified by the trusted
+  `ExternalRecordLink` (fresh store-scoped GET + `entity_id` match required before
+  DELETE; fail closed when trust is missing or mismatched).
+- `ExternalRecordLink` rows are **retained** for audit; when remote absence is
+  confirmed, `remote_catalog_presence = deleted_in_remote` records «deleted in Magento»
+  without removing the link.
+- `SyncRunItem → Product` remains `ON DELETE RESTRICT`.
+- After DELETE, a fresh GET must classify trusted known-missing for success; any other
+  post-delete state is ambiguous reconciliation with **no automatic retry**.
+
+Deactivate/unpublish semantics in the E13 table above are unchanged.
+
 **Semantic separation (frozen — Stage 3-0):**
 
 - **Active execution input:** active/sellable variants used for normal Product

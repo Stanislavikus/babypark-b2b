@@ -4,6 +4,7 @@ namespace App\Support\Connectors\AdobePaaS\Command;
 
 use App\Support\Connectors\AdobePaaS\AdobePaaSBaseUrl;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
+use App\Support\Connectors\AdobePaaS\AdobePaaSStoreCode;
 use App\Support\Connectors\AdobePaaS\Exceptions\InvalidAdobePaaSRequestContextException;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaDesiredEntry;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaRole;
@@ -87,6 +88,22 @@ final class AdobeProductCommandRequestFactory
             $context,
             '/V1/products/'.rawurlencode($desiredState->sku),
             $this->encodeParentProductEnvelope($desiredState),
+            $signingContext,
+        );
+    }
+
+    public function buildDelete(
+        AdobePaaSRequestContext $context,
+        string $sku,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        AdobePaaSStoreCode::parse($context->storeCode);
+
+        return $this->buildSignedRequest(
+            'DELETE',
+            $context,
+            '/V1/products/'.rawurlencode($sku),
+            null,
             $signingContext,
         );
     }
