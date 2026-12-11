@@ -807,6 +807,38 @@ class ProductChannelWorkspaceUiTest extends TestCase
     }
 
     #[Test]
+    public function remove_from_channel_table_action_removes_product_from_selection_without_notification_failure(): void
+    {
+        $account = $this->createConnectorAccount(overrides: [
+            'connection_status' => ConnectorAccountConnectionStatus::Connected,
+        ]);
+        $configuration = $this->createProductsExportConfiguration($account->id);
+        $kept = $this->createProduct('CHANNEL-REMOVE-KEEP');
+        $removed = $this->createProduct('CHANNEL-REMOVE-GONE');
+
+        app(ProductChannelSelectionService::class)->add(
+            $this->actor,
+            $this->workspace,
+            $configuration->id,
+            [$kept->id, $removed->id],
+        );
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertSet('selectedProductCount', 2)
+            ->assertTableActionVisible('removeFromChannel', $removed)
+            ->callTableAction('removeFromChannel', $removed)
+            ->assertNotified()
+            ->assertSet('selectedProductCount', 1);
+
+        $this->assertSame(
+            [$kept->id],
+            app(SyncProductSelectionService::class)
+                ->selectedProductIds($configuration->refresh()),
+        );
+    }
+
+    #[Test]
     public function master_products_bulk_actions_mutate_the_same_channel_membership(): void
     {
         $account = $this->createConnectorAccount();
