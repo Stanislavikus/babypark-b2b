@@ -11,6 +11,7 @@ concurrency:
 jobs:
   mysql-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 100
 
     services:
       mysql:
@@ -136,6 +137,7 @@ jobs:
         run: vendor/bin/pint --test --verbose --format=json --output-to-file=test-results/product-import/pint-report.json --output-format=json
 
       - name: Full test suite (MySQL)
+        timeout-minutes: 80
         run: php artisan test
 
       - name: Git diff check
