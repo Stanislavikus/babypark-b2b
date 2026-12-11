@@ -16,7 +16,10 @@ final class AdobeProductRemoteDeleteAuthorizationService
 
     public function canExecute(User $actor, Workspace $workspace, string $connectorAccountId): bool
     {
-        if ($actor->customer_id === null) {
+        // Merchant staff users have no customer_id and are the only users that can be workspace
+        // members (see WorkspaceMembership::belongs). Customer-linked B2B buyer users must never
+        // run remote Magento delete/disable.
+        if ($actor->customer_id !== null) {
             return false;
         }
 

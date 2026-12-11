@@ -4,6 +4,7 @@ namespace Tests\Feature\Sync;
 
 use App\Enums\ExternalRecordLinkRemoteCatalogPresence;
 use App\Enums\SyncLiveOutcome;
+use App\Models\Customer;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -239,7 +240,7 @@ class AdobeProductRemoteDeleteTest extends TestCase
     }
 
     #[Test]
-    public function staff_user_without_customer_id_cannot_execute_remote_delete(): void
+    public function merchant_staff_user_with_permissions_and_eligible_live_target_can_execute_remote_delete(): void
     {
         $workspace = $this->defaultWorkspace();
         $account = $this->createConnectorAccount($workspace);
@@ -249,8 +250,47 @@ class AdobeProductRemoteDeleteTest extends TestCase
             WorkspacePermissions::MANAGE_WORKSPACE_ACCESS,
         ]);
 
+        $this->assertTrue(
+            app(AdobeProductRemoteDeleteAuthorizationService::class)->canExecute($staff, $workspace, $account->id),
+        );
+    }
+
+    #[Test]
+    public function merchant_staff_user_without_manage_workspace_access_cannot_execute_remote_delete(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $staff = User::factory()->create(['customer_id' => null]);
+        $this->grantExactWorkspacePermissions($workspace, $staff, [
+            WorkspacePermissions::RUN_SYNC_LIVE,
+        ]);
+
         $this->assertFalse(
             app(AdobeProductRemoteDeleteAuthorizationService::class)->canExecute($staff, $workspace, $account->id),
+        );
+    }
+
+    #[Test]
+    public function customer_linked_user_cannot_execute_remote_delete(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $customer = Customer::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'name' => 'Remote Delete Customer',
+            'login' => 'remote-delete-'.Str::random(6),
+            'password' => 'password',
+            'is_active' => true,
+        ]);
+        $buyer = User::factory()->create(['customer_id' => $customer->id]);
+        $this->grantExactWorkspacePermissions($workspace, $buyer, [
+            WorkspacePermissions::RUN_SYNC_LIVE,
+            WorkspacePermissions::MANAGE_WORKSPACE_ACCESS,
+        ]);
+
+        $this->assertFalse(
+            app(AdobeProductRemoteDeleteAuthorizationService::class)->canExecute($buyer, $workspace, $account->id),
         );
     }
 
