@@ -328,20 +328,26 @@ final class SyncPreviewFindingPresenter
                 : SyncPreviewRemediationActionability::PermissionRequired);
 
         if ($code === SyncPreviewFindingCode::AttributeSetUnconfigured && $context->canManageMappings) {
+            $destinations = [
+                $this->connectorSetupDestination($context, $actionability),
+            ];
+
+            if (! $context->connectorSetupChanged()) {
+                $destinations[] = new SyncPreviewRemediationDestinationPresentation(
+                    area: SyncPreviewRemediationArea::CategoryMapping,
+                    actionability: SyncPreviewRemediationActionability::ActionAvailable,
+                    label: __('magento_structure.title'),
+                    actionLabel: __('magento_structure.actions.open_structure'),
+                    actionUrl: $context->magentoStructureUrl(),
+                    statusMessage: null,
+                );
+            }
+
             return new SyncPreviewFindingPresentation(
                 summary: __($code->messageKey()),
                 fieldContext: $fieldContext,
                 variantContext: $variantContext,
-                destinations: [
-                    new SyncPreviewRemediationDestinationPresentation(
-                        area: SyncPreviewRemediationArea::CategoryMapping,
-                        actionability: SyncPreviewRemediationActionability::ActionAvailable,
-                        label: __('magento_structure.title'),
-                        actionLabel: __('magento_structure.actions.open_structure'),
-                        actionUrl: $context->magentoStructureUrl(),
-                        statusMessage: null,
-                    ),
-                ],
+                destinations: $destinations,
             );
         }
 
