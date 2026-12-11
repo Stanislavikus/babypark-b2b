@@ -10,7 +10,6 @@ use App\Services\Sync\AdobeMagentoStructureReadService;
 use App\Services\Sync\AdobeMagentoStructureRefreshDispatchService;
 use App\Services\Sync\AdobeMagentoStructureRefreshReadService;
 use App\Services\Sync\ConnectorCategoryMappingMutationService;
-use App\Services\Sync\MagentoCategoryMappingSuggestionService;
 use App\Services\Sync\SyncDataSetupLandingService;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandingPermission;
