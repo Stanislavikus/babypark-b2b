@@ -243,7 +243,8 @@ class MasterProductWorkspaceShellTest extends TestCase
             ->assertSee('2 медіа · поточний Master-набір')
             ->assertSee('Стан у Master')
             ->assertSee('Окремо для кожного каналу')
-            ->assertSee('Готовність до конкретної дії перевіряється окремо для B2B або каналу публікації.');
+            ->assertSee('data-testid="product-quality-panel"', false)
+            ->assertSee('Перейти');
     }
 
     #[Test]
