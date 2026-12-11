@@ -32,6 +32,7 @@ use App\Services\Availability\MasterInventoryMutationService;
 use App\Services\Availability\MasterInventoryReadService;
 use App\Services\Catalog\BrandManager;
 use App\Services\Catalog\ProductCategoryTreeOptions;
+use App\Services\Catalog\ProductListDataStateService;
 use App\Services\Catalog\ProductMediaReadService;
 use App\Services\Catalog\ProductWorkspaceSummaryService;
 use App\Services\Catalog\TagManager;
@@ -45,6 +46,7 @@ use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductMagentoClassificationEditor;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\AdminAvailabilityPresenter;
+use App\Support\Catalog\ProductListDataStateSummary;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\ProductFields\AdminProductMargin;
 use App\Support\ProductFields\MarginToggle;
@@ -201,6 +203,7 @@ class ProductResource extends Resource
                                 ->required()
                                 ->maxLength(255)
                                 ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
+                                ->extraAttributes(['id' => 'bp-product-field-name'], merge: true)
                                 ->columnSpanFull(),
                             RichEditor::make('description')
                                 ->label('Опис')
@@ -236,7 +239,10 @@ class ProductResource extends Resource
                                         'redo',
                                     ],
                                 ])
-                                ->extraAttributes(['class' => 'bp-product-description-editor'])
+                                ->extraAttributes([
+                                    'class' => 'bp-product-description-editor',
+                                    'id' => 'bp-product-field-description',
+                                ], merge: true)
                                 ->columnSpanFull(),
                             TextInput::make('sku')
                                 ->label('Артикул / SKU')
@@ -267,9 +273,12 @@ class ProductResource extends Resource
                         ->columns(2),
 
                     Section::make('Медіа')
-                        ->extraAttributes(['class' => 'bp-brand-media-section'])
+                        ->extraAttributes(['class' => 'bp-brand-media-section'], merge: true)
                         ->description('Тут зберігаються вихідні зображення товару. Версії, підготовлені для окремих каналів, не дублюються в галереї.')
                         ->schema([
+                            Placeholder::make('quality_anchor_media')
+                                ->hiddenLabel()
+                                ->content(new HtmlString('<span id="bp-product-section-media" aria-hidden="true" style="display:block;height:0;overflow:hidden;"></span>')),
                             Placeholder::make('workspace_media')
                                 ->hiddenLabel()
                                 ->content(fn (?Product $record): HtmlString => self::buildMediaWorkspaceHtml($record)),
@@ -529,6 +538,9 @@ class ProductResource extends Resource
                     Section::make('Характеристики')
                         ->description('Групи визначаються типом товару. Обов’язкові поля показуються першими; поля каналу сюди не дублюються.')
                         ->schema([
+                            Placeholder::make('quality_anchor_characteristics')
+                                ->hiddenLabel()
+                                ->content(new HtmlString('<span id="bp-product-section-characteristics" aria-hidden="true" style="display:block;height:0;overflow:hidden;"></span>')),
                             Placeholder::make('workspace_attributes')
                                 ->hiddenLabel()
                                 ->content(fn (?Product $record): HtmlString => self::buildAttributeGroupsHtml($record)),
@@ -623,6 +635,7 @@ class ProductResource extends Resource
                         ->schema([
                             Select::make('category_id')
                                 ->label('Категорія')
+                                ->extraAttributes(['id' => 'bp-product-field-category_id'], merge: true)
                                 ->options(fn (?Product $record): array => app(ProductCategoryTreeOptions::class)->selectableOptions(
                                     (string) app(WorkspaceContext::class)->current()->id,
                                     $record?->category_id === null ? null : (int) $record->category_id,
@@ -632,6 +645,7 @@ class ProductResource extends Resource
                                 ->preload(),
                             Select::make('brand_id')
                                 ->label('Бренд')
+                                ->extraAttributes(['id' => 'bp-product-field-brand_id'], merge: true)
                                 ->options(fn (?Product $record): array => app(BrandManager::class)->selectableOptions(
                                     (string) app(WorkspaceContext::class)->id(),
                                     filled($record?->brand_id) ? (string) $record->brand_id : null,
@@ -884,6 +898,13 @@ class ProductResource extends Resource
                     ))
                     ->toggleable(in_array('brand', $toggleable)),
 
+                TextColumn::make('category.name')
+                    ->label('Категорія')
+                    ->sortable()
+                    ->placeholder('—')
+                    ->formatStateUsing(fn (?string $state): string => filled($state) ? $state : '—')
+                    ->toggleable(in_array('category', $toggleable)),
+
                 // 5. Ціна — placeholder until admin/base sale price model is resolved (Follow-up 3)
                 TextColumn::make('admin_sale_price')
                     ->label('Ціна')
@@ -969,11 +990,6 @@ class ProductResource extends Resource
                     ->sortable()
                     ->placeholder('—')
                     ->toggleable(in_array('barcode_ean', $toggleable), isToggledHiddenByDefault: true),
-
-                TextColumn::make('category.name')
-                    ->label('Категорія')
-                    ->sortable()
-                    ->toggleable(in_array('category', $toggleable), isToggledHiddenByDefault: true),
 
                 TextColumn::make('rrp')
                     ->label('РРЦ')
@@ -2602,28 +2618,105 @@ class ProductResource extends Resource
             );
         }
 
-        $service = app(ProductWorkspaceSummaryService::class);
-        $basic = $service->basicCompleteness($record);
-        $structure = $service->structureCompleteness($record);
+        $summary = app(ProductListDataStateService::class)
+            ->summarizeForProducts(collect([$record]))[(int) $record->id];
 
-        $basicText = $basic['missing'] === []
-            ? 'Основні Master-дані заповнені'
-            : 'Додатково можна заповнити: '.implode(', ', $basic['missing']);
+        return new HtmlString(self::buildDataQualityPanelHtml(
+            $summary,
+            self::isSourceOwned($record),
+            self::brandAssignmentIsReadOnly($record),
+        ));
+    }
 
-        $missingStructure = $structure['missing_product'] + $structure['missing_variant'];
-        $structureText = $structure['total'] === 0
-            ? 'Обов’язкових характеристик немає'
-            : ($missingStructure === 0
-                ? 'Обов’язкові характеристики заповнені'
-                : 'Потрібно заповнити обов’язкових характеристик: '.$missingStructure);
+    private static function buildDataQualityPanelHtml(
+        ProductListDataStateSummary $summary,
+        bool $nameReadOnly,
+        bool $brandReadOnly,
+    ): string {
+        $badge = match ($summary->band) {
+            'red' => ['#991b1b', '#fef2f2', 'border:1px solid #fecaca;'],
+            'yellow' => ['#92400e', '#fffbeb', 'border:1px solid #fde68a;'],
+            default => ['#166534', '#ecfdf5', 'border:1px solid #bbf7d0;'],
+        };
 
-        return new HtmlString(
-            '<div><strong>Master</strong></div>'.
-            '<div style="margin-top:4px;color:#6b7280;">'.e($basicText).'</div>'.
-            '<div style="margin-top:10px;"><strong>Характеристики</strong></div>'.
-            '<div style="margin-top:4px;color:#6b7280;">'.e($structureText).'</div>'.
-            '<div style="margin-top:8px;font-size:11px;color:#9ca3af;">Готовність до конкретної дії перевіряється окремо для B2B або каналу публікації.</div>'
-        );
+        $header =
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">'.
+                '<strong>Стан даних</strong>'.
+                '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;'.
+                'font-size:12px;font-weight:600;color:'.$badge[0].';background:'.$badge[1].';'.$badge[2].'">'.
+                e((string) $summary->percentage).'%'.
+                '</span>'.
+            '</div>';
+
+        if ($summary->missing === []) {
+            return '<div class="bp-product-quality-panel" data-testid="product-quality-panel" style="max-width:390px;overflow-x:hidden;">'.
+                $header.
+                '<div style="margin-top:10px;padding:10px 0;color:#166534;">Усе заповнено</div>'.
+                '</div>';
+        }
+
+        $rows = collect($summary->missing)
+            ->map(function (string $label) use ($nameReadOnly, $brandReadOnly): string {
+                $severity = self::dataQualityIssueSeverity($label);
+                $color = $severity === 'yellow' ? '#92400e' : '#991b1b';
+                $targetId = self::dataQualityAnchorId($label);
+                $action = match (true) {
+                    $label === 'Назва' && $nameReadOnly => self::dataQualityOnecLockedNote(),
+                    $label === 'Бренд' && $brandReadOnly => self::dataQualityOnecLockedNote(),
+                    default => self::dataQualityGotoLink($targetId),
+                };
+
+                return '<div class="bp-product-quality-row" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;'.
+                    'padding:8px 0;border-bottom:1px solid #f3f4f6;flex-wrap:wrap;max-width:390px;">'.
+                    '<span style="flex:1 1 160px;color:'.$color.';word-break:break-word;">'.e($label).'</span>'.
+                    $action.
+                    '</div>';
+            })
+            ->implode('');
+
+        return '<div class="bp-product-quality-panel" data-testid="product-quality-panel" style="max-width:390px;overflow-x:hidden;">'.
+            $header.
+            '<div style="margin-top:8px;">'.$rows.'</div>'.
+            '</div>';
+    }
+
+    private static function dataQualityIssueSeverity(string $label): string
+    {
+        return in_array($label, ['Бренд', 'Опис', 'Медіа'], true) ? 'yellow' : 'red';
+    }
+
+    private static function dataQualityAnchorId(string $label): string
+    {
+        return match ($label) {
+            'Назва' => 'bp-product-field-name',
+            'Опис' => 'bp-product-field-description',
+            'Категорія' => 'bp-product-field-category_id',
+            'Бренд' => 'bp-product-field-brand_id',
+            'Медіа' => 'bp-product-section-media',
+            default => 'bp-product-section-characteristics',
+        };
+    }
+
+    private static function dataQualityGotoLink(string $targetId): string
+    {
+        $escapedTarget = e($targetId);
+        $script = "event.preventDefault();const t=document.getElementById('{$targetId}');if(!t){return;}t.scrollIntoView({behavior:'smooth',block:'center'});".
+            "const scope=(t.id||'').startsWith('bp-product-field-')?t:(t.closest('.fi-sc-section')||t.parentElement);".
+            'if(!scope){return;}'.
+            "const sels=['[contenteditable=true]','textarea','.fi-select-input-btn','select','input:not([type=hidden])','button'];".
+            "const ok=function(el){return el&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.getClientRects().length>0&&!el.closest('.fi-dropdown-panel');};".
+            'for(let i=0;i<sels.length;i++){const nodes=scope.querySelectorAll(sels[i]);for(let j=0;j<nodes.length;j++){if(ok(nodes[j])){nodes[j].focus({preventScroll:true});return;}}}';
+
+        return '<a href="#'.$escapedTarget.'" class="bp-product-quality-goto" '.
+            'style="flex:0 0 auto;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;'.
+            'padding:0 8px;font-size:12px;font-weight:600;color:#2563eb;text-decoration:underline;white-space:nowrap;" '.
+            'onclick="'.$script.'">Перейти</a>';
+    }
+
+    private static function dataQualityOnecLockedNote(): string
+    {
+        return '<span class="bp-product-quality-onec-locked" style="flex:0 0 auto;min-height:44px;display:inline-flex;align-items:center;'.
+            'padding:0 8px;font-size:12px;color:#6b7280;white-space:nowrap;">Заповнюється в 1С</span>';
     }
 
     private static function buildChannelWorkspaceHtml(?Product $record): HtmlString
