@@ -17,6 +17,7 @@ final class ConnectorCategoryMapping extends Model
         'connector_account_id',
         'category_id',
         'external_category_id',
+        'adobe_product_attribute_set_id',
     ];
 
     public function workspace(): BelongsTo
@@ -32,5 +33,10 @@ final class ConnectorCategoryMapping extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
+    }
+
+    public function adobeProductAttributeSet(): BelongsTo
+    {
+        return $this->belongsTo(AdobeProductAttributeSet::class, 'adobe_product_attribute_set_id');
     }
 }

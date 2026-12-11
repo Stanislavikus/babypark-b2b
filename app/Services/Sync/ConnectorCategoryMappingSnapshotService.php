@@ -9,7 +9,7 @@ final class ConnectorCategoryMappingSnapshotService
     private const string REVISION_PREFIX = 'platform.connector-category-mapping-revision.v1';
 
     /**
-     * @return list<array{category_id: int, external_category_id: string}>
+     * @return list<array{category_id: int, external_category_id: string, adobe_product_attribute_set_id: ?string}>
      */
     public function payload(string $workspaceId, string $connectorAccountId): array
     {
@@ -18,10 +18,13 @@ final class ConnectorCategoryMappingSnapshotService
             ->where('connector_account_id', $connectorAccountId)
             ->orderBy('category_id')
             ->orderBy('external_category_id')
-            ->get(['category_id', 'external_category_id'])
+            ->get(['category_id', 'external_category_id', 'adobe_product_attribute_set_id'])
             ->map(static fn (ConnectorCategoryMapping $mapping): array => [
                 'category_id' => (int) $mapping->category_id,
                 'external_category_id' => (string) $mapping->external_category_id,
+                'adobe_product_attribute_set_id' => $mapping->adobe_product_attribute_set_id !== null
+                    ? (string) $mapping->adobe_product_attribute_set_id
+                    : null,
             ])
             ->all();
     }
@@ -32,7 +35,7 @@ final class ConnectorCategoryMappingSnapshotService
     }
 
     /**
-     * @param  list<array{category_id: int, external_category_id: string}>  $payload
+     * @param  list<array{category_id: int, external_category_id: string, adobe_product_attribute_set_id: ?string}>  $payload
      */
     public function revisionFromPayload(array $payload): string
     {
@@ -47,7 +50,16 @@ final class ConnectorCategoryMappingSnapshotService
                     return $categoryCompare;
                 }
 
-                return strcmp($left['external_category_id'], $right['external_category_id']);
+                $externalCompare = strcmp($left['external_category_id'], $right['external_category_id']);
+
+                if ($externalCompare !== 0) {
+                    return $externalCompare;
+                }
+
+                return strcmp(
+                    (string) ($left['adobe_product_attribute_set_id'] ?? ''),
+                    (string) ($right['adobe_product_attribute_set_id'] ?? ''),
+                );
             },
         );
 

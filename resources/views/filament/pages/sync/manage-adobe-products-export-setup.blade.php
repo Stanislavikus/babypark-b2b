@@ -43,6 +43,12 @@
       </div>
     </x-filament::section>
 
+    <p class="text-sm">
+      <x-filament::link :href="\App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId])" data-testid="sync-data-setup-structure-link">
+        {{ __('magento_structure.actions.open_structure') }}
+      </x-filament::link>
+    </p>
+
     <form wire:submit="save" novalidate>
       {{ $this->form }}
 

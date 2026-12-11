@@ -12,6 +12,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withSchedule(function ($schedule) {
         $schedule->command('reservations:expire')->everyMinute()->withoutOverlapping();
+        $schedule->command('connectors:dispatch-adobe-magento-structure-refresh')->everyTwoHours();
     })
     ->withMiddleware(function (Middleware $middleware) {
         //
