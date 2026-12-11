@@ -2,10 +2,8 @@
 
 namespace App\Services\Sync;
 
-use App\Enums\ConnectorStructureRefreshRunStatus;
 use App\Jobs\Connectors\AdobeMagentoStructureRefreshJob;
 use App\Models\ConnectorAccount;
-use App\Models\ConnectorStructureRefreshRun;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Workspace\WorkspaceAuthorization;
@@ -17,6 +15,7 @@ final class AdobeMagentoStructureRefreshDispatchService
 {
     public function __construct(
         private readonly WorkspaceAuthorization $workspaceAuthorization,
+        private readonly AdobeMagentoStructureRefreshReadService $refreshReadService,
     ) {}
 
     public function dispatch(User $actor, Workspace $workspace, string $connectorAccountId): void
@@ -43,13 +42,9 @@ final class AdobeMagentoStructureRefreshDispatchService
             throw new AuthorizationException('This action is unauthorized.');
         }
 
-        $running = ConnectorStructureRefreshRun::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('connector_account_id', $account->id)
-            ->where('status', ConnectorStructureRefreshRunStatus::Running)
-            ->exists();
+        $this->refreshReadService->failStaleRunningRuns($account);
 
-        if ($running) {
+        if ($this->refreshReadService->isRunning($account)) {
             throw new AuthorizationException(__('magento_structure.refresh.already_running'));
         }
 

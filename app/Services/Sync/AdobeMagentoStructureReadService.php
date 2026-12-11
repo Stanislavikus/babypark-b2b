@@ -20,6 +20,7 @@ final class AdobeMagentoStructureReadService
     public function __construct(
         private readonly AdobeRemoteCatalogProjectionService $remoteCatalogProjection,
         private readonly MagentoCategoryMappingSuggestionService $suggestionService,
+        private readonly AdobeMagentoStructureAttributeSetReadService $attributeSetReadService,
     ) {}
 
     /**
@@ -151,6 +152,7 @@ final class AdobeMagentoStructureReadService
             ])
             ->get();
 
+        $requiredCounts = $this->attributeSetReadService->requiredCountsForSets($account, $sets);
         $summaries = [];
 
         foreach ($sets as $set) {
@@ -158,7 +160,7 @@ final class AdobeMagentoStructureReadService
                 'name' => (string) $set->name,
                 'group_count' => (int) $set->groups_count,
                 'field_count' => (int) $set->memberships_count,
-                'required_count' => 0,
+                'required_count' => $requiredCounts[(string) $set->id] ?? 0,
             ];
         }
 

@@ -9,9 +9,12 @@ use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductCategory;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorStructureRefreshRun;
+use App\Services\Connectors\AdobeProductAttributeStructureReconciler;
+use App\Services\Connectors\AdobeProductCategoryCatalogueReconciler;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshotResolver;
 use App\Support\Connectors\AdobePaaS\RemoteCatalog\AdobeRemoteCatalogCategoryCatalogueReader;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -21,12 +24,15 @@ final class AdobeMagentoStructureRefreshService
         private readonly AdobePaaSRequestContextFactory $contextFactory,
         private readonly AdobeConnectorAccountTargetSnapshotResolver $targetResolver,
         private readonly AdobeRemoteCatalogCategoryCatalogueReader $categoryCatalogueReader,
-        private readonly \App\Services\Connectors\AdobeProductCategoryCatalogueReconciler $categoryCatalogueReconciler,
-        private readonly \App\Services\Connectors\AdobeProductAttributeStructureReconciler $attributeStructureReconciler,
+        private readonly AdobeProductCategoryCatalogueReconciler $categoryCatalogueReconciler,
+        private readonly AdobeProductAttributeStructureReconciler $attributeStructureReconciler,
+        private readonly AdobeMagentoStructureRefreshReadService $refreshReadService,
     ) {}
 
     public function refresh(ConnectorAccount $account): ConnectorStructureRefreshRun
     {
+        $this->refreshReadService->failStaleRunningRuns($account);
+
         $started = microtime(true);
         $before = $this->captureInventory($account);
 
@@ -80,7 +86,7 @@ final class AdobeMagentoStructureRefreshService
         }
     }
 
-  /**
+    /**
      * @return array<string, mixed>
      */
     private function captureInventory(ConnectorAccount $account): array
@@ -115,7 +121,7 @@ final class AdobeMagentoStructureRefreshService
     }
 
     /**
-     * @param  iterable<int, \Illuminate\Database\Eloquent\Model>  $rows
+     * @param  iterable<int, Model>  $rows
      * @return array<string, array<string, mixed>>
      */
     private function indexRows(iterable $rows, string $key): array
@@ -183,9 +189,7 @@ final class AdobeMagentoStructureRefreshService
                 continue;
             }
 
-            if (($before[$id]['last_seen_at'] ?? null) !== ($row['last_seen_at'] ?? null)
-                && ($before[$id]['first_seen_at'] ?? null) !== ($row['first_seen_at'] ?? null)
-            ) {
+            if (($before[$id]['name'] ?? null) !== ($row['name'] ?? null)) {
                 $changed++;
             }
         }

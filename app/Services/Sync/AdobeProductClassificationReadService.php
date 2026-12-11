@@ -286,7 +286,7 @@ final class AdobeProductClassificationReadService
                 } else {
                     $attributeBlockers[] = 'product_attribute_set_override_unavailable';
                 }
-            } elseif ($categoryDefaultSet instanceof AdobeProductAttributeSet) {
+            } elseif ($categoryDefaultSet instanceof AdobeProductAttributeSet && $categoryDefaultSet->missing_since === null) {
                 $effectiveSet = $categoryDefaultSet;
                 $attributeSetSource = 'category_mapping_default';
             } elseif ($categoryMapping?->adobe_product_attribute_set_id !== null) {

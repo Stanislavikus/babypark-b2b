@@ -93,6 +93,40 @@ class AdobeProductClassificationReadServiceTest extends TestCase
     }
 
     #[Test]
+    public function missing_category_mapping_attribute_set_is_blocker_instead_of_product_type_default(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $category = $this->category($workspace, 'Strollers');
+        $product = $this->product($workspace, $category);
+        $categorySet = $this->attributeSet($account, 12, 'Category Default');
+        $defaultSet = $this->attributeSet($account, 9, 'Type Default');
+
+        $categorySet->forceFill(['missing_since' => now()])->save();
+
+        ConnectorCategoryMapping::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'category_id' => $category->id,
+            'external_category_id' => '7',
+            'adobe_product_attribute_set_id' => $categorySet->id,
+        ]);
+        AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'product_type_id' => $product->product_type_id,
+            'adobe_product_attribute_set_id' => $defaultSet->id,
+        ]);
+
+        $result = $this->service->resolve($account, $product);
+
+        $this->assertContains('category_mapping_attribute_set_unavailable', $result->blockers);
+        $this->assertNotSame('category_mapping_default', $result->attributeSetSource);
+        $this->assertNotSame('product_type_default', $result->attributeSetSource);
+        $this->assertFalse($result->isReady());
+    }
+
+    #[Test]
     public function category_mapping_default_attribute_set_outranks_product_type_default(): void
     {
         $workspace = $this->defaultWorkspace();

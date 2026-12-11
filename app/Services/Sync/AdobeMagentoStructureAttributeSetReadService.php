@@ -13,8 +13,15 @@ use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
+use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
+use Illuminate\Support\Collection;
+
 final class AdobeMagentoStructureAttributeSetReadService
 {
+    public function __construct(
+        private readonly AuthoritativeConnectorSchemaSnapshotResolver $snapshotResolver,
+    ) {}
+
     /**
      * @return array{
      *     sets: list<array{id: string, name: string, provider_attribute_set_id: int}>,
@@ -160,10 +167,15 @@ final class AdobeMagentoStructureAttributeSetReadService
             return [];
         }
 
+        $snapshot = $this->snapshotResolver->resolveSnapshot($account);
+
+        if ($snapshot === null) {
+            return [];
+        }
+
         $fields = ConnectorSchemaSnapshotField::withoutWorkspaceScope()
-            ->where('workspace_id', $account->workspace_id)
+            ->where('snapshot_id', $snapshot->id)
             ->whereIn('external_field_key', $externalKeys)
-            ->orderByDesc('created_at')
             ->get();
 
         $indexed = [];
@@ -190,6 +202,67 @@ final class AdobeMagentoStructureAttributeSetReadService
         }
 
         return $indexed;
+    }
+
+    /**
+     * @param  Collection<int, AdobeProductAttributeSet>  $sets
+     * @return array<string, int> keyed by attribute set id
+     */
+    public function requiredCountsForSets(ConnectorAccount $account, Collection $sets): array
+    {
+        if ($sets->isEmpty()) {
+            return [];
+        }
+
+        $setIds = $sets->pluck('id')->all();
+
+        $memberships = AdobeProductAttributeSetMembership::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereIn('adobe_product_attribute_set_id', $setIds)
+            ->whereNull('missing_since')
+            ->get();
+
+        $lineageIds = $memberships->pluck('adobe_product_attribute_lineage_id')->unique()->values()->all();
+
+        $lineages = AdobeProductAttributeLineage::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereIn('id', $lineageIds)
+            ->whereNull('missing_since')
+            ->get()
+            ->keyBy('id');
+
+        $fieldMeta = $this->snapshotFieldMetadata(
+            $account,
+            $lineages->pluck('last_external_field_key')->filter()->unique()->values()->all(),
+        );
+
+        $membershipsBySet = $memberships->groupBy('adobe_product_attribute_set_id');
+        $counts = [];
+
+        foreach ($sets as $set) {
+            $required = 0;
+
+            foreach ($membershipsBySet->get($set->id, collect()) as $membership) {
+                $lineage = $lineages->get($membership->adobe_product_attribute_lineage_id);
+
+                if (! $lineage instanceof AdobeProductAttributeLineage) {
+                    continue;
+                }
+
+                $fieldKey = (string) $lineage->last_external_field_key;
+                $meta = $fieldMeta[$fieldKey] ?? null;
+
+                if (($meta['is_required'] ?? false) === true) {
+                    $required++;
+                }
+            }
+
+            $counts[(string) $set->id] = $required;
+        }
+
+        return $counts;
     }
 
     /**

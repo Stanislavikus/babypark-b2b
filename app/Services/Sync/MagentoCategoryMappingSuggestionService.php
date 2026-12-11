@@ -22,8 +22,8 @@ final class MagentoCategoryMappingSuggestionService
 
     /**
      * @param  Collection<int, Category>  $masterCategories
-     * @param  Collection<int, AdobeProductCategory>  $magentoCategories keyed by external_category_id
-     * @param  Collection<int, ConnectorCategoryMapping>  $mappings keyed by category_id
+     * @param  Collection<int, AdobeProductCategory>  $magentoCategories  keyed by external_category_id
+     * @param  Collection<int, ConnectorCategoryMapping>  $mappings  keyed by category_id
      * @return array<int, array{
      *     category_id: int,
      *     external_category_id: ?string,
@@ -114,25 +114,22 @@ final class MagentoCategoryMappingSuggestionService
             return [];
         }
 
-        $rows = RemoteCatalogSnapshotItemCategory::withoutWorkspaceScope()
+        $setIdByItemId = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
             ->where('workspace_id', $account->workspace_id)
-            ->whereIn('snapshot_item_id', $itemIds->keys())
-            ->join(
-                'remote_catalog_snapshot_items',
-                'remote_catalog_snapshot_items.id',
-                '=',
-                'remote_catalog_snapshot_item_categories.snapshot_item_id',
-            )
-            ->get([
-                'remote_catalog_snapshot_item_categories.external_category_id',
-                'remote_catalog_snapshot_items.external_attribute_set_id',
-            ]);
+            ->where('snapshot_id', $snapshot->id)
+            ->whereIn('id', $itemIds->keys())
+            ->pluck('external_attribute_set_id', 'id');
+
+        $categoryRows = RemoteCatalogSnapshotItemCategory::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->whereIn('snapshot_item_id', $setIdByItemId->keys())
+            ->get(['snapshot_item_id', 'external_category_id']);
 
         $counts = [];
 
-        foreach ($rows as $row) {
+        foreach ($categoryRows as $row) {
             $externalId = (string) $row->external_category_id;
-            $setId = $row->external_attribute_set_id;
+            $setId = $setIdByItemId->get($row->snapshot_item_id);
 
             if (! is_int($setId) && ! ctype_digit((string) $setId)) {
                 continue;
