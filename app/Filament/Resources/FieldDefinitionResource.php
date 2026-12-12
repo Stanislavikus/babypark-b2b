@@ -5,10 +5,15 @@ namespace App\Filament\Resources;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
+use App\Filament\Resources\FieldDefinitionResource\Pages\CreateFieldDefinition;
 use App\Filament\Resources\FieldDefinitionResource\Pages\EditFieldDefinition;
 use App\Filament\Resources\FieldDefinitionResource\Pages\ListFieldDefinitions;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Support\Fields\FieldDefinitionGovernance;
+use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -181,7 +186,8 @@ class FieldDefinitionResource extends Resource
                     ->options(collect(AttributeStatus::cases())->mapWithKeys(fn (AttributeStatus $status) => [$status->value => $status->label()])->all()),
             ])
             ->recordActions([
-                EditAction::make(),
+                EditAction::make()
+                    ->visible(fn (FieldDefinition $record): bool => self::canEditRecord($record)),
             ])
             ->toolbarActions([]);
     }
@@ -190,21 +196,60 @@ class FieldDefinitionResource extends Resource
     {
         return [
             'index' => ListFieldDefinitions::route('/'),
+            'create' => CreateFieldDefinition::route('/create'),
             'edit' => EditFieldDefinition::route('/{record}/edit'),
         ];
     }
 
+    /**
+     * @return array<string, string>
+     */
+    public static function productFieldGroupOptions(): array
+    {
+        return collect(config('attribute_dictionary.groups'))
+            ->except(['contacts', 'commercial_terms'])
+            ->all();
+    }
+
     public static function getCreateAuthorizationResponse(): Response
     {
-        return Response::deny();
+        $user = auth()->user();
+        $workspace = app(WorkspaceContext::class)->current();
+
+        if (! $user instanceof User || ! $workspace instanceof Workspace) {
+            return Response::deny();
+        }
+
+        return app(FieldDefinitionGovernance::class)->creatableScopes($user, $workspace) !== []
+            ? Response::allow()
+            : Response::deny();
+    }
+
+    public static function getEditAuthorizationResponse(Model $record): Response
+    {
+        if (! $record instanceof FieldDefinition) {
+            return Response::deny();
+        }
+
+        return self::canEditRecord($record)
+            ? Response::allow()
+            : Response::deny();
     }
 
     public static function getDeleteAuthorizationResponse(Model $record): Response
     {
-        if ($record instanceof FieldDefinition && $record->scope !== AttributeScope::System) {
-            return Response::allow();
+        return Response::deny();
+    }
+
+    public static function canEditRecord(FieldDefinition $record): bool
+    {
+        $user = auth()->user();
+        $workspace = app(WorkspaceContext::class)->current();
+
+        if (! $user instanceof User || ! $workspace instanceof Workspace) {
+            return false;
         }
 
-        return Response::deny();
+        return app(FieldDefinitionGovernance::class)->canEdit($user, $workspace, $record);
     }
 }
