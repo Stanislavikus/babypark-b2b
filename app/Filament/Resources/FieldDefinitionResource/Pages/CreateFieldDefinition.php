@@ -30,6 +30,8 @@ class CreateFieldDefinition extends CreateRecord
 {
     protected static string $resource = FieldDefinitionResource::class;
 
+    public ?string $lastSuggestedCode = null;
+
     public static function canAccess(array $parameters = []): bool
     {
         return FieldDefinitionResource::getCreateAuthorizationResponse()->allowed();
@@ -65,13 +67,11 @@ class CreateFieldDefinition extends CreateRecord
                             ->maxLength(255)
                             ->live(onBlur: true)
                             ->afterStateUpdated(function ($state, callable $set, callable $get): void {
-                                if (filled($get('code'))) {
+                                if (! is_string($state) || $state === '') {
                                     return;
                                 }
-                                $scope = AttributeScope::tryFrom((string) $get('scope')) ?? AttributeScope::WorkspaceCustom;
-                                if (is_string($state) && $state !== '') {
-                                    $set('code', FieldDefinitionCodeGenerator::suggestFromUkTitle($state, $scope));
-                                }
+
+                                $this->applySuggestedCodeFromTitle($get, $set, $state);
                             }),
                         TextInput::make('localized_labels.ru')
                             ->label('Назва (російською)')
@@ -146,15 +146,7 @@ class CreateFieldDefinition extends CreateRecord
                                     ->native(false)
                                     ->live()
                                     ->afterStateUpdated(function ($state, callable $set, callable $get): void {
-                                        if (filled($get('code'))) {
-                                            return;
-                                        }
-                                        $uk = (string) ($get('localized_labels.uk') ?? '');
-                                        if ($uk === '') {
-                                            return;
-                                        }
-                                        $scope = AttributeScope::tryFrom((string) $state) ?? AttributeScope::WorkspaceCustom;
-                                        $set('code', FieldDefinitionCodeGenerator::suggestFromUkTitle($uk, $scope));
+                                        $this->applySuggestedCodeFromScope($get, $set, $state);
                                     }),
                             ],
                         Checkbox::make('confirm_distinct_field')
@@ -182,9 +174,9 @@ class CreateFieldDefinition extends CreateRecord
         $assignment = FieldAssignmentLevel::tryFrom((string) ($data['assignment_level'] ?? ''));
 
         if ($scope === null || $dataType === null || $assignment === null) {
-            throw ValidationException::withMessages([
+            throw $this->formValidationException(ValidationException::withMessages([
                 'data_type' => 'Заповніть усі кроки майстра.',
-            ]);
+            ]));
         }
 
         $labels = [
@@ -204,11 +196,74 @@ class CreateFieldDefinition extends CreateRecord
             confirmDistinctField: (bool) ($data['confirm_distinct_field'] ?? false),
         );
 
-        $definition = app(FieldDefinitionMutationService::class)->create($actor, $workspace, $payload);
+        try {
+            $definition = app(FieldDefinitionMutationService::class)->create($actor, $workspace, $payload);
+        } catch (ValidationException $exception) {
+            throw $this->formValidationException($exception);
+        }
 
         session()->flash('field_definition_created_notice', $this->placementNotice($workspace, $payload->productTypeId, $definition->code));
 
         return $definition;
+    }
+
+    private function formValidationException(ValidationException $exception): ValidationException
+    {
+        $messages = [];
+
+        foreach ($exception->errors() as $field => $fieldMessages) {
+            $messages[str_starts_with($field, 'data.') ? $field : 'data.'.$field] = $fieldMessages;
+        }
+
+        return ValidationException::withMessages($messages);
+    }
+
+    private function applySuggestedCodeFromTitle(callable $get, callable $set, string $ukTitle): void
+    {
+        $scope = AttributeScope::tryFrom((string) $get('scope')) ?? AttributeScope::WorkspaceCustom;
+
+        if (! $this->shouldReplaceCodeWithSuggestion((string) ($get('code') ?? ''))) {
+            return;
+        }
+
+        $this->assignSuggestedCode($set, $ukTitle, $scope);
+    }
+
+    private function applySuggestedCodeFromScope(callable $get, callable $set, mixed $scopeState): void
+    {
+        $uk = (string) ($get('localized_labels.uk') ?? '');
+
+        if ($uk === '') {
+            return;
+        }
+
+        $scope = AttributeScope::tryFrom((string) $scopeState) ?? AttributeScope::WorkspaceCustom;
+
+        if (! $this->shouldReplaceCodeWithSuggestion((string) ($get('code') ?? ''))) {
+            return;
+        }
+
+        $this->assignSuggestedCode($set, $uk, $scope);
+    }
+
+    private function shouldReplaceCodeWithSuggestion(string $currentCode): bool
+    {
+        if ($currentCode === '') {
+            return true;
+        }
+
+        if ($this->lastSuggestedCode === null) {
+            return false;
+        }
+
+        return $currentCode === $this->lastSuggestedCode;
+    }
+
+    private function assignSuggestedCode(callable $set, string $ukTitle, AttributeScope $scope): void
+    {
+        $suggested = FieldDefinitionCodeGenerator::suggestFromUkTitle($ukTitle, $scope);
+        $set('code', $suggested);
+        $this->lastSuggestedCode = $suggested;
     }
 
     protected function getRedirectUrl(): string
