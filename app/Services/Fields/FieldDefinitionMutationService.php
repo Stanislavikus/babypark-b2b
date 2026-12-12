@@ -199,6 +199,8 @@ final class FieldDefinitionMutationService
         array $bindings,
         string $fieldGroupCode,
     ): void {
+        $platformOwnerStructureWrites = false;
+
         $group = AttributeGroup::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)
             ->where('code', $fieldGroupCode)
@@ -225,6 +227,7 @@ final class FieldDefinitionMutationService
                     'localized_labels' => ['uk' => config('attribute_dictionary.groups.'.$fieldGroupCode, $fieldGroupCode)],
                     'status' => 'active',
                 ]);
+                $platformOwnerStructureWrites = true;
             } else {
                 throw new AuthorizationException('This action is unauthorized.');
             }
@@ -256,6 +259,7 @@ final class FieldDefinitionMutationService
                     'is_optional' => false,
                     'default_active' => true,
                 ]);
+                $platformOwnerStructureWrites = true;
             } else {
                 throw new AuthorizationException('This action is unauthorized.');
             }
@@ -276,12 +280,22 @@ final class FieldDefinitionMutationService
                 continue;
             }
 
-            $this->placeFieldBindingForPlatformOwner(
+            if ($this->placeFieldBindingForPlatformOwner(
                 $workspace,
                 $productType,
                 $groupPlacement,
                 $binding,
-            );
+            )) {
+                $platformOwnerStructureWrites = true;
+            }
+        }
+
+        if (
+            ! $structurePermitted
+            && FieldDefinitionGovernance::isPlatformOwner($actor)
+            && $platformOwnerStructureWrites
+        ) {
+            ProductType::withoutWorkspaceScope()->whereKey($productType->id)->increment('structure_revision');
         }
     }
 
@@ -290,7 +304,7 @@ final class FieldDefinitionMutationService
         ProductType $productType,
         ProductTypeGroupPlacement $groupPlacement,
         FieldBinding $binding,
-    ): void {
+    ): bool {
         $placement = ProductTypeFieldPlacement::withoutWorkspaceScope()
             ->where('product_type_id', $productType->id)
             ->where('field_binding_id', $binding->id)
@@ -304,6 +318,13 @@ final class FieldDefinitionMutationService
             'sort_order' => $binding->sort_order,
             'required_for_completeness' => false,
         ]);
-        $placement->save();
+
+        if (! $placement->exists || $placement->isDirty()) {
+            $placement->save();
+
+            return true;
+        }
+
+        return false;
     }
 }

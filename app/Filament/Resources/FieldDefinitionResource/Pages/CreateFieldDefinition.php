@@ -146,6 +146,9 @@ class CreateFieldDefinition extends CreateRecord
                                     ->native(false)
                                     ->live()
                                     ->afterStateUpdated(function ($state, callable $set, callable $get): void {
+                                        if (filled($get('code'))) {
+                                            return;
+                                        }
                                         $uk = (string) ($get('localized_labels.uk') ?? '');
                                         if ($uk === '') {
                                             return;

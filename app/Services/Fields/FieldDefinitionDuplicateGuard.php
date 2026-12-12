@@ -18,7 +18,7 @@ final class FieldDefinitionDuplicateGuard
     /**
      * @return list<array{code: string, label: string}>
      */
-    public function similarFields(Workspace $workspace, array $localizedLabels, ?string $excludeDefinitionId = null): array
+    public function similarFields(array $localizedLabels, ?string $excludeDefinitionId = null): array
     {
         $needles = $this->normalizedTitleNeedles($localizedLabels);
         if ($needles === []) {
@@ -103,7 +103,7 @@ final class FieldDefinitionDuplicateGuard
         $this->assertNotCanonical($code, $localizedLabels);
         $this->assertNoImportAliasCollision($workspace, $localizedLabels);
 
-        $similar = $this->similarFields($workspace, $localizedLabels);
+        $similar = $this->similarFields($localizedLabels);
         if ($similar !== [] && ! $confirmDistinctField) {
             $lines = collect($similar)->map(fn (array $row): string => "«{$row['label']}» ({$row['code']})")->implode(', ');
             throw ValidationException::withMessages([
@@ -246,10 +246,47 @@ final class FieldDefinitionDuplicateGuard
             return true;
         }
 
-        if ($lenA >= 5 && $lenB >= 5 && strlen($a) <= 255 && strlen($b) <= 255) {
-            return levenshtein($a, $b) <= 2;
+        if ($lenA >= 5 && $lenB >= 5) {
+            return $this->mbLevenshteinDistance($a, $b) <= 2;
         }
 
         return false;
+    }
+
+    private function mbLevenshteinDistance(string $a, string $b): int
+    {
+        $aChars = mb_str_split($a);
+        $bChars = mb_str_split($b);
+        $aLen = count($aChars);
+        $bLen = count($bChars);
+
+        if ($aLen === 0) {
+            return $bLen;
+        }
+
+        if ($bLen === 0) {
+            return $aLen;
+        }
+
+        $matrix = [];
+        for ($i = 0; $i <= $aLen; $i++) {
+            $matrix[$i][0] = $i;
+        }
+        for ($j = 0; $j <= $bLen; $j++) {
+            $matrix[0][$j] = $j;
+        }
+
+        for ($i = 1; $i <= $aLen; $i++) {
+            for ($j = 1; $j <= $bLen; $j++) {
+                $cost = $aChars[$i - 1] === $bChars[$j - 1] ? 0 : 1;
+                $matrix[$i][$j] = min(
+                    $matrix[$i - 1][$j] + 1,
+                    $matrix[$i][$j - 1] + 1,
+                    $matrix[$i - 1][$j - 1] + $cost,
+                );
+            }
+        }
+
+        return $matrix[$aLen][$bLen];
     }
 }

@@ -30,6 +30,7 @@ use App\Services\Fields\CreateFieldData;
 use App\Services\Fields\FieldDefinitionMutationService;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Fields\FieldAssignmentLevel;
+use App\Support\Fields\FieldDefinitionCodeGenerator;
 use App\Support\Sync\Exceptions\FieldDefinitionReferencedByFieldMappingException;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
@@ -375,12 +376,34 @@ class FieldDefinitionMutationServiceTest extends TestCase
     }
 
     #[Test]
+    public function code_generator_strips_literal_c_prefix_only_for_workspace_custom(): void
+    {
+        $this->assertSame(
+            'c_chokhol',
+            FieldDefinitionCodeGenerator::suggestFromUkTitle('Чохол', AttributeScope::WorkspaceCustom),
+        );
+        $this->assertSame(
+            'c_cable_length',
+            FieldDefinitionCodeGenerator::suggestFromUkTitle('Cable length', AttributeScope::WorkspaceCustom),
+        );
+        $this->assertSame(
+            'c_test',
+            FieldDefinitionCodeGenerator::suggestFromUkTitle('c_Test', AttributeScope::WorkspaceCustom),
+        );
+        $this->assertSame(
+            'chokhol',
+            FieldDefinitionCodeGenerator::suggestFromUkTitle('Чохол', AttributeScope::PlatformLibrary),
+        );
+    }
+
+    #[Test]
     public function explicit_product_type_placement_creates_product_type_field_placement(): void
     {
         [$w1] = $this->twoWorkspaces();
         $manager = $this->structureManager($w1);
         $this->setWorkspaceContext($w1);
         $type = ProductType::withoutWorkspaceScope()->where('workspace_id', $w1->id)->where('is_default', true)->sole();
+        $revisionBefore = (int) $type->structure_revision;
 
         $definition = app(FieldDefinitionMutationService::class)->create(
             $manager,
@@ -399,6 +422,29 @@ class FieldDefinitionMutationServiceTest extends TestCase
             'product_type_id' => $type->id,
             'field_binding_id' => $bindingId,
         ]);
+        $this->assertGreaterThan($revisionBefore, (int) $type->fresh()->structure_revision);
+    }
+
+    #[Test]
+    public function platform_owner_without_structure_permission_bumps_product_type_revision_on_placement(): void
+    {
+        [$w1] = $this->twoWorkspaces();
+        $owner = $this->platformOwnerUser();
+        $this->setWorkspaceContext($w1);
+        $type = ProductType::withoutWorkspaceScope()->where('workspace_id', $w1->id)->where('is_default', true)->sole();
+        $revisionBefore = (int) $type->structure_revision;
+
+        app(FieldDefinitionMutationService::class)->create(
+            $owner,
+            $w1,
+            $this->payload(
+                code: 'c_owner_placed_revision',
+                labels: ['uk' => 'Поле власника платформи'],
+                productTypeId: (string) $type->id,
+            ),
+        );
+
+        $this->assertGreaterThan($revisionBefore, (int) $type->fresh()->structure_revision);
     }
 
     #[Test]

@@ -14,7 +14,7 @@ final class FieldDefinitionCodeGenerator
         $slug = trim($slug, '_');
 
         if ($scope === AttributeScope::WorkspaceCustom) {
-            $slug = ltrim($slug, 'c_');
+            $slug = preg_replace('/^c_/', '', $slug) ?? $slug;
             if ($slug === '') {
                 $slug = 'field';
             }
