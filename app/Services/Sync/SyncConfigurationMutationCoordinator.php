@@ -72,14 +72,50 @@ final class SyncConfigurationMutationCoordinator
      */
     public function effectiveMappingPayload(SyncConfiguration $configuration): array
     {
-        return FieldMapping::withoutWorkspaceScope()
+        $mappings = FieldMapping::withoutWorkspaceScope()
             ->where('sync_configuration_id', $configuration->id)
-            ->with(['optionMappings' => static function ($query): void {
-                $query->orderBy('internal_option_key');
-            }])
-            ->orderBy('field_binding_id')
-            ->orderBy('external_field_key')
+            ->with([
+                'adobeProductAttributeSet',
+                'optionMappings' => static function ($query): void {
+                    $query->orderBy('internal_option_key');
+                },
+            ])
             ->get()
+            ->sort(function (FieldMapping $left, FieldMapping $right): int {
+                $bindingCompare = strcmp($left->field_binding_id, $right->field_binding_id);
+
+                if ($bindingCompare !== 0) {
+                    return $bindingCompare;
+                }
+
+                $leftScope = $left->adobe_product_attribute_set_id === null
+                    ? null
+                    : $left->adobeProductAttributeSet?->provider_attribute_set_id;
+                $rightScope = $right->adobe_product_attribute_set_id === null
+                    ? null
+                    : $right->adobeProductAttributeSet?->provider_attribute_set_id;
+
+                if ($leftScope === null && $rightScope !== null) {
+                    return -1;
+                }
+
+                if ($leftScope !== null && $rightScope === null) {
+                    return 1;
+                }
+
+                if ($leftScope !== null && $rightScope !== null) {
+                    $scopeCompare = $leftScope <=> $rightScope;
+
+                    if ($scopeCompare !== 0) {
+                        return $scopeCompare;
+                    }
+                }
+
+                return strcmp($left->external_field_key, $right->external_field_key);
+            })
+            ->values();
+
+        return $mappings
             ->map(static function (FieldMapping $mapping): FieldMappingRevisionEntry {
                 $optionMappings = $mapping->optionMappings
                     ->map(static fn (FieldOptionMapping $option): FieldOptionMappingRevisionEntry => new FieldOptionMappingRevisionEntry(
@@ -88,10 +124,15 @@ final class SyncConfigurationMutationCoordinator
                     ))
                     ->all();
 
+                $attributeSetScope = $mapping->adobe_product_attribute_set_id === null
+                    ? null
+                    : $mapping->adobeProductAttributeSet?->provider_attribute_set_id;
+
                 return new FieldMappingRevisionEntry(
                     fieldBindingId: $mapping->field_binding_id,
                     externalFieldKey: $mapping->external_field_key,
                     optionMappings: $optionMappings,
+                    attributeSetScope: $attributeSetScope,
                 );
             })
             ->all();

@@ -66,7 +66,7 @@ class SyncRunPersistenceFoundationTest extends TestCase
     }
 
     #[Test]
-    public function revision_hasher_uses_v5_prefix(): void
+    public function revision_hasher_uses_v6_prefix(): void
     {
         $hasher = new SyncConfigurationRevisionHasher;
         $revision = $hasher->hash(
@@ -75,9 +75,9 @@ class SyncRunPersistenceFoundationTest extends TestCase
             [],
         );
 
-        $migration = $this->revisionV5Migration();
+        $migration = $this->revisionV6Migration();
         $reflection = new \ReflectionClass($migration);
-        $hashMethod = $reflection->getMethod('hashRevisionV5');
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
         $hashMethod->setAccessible(true);
         $canonicalMethod = $reflection->getMethod('canonicalizePersistedOperations');
         $canonicalMethod->setAccessible(true);
@@ -188,7 +188,7 @@ class SyncRunPersistenceFoundationTest extends TestCase
     }
 
     #[Test]
-    public function migration_v5_matches_runtime_hasher_for_non_canonical_mapping_insert_order(): void
+    public function migration_v6_matches_runtime_hasher_for_non_canonical_mapping_insert_order(): void
     {
         $account = $this->createSyncSupportAccount();
         $configuration = $this->createProductsSyncConfiguration($account);
@@ -217,9 +217,9 @@ class SyncRunPersistenceFoundationTest extends TestCase
             ],
         ]);
 
-        $migration = $this->revisionV5Migration();
+        $migration = $this->revisionV6Migration();
         $reflection = new \ReflectionClass($migration);
-        $hashMethod = $reflection->getMethod('hashRevisionV5');
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
         $hashMethod->setAccessible(true);
         $canonicalMethod = $reflection->getMethod('canonicalizePersistedOperations');
         $canonicalMethod->setAccessible(true);
@@ -795,6 +795,11 @@ class SyncRunPersistenceFoundationTest extends TestCase
     private function revisionV5Migration(): object
     {
         return require database_path('migrations/2026_09_15_211000_sync_configuration_revision_v5.php');
+    }
+
+    private function revisionV6Migration(): object
+    {
+        return require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
     }
 
     private function revisionV3Migration(): object
