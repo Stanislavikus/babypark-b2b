@@ -263,6 +263,37 @@ class FieldDefinitionMutationServiceTest extends TestCase
     }
 
     #[Test]
+    public function invalid_code_prefixes_are_rejected_for_scope(): void
+    {
+        [$w1] = $this->twoWorkspaces();
+        $owner = $this->platformOwnerUser();
+        $manager = $this->structureManager($w1);
+        $this->setWorkspaceContext($w1);
+
+        try {
+            app(FieldDefinitionMutationService::class)->create(
+                $owner,
+                $w1,
+                $this->payload(scope: AttributeScope::PlatformLibrary, code: 'c_library_bad', labels: ['uk' => 'Поганий код']),
+            );
+            $this->fail('Expected platform library code to reject c_ prefix');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('code', $exception->errors());
+        }
+
+        try {
+            app(FieldDefinitionMutationService::class)->create(
+                $manager,
+                $w1,
+                $this->payload(code: 'no_prefix', labels: ['uk' => 'Без префікса']),
+            );
+            $this->fail('Expected workspace custom code to require c_ prefix');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('code', $exception->errors());
+        }
+    }
+
+    #[Test]
     public function w2_title_does_not_block_creation_in_w1(): void
     {
         [$w1, $w2] = $this->twoWorkspaces();
