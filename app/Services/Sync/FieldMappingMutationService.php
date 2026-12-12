@@ -131,15 +131,12 @@ final class FieldMappingMutationService
             $account,
             $syncConfigurationId,
             function (SyncConfiguration $configuration) use ($fieldBindingId, $externalFieldKey, $adobeProductAttributeSetId): void {
-                $this->bindingValidator->assertProductsConfiguration($configuration);
-
-                $mapping = $this->findMapping($configuration, $fieldBindingId, $externalFieldKey, $adobeProductAttributeSetId);
-
-                if ($mapping === null) {
-                    throw FieldMappingValidationException::mappingNotFound($configuration->id, $fieldBindingId);
-                }
-
-                $mapping->delete();
+                $this->removeWithinTransaction(
+                    $configuration,
+                    $fieldBindingId,
+                    $externalFieldKey,
+                    $adobeProductAttributeSetId,
+                );
             },
         );
     }
@@ -602,6 +599,42 @@ final class FieldMappingMutationService
             throw FieldMappingValidationException::mappingNotFound($configuration->id, $fieldBindingId);
         }
 
+        if ($adobeProductAttributeSetId !== null) {
+            $providerSetId = $this->bindingValidator->providerAttributeSetIdForScope(
+                $configuration,
+                $adobeProductAttributeSetId,
+            );
+
+            if ($providerSetId !== null) {
+                $this->assertInvariantI3AfterRemove($configuration, $mapping->id, $providerSetId);
+            }
+        }
+
         $mapping->delete();
+    }
+
+    private function assertInvariantI3AfterRemove(
+        SyncConfiguration $configuration,
+        string $removedMappingId,
+        int $providerSetId,
+    ): void {
+        $snapshot = $this->mappingSnapshotRows($configuration, $removedMappingId);
+        $effective = EffectiveFieldMappingResolver::forAttributeSet($snapshot, $providerSetId);
+        $externalOwners = [];
+
+        foreach ($effective as $mapping) {
+            $key = $mapping['external_field_key'] ?? null;
+            $binding = $mapping['field_binding_id'] ?? null;
+
+            if (! is_string($key) || $key === '' || ! is_string($binding) || $binding === '') {
+                continue;
+            }
+
+            if (isset($externalOwners[$key]) && $externalOwners[$key] !== $binding) {
+                throw FieldMappingConflictException::effectiveExternalKeyConflict($key);
+            }
+
+            $externalOwners[$key] = $binding;
+        }
     }
 }

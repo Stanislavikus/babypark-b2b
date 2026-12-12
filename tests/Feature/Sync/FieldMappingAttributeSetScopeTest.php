@@ -279,6 +279,64 @@ class FieldMappingAttributeSetScopeTest extends TestCase
     }
 
     #[Test]
+    public function invariant_i3_rejects_removing_scoped_overlay_that_unmasks_conflicting_global(): void
+    {
+        [$account, $configuration, $colorBinding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $descriptionBinding = $this->productBinding('description');
+        $this->membership($account, $set, 'color');
+        $this->publishAuthoritativeSnapshot($account, ['color', 'c_strollers_color']);
+
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $colorBinding->id, 'color');
+        $service->confirm($account, $configuration->id, $colorBinding->id, 'c_strollers_color', $set->id);
+        $service->confirm($account, $configuration->id, $descriptionBinding->id, 'color', $set->id);
+
+        $this->expectException(FieldMappingConflictException::class);
+        $service->remove(
+            $account,
+            $configuration->id,
+            $colorBinding->id,
+            'c_strollers_color',
+            $set->id,
+        );
+    }
+
+    #[Test]
+    public function invariant_i3_rejects_batch_remove_of_scoped_overlay_that_unmasks_conflicting_global(): void
+    {
+        [$account, $configuration, $colorBinding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $descriptionBinding = $this->productBinding('description');
+        $this->membership($account, $set, 'color');
+        $this->publishAuthoritativeSnapshot($account, ['color', 'c_strollers_color']);
+
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $colorBinding->id, 'color');
+        $service->confirm($account, $configuration->id, $colorBinding->id, 'c_strollers_color', $set->id);
+        $service->confirm($account, $configuration->id, $descriptionBinding->id, 'color', $set->id);
+
+        $revisionBefore = $configuration->fresh()->configuration_revision;
+
+        try {
+            $service->applyBatch($account, $configuration->id, [
+                [
+                    'type' => 'remove',
+                    'field_binding_id' => $colorBinding->id,
+                    'external_field_key' => 'c_strollers_color',
+                    'adobe_product_attribute_set_id' => $set->id,
+                ],
+            ]);
+            $this->fail('Expected I3 conflict on batch remove of scoped overlay.');
+        } catch (FieldMappingConflictException $exception) {
+            $this->assertStringContainsString('color', $exception->getMessage());
+        }
+
+        $this->assertSame($revisionBefore, $configuration->fresh()->configuration_revision);
+        $this->assertSame(3, FieldMapping::withoutWorkspaceScope()
+            ->where('sync_configuration_id', $configuration->id)
+            ->count());
+    }
+
+    #[Test]
     public function batch_action_missing_required_keys_is_invalid(): void
     {
         [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
