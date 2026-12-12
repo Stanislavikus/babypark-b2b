@@ -442,6 +442,24 @@ They are defined within the dictionary schema as metadata records with a data_ty
 
 **Value Permissions: **Workspace users with Catalog Editor roles can modify the values of any active attribute inside a product card. Financial attributes like cost_price must be gated behind specific managerial role permissions.
 
+**[Resolved — Field creation governance and role tiers, 2026-12-12]**
+
+Runtime enforcement for field **structure** (create, edit bindings/metadata, archive) is centralized in `App\Support\Fields\FieldDefinitionGovernance`. Until a dedicated platform-owner identity ships (see **GAP-030**), “system administrators” in this section means users for whom `FieldDefinitionGovernance::isPlatformOwner()` is true (transitional `User.role` gate — not company Admin).
+
+| Role tier | Structure permissions |
+|---|---|
+| **Platform owner** (`FieldDefinitionGovernance::isPlatformOwner`) | Create and edit **Platform library** fields (`scope = platform_library`, `workspace_id IS NULL`) visible to all workspaces; may also create **Workspace custom** fields in the active workspace. **System** fields (`scope = system`) are never created or edited through admin UI. |
+| **Workspace user with `manage_product_structure`** | Create, edit, and archive **Workspace custom** fields (`scope = workspace_custom`, `workspace_id = current workspace`) only. May **view** global/library fields but must not mutate them. |
+| **Everyone else** | No field structure changes; may edit **values** on product cards as today. |
+
+**Attribute code prefix rule:** Workspace custom codes **must** use the `c_` prefix (`^c_[a-z0-9_]{2,60}$`). Platform library codes **must not** use `c_` (`^[a-z][a-z0-9_]{1,63}$`). This keeps company fields disjoint from global/library codes even though the database unique index is per `(workspace_uniqueness_key, code)`.
+
+**Duplicate protection (create wizard):** Hard blocks — same code; same normalized title (uk/ru/en); import alias collision in `workspace_import_aliases`; canonical registry code or title; archived field with same code. Soft warning — similar titles (Levenshtein ≤ 2 when length ≥ 5, or substring when length ≥ 4) requires explicit “Це інше поле” confirmation.
+
+**Lifecycle:** Custom and library fields are **archived** (`status = archived`), not deleted from admin UI. Product values are retained.
+
+**Product card visibility:** A dynamic field appears on the product workbench only when it is placed on the product’s **Product Type** (`ProductTypeFieldPlacement`). Creating a field alone does not guarantee card placement unless structure reconciliation or an explicit placement step adds it.
+
 ### MVP Scope
 
 

@@ -2,15 +2,77 @@
 
 namespace App\Filament\Resources\FieldDefinitionResource\Pages;
 
+use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
 use App\Filament\Resources\FieldDefinitionResource;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Fields\FieldDefinitionMutationService;
+use App\Support\Fields\FieldDefinitionGovernance;
+use App\Support\Workspace\WorkspaceContext;
+use Filament\Actions\Action;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Illuminate\Auth\Access\AuthorizationException;
 
 class EditFieldDefinition extends EditRecord
 {
     protected static string $resource = FieldDefinitionResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('archive')
+                ->label('Архівувати')
+                ->color('warning')
+                ->requiresConfirmation()
+                ->visible(fn (): bool => $this->canArchive())
+                ->action(function (): void {
+                    $actor = auth()->user();
+                    $workspace = app(WorkspaceContext::class)->current();
+                    $record = $this->getRecord();
+
+                    if (! $actor instanceof User || ! $workspace instanceof Workspace || ! $record instanceof FieldDefinition) {
+                        throw new AuthorizationException('This action is unauthorized.');
+                    }
+
+                    try {
+                        app(FieldDefinitionMutationService::class)->archive($actor, $workspace, $record);
+                    } catch (\Throwable $exception) {
+                        Notification::make()
+                            ->title('Не вдалося архівувати')
+                            ->body($exception->getMessage())
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->title('Поле архівовано')
+                        ->success()
+                        ->send();
+
+                    $this->redirect(FieldDefinitionResource::getUrl('index'));
+                }),
+        ];
+    }
+
+    private function canArchive(): bool
+    {
+        $actor = auth()->user();
+        $workspace = app(WorkspaceContext::class)->current();
+        $record = $this->getRecord();
+
+        if (! $actor instanceof User || ! $workspace instanceof Workspace || ! $record instanceof FieldDefinition) {
+            return false;
+        }
+
+        return $record->status === AttributeStatus::Active
+            && app(FieldDefinitionGovernance::class)->canArchive($actor, $workspace, $record);
+    }
 
     protected function mutateFormDataBeforeFill(array $data): array
     {
@@ -45,6 +107,17 @@ class EditFieldDefinition extends EditRecord
     protected function handleRecordUpdate($record, array $data): FieldDefinition
     {
         /** @var FieldDefinition $record */
+        $actor = auth()->user();
+        $workspace = app(WorkspaceContext::class)->current();
+
+        if (! $actor instanceof User || ! $workspace instanceof Workspace) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (! app(FieldDefinitionGovernance::class)->canEdit($actor, $workspace, $record)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
         foreach ([FieldObjectType::Product, FieldObjectType::ProductVariant] as $objectType) {
             $bindingData = $data["binding_{$objectType->value}"] ?? null;
 

@@ -44,6 +44,10 @@ class FilamentResourceAuthorizationBridgeTest extends TestCase
     {
         parent::setUp();
 
+        if (Workspace::query()->where('is_default', true)->doesntExist()) {
+            Workspace::query()->create(['name' => 'Babypark', 'is_default' => true]);
+        }
+
         $this->admin = User::query()->create([
             'name' => 'Auth Bridge Admin',
             'email' => 'auth-bridge-admin@babypark.ua',
@@ -79,7 +83,6 @@ class FilamentResourceAuthorizationBridgeTest extends TestCase
             'customer' => [CustomerResource::class, ['create']],
             'cabinet product' => [CabinetProductResource::class, ['create', 'edit', 'delete']],
             'connector account' => [ConnectorAccountResource::class, ['create', 'edit', 'delete']],
-            'field definition create' => [FieldDefinitionResource::class, ['create']],
         ];
     }
 
@@ -104,7 +107,7 @@ class FilamentResourceAuthorizationBridgeTest extends TestCase
     }
 
     #[Test]
-    public function field_definition_delete_allows_non_system_and_denies_system_scope(): void
+    public function field_definition_delete_is_denied_for_all_records(): void
     {
         $workspace = Workspace::query()->where('is_default', true)->sole();
 
@@ -125,10 +128,16 @@ class FilamentResourceAuthorizationBridgeTest extends TestCase
 
         $this->assertNotNull($system);
 
-        $this->assertTrue(FieldDefinitionResource::getDeleteAuthorizationResponse($custom)->allowed());
+        $this->assertTrue(FieldDefinitionResource::getDeleteAuthorizationResponse($custom)->denied());
         $this->assertTrue(FieldDefinitionResource::getDeleteAuthorizationResponse($system)->denied());
-        $this->assertTrue(FieldDefinitionResource::canDelete($custom));
+        $this->assertFalse(FieldDefinitionResource::canDelete($custom));
         $this->assertFalse(FieldDefinitionResource::canDelete($system));
+    }
+
+    #[Test]
+    public function field_definition_create_is_allowed_for_platform_owner(): void
+    {
+        $this->assertTrue(FieldDefinitionResource::getCreateAuthorizationResponse()->allowed());
     }
 
     #[Test]
