@@ -2,6 +2,7 @@
 
 namespace App\Services\Sync;
 
+use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
@@ -102,6 +103,18 @@ final class FieldMappingMutationService
 
                 $mapping->delete();
 
+                $pendingProvider = $adobeProductAttributeSetId === null
+                    ? null
+                    : $this->bindingValidator->providerAttributeSetIdForScope($configuration, $adobeProductAttributeSetId);
+                $this->assertInvariantI3(
+                    $configuration,
+                    $this->providerSetIdsForPendingWrite($account, $configuration, $adobeProductAttributeSetId),
+                    null,
+                    $targetBindingId,
+                    $targetExternalFieldKey,
+                    $pendingProvider,
+                );
+
                 $this->createMapping($configuration, $targetBindingId, $targetExternalFieldKey, $adobeProductAttributeSetId);
             },
         );
@@ -184,8 +197,8 @@ final class FieldMappingMutationService
                         'confirm' => $this->confirmWithinTransaction(
                             $account,
                             $configuration,
-                            (string) $action['field_binding_id'],
-                            (string) $action['external_field_key'],
+                            $this->requireBatchString($action, 'field_binding_id'),
+                            $this->requireBatchString($action, 'external_field_key'),
                             isset($action['adobe_product_attribute_set_id'])
                                 ? (string) $action['adobe_product_attribute_set_id']
                                 : null,
@@ -193,8 +206,8 @@ final class FieldMappingMutationService
                         'change_scope' => $this->changeScopeWithinTransaction(
                             $account,
                             $configuration,
-                            (string) $action['field_binding_id'],
-                            (string) $action['external_field_key'],
+                            $this->requireBatchString($action, 'field_binding_id'),
+                            $this->requireBatchString($action, 'external_field_key'),
                             isset($action['from_adobe_product_attribute_set_id'])
                                 ? (string) $action['from_adobe_product_attribute_set_id']
                                 : null,
@@ -204,8 +217,8 @@ final class FieldMappingMutationService
                         ),
                         'remove' => $this->removeWithinTransaction(
                             $configuration,
-                            (string) $action['field_binding_id'],
-                            (string) $action['external_field_key'],
+                            $this->requireBatchString($action, 'field_binding_id'),
+                            $this->requireBatchString($action, 'external_field_key'),
                             isset($action['adobe_product_attribute_set_id'])
                                 ? (string) $action['adobe_product_attribute_set_id']
                                 : null,
@@ -276,16 +289,6 @@ final class FieldMappingMutationService
         if ($externalConflict) {
             throw FieldMappingConflictException::externalFieldAlreadyMapped($externalFieldKey);
         }
-
-        if ($adobeProductAttributeSetId !== null) {
-            $this->assertEffectiveExternalKeyInvariant(
-                $configuration,
-                $fieldBindingId,
-                $externalFieldKey,
-                $adobeProductAttributeSetId,
-                $exceptMappingId,
-            );
-        }
     }
 
     private function assertScopeRules(
@@ -324,23 +327,70 @@ final class FieldMappingMutationService
         }
     }
 
-    private function assertEffectiveExternalKeyInvariant(
+    /**
+     * @param  list<int>  $providerAttributeSetIds
+     */
+    private function assertInvariantI3(
         SyncConfiguration $configuration,
+        array $providerAttributeSetIds,
+        ?string $exceptMappingId,
         string $fieldBindingId,
         string $externalFieldKey,
-        string $adobeProductAttributeSetId,
-        ?string $exceptMappingId,
+        ?int $pendingProviderScope,
     ): void {
-        $providerAttributeSetId = $this->bindingValidator->providerAttributeSetIdForScope(
-            $configuration,
-            $adobeProductAttributeSetId,
-        );
+        $snapshot = $this->mappingSnapshotRows($configuration, $exceptMappingId);
+        $snapshot[] = [
+            'field_binding_id' => $fieldBindingId,
+            'external_field_key' => $externalFieldKey,
+            'attribute_set_scope' => $pendingProviderScope,
+            'option_mappings' => [],
+        ];
 
-        if ($providerAttributeSetId === null) {
-            return;
+        foreach ($providerAttributeSetIds as $providerSetId) {
+            $effective = EffectiveFieldMappingResolver::forAttributeSet($snapshot, $providerSetId);
+            $externalOwners = [];
+
+            foreach ($effective as $mapping) {
+                $key = $mapping['external_field_key'] ?? null;
+                $binding = $mapping['field_binding_id'] ?? null;
+
+                if (! is_string($key) || $key === '' || ! is_string($binding) || $binding === '') {
+                    continue;
+                }
+
+                if (isset($externalOwners[$key]) && $externalOwners[$key] !== $binding) {
+                    throw FieldMappingConflictException::effectiveExternalKeyConflict($key);
+                }
+
+                $externalOwners[$key] = $binding;
+            }
         }
+    }
 
-        $hypothetical = FieldMapping::withoutWorkspaceScope()
+    /** @return list<int> */
+    private function liveProviderAttributeSetIds(ConnectorAccount $account): array
+    {
+        return AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereNull('missing_since')
+            ->orderBy('provider_attribute_set_id')
+            ->pluck('provider_attribute_set_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+    }
+
+    /**
+     * @return list<array{
+     *     field_binding_id: string,
+     *     external_field_key: string,
+     *     attribute_set_scope: ?int,
+     *     option_mappings: list<array<string, string>>
+     * }>
+     */
+    private function mappingSnapshotRows(SyncConfiguration $configuration, ?string $exceptMappingId = null): array
+    {
+        return FieldMapping::withoutWorkspaceScope()
             ->where('sync_configuration_id', $configuration->id)
             ->with('adobeProductAttributeSet')
             ->when($exceptMappingId !== null, fn ($query) => $query->where('id', '!=', $exceptMappingId))
@@ -354,31 +404,43 @@ final class FieldMappingMutationService
                 'option_mappings' => [],
             ])
             ->all();
+    }
 
-        $hypothetical[] = [
-            'field_binding_id' => $fieldBindingId,
-            'external_field_key' => $externalFieldKey,
-            'attribute_set_scope' => $providerAttributeSetId,
-            'option_mappings' => [],
-        ];
-
-        $effective = EffectiveFieldMappingResolver::forAttributeSet($hypothetical, $providerAttributeSetId);
-        $externalOwners = [];
-
-        foreach ($effective as $mapping) {
-            $key = $mapping['external_field_key'] ?? null;
-            $binding = $mapping['field_binding_id'] ?? null;
-
-            if (! is_string($key) || $key === '' || ! is_string($binding) || $binding === '') {
-                continue;
-            }
-
-            if (isset($externalOwners[$key]) && $externalOwners[$key] !== $binding) {
-                throw FieldMappingConflictException::effectiveExternalKeyConflict($key);
-            }
-
-            $externalOwners[$key] = $binding;
+    /**
+     * @return list<int>
+     */
+    private function providerSetIdsForPendingWrite(
+        ConnectorAccount $account,
+        SyncConfiguration $configuration,
+        ?string $adobeProductAttributeSetId,
+        ?string $fromAdobeProductAttributeSetId = null,
+    ): array {
+        if ($adobeProductAttributeSetId === null) {
+            return $this->liveProviderAttributeSetIds($account);
         }
+
+        $toProvider = $this->bindingValidator->providerAttributeSetIdForScope($configuration, $adobeProductAttributeSetId);
+        $fromProvider = $fromAdobeProductAttributeSetId === null
+            ? null
+            : $this->bindingValidator->providerAttributeSetIdForScope($configuration, $fromAdobeProductAttributeSetId);
+
+        $ids = array_filter([$toProvider, $fromProvider]);
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * @param  array<string, mixed>  $action
+     */
+    private function requireBatchString(array $action, string $key): string
+    {
+        $value = $action[$key] ?? null;
+
+        if (! is_string($value) || $value === '') {
+            throw FieldMappingValidationException::invalidBatchAction();
+        }
+
+        return $value;
     }
 
     private function createMapping(
@@ -453,6 +515,18 @@ final class FieldMappingMutationService
             $adobeProductAttributeSetId,
         );
 
+        $pendingProvider = $adobeProductAttributeSetId === null
+            ? null
+            : $this->bindingValidator->providerAttributeSetIdForScope($configuration, $adobeProductAttributeSetId);
+        $this->assertInvariantI3(
+            $configuration,
+            $this->providerSetIdsForPendingWrite($account, $configuration, $adobeProductAttributeSetId),
+            null,
+            $fieldBindingId,
+            $externalFieldKey,
+            $pendingProvider,
+        );
+
         $this->createMapping($configuration, $fieldBindingId, $externalFieldKey, $adobeProductAttributeSetId);
     }
 
@@ -491,6 +565,23 @@ final class FieldMappingMutationService
             $externalFieldKey,
             $toAdobeProductAttributeSetId,
             exceptMappingId: $mapping->id,
+        );
+
+        $pendingProvider = $toAdobeProductAttributeSetId === null
+            ? null
+            : $this->bindingValidator->providerAttributeSetIdForScope($configuration, $toAdobeProductAttributeSetId);
+        $this->assertInvariantI3(
+            $configuration,
+            $this->providerSetIdsForPendingWrite(
+                $account,
+                $configuration,
+                $toAdobeProductAttributeSetId,
+                $fromAdobeProductAttributeSetId,
+            ),
+            $mapping->id,
+            $fieldBindingId,
+            $externalFieldKey,
+            $pendingProvider,
         );
 
         $mapping->adobe_product_attribute_set_id = $toAdobeProductAttributeSetId;

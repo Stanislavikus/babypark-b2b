@@ -42,9 +42,6 @@ final readonly class AdobeProductDocument
         return new self($logicalEntityId, $sku, $typeId, $payload);
     }
 
-    /**
-     * @return list<string>
-     */
     public function attributeSetId(): ?int
     {
         $raw = $this->originalPayload['attribute_set_id'] ?? null;

@@ -1090,9 +1090,6 @@ final class AdobeProductExportSemanticPlanner
     }
 
     /**
-     * @param  array<string, scalar|null>  $context
-     */
-    /**
      * @param  list<array<string, mixed>>  $fieldMappings
      * @return list<AdobeProductExportSemanticFinding>
      */
@@ -1126,6 +1123,9 @@ final class AdobeProductExportSemanticPlanner
         return $findings;
     }
 
+    /**
+     * @param  array<string, scalar|null>  $context
+     */
     private function finding(string $code, string $subject = '', array $context = [], bool $isBlocking = true): AdobeProductExportSemanticFinding
     {
         return new AdobeProductExportSemanticFinding($code, $subject, $context, $isBlocking);

@@ -61,8 +61,17 @@ final class AdobeProductDynamicSelectReceiveResolver
         string $fieldBindingId,
         ?AdobeProductDocument $document = null,
     ): bool {
+        return $this->effectiveMappingForBinding($configuration, $targetType, $fieldBindingId, $document) !== null;
+    }
+
+    public function effectiveMappingForBinding(
+        SyncConfiguration $configuration,
+        FieldObjectType $targetType,
+        string $fieldBindingId,
+        ?AdobeProductDocument $document = null,
+    ): ?FieldMapping {
         return $this->eligibleMappings($configuration, $targetType, $document)
-            ->contains(fn (FieldMapping $mapping): bool => (string) $mapping->field_binding_id === $fieldBindingId);
+            ->first(fn (FieldMapping $mapping): bool => (string) $mapping->field_binding_id === $fieldBindingId);
     }
 
     public function stateForBinding(
@@ -103,13 +112,35 @@ final class AdobeProductDynamicSelectReceiveResolver
                 ])->all();
 
                 $effective = EffectiveFieldMappingResolver::forAttributeSet($snapshot, $attributeSetId);
-                $effectiveBindingIds = array_fill_keys(
-                    array_map(static fn (array $row): string => (string) $row['field_binding_id'], $effective),
-                    true,
-                );
+
+                /** @var array<string, array<string, mixed>> $effectiveByBinding */
+                $effectiveByBinding = [];
+                foreach ($effective as $effectiveRow) {
+                    $bindingId = $effectiveRow['field_binding_id'] ?? null;
+                    if (is_string($bindingId) && $bindingId !== '') {
+                        $effectiveByBinding[$bindingId] = $effectiveRow;
+                    }
+                }
 
                 return $rows->filter(
-                    static fn (FieldMapping $mapping): bool => isset($effectiveBindingIds[$mapping->field_binding_id]),
+                    static function (FieldMapping $mapping) use ($effectiveByBinding): bool {
+                        $effectiveRow = $effectiveByBinding[$mapping->field_binding_id] ?? null;
+
+                        if ($effectiveRow === null) {
+                            return false;
+                        }
+
+                        if ((string) $mapping->external_field_key !== (string) ($effectiveRow['external_field_key'] ?? '')) {
+                            return false;
+                        }
+
+                        $rowScope = $mapping->adobe_product_attribute_set_id === null
+                            ? null
+                            : $mapping->adobeProductAttributeSet?->provider_attribute_set_id;
+                        $effectiveScope = $effectiveRow['attribute_set_scope'] ?? null;
+
+                        return $rowScope === $effectiveScope;
+                    },
                 );
             })
             ->filter(function (FieldMapping $mapping) use ($configuration, $targetType): bool {

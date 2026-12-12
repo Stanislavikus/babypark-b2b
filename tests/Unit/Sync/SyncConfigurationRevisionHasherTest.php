@@ -222,6 +222,47 @@ class SyncConfigurationRevisionHasherTest extends TestCase
     }
 
     #[Test]
+    public function revision_hasher_matches_v6_migration_hash_with_set_scope(): void
+    {
+        $operations = SyncOperationSet::fromOperations([SyncSemanticOperation::Export]);
+        $state = SyncConfigurationOperationalState::Enabled;
+        $mapping = new FieldMappingRevisionEntry(
+            fieldBindingId: '00000000-0000-4000-8000-000000000003',
+            externalFieldKey: 'c_strollers_color',
+            attributeSetScope: 10,
+        );
+
+        $runtime = $this->hasher->hash(
+            $operations,
+            $state,
+            [$mapping],
+            ConnectorExecutionConfiguration::fromPayload(['attribute_set_id' => 9]),
+            SyncProductSelectionDescriptor::fromProductIds([2]),
+        );
+
+        $migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
+        $reflection = new \ReflectionClass($migration);
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
+        $hashMethod->setAccessible(true);
+
+        $migrationHash = $hashMethod->invoke(
+            $migration,
+            ['export'],
+            $state->value,
+            [[
+                'field_binding_id' => '00000000-0000-4000-8000-000000000003',
+                'external_field_key' => 'c_strollers_color',
+                'attribute_set_scope' => 10,
+                'option_mappings' => [],
+            ]],
+            ['attribute_set_id' => 9],
+            [2],
+        );
+
+        $this->assertSame($migrationHash, $runtime);
+    }
+
+    #[Test]
     public function v6_revision_namespace_is_customer_neutral(): void
     {
         $reflection = new \ReflectionClass(SyncConfigurationRevisionHasher::class);

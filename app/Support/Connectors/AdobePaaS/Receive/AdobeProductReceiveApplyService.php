@@ -90,7 +90,6 @@ final class AdobeProductReceiveApplyService
 
         $entries = $this->assertExecutableProposalShape($proposal);
         $productId = $this->resolveOwningProductId($proposal);
-        $this->assertCurrentMappings($proposal, $entries);
 
         // Admission performs the second fresh authority check inside the locked
         // workspace/configuration transaction and creates the synchronous
@@ -126,6 +125,7 @@ final class AdobeProductReceiveApplyService
         }
 
         try {
+            $this->assertCurrentMappings($proposal, $entries, $verifiedProduct);
             $this->assertFreshRemoteValues($proposal, $entries, $verifiedProduct);
         } catch (AdobeProductReceiveApplyException $exception) {
             return $this->completeNotApplied($run, $productId, $exception->reasonCode);
@@ -137,6 +137,7 @@ final class AdobeProductReceiveApplyService
                 proposal: $proposal,
                 entries: $entries,
                 productId: $productId,
+                document: $verifiedProduct,
             );
         } catch (ColumnFieldCurrentValueMismatchException|DynamicFieldCurrentValueMismatchException $exception) {
             return $this->completeNotApplied(
@@ -282,8 +283,11 @@ final class AdobeProductReceiveApplyService
     }
 
     /** @param list<ReceiveProposalEntry> $entries */
-    private function assertCurrentMappings(ReceiveProposal $proposal, array $entries): void
-    {
+    private function assertCurrentMappings(
+        ReceiveProposal $proposal,
+        array $entries,
+        AdobeProductDocument $document,
+    ): void {
         $configuration = SyncConfiguration::withoutWorkspaceScope()
             ->where('workspace_id', $proposal->workspaceId)
             ->where('connector_account_id', $proposal->connectorAccountId)
@@ -305,6 +309,7 @@ final class AdobeProductReceiveApplyService
                 $configuration,
                 $entry->objectType,
                 $entry->fieldBindingId,
+                $document,
             )) {
                 throw AdobeProductReceiveApplyException::mappingChanged();
             }
@@ -432,8 +437,9 @@ final class AdobeProductReceiveApplyService
         ReceiveProposal $proposal,
         array $entries,
         string $productId,
+        AdobeProductDocument $document,
     ): SyncRun {
-        DB::transaction(function () use ($run, $proposal, $entries, $productId): void {
+        DB::transaction(function () use ($run, $proposal, $entries, $productId, $document): void {
             $lockedRun = SyncRun::withoutWorkspaceScope()
                 ->where('workspace_id', $proposal->workspaceId)
                 ->whereKey($run->id)
@@ -475,6 +481,7 @@ final class AdobeProductReceiveApplyService
                     $mapping = FieldMapping::withoutWorkspaceScope()
                         ->where('workspace_id', $proposal->workspaceId)
                         ->where('sync_configuration_id', $proposal->syncConfigurationId)
+                        ->whereNull('adobe_product_attribute_set_id')
                         ->where('external_field_key', 'name')
                         ->lockForUpdate()
                         ->get();
@@ -501,14 +508,23 @@ final class AdobeProductReceiveApplyService
                     continue;
                 }
 
-                $mapping = FieldMapping::withoutWorkspaceScope()
-                    ->where('workspace_id', $proposal->workspaceId)
-                    ->where('sync_configuration_id', $proposal->syncConfigurationId)
-                    ->where('field_binding_id', $entry->fieldBindingId)
-                    ->lockForUpdate()
-                    ->get();
+                $effectiveMapping = $this->dynamicSelectResolver->effectiveMappingForBinding(
+                    $configuration,
+                    $entry->objectType,
+                    $entry->fieldBindingId,
+                    $document,
+                );
 
-                if ($mapping->count() !== 1) {
+                if ($effectiveMapping === null) {
+                    throw AdobeProductReceiveApplyException::mappingChanged();
+                }
+
+                $locked = FieldMapping::withoutWorkspaceScope()
+                    ->whereKey($effectiveMapping->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($locked === null) {
                     throw AdobeProductReceiveApplyException::mappingChanged();
                 }
 

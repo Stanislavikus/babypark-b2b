@@ -163,6 +163,137 @@ class FieldMappingAttributeSetScopeTest extends TestCase
     }
 
     #[Test]
+    public function set_scope_for_foreign_connector_account_set_is_rejected(): void
+    {
+        $accountA = $this->createSyncSupportAccount();
+        $accountB = $this->createSyncSupportAccount();
+        $configuration = $this->createProductsSyncConfiguration($accountA);
+        $binding = $this->productVariantBinding('color');
+        $foreignSet = $this->attributeSet($accountB, 99, 'Foreign');
+        $this->membership($accountB, $foreignSet, 'c_strollers_color');
+        $this->publishAuthoritativeSnapshot($accountA, ['c_strollers_color']);
+
+        $this->expectException(FieldMappingValidationException::class);
+        app(FieldMappingMutationService::class)->confirm(
+            $accountA,
+            $configuration->id,
+            $binding->id,
+            'c_strollers_color',
+            $foreignSet->id,
+        );
+    }
+
+    #[Test]
+    public function set_scope_for_missing_since_attribute_set_is_rejected(): void
+    {
+        [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $set->update(['missing_since' => now()]);
+
+        $this->expectException(FieldMappingValidationException::class);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'c_strollers_color',
+            $set->id,
+        );
+    }
+
+    #[Test]
+    public function set_scope_for_external_key_not_in_set_is_rejected(): void
+    {
+        [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $this->publishAuthoritativeSnapshot($account, ['color', 'c_strollers_color']);
+
+        $this->expectException(FieldMappingValidationException::class);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'color',
+            $set->id,
+        );
+    }
+
+    #[Test]
+    public function invariant_i3_rejects_set_scoped_write_that_creates_duplicate_effective_external_key(): void
+    {
+        [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $descriptionBinding = $this->productBinding('description');
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $binding->id, 'c_strollers_color', $set->id);
+
+        try {
+            $service->confirm(
+                $account,
+                $configuration->id,
+                $descriptionBinding->id,
+                'c_strollers_color',
+                $set->id,
+            );
+            $this->fail('Expected set-scoped I3 conflict on duplicate effective external key.');
+        } catch (FieldMappingConflictException $exception) {
+            $this->assertStringContainsString('c_strollers_color', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function invariant_i3_rejects_global_write_when_set_already_owns_external_key(): void
+    {
+        [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
+        $descriptionBinding = $this->productBinding('description');
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $binding->id, 'c_strollers_color', $set->id);
+
+        $this->expectException(FieldMappingConflictException::class);
+        $service->confirm(
+            $account,
+            $configuration->id,
+            $descriptionBinding->id,
+            'c_strollers_color',
+        );
+    }
+
+    #[Test]
+    public function invariant_i3_rejects_change_scope_to_global_when_effective_list_would_conflict(): void
+    {
+        [$account, $configuration, $binding, $setA, $setB] = $this->twoSetFixture('c_strollers_color', 10, 4);
+        $descriptionBinding = $this->productBinding('description');
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $binding->id, 'c_strollers_color', $setA->id);
+        $service->confirm($account, $configuration->id, $descriptionBinding->id, 'c_strollers_color', $setB->id);
+
+        try {
+            $service->changeScope(
+                $account,
+                $configuration->id,
+                $binding->id,
+                'c_strollers_color',
+                fromAdobeProductAttributeSetId: $setA->id,
+                toAdobeProductAttributeSetId: null,
+            );
+            $this->fail('Expected I3 conflict when widening set-scoped mapping to global.');
+        } catch (FieldMappingConflictException $exception) {
+            $this->assertStringContainsString('c_strollers_color', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function batch_action_missing_required_keys_is_invalid(): void
+    {
+        [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);
+
+        $this->expectException(FieldMappingValidationException::class);
+        app(FieldMappingMutationService::class)->applyBatch($account, $configuration->id, [
+            [
+                'type' => 'confirm',
+                'external_field_key' => 'c_strollers_color',
+                'adobe_product_attribute_set_id' => $set->id,
+            ],
+        ]);
+    }
+
+    #[Test]
     public function replace_removes_option_mappings_cascade(): void
     {
         [$account, $configuration, $binding, $set] = $this->scopedFixture('c_strollers_color', 10);

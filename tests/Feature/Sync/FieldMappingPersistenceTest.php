@@ -10,6 +10,9 @@ use App\Enums\FieldObjectType;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
+use App\Models\AdobeProductAttributeLineage;
+use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -17,6 +20,7 @@ use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Models\Workspace;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
+use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\FieldMappingBindingValidator;
 use App\Services\Sync\FieldMappingMutationService;
@@ -35,6 +39,7 @@ use App\Support\Workspace\WorkspaceContext;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -62,6 +67,107 @@ class FieldMappingPersistenceTest extends TestCase
         $this->configureSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Import],
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
+        ]);
+    }
+
+    #[Test]
+    public function sqlite_table_rebuild_keeps_attribute_set_scope_unique_indexes(): void
+    {
+        if (Schema::getConnection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-only index rebuild assertion.');
+        }
+
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_binding_scope_unique'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_external_key_scope_unique'));
+
+        Schema::table('field_mappings', function (Blueprint $table): void {
+            $table->string('migration_probe_column')->nullable();
+        });
+        Schema::table('field_mappings', function (Blueprint $table): void {
+            $table->dropColumn('migration_probe_column');
+        });
+
+        $this->assertTrue(Schema::hasColumn('field_mappings', 'attribute_set_scope_key'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_binding_scope_unique'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_external_key_scope_unique'));
+    }
+
+    #[Test]
+    public function attribute_set_scope_migration_down_throws_while_scoped_rows_exist(): void
+    {
+        $account = $this->createSyncSupportAccount();
+        $configuration = $this->createProductsSyncConfiguration($account);
+        $set = $this->scopedAttributeSet($account, 10, 'Set 10');
+        $this->attributeSetMembership($account, $set, 'c_strollers_color');
+        $this->publishAuthoritativeSnapshot($account, ['c_strollers_color']);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $this->productVariantBinding('color')->id,
+            'c_strollers_color',
+            $set->id,
+        );
+
+        $migration = require database_path('migrations/2026_12_12_100000_field_mappings_attribute_set_scope.php');
+        $beforeCount = FieldMapping::withoutWorkspaceScope()->count();
+
+        try {
+            $migration->down();
+            $this->fail('Expected RuntimeException when rolling back with scoped rows');
+        } catch (\RuntimeException) {
+            // expected
+        }
+
+        $this->assertSame($beforeCount, FieldMapping::withoutWorkspaceScope()->count());
+        $this->assertTrue(Schema::hasColumn('field_mappings', 'attribute_set_scope_key'));
+    }
+
+    #[Test]
+    public function revision_migration_round_trips_v5_when_no_scoped_rows_exist(): void
+    {
+        $account = $this->createSyncSupportAccount();
+        $configuration = $this->createProductsSyncConfiguration($account);
+        $this->publishAuthoritativeSnapshot($account, ['name']);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $this->productBinding('name')->id,
+            'name',
+        );
+
+        $v6Revision = SyncConfiguration::withoutWorkspaceScope()->findOrFail($configuration->id)->configuration_revision;
+        $revisionMigration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
+
+        $revisionMigration->down();
+        $v5Revision = SyncConfiguration::withoutWorkspaceScope()->findOrFail($configuration->id)->configuration_revision;
+
+        $revisionMigration->up();
+        $v6Again = SyncConfiguration::withoutWorkspaceScope()->findOrFail($configuration->id)->configuration_revision;
+
+        $this->assertNotSame($v6Revision, $v5Revision);
+        $this->assertSame($v6Revision, $v6Again);
+    }
+
+    #[Test]
+    public function scoped_attribute_set_foreign_key_rejects_foreign_workspace_set(): void
+    {
+        $workspaceA = $this->defaultWorkspace();
+        $workspaceB = Workspace::query()->create(['name' => 'FK workspace B', 'is_default' => false]);
+        $accountA = $this->createSyncSupportAccountForWorkspace($workspaceA);
+        $accountB = $this->createSyncSupportAccountForWorkspace($workspaceB);
+        $configuration = $this->createProductsSyncConfiguration($accountA);
+        $foreignSet = $this->scopedAttributeSet($accountB, 11, 'Foreign workspace set');
+        $this->publishAuthoritativeSnapshot($accountA, ['c_strollers_color']);
+
+        $this->expectException(QueryException::class);
+
+        FieldMapping::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $workspaceA->id,
+            'sync_configuration_id' => $configuration->id,
+            'field_binding_id' => $this->productVariantBinding('color')->id,
+            'external_field_key' => 'c_strollers_color',
+            'adobe_product_attribute_set_id' => $foreignSet->id,
         ]);
     }
 
@@ -1099,5 +1205,49 @@ class FieldMappingPersistenceTest extends TestCase
     private function fieldMappingsMigration(): object
     {
         return require database_path('migrations/2026_08_12_110000_field_mappings.php');
+    }
+
+    private function attributeSetMembership(
+        ConnectorAccount $account,
+        AdobeProductAttributeSet $set,
+        string $externalKey,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_id' => abs(crc32($externalKey)),
+            'last_external_field_key' => $externalKey,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
+
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'adobe_product_attribute_set_id' => $set->id,
+            'adobe_product_attribute_lineage_id' => $lineage->id,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
+    }
+
+    private function scopedAttributeSet(ConnectorAccount $account, int $providerId, string $name): AdobeProductAttributeSet
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+
+        return AdobeProductAttributeSet::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_set_id' => $providerId,
+            'name' => $name,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
     }
 }
