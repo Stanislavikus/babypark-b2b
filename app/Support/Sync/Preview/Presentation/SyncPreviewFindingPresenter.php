@@ -195,12 +195,29 @@ final class SyncPreviewFindingPresenter
         SyncPreviewPresentationContext $context,
         string $productId,
     ): SyncPreviewFindingPresentation {
+        $actionability = $context->connectorSetupChanged()
+            ? SyncPreviewRemediationActionability::CurrentConfigurationChanged
+            : ($context->canManageMappings
+                ? SyncPreviewRemediationActionability::ActionAvailable
+                : SyncPreviewRemediationActionability::PermissionRequired);
+
         return new SyncPreviewFindingPresentation(
             summary: __($code->messageKey()),
             fieldContext: null,
             variantContext: null,
             destinations: [
-                $this->noEditSurfaceDestination(SyncPreviewRemediationArea::CategoryMapping),
+                new SyncPreviewRemediationDestinationPresentation(
+                    area: SyncPreviewRemediationArea::CategoryMapping,
+                    actionability: $actionability,
+                    label: __('sync_preview.remediation.category_mapping'),
+                    actionLabel: $actionability === SyncPreviewRemediationActionability::ActionAvailable
+                        ? __('magento_structure.actions.open_structure')
+                        : null,
+                    actionUrl: $actionability === SyncPreviewRemediationActionability::ActionAvailable
+                        ? $context->magentoStructureUrl()
+                        : null,
+                    statusMessage: $this->statusMessageFor($actionability),
+                ),
                 $this->productContextDestination($context, $productId),
             ],
         );
@@ -309,6 +326,30 @@ final class SyncPreviewFindingPresenter
             : ($context->canManageSetup
                 ? SyncPreviewRemediationActionability::ActionAvailable
                 : SyncPreviewRemediationActionability::PermissionRequired);
+
+        if ($code === SyncPreviewFindingCode::AttributeSetUnconfigured && $context->canManageMappings) {
+            $destinations = [
+                $this->connectorSetupDestination($context, $actionability),
+            ];
+
+            if (! $context->connectorSetupChanged()) {
+                $destinations[] = new SyncPreviewRemediationDestinationPresentation(
+                    area: SyncPreviewRemediationArea::CategoryMapping,
+                    actionability: SyncPreviewRemediationActionability::ActionAvailable,
+                    label: __('magento_structure.title'),
+                    actionLabel: __('magento_structure.actions.open_structure'),
+                    actionUrl: $context->magentoStructureUrl(),
+                    statusMessage: null,
+                );
+            }
+
+            return new SyncPreviewFindingPresentation(
+                summary: __($code->messageKey()),
+                fieldContext: $fieldContext,
+                variantContext: $variantContext,
+                destinations: $destinations,
+            );
+        }
 
         return new SyncPreviewFindingPresentation(
             summary: __($code->messageKey()),
