@@ -49,8 +49,15 @@ return new class extends Migration
     {
         Schema::dropIfExists('connector_structure_refresh_runs');
 
-        Schema::table('connector_category_mappings', function (Blueprint $table): void {
-            $table->dropForeign('ccm_ws_account_set_fk');
+        $driver = Schema::getConnection()->getDriverName();
+
+        Schema::table('connector_category_mappings', function (Blueprint $table) use ($driver): void {
+            if ($driver === 'mysql') {
+                $table->dropForeign('ccm_ws_account_set_fk');
+            } else {
+                $table->dropForeign(['workspace_id', 'connector_account_id', 'adobe_product_attribute_set_id']);
+            }
+
             $table->dropColumn('adobe_product_attribute_set_id');
         });
     }

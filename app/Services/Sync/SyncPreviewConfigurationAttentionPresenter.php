@@ -89,6 +89,7 @@ final class SyncPreviewConfigurationAttentionPresenter
                                 SyncPreviewRemediationArea::FieldMapping,
                                 SyncPreviewRemediationArea::OptionMapping,
                                 SyncPreviewRemediationArea::ConnectorSetup,
+                                SyncPreviewRemediationArea::CategoryMapping,
                             ],
                             true,
                         ),
