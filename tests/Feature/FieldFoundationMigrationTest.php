@@ -338,6 +338,13 @@ class FieldFoundationMigrationTest extends TestCase
     {
         Artisan::call('migrate:fresh');
 
+        if (Schema::hasTable('connector_structure_refresh_runs')) {
+            $structurePageMigration = require database_path('migrations/2026_12_11_180000_magento_structure_page_foundation.php');
+            $structurePageMigration->down();
+
+            $this->assertFalse(Schema::hasTable('connector_structure_refresh_runs'));
+        }
+
         if (Schema::hasTable('product_variant_axes')) {
             $variantAxesMigration = require database_path('migrations/2026_10_01_180000_create_product_variant_axes_table.php');
             $variantAxesMigration->down();

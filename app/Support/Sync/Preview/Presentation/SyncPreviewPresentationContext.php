@@ -3,6 +3,7 @@
 namespace App\Support\Sync\Preview\Presentation;
 
 use App\Filament\Pages\Sync\ManageAdobeProductsExportSetup;
+use App\Filament\Pages\Sync\ManageAdobeStructure;
 use App\Filament\Pages\Sync\ManageSyncFieldMappings;
 use App\Filament\Pages\Sync\ManageSyncFieldOptionMappings;
 use App\Filament\Resources\ProductResource;
@@ -230,6 +231,11 @@ final readonly class SyncPreviewPresentationContext
     public function connectorSetupUrl(): ?string
     {
         return ManageAdobeProductsExportSetup::getUrl(['account' => $this->accountId]);
+    }
+
+    public function magentoStructureUrl(): string
+    {
+        return ManageAdobeStructure::getUrl(['account' => $this->accountId]);
     }
 
     public function productViewUrl(string $productId): string

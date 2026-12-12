@@ -788,6 +788,91 @@ class Stage2A2MerchantPreviewConformanceTest extends TestCase
     }
 
     #[Test]
+    public function attribute_set_unconfigured_includes_connector_setup_and_structure_destinations_for_mapping_managers(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->adobeAccount($workspace);
+        $configuration = $this->prepareReadyConfiguration($account);
+        $actor = $this->actorWithPermissions($workspace, [
+            WorkspacePermissions::RUN_SYNC_PREVIEW,
+            WorkspacePermissions::MANAGE_SYNC_MAPPINGS,
+            WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+        ]);
+
+        $this->createCompletedRunWithFinding($workspace, $configuration, $actor, [
+            'code' => SyncPreviewFindingCode::AttributeSetUnconfigured->value,
+            'subject' => null,
+            'context' => [],
+        ], [
+            'connector_execution_configuration' => ['attribute_set_id' => 4],
+        ]);
+
+        $component = Livewire::actingAs($actor)
+            ->test(ManageAdobeProductsExportPreview::class, ['account' => $account->id])
+            ->set('worklistFilter', 'all');
+
+        $rows = $component->instance()->configurationAttentionRows;
+        $connectorSetupDestination = $this->destinationForLabel(
+            $rows,
+            __('sync_preview.remediation.connector_setup'),
+        );
+        $structureDestination = $this->destinationForLabel(
+            $rows,
+            __('magento_structure.title'),
+        );
+
+        $this->assertNotNull($connectorSetupDestination);
+        $this->assertNotNull($structureDestination);
+        $this->assertSame(__('sync_preview.actions.configure_adobe'), $connectorSetupDestination['action_label']);
+        $this->assertSame(__('magento_structure.actions.open_structure'), $structureDestination['action_label']);
+    }
+
+    #[Test]
+    public function attribute_set_unconfigured_hides_structure_destination_when_connector_setup_changed(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->adobeAccount($workspace);
+        $configuration = $this->prepareReadyConfiguration($account);
+        $actor = $this->actorWithPermissions($workspace, [
+            WorkspacePermissions::RUN_SYNC_PREVIEW,
+            WorkspacePermissions::MANAGE_SYNC_MAPPINGS,
+            WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+        ]);
+
+        $this->createCompletedRunWithFinding($workspace, $configuration, $actor, [
+            'code' => SyncPreviewFindingCode::AttributeSetUnconfigured->value,
+            'subject' => null,
+            'context' => [],
+        ], [
+            'connector_execution_configuration' => ['attribute_set_id' => 4],
+        ]);
+
+        app(SyncConfigurationService::class)->updateConnectorExecutionConfiguration(
+            $account,
+            $configuration->id,
+            ConnectorExecutionConfiguration::fromPayload(['attribute_set_id' => 9]),
+        );
+
+        $component = Livewire::actingAs($actor)
+            ->test(ManageAdobeProductsExportPreview::class, ['account' => $account->id])
+            ->set('worklistFilter', 'all');
+
+        $rows = $component->instance()->configurationAttentionRows;
+        $connectorSetupDestination = $this->destinationForLabel(
+            $rows,
+            __('sync_preview.remediation.connector_setup'),
+        );
+        $structureDestination = $this->destinationForLabel(
+            $rows,
+            __('magento_structure.title'),
+        );
+
+        $this->assertNotNull($connectorSetupDestination);
+        $this->assertSame(__('sync_preview.status.configuration_changed'), $connectorSetupDestination['status_message']);
+        $this->assertNull($structureDestination);
+    }
+
+    #[Test]
     public function completed_run_with_matching_revision_still_allows_rerun_when_ready(): void
     {
         $workspace = $this->defaultWorkspace();

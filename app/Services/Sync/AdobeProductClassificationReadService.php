@@ -142,6 +142,7 @@ final class AdobeProductClassificationReadService
 
         $configuredSetIds = $attributeOverrides->pluck('adobe_product_attribute_set_id')
             ->merge($typeDefaults->pluck('adobe_product_attribute_set_id'))
+            ->merge($categoryMappings->pluck('adobe_product_attribute_set_id'))
             ->filter()
             ->unique()
             ->values()
@@ -213,8 +214,14 @@ final class AdobeProductClassificationReadService
 
         $override = $attributeOverrides->get($product->id);
         $default = $typeDefaults->get($product->product_type_id);
+        $categoryMapping = $product->category_id !== null
+            ? $categoryMappings->get($product->category_id)
+            : null;
         $overrideSet = $override !== null ? $setsById->get($override->adobe_product_attribute_set_id) : null;
         $defaultSet = $default !== null ? $setsById->get($default->adobe_product_attribute_set_id) : null;
+        $categoryDefaultSet = $categoryMapping?->adobe_product_attribute_set_id !== null
+            ? $setsById->get($categoryMapping->adobe_product_attribute_set_id)
+            : null;
 
         [$trustedLinks, $trustedBlockers] = $this->trustedLinksForProduct(
             $product,
@@ -279,6 +286,11 @@ final class AdobeProductClassificationReadService
                 } else {
                     $attributeBlockers[] = 'product_attribute_set_override_unavailable';
                 }
+            } elseif ($categoryDefaultSet instanceof AdobeProductAttributeSet && $categoryDefaultSet->missing_since === null) {
+                $effectiveSet = $categoryDefaultSet;
+                $attributeSetSource = 'category_mapping_default';
+            } elseif ($categoryMapping?->adobe_product_attribute_set_id !== null) {
+                $attributeBlockers[] = 'category_mapping_attribute_set_unavailable';
             } elseif ($default !== null) {
                 if ($defaultSet instanceof AdobeProductAttributeSet && $defaultSet->missing_since === null) {
                     $effectiveSet = $defaultSet;
