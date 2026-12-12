@@ -5315,16 +5315,71 @@ otherwise eligible.
 Additionally, first-slice write paths must accept only bindings whose
 `object_type` is `product` or `product_variant` and reject `customer`.
 
+[Resolved — Field mapping attribute-set scope, 2026-12-11]
+
+The **1:1 cardinality** frozen in [Resolved — Task 4C-1a] applies in the
+**(SyncConfiguration, attribute-set scope)** slice — not only globally inside
+one configuration.
+
+| Concept | Meaning |
+|---|---|
+| **Global scope** | `adobe_product_attribute_set_id IS NULL` — mapping applies when no set-specific row overrides the same `field_binding_id`. |
+| **Set scope** | Nullable FK `adobe_product_attribute_set_id` → `adobe_product_attribute_sets (workspace_id, id)`; the row applies only for Magento products whose resolved `attribute_set_id` matches that set’s `provider_attribute_set_id`. |
+| **Physical uniqueness** | Generated virtual column `attribute_set_scope_key = coalesce(adobe_product_attribute_set_id, '')` so NULL scopes collide like one global bucket. `UNIQUE(sync_configuration_id, field_binding_id, attribute_set_scope_key)` and `UNIQUE(sync_configuration_id, external_field_key, attribute_set_scope_key)`. |
+
+**Effective mapping for product with set S:** start from all **global** rows; for
+each `field_binding_id`, a **set-scoped** row for S **replaces** the global row
+for that binding only. If S is unknown, only global rows apply.
+
+**One Master field, many Magento attributes:** the same `field_binding_id` may
+map to different `external_field_key` values in different set scopes (e.g.
+«Колір» → `c_strollers_color` for strollers, `c_furniture_color` for furniture).
+The materializer (later slice) does **not** auto-merge or fan-out mappings;
+each scope row is merchant-confirmed.
+
+**Overlap rules (write-time and Preview):**
+
+1. Set-scoped mapping overrides global for the same binding when the product’s set is S.
+2. Global `B→K` may coexist with set-scoped `B→K'` for the same S (override of external key for that binding in S).
+3. The same external key K may appear in different set scopes.
+4. **Invariant I3:** for each live attribute set S in the account, in the **effective** mapping list for S, each external key K receives a value from **at most one** Master binding (after global/set override). Violations are rejected on write; Preview may emit blocking finding `effective_mapping_external_key_conflict` if stale snapshot data violates I3.
+5. **Global-only keys** (set scope forbidden): `sku`, `name`, `status`, `price`, `visibility`, `type_id`, `attribute_set_id`, and routing keys from `AdobeProductRoutingFieldPolicy` (`url_key`, `url_path`). **`color` is not global-only** — it may be set-scoped where the attribute is set-specific.
+6. Set-scoped `B→K` is rejected when an identical global `B→K` already exists (duplicate).
+7. Set-scoped mapping for S is accepted only if K is a **current member** of S in `adobe_product_attribute_set_memberships` (`missing_since IS NULL`). Account/workspace eligibility for the scope row is enforced in the mutation service (set row must belong to the same connector account as the configuration).
+
+**Configuration revision:** prefix `platform.sync-configuration-revision.v6`. Each
+`field_mappings` entry in the revision payload includes `attribute_set_scope`
+(Magento `provider_attribute_set_id` integer or explicit `null`; internal UUID
+does not enter the hash). Sort: `field_binding_id` → `attribute_set_scope` (null
+first, then ascending) → `external_field_key`. Preview snapshot
+(`platform.sync-run-input.v1` unchanged) carries the same field; absent key in
+old snapshots means global.
+
+**Master data unchanged:** `FieldDefinition` / `FieldBinding` remain
+workspace-global; scope lives only in the connector FieldMapping layer.
+
 ##### Cardinality — first-slice MVP (1:1 inside one SyncConfiguration)
 
-Within one `SyncConfiguration`:
+> **Superseded for scoped mappings** by [Resolved — Field mapping attribute-set
+> scope, 2026-12-11] above. The historical first-slice contract below remains the
+> baseline for **global-scope** rows (`attribute_set_scope_key = ''`).
+
+Within one `SyncConfiguration` **per attribute-set scope** (global scope =
+`NULL`):
+
+```text
+UNIQUE(sync_configuration_id, field_binding_id, attribute_set_scope_key)
+UNIQUE(sync_configuration_id, external_field_key, attribute_set_scope_key)
+```
+
+Prior global-only constraints (pre–attribute-set scope):
 
 ```text
 UNIQUE(sync_configuration_id, field_binding_id)
 UNIQUE(sync_configuration_id, external_field_key)
 ```
 
-Meaning:
+Meaning (per scope bucket):
 
 - one internal semantic concept → at most one external logical field;
 - one external logical field → at most one internal semantic target;

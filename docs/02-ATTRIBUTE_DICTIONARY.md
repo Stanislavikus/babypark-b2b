@@ -495,7 +495,15 @@ The following architectural decisions must be finalized before implementation, k
 
 - **Category-specific attributes:**
 
-- **Direction:** For the MVP, custom attributes remain strictly workspace-level (global for the company). Category-specific attribute visibility will be introduced later, and the core dynamic attribute model must be designed so it does not block this future extension.
+- **Direction (updated 2026-12-11):** Master field definitions remain
+  workspace-global. **Connector FieldMappings** may be scoped per Magento
+  attribute set so one Master field (e.g. «Колір») maps to different Magento
+  attributes per set. The product workbench will show fields for the product’s
+  attribute set; AI may propose values per set (follow-on tasks). The shared
+  `color` Magento attribute is not filled with full per-category shade lists —
+  category shades use `c_*_color` set-scoped mappings; `color` stays reserved for
+  short base palettes / optional «Група кольору». See `03-DOMAIN_MODEL.md` →
+  [Resolved — Field mapping attribute-set scope, 2026-12-11].
 
 ## Final Principle
 

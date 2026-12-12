@@ -109,11 +109,19 @@ class FieldMappingDocumentationContractTest extends TestCase
         $section = $this->fieldMappingPersistenceContractSection();
 
         $this->assertStringContainsString(
-            'UNIQUE(sync_configuration_id, field_binding_id)',
+            '[Resolved — Field mapping attribute-set scope, 2026-12-11]',
             $section,
         );
         $this->assertStringContainsString(
-            'UNIQUE(sync_configuration_id, external_field_key)',
+            'UNIQUE(sync_configuration_id, field_binding_id, attribute_set_scope_key)',
+            $section,
+        );
+        $this->assertStringContainsString(
+            'UNIQUE(sync_configuration_id, external_field_key, attribute_set_scope_key)',
+            $section,
+        );
+        $this->assertStringContainsString(
+            'platform.sync-configuration-revision.v6',
             $section,
         );
     }
