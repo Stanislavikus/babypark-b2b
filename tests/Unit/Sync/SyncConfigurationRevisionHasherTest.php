@@ -179,13 +179,14 @@ class SyncConfigurationRevisionHasherTest extends TestCase
     }
 
     #[Test]
-    public function revision_hasher_matches_v5_migration_hash(): void
+    public function revision_hasher_matches_v6_migration_hash(): void
     {
         $operations = SyncOperationSet::fromOperations([SyncSemanticOperation::Export]);
         $state = SyncConfigurationOperationalState::Enabled;
         $mapping = new FieldMappingRevisionEntry(
             fieldBindingId: '00000000-0000-4000-8000-000000000002',
             externalFieldKey: 'sku',
+            attributeSetScope: null,
         );
 
         $selection = SyncProductSelectionDescriptor::fromProductIds([9, 2]);
@@ -198,9 +199,9 @@ class SyncConfigurationRevisionHasherTest extends TestCase
             $selection,
         );
 
-        $migration = require database_path('migrations/2026_09_15_211000_sync_configuration_revision_v5.php');
+        $migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
         $reflection = new \ReflectionClass($migration);
-        $hashMethod = $reflection->getMethod('hashRevisionV5');
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
         $hashMethod->setAccessible(true);
 
         $migrationHash = $hashMethod->invoke(
@@ -210,6 +211,7 @@ class SyncConfigurationRevisionHasherTest extends TestCase
             [[
                 'field_binding_id' => '00000000-0000-4000-8000-000000000002',
                 'external_field_key' => 'sku',
+                'attribute_set_scope' => null,
                 'option_mappings' => [],
             ]],
             ['attribute_set_id' => 9],
@@ -220,7 +222,7 @@ class SyncConfigurationRevisionHasherTest extends TestCase
     }
 
     #[Test]
-    public function v5_revision_namespace_is_customer_neutral(): void
+    public function v6_revision_namespace_is_customer_neutral(): void
     {
         $reflection = new \ReflectionClass(SyncConfigurationRevisionHasher::class);
         $prefixConstant = $reflection->getReflectionConstant('PREFIX');
@@ -228,7 +230,7 @@ class SyncConfigurationRevisionHasherTest extends TestCase
         $prefix = $prefixConstant->getValue();
 
         $this->assertIsString($prefix);
-        $this->assertStringStartsWith('platform.sync-configuration-revision.v5', $prefix);
+        $this->assertStringStartsWith('platform.sync-configuration-revision.v6', $prefix);
         $this->assertStringNotContainsString('babypark', $prefix);
     }
 
@@ -271,7 +273,7 @@ class SyncConfigurationRevisionHasherTest extends TestCase
     }
 
     #[Test]
-    public function nested_object_key_order_produces_identical_v5_revision(): void
+    public function nested_object_key_order_produces_identical_v6_revision(): void
     {
         $left = ConnectorExecutionConfiguration::fromPayload([
             'nested' => ['a' => 1, 'b' => 2],
@@ -297,9 +299,9 @@ class SyncConfigurationRevisionHasherTest extends TestCase
 
         $this->assertSame($runtimeLeft, $runtimeRight);
 
-        $migration = require database_path('migrations/2026_09_15_211000_sync_configuration_revision_v5.php');
+        $migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
         $reflection = new \ReflectionClass($migration);
-        $hashMethod = $reflection->getMethod('hashRevisionV5');
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
         $hashMethod->setAccessible(true);
 
         $migrationHash = $hashMethod->invoke(

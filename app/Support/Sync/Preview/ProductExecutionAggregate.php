@@ -26,4 +26,35 @@ final readonly class ProductExecutionAggregate
     {
         return $this->sellableVariantCount > 1;
     }
+
+    /**
+     * @param  list<string>  $bindingIds
+     */
+    public function restrictedToBindings(array $bindingIds): self
+    {
+        $allowed = array_fill_keys($bindingIds, true);
+
+        $productValues = array_intersect_key($this->productValues, $allowed);
+
+        $variants = array_map(
+            static function (ProductVariantExecutionSlice $variant) use ($allowed): ProductVariantExecutionSlice {
+                return new ProductVariantExecutionSlice(
+                    variantId: $variant->variantId,
+                    values: array_intersect_key($variant->values, $allowed),
+                    resolvedPrice: $variant->resolvedPrice,
+                    priceResolutionStatus: $variant->priceResolutionStatus,
+                );
+            },
+            $this->variants,
+        );
+
+        return new self(
+            productId: $this->productId,
+            productValues: $productValues,
+            variants: $variants,
+            sellableVariantCount: $this->sellableVariantCount,
+            imageInput: $this->imageInput,
+            categoryId: $this->categoryId,
+        );
+    }
 }

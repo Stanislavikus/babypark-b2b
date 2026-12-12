@@ -73,8 +73,11 @@ class FieldMappingPersistenceTest extends TestCase
         $this->assertTrue(Schema::hasColumn('field_mappings', 'sync_configuration_id'));
         $this->assertTrue(Schema::hasColumn('field_mappings', 'field_binding_id'));
         $this->assertTrue(Schema::hasColumn('field_mappings', 'external_field_key'));
-        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_binding_unique'));
-        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_external_key_unique'));
+        $this->assertTrue(Schema::hasColumn('field_mappings', 'adobe_product_attribute_set_id'));
+        $this->assertTrue(Schema::hasColumn('field_mappings', 'attribute_set_scope_key'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_binding_scope_unique'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_config_external_key_scope_unique'));
+        $this->assertTrue($this->indexExists('field_mappings', 'fm_ws_set_index'));
     }
 
     #[Test]

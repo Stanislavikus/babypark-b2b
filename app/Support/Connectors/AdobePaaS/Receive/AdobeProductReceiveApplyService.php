@@ -363,6 +363,7 @@ final class AdobeProductReceiveApplyService
         $mappings = FieldMapping::withoutWorkspaceScope()
             ->where('workspace_id', $proposal->workspaceId)
             ->where('sync_configuration_id', $proposal->syncConfigurationId)
+            ->whereNull('adobe_product_attribute_set_id')
             ->where('external_field_key', 'name')
             ->get();
 

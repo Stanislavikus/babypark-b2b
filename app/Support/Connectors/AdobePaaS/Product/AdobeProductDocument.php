@@ -45,6 +45,24 @@ final readonly class AdobeProductDocument
     /**
      * @return list<string>
      */
+    public function attributeSetId(): ?int
+    {
+        $raw = $this->originalPayload['attribute_set_id'] ?? null;
+
+        if (is_int($raw) && $raw > 0) {
+            return $raw;
+        }
+
+        if (is_string($raw) && preg_match('/^[1-9][0-9]*$/', $raw) === 1) {
+            return (int) $raw;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
     public function categoryIds(): array
     {
         $extensionAttributes = $this->originalPayload['extension_attributes'] ?? null;

@@ -7,6 +7,7 @@ use App\Enums\FieldObjectType;
 use App\Services\Pricing\ResolvedPrice;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
+use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Preview\MappedFieldValue;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use App\Support\Sync\Preview\ProductVariantExecutionSlice;
@@ -51,21 +52,37 @@ final class AdobeProductExportSemanticPlanner
             }
         }
 
-        /** @var list<array<string, mixed>> $fieldMappings */
-        $fieldMappings = $configurationSnapshot['field_mappings'] ?? [];
-        $mappedBindings = $this->indexedFieldMappings($fieldMappings);
+        /** @var list<array<string, mixed>> $allFieldMappings */
+        $allFieldMappings = $configurationSnapshot['field_mappings'] ?? [];
 
-        foreach ($mappedBindings as $bindingId => $mapping) {
+        foreach ($allFieldMappings as $mapping) {
             $externalKey = $mapping['external_field_key'] ?? null;
+            $bindingId = $mapping['field_binding_id'] ?? null;
 
             if (AdobeProductRoutingFieldPolicy::isRoutingExternalKey($externalKey)) {
                 $findings[] = $this->finding(
                     'routing_field_mapping_not_supported',
-                    subject: $externalKey,
-                    context: ['field_binding_id' => $bindingId],
+                    subject: is_string($externalKey) ? $externalKey : '',
+                    context: is_string($bindingId) ? ['field_binding_id' => $bindingId] : [],
                 );
             }
         }
+
+        /** @var list<array<string, mixed>> $fieldMappings */
+        $fieldMappings = EffectiveFieldMappingResolver::forAttributeSet($allFieldMappings, $attributeSetId);
+        $findings = array_merge($findings, $this->findEffectiveExternalKeyConflicts($fieldMappings));
+
+        $effectiveBindingIds = [];
+        foreach ($fieldMappings as $mapping) {
+            $bindingId = $mapping['field_binding_id'] ?? null;
+
+            if (is_string($bindingId) && $bindingId !== '') {
+                $effectiveBindingIds[] = $bindingId;
+            }
+        }
+
+        $aggregate = $aggregate->restrictedToBindings($effectiveBindingIds);
+        $mappedBindings = $this->indexedFieldMappings($fieldMappings);
 
         $nameBindingId = $this->findBindingIdByExternalKey($fieldMappings, 'name');
         $skuBindingId = $this->findBindingIdByExternalKey($fieldMappings, 'sku');
@@ -1075,6 +1092,40 @@ final class AdobeProductExportSemanticPlanner
     /**
      * @param  array<string, scalar|null>  $context
      */
+    /**
+     * @param  list<array<string, mixed>>  $fieldMappings
+     * @return list<AdobeProductExportSemanticFinding>
+     */
+    private function findEffectiveExternalKeyConflicts(array $fieldMappings): array
+    {
+        $owners = [];
+        $findings = [];
+
+        foreach ($fieldMappings as $mapping) {
+            $externalKey = $mapping['external_field_key'] ?? null;
+            $bindingId = $mapping['field_binding_id'] ?? null;
+
+            if (! is_string($externalKey) || $externalKey === '' || ! is_string($bindingId) || $bindingId === '') {
+                continue;
+            }
+
+            if (isset($owners[$externalKey]) && $owners[$externalKey] !== $bindingId) {
+                $findings[] = $this->finding(
+                    'effective_mapping_external_key_conflict',
+                    subject: $externalKey,
+                    context: [
+                        'field_binding_id' => $bindingId,
+                        'conflicting_field_binding_id' => $owners[$externalKey],
+                    ],
+                );
+            }
+
+            $owners[$externalKey] = $bindingId;
+        }
+
+        return $findings;
+    }
+
     private function finding(string $code, string $subject = '', array $context = [], bool $isBlocking = true): AdobeProductExportSemanticFinding
     {
         return new AdobeProductExportSemanticFinding($code, $subject, $context, $isBlocking);

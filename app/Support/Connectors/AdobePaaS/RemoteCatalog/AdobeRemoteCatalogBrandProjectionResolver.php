@@ -17,6 +17,7 @@ final class AdobeRemoteCatalogBrandProjectionResolver
             ->where('sc.workspace_id', $account->workspace_id)
             ->where('sc.connector_account_id', $account->id)
             ->where('fd.code', 'brand')
+            ->whereNull('fm.adobe_product_attribute_set_id')
             ->whereNotNull('fm.external_field_key')
             ->distinct()
             ->orderBy('fm.external_field_key')

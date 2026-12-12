@@ -68,4 +68,37 @@ final class FieldMappingValidationException extends RuntimeException
             "External option '{$externalOptionValue}' is not valid for external field '{$externalFieldKey}'.",
         );
     }
+
+    public static function globalScopeOnlyExternalKey(string $externalFieldKey): self
+    {
+        return new self(
+            "External field key {$externalFieldKey} may only be mapped at global scope.",
+        );
+    }
+
+    public static function attributeSetNotEligible(string $attributeSetId): self
+    {
+        return new self(
+            "Attribute set {$attributeSetId} is not eligible for this connector configuration.",
+        );
+    }
+
+    public static function attributeSetLocked(string $attributeSetId): self
+    {
+        return new self(
+            "Attribute set {$attributeSetId} is no longer active in catalogue structure.",
+        );
+    }
+
+    public static function externalKeyNotMemberOfAttributeSet(string $externalFieldKey, string $attributeSetId): self
+    {
+        return new self(
+            "External field key {$externalFieldKey} is not a current member of attribute set {$attributeSetId}.",
+        );
+    }
+
+    public static function invalidBatchAction(): self
+    {
+        return new self('Invalid field mapping batch action.');
+    }
 }

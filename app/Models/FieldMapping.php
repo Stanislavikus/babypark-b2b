@@ -18,6 +18,7 @@ class FieldMapping extends Model
         'sync_configuration_id',
         'field_binding_id',
         'external_field_key',
+        'adobe_product_attribute_set_id',
     ];
 
     public function syncConfiguration(): BelongsTo
@@ -28,6 +29,11 @@ class FieldMapping extends Model
     public function fieldBinding(): BelongsTo
     {
         return $this->belongsTo(FieldBinding::class);
+    }
+
+    public function adobeProductAttributeSet(): BelongsTo
+    {
+        return $this->belongsTo(AdobeProductAttributeSet::class, 'adobe_product_attribute_set_id');
     }
 
     public function optionMappings(): HasMany
