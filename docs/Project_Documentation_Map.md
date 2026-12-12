@@ -123,7 +123,7 @@ This document describes:
   as editable attribute value rows;
 - cost_price strictly classified as internal information — excluded from
   customer-facing storefront by default;
-- editing permissions and roles;
+- editing permissions and roles — **[Resolved — Field creation governance and role tiers, 2026-12-12]** (`FieldDefinitionGovernance`, `FieldDefinitionMutationService`);
 - MVP scope and excluded items.
 
 **Closed decisions:**
