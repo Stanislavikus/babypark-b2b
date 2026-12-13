@@ -294,7 +294,7 @@
                         <x-filament::button
                           size="xs"
                           color="gray"
-                          wire:click="mountAction('changeSet', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id']]) }})"
+                          wire:click="mountAction('changeSet', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id'], 'optionMappingCount' => $row['option_mapping_count'] ?? 0]) }})"
                           data-testid="sync-mapping-change-set"
                         >
                           {{ __('sync_mappings.actions.change_set') }}
@@ -303,7 +303,7 @@
                         <x-filament::button
                           size="xs"
                           color="danger"
-                          wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }}, {{ \Illuminate\Support\Js::from($row['adobe_product_attribute_set_id']) }})"
+                          wire:click="mountAction('removeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id'], 'internalLabel' => $row['internal_label'], 'scopeLabel' => $row['scope_label'], 'optionMappingCount' => $row['option_mapping_count'] ?? 0]) }})"
                           data-testid="sync-mapping-remove"
                         >
                           {{ __('sync_mappings.actions.remove') }}
@@ -324,7 +324,7 @@
                       <x-filament::button
                         size="xs"
                         color="danger"
-                        wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }}, {{ \Illuminate\Support\Js::from($row['adobe_product_attribute_set_id']) }})"
+                        wire:click="mountAction('removeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id'], 'internalLabel' => $row['internal_label'], 'scopeLabel' => $row['scope_label'], 'optionMappingCount' => $row['option_mapping_count'] ?? 0]) }})"
                         data-testid="sync-mapping-remove"
                       >
                         {{ __('sync_mappings.actions.remove') }}

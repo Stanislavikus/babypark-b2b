@@ -128,6 +128,9 @@ final class FieldMappingReadModelProjector
             : [];
 
         $internalRows = [];
+        $setsById = collect($availableSets)->keyBy(
+            static fn (FieldMappingAvailableSet $set): string => $set->adobeProductAttributeSetId,
+        );
 
         foreach ($existingMappings as $mapping) {
             $binding = $bindingsById->get($mapping->field_binding_id);
@@ -144,9 +147,7 @@ final class FieldMappingReadModelProjector
                 snapshotExternalFieldKeys: $snapshotExternalFieldKeys,
                 workspaceId: $configuration->workspace_id,
                 setMemberKeys: $setMemberKeys,
-                setsById: collect($availableSets)->keyBy(
-                    static fn (FieldMappingAvailableSet $set): string => $set->adobeProductAttributeSetId,
-                ),
+                setsById: $setsById,
             );
         }
 
@@ -203,7 +204,6 @@ final class FieldMappingReadModelProjector
         $attributeSetAttention = $this->buildAttributeSetAttention(
             $existingMappings,
             $availableSets,
-            $setMemberKeys,
         );
 
         return new FieldMappingReadModel(
@@ -220,13 +220,11 @@ final class FieldMappingReadModelProjector
 
     /**
      * @param  list<FieldMappingAvailableSet>  $availableSets
-     * @param  array<string, list<string>>  $setMemberKeys
      * @return list<FieldMappingAttributeSetAttention>
      */
     private function buildAttributeSetAttention(
         Collection $existingMappings,
         array $availableSets,
-        array $setMemberKeys,
     ): array {
         $payload = $existingMappings
             ->map(static fn (FieldMapping $mapping): array => [
@@ -259,12 +257,6 @@ final class FieldMappingReadModelProjector
                     );
 
                     continue 2;
-                }
-
-                $memberKeys = $setMemberKeys[$set->adobeProductAttributeSetId] ?? [];
-
-                if ($memberKeys !== [] && ! in_array($externalKey, $memberKeys, true)) {
-                    // Optional non-blocking attention could be added later; conflict is the blocking case.
                 }
 
                 $externalKeys[$externalKey] = true;

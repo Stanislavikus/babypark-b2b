@@ -134,11 +134,7 @@ class ViewConnectorSchemaSnapshot extends Page implements HasTable
         $this->layerBPresentation = true;
         $this->sourceLabel = null;
         $this->capturedAt = ConnectorUiFormatter::formatDateTime($snapshotRecord->captured_at);
-        $this->fieldCount = (int) ConnectorSchemaSnapshotField::withoutWorkspaceScope()
-            ->where('workspace_id', $snapshotRecord->workspace_id)
-            ->where('snapshot_id', $snapshotRecord->id)
-            ->distinct()
-            ->count('external_field_key');
+        $this->fieldCount = $snapshotRecord->field_count;
         $this->snapshotStateLabel = null;
         $this->loadClassificationSummary();
     }

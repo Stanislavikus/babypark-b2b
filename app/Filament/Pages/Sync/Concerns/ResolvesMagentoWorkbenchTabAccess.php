@@ -26,7 +26,9 @@ trait ResolvesMagentoWorkbenchTabAccess
         $account = ConnectorAccount::withoutWorkspaceScope()->find($accountId);
         $resolver = app(MagentoWorkbenchProductsSyncConfigurationResolver::class);
 
-        $this->canAccessWorkbenchAttributes = $account !== null && $resolver->canAccessAttributesTab($account);
+        $this->canAccessWorkbenchAttributes = ManageSyncFieldMappings::canAccess()
+            && $account !== null
+            && $resolver->canAccessAttributesTab($account);
 
         if ($this->canAccessWorkbenchAttributes && $account !== null) {
             $configurationId = $resolver->resolveOptionalConfigurationId($account);

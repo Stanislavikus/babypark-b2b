@@ -526,7 +526,14 @@ class ManageSyncFieldMappingsPageTest extends TestCase
                 'account' => $account->id,
                 'configuration' => $configuration->id,
             ])
-            ->call('removeMapping', $binding->id, $externalFieldKey)
+            ->callAction('removeMapping', arguments: [
+                'fieldBindingId' => $binding->id,
+                'externalFieldKey' => $externalFieldKey,
+                'adobeProductAttributeSetId' => null,
+                'internalLabel' => $binding->fieldDefinition?->localizedLabel() ?? '',
+                'scopeLabel' => __('sync_mappings.scope.global'),
+                'optionMappingCount' => 0,
+            ])
             ->assertNotified(__('sync_mappings.notifications.removed'))
             ->assertOk();
 
@@ -609,7 +616,14 @@ class ManageSyncFieldMappingsPageTest extends TestCase
                 'account' => $account->id,
                 'configuration' => $configuration->id,
             ])
-            ->call('removeMapping', $binding->id, 'field_x')
+            ->callAction('removeMapping', arguments: [
+                'fieldBindingId' => $binding->id,
+                'externalFieldKey' => 'field_x',
+                'adobeProductAttributeSetId' => null,
+                'internalLabel' => 'Name',
+                'scopeLabel' => __('sync_mappings.scope.global'),
+                'optionMappingCount' => 0,
+            ])
             ->assertNotified(
                 Notification::make()
                     ->danger()
@@ -690,7 +704,7 @@ class ManageSyncFieldMappingsPageTest extends TestCase
             $mappedHtml = $mappedComponent->html();
 
             $this->assertStringContainsString(
-                'removeMapping('.Js::from($mappedRow['field_binding_id']).', '.$jsExternalKey.', null)',
+                'mountAction(\'removeMapping\'',
                 $mappedHtml,
             );
             $this->assertStringContainsString(
@@ -788,7 +802,14 @@ class ManageSyncFieldMappingsPageTest extends TestCase
                 'account' => $account->id,
                 'configuration' => $configuration->id,
             ])
-            ->call('removeMapping', $binding->id, $externalKey)
+            ->callAction('removeMapping', arguments: [
+                'fieldBindingId' => $binding->id,
+                'externalFieldKey' => $externalKey,
+                'adobeProductAttributeSetId' => null,
+                'internalLabel' => $binding->fieldDefinition?->localizedLabel() ?? '',
+                'scopeLabel' => __('sync_mappings.scope.global'),
+                'optionMappingCount' => 0,
+            ])
             ->assertNotified(__('sync_mappings.notifications.removed'));
 
         $this->assertDatabaseMissing('field_mappings', [

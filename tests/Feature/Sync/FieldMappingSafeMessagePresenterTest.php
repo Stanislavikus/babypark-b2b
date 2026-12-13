@@ -12,6 +12,34 @@ use Tests\TestCase;
 class FieldMappingSafeMessagePresenterTest extends TestCase
 {
     #[Test]
+    public function presenter_messages_for_ru_and_en_locales_for_selected_errors(): void
+    {
+        $presenter = app(FieldMappingSafeMessagePresenter::class);
+
+        app()->setLocale('ru');
+        $this->assertSame(
+            __('sync_mappings.errors.global_scope_only'),
+            $presenter->present(FieldMappingValidationException::globalScopeOnlyExternalKey('sku')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.external_key_not_in_set'),
+            $presenter->present(FieldMappingValidationException::externalKeyNotMemberOfAttributeSet('color', 'set-id')),
+        );
+
+        app()->setLocale('en');
+        $this->assertSame(
+            __('sync_mappings.errors.global_scope_only'),
+            $presenter->present(FieldMappingValidationException::globalScopeOnlyExternalKey('sku')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.external_key_not_in_set'),
+            $presenter->present(FieldMappingValidationException::externalKeyNotMemberOfAttributeSet('color', 'set-id')),
+        );
+
+        app()->setLocale('uk');
+    }
+
+    #[Test]
     public function presenter_returns_layer_b_messages_without_technical_exception_text(): void
     {
         $presenter = app(FieldMappingSafeMessagePresenter::class);
