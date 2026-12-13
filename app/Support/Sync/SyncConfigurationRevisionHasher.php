@@ -6,7 +6,7 @@ use App\Enums\SyncConfigurationOperationalState;
 
 final class SyncConfigurationRevisionHasher
 {
-    private const PREFIX = 'platform.sync-configuration-revision.v5';
+    private const PREFIX = 'platform.sync-configuration-revision.v6';
 
     /**
      * @param  list<FieldMappingRevisionEntry|array{
@@ -39,11 +39,13 @@ final class SyncConfigurationRevisionHasher
      * @param  list<FieldMappingRevisionEntry|array{
      *     field_binding_id: string,
      *     external_field_key: string,
+     *     attribute_set_scope?: ?int,
      *     option_mappings?: list<array{internal_option_key: string, external_option_value: string}>
      * }>  $fieldMappings
      * @return list<array{
      *     field_binding_id: string,
      *     external_field_key: string,
+     *     attribute_set_scope: ?int,
      *     option_mappings: list<array{internal_option_key: string, external_option_value: string}>
      * }>
      */
@@ -55,10 +57,13 @@ final class SyncConfigurationRevisionHasher
             }
 
             $optionMappings = $entry['option_mappings'] ?? [];
+            $scope = $entry['attribute_set_scope'] ?? null;
+            $scopeInt = is_int($scope) ? $scope : (is_numeric($scope) ? (int) $scope : null);
 
             return [
                 'field_binding_id' => $entry['field_binding_id'],
                 'external_field_key' => $entry['external_field_key'],
+                'attribute_set_scope' => $scopeInt,
                 'option_mappings' => $this->canonicalizeOptionMappings($optionMappings),
             ];
         }, $fieldMappings);
@@ -70,6 +75,25 @@ final class SyncConfigurationRevisionHasher
 
                 if ($bindingCompare !== 0) {
                     return $bindingCompare;
+                }
+
+                $leftScope = $left['attribute_set_scope'];
+                $rightScope = $right['attribute_set_scope'];
+
+                if ($leftScope === null && $rightScope !== null) {
+                    return -1;
+                }
+
+                if ($leftScope !== null && $rightScope === null) {
+                    return 1;
+                }
+
+                if ($leftScope !== null && $rightScope !== null) {
+                    $scopeCompare = $leftScope <=> $rightScope;
+
+                    if ($scopeCompare !== 0) {
+                        return $scopeCompare;
+                    }
                 }
 
                 return strcmp($left['external_field_key'], $right['external_field_key']);

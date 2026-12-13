@@ -274,7 +274,17 @@ class FieldMappingAuthorizationServiceTest extends TestCase
         $mutation = app(FieldMappingMutationService::class);
         $projector = app(FieldMappingReadModelProjector::class);
 
-        $this->assertTrue((new \ReflectionMethod($mutation, 'confirm'))->getNumberOfParameters() === 4);
+        $confirm = new \ReflectionMethod($mutation, 'confirm');
+        $this->assertSame(
+            ['account', 'syncConfigurationId', 'fieldBindingId', 'externalFieldKey', 'adobeProductAttributeSetId'],
+            array_map(static fn (\ReflectionParameter $parameter): string => $parameter->getName(), $confirm->getParameters()),
+        );
+        foreach ($confirm->getParameters() as $parameter) {
+            $type = $parameter->getType();
+            $typeName = $type instanceof \ReflectionNamedType ? $type->getName() : null;
+            $this->assertNotSame(User::class, $typeName);
+        }
+
         $this->assertTrue((new \ReflectionMethod($projector, 'project'))->getNumberOfParameters() === 2);
     }
 

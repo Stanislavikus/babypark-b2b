@@ -399,6 +399,7 @@ final class AdobeProductReceiveProposalService
         $mappings = FieldMapping::withoutWorkspaceScope()
             ->where('workspace_id', $configuration->workspace_id)
             ->where('sync_configuration_id', $configuration->id)
+            ->whereNull('adobe_product_attribute_set_id')
             ->where('external_field_key', 'name')
             ->get();
 

@@ -2,16 +2,29 @@
 
 namespace Tests\Feature\Sync;
 
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\AttributeStatus;
+use App\Enums\AttributeStorageType;
 use App\Enums\ExternalRecordLinkTrustOrigin;
+use App\Enums\FieldObjectType;
+use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
+use App\Enums\SyncSemanticOperation;
 use App\Models\AdobeProductAttributeLineage;
 use App\Models\AdobeProductAttributeOptionLineage;
 use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
+use App\Models\ConnectorAccount;
 use App\Models\ExternalRecordLink;
+use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\SyncConfiguration;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Connectors\RemoteCatalogScanService;
+use App\Services\Sync\FieldMappingMutationService;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshotResolver;
 use App\Support\Connectors\AdobePaaS\RemoteCatalog\AdobeRemoteCatalogBrandProjectionResolver;
 use App\Support\Connectors\RemoteCatalog\RemoteCatalogItemCandidate;
@@ -21,12 +34,16 @@ use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\ConfiguresSyncSupportProfiles;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
+use Tests\Concerns\InteractsWithFieldMappingFixtures;
 use Tests\TestCase;
 
 class RemoteCatalogProjectionV2Test extends TestCase
 {
+    use ConfiguresSyncSupportProfiles;
     use CreatesConnectorAccountFixtures;
+    use InteractsWithFieldMappingFixtures;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -35,6 +52,64 @@ class RemoteCatalogProjectionV2Test extends TestCase
 
         $this->seed(WorkspaceSeeder::class);
         $this->seed(ConnectorFoundationSeeder::class);
+        $this->seedFieldDefinitions();
+        $this->configureSyncSupportProfile([
+            [SyncDataDomain::Products, SyncSemanticOperation::Import],
+        ]);
+    }
+
+    #[Test]
+    public function brand_mapping_with_attribute_set_scope_does_not_project(): void
+    {
+        $account = $this->createConnectorAccount();
+        $configuration = SyncConfiguration::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'data_domain' => SyncDataDomain::Products,
+            'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Import->value],
+            'operational_state' => SyncConfigurationOperationalState::Enabled,
+            'configuration_revision' => hash('sha256', 'brand-scope-'.Str::uuid()),
+        ]);
+        $definition = FieldDefinition::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'code' => 'brand',
+            'data_type' => AttributeDataType::Select,
+            'scope' => AttributeScope::WorkspaceCustom,
+            'localized_labels' => ['uk' => 'Бренд'],
+            'description' => null,
+            'validation_rules' => ['options' => [['code' => 'carrello', 'labels' => ['uk' => 'Carrello']]]],
+            'is_localizable' => false,
+            'is_multi_value' => false,
+            'status' => AttributeStatus::Active,
+        ]);
+        $binding = FieldBinding::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'field_definition_id' => $definition->id,
+            'object_type' => FieldObjectType::Product,
+            'storage_type' => AttributeStorageType::Dynamic,
+            'storage_path' => null,
+            'field_group' => 'characteristics',
+            'is_required' => false,
+            'is_filterable' => false,
+            'is_sortable' => false,
+            'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []],
+            'sort_order' => 100,
+            'status' => AttributeStatus::Active,
+        ]);
+        $set = $this->attributeSet($account, 10, 'Brand set');
+        $this->attributeSetMembership($account, $set, 'scoped_brand_attr');
+        $this->publishAuthoritativeSnapshot($account, ['scoped_brand_attr']);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'scoped_brand_attr',
+            $set->id,
+        );
+
+        $resolver = app(AdobeRemoteCatalogBrandProjectionResolver::class);
+        $this->assertNull($resolver->resolve($account));
     }
 
     #[Test]
@@ -187,5 +262,49 @@ class RemoteCatalogProjectionV2Test extends TestCase
             $item->categories->pluck('category_path')->all(),
         );
         $this->assertSame(['6', '8'], $item->categories->pluck('external_category_id')->all());
+    }
+
+    private function attributeSet(ConnectorAccount $account, int $providerId, string $name): AdobeProductAttributeSet
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+
+        return AdobeProductAttributeSet::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_set_id' => $providerId,
+            'name' => $name,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    private function attributeSetMembership(
+        ConnectorAccount $account,
+        AdobeProductAttributeSet $set,
+        string $externalKey,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_id' => abs(crc32($externalKey)),
+            'last_external_field_key' => $externalKey,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
+
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'adobe_product_attribute_set_id' => $set->id,
+            'adobe_product_attribute_lineage_id' => $lineage->id,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
     }
 }

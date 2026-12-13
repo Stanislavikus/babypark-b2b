@@ -28,6 +28,7 @@ final class SyncPreviewConfigurationSnapshotBuilder
             static fn (FieldMappingRevisionEntry $entry): array => [
                 'field_binding_id' => $entry->fieldBindingId,
                 'external_field_key' => $entry->externalFieldKey,
+                'attribute_set_scope' => $entry->attributeSetScope,
                 'option_mappings' => array_map(
                     static fn (FieldOptionMappingRevisionEntry $option): array => $option->toRevisionArray(),
                     $entry->optionMappings,
