@@ -90,7 +90,13 @@ final class FieldMappingReadModelProjector
         $availableSets = $this->loadAvailableSets($account);
         $setMemberKeys = $this->loadSetMemberKeys($account, $availableSets);
         $eligibleBindingIds = $this->eligibleManualBindingIds($configuration->workspace_id);
-        $bindings = $this->loadBindingsWithDefinitions($eligibleBindingIds);
+        $mappedBindingIds = $existingMappings
+            ->pluck('field_binding_id')
+            ->unique()
+            ->values()
+            ->all();
+        $rowBindingIds = array_values(array_unique(array_merge($eligibleBindingIds, $mappedBindingIds)));
+        $bindings = $this->loadBindingsWithDefinitions($rowBindingIds);
 
         $bindingsById = collect($bindings)->keyBy('id');
         $this->assertPersistedMappingsUseKnownBindings($configuration->workspace_id, $bindingsById, $existingMappings);
@@ -191,15 +197,21 @@ final class FieldMappingReadModelProjector
             ),
         );
 
-        $eligibleBindings = array_map(
-            fn (FieldBinding $binding): FieldMappingEligibleBinding => new FieldMappingEligibleBinding(
+        $eligibleBindingIdSet = array_fill_keys($eligibleBindingIds, true);
+        $eligibleBindings = [];
+
+        foreach ($bindings as $binding) {
+            if (! isset($eligibleBindingIdSet[$binding->id])) {
+                continue;
+            }
+
+            $eligibleBindings[] = new FieldMappingEligibleBinding(
                 fieldBindingId: $binding->id,
                 internalFieldCode: $binding->fieldDefinition?->code ?? '',
                 objectType: $binding->object_type,
                 label: $binding->fieldDefinition?->localizedLabel() ?? '',
-            ),
-            $bindings,
-        );
+            );
+        }
 
         $attributeSetAttention = $this->buildAttributeSetAttention(
             $existingMappings,

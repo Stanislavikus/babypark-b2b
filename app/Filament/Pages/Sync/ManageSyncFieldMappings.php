@@ -140,8 +140,8 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     /** @var array<string, string> */
     public array $externalFieldOptions = [];
 
-    /** @var list<FieldMappingInternalRow> */
-    protected array $readModelInternalRows = [];
+    /** @var list<string> */
+    public array $mappedBindingScopes = [];
 
     public static function canAccess(array $parameters = []): bool
     {
@@ -644,7 +644,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             ? $this->buildMagentoAttributeSetCards($readModel)
             : [];
 
-        $this->readModelInternalRows = $readModel->internalRows;
+        $this->mappedBindingScopes = $this->buildMappedBindingScopes($readModel);
 
         $this->refreshDisplayRows($readModel);
     }
@@ -846,20 +846,36 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     }
 
     /**
-     * @return array<string, true>
+     * @return list<string>
      */
-    protected function mappedBindingIdsForScope(mixed $scopeSetId): array
+    protected function buildMappedBindingScopes(FieldMappingReadModel $readModel): array
     {
-        $targetSetId = $this->nullableSetId(is_string($scopeSetId) ? $scopeSetId : null);
-        $mapped = [];
+        $scopes = [];
 
-        foreach ($this->readModelInternalRows as $row) {
+        foreach ($readModel->internalRows as $row) {
             if ($row->existingExternalFieldKey === null) {
                 continue;
             }
 
-            if ($row->adobeProductAttributeSetId === $targetSetId) {
-                $mapped[$row->fieldBindingId] = true;
+            $scopeKey = $row->adobeProductAttributeSetId ?? 'global';
+            $scopes[] = $row->fieldBindingId.'|'.$scopeKey;
+        }
+
+        return $scopes;
+    }
+
+    protected function mappedBindingIdsForScope(mixed $scopeSetId): array
+    {
+        $targetScopeKey = $this->nullableSetId(is_string($scopeSetId) ? $scopeSetId : null) ?? 'global';
+        $mapped = [];
+
+        foreach ($this->mappedBindingScopes as $scopedKey) {
+            $parts = explode('|', $scopedKey, 2);
+            $bindingId = $parts[0] ?? '';
+            $scope = $parts[1] ?? 'global';
+
+            if ($bindingId !== '' && $scope === $targetScopeKey) {
+                $mapped[$bindingId] = true;
             }
         }
 
