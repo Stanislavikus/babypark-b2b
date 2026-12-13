@@ -29,7 +29,7 @@ final class AdminChannelsNavigation
             return [];
         }
 
-        $group = __('channels.navigation.group');
+        $group = 'Канали';
         $items = [];
 
         if (ProductResource::getCreateAuthorizationResponse()->allowed()) {

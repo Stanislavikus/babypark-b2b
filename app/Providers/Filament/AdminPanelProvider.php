@@ -47,7 +47,7 @@ class AdminPanelProvider extends PanelProvider
             ->sidebarCollapsibleOnDesktop()
             ->navigationGroups([
                 'Каталог',
-                __('channels.navigation.group'),
+                'Канали',
                 'B2B',
                 'Модель даних і коннектори',
                 'Налаштування',

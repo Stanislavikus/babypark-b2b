@@ -72,7 +72,11 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
         $workspace = app(WorkspaceContext::class)->current();
 
         return $user instanceof User
-            && app(AdobeProductExportSetupAuthorizationService::class)->canAccess($user, $workspace);
+            && app(WorkspaceAuthorization::class)->allows(
+                $user,
+                $workspace,
+                WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+            );
     }
 
     public function getTitle(): string|Htmlable
@@ -88,11 +92,7 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
 
         $this->accountId = $account;
         $this->canAccessWorkbenchSetup = true;
-        $this->canAccessWorkbenchStructure = app(WorkspaceAuthorization::class)->allows(
-            $user,
-            $workspace,
-            WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
-        );
+        $this->canAccessWorkbenchStructure = ManageAdobeStructure::canAccess(['account' => $account]);
         $this->refreshReadModel($user, $workspace);
     }
 

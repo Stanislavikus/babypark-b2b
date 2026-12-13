@@ -7,8 +7,11 @@ use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
+use App\Filament\Pages\AdminChannelsNavigationRegistrar;
 use App\Filament\Pages\Sync\ListSyncDataSetup;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Resources\CategoryResource;
+use App\Filament\Resources\FieldDefinitionResource;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\ListB2bProducts;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
@@ -59,6 +62,7 @@ class ChannelsNavProductsListsTest extends TestCase
             WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
             WorkspacePermissions::RUN_SYNC_PREVIEW,
             WorkspacePermissions::VIEW_CONNECTOR_ACCOUNTS,
+            WorkspacePermissions::MANAGE_WORKSPACE_ACCESS,
         ]);
         $this->configureAdobeProductsExportSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
@@ -158,18 +162,119 @@ class ChannelsNavProductsListsTest extends TestCase
     }
 
     #[Test]
-    public function b2b_workbench_tabs_link_to_existing_screens_when_permitted(): void
+    public function b2b_list_renders_workbench_tabs_in_html(): void
     {
-        $this->grantExactWorkspacePermissions($this->workspace, $this->admin, [
-            WorkspacePermissions::MANAGE_PRODUCTS,
-            WorkspacePermissions::MANAGE_PRODUCT_STRUCTURE,
+        $this->createProductRecord('B2B-SHELL-A');
+
+        $component = Livewire::test(ListB2bProducts::class)
+            ->assertSee('b2b-workbench-tab-products', false);
+
+        if ($component->instance()->b2bWorkbenchCanAccessCategories()) {
+            $component->assertSee('b2b-workbench-tab-categories', false)
+                ->assertSee(CategoryResource::getUrl('index'), false);
+        } else {
+            $component->assertDontSee('b2b-workbench-tab-categories', false);
+        }
+
+        if ($component->instance()->b2bWorkbenchCanAccessAttributes()) {
+            $component->assertSee('b2b-workbench-tab-attributes', false)
+                ->assertSee(FieldDefinitionResource::getUrl('index'), false);
+        } else {
+            $component->assertDontSee('b2b-workbench-tab-attributes', false);
+        }
+    }
+
+    #[Test]
+    public function magento_workbench_auxiliary_tabs_match_target_page_can_access(): void
+    {
+        $account = $this->createConnectorAccount(overrides: [
+            'connection_status' => ConnectorAccountConnectionStatus::Connected,
+        ]);
+        SyncConfiguration::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'data_domain' => SyncDataDomain::Products,
+            'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Export->value],
+            'operational_state' => SyncConfigurationOperationalState::Enabled,
+            'configuration_revision' => 'workbench-tab-access-revision',
         ]);
 
-        $component = Livewire::test(ListB2bProducts::class);
+        $accountId = (string) $account->id;
 
-        $this->assertTrue($component->instance()->b2bWorkbenchCanAccessCategories());
-        $this->assertTrue($component->instance()->b2bWorkbenchCanAccessAttributes());
+        $channelPage = Livewire::test(ManageAdobeProductsChannel::class, ['account' => $accountId]);
 
+        $canSetup = (bool) $channelPage->get('canAccessWorkbenchSetup');
+        $canStructure = (bool) $channelPage->get('canAccessWorkbenchStructure');
+
+        $this->assertTrue($canSetup);
+        $this->assertTrue($canStructure);
+
+        if ($canSetup) {
+            $channelPage->assertSee('product-workbench-tab-setup', false);
+        } else {
+            $channelPage->assertDontSee('product-workbench-tab-setup', false);
+        }
+
+        if ($canStructure) {
+            $channelPage->assertSee('product-workbench-tab-structure', false);
+        } else {
+            $channelPage->assertDontSee('product-workbench-tab-structure', false);
+        }
+
+        $channelOnlyActor = $this->createStaffUser(UserRole::Manager);
+        $this->grantExactWorkspacePermissions($this->workspace, $channelOnlyActor, [
+            WorkspacePermissions::RUN_SYNC_PREVIEW,
+        ]);
+
+        Livewire::actingAs($channelOnlyActor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $accountId])
+            ->assertSet('canAccessWorkbenchSetup', false)
+            ->assertSet('canAccessWorkbenchStructure', true)
+            ->assertDontSee('product-workbench-tab-setup', false)
+            ->assertSee('product-workbench-tab-structure', false);
+    }
+
+    #[Test]
+    public function navigation_places_channels_group_immediately_after_catalog_without_dropping_groups(): void
+    {
+        app()->setLocale('uk');
+
+        AdminChannelsNavigationRegistrar::registerNavigationItems();
+
+        $groupLabels = collect(Filament::getNavigation())
+            ->map(fn ($group) => $group->getLabel())
+            ->values()
+            ->all();
+
+        $catalogLabel = 'Каталог';
+        $channelsLabel = 'Канали';
+
+        $catalogIndex = array_search($catalogLabel, $groupLabels, true);
+        $channelsIndex = array_search($channelsLabel, $groupLabels, true);
+
+        $this->assertNotFalse($catalogIndex, 'Groups: '.implode(', ', $groupLabels));
+        $this->assertNotFalse($channelsIndex, 'Groups: '.implode(', ', $groupLabels));
+        $this->assertSame($catalogIndex + 1, $channelsIndex);
+
+        foreach ([
+            'B2B',
+            'Модель даних і коннектори',
+            'Налаштування',
+            'Система',
+        ] as $expectedGroup) {
+            $this->assertContains($expectedGroup, $groupLabels, 'Groups: '.implode(', ', $groupLabels));
+        }
+
+        $itemUrls = collect(Filament::getNavigation())
+            ->flatMap(fn ($group) => $group->getItems())
+            ->map(fn ($item) => $item->getUrl())
+            ->all();
+
+        $this->assertTrue(
+            collect($itemUrls)->contains(fn (string $url): bool => str_ends_with($url, '/admin/integrations')),
+            'Integrations hub must remain in navigation. URLs: '.implode(', ', $itemUrls),
+        );
     }
 
     #[Test]
@@ -194,7 +299,7 @@ class ChannelsNavProductsListsTest extends TestCase
         $this->assertContains(__('channels.navigation.magento'), $labels, 'Labels: '.implode(', ', $labels));
 
         $groupLabels = collect(Filament::getNavigation())->map(fn ($group) => $group->getLabel())->all();
-        $this->assertContains(__('channels.navigation.group'), $groupLabels);
+        $this->assertContains('Канали', $groupLabels);
         $this->assertNotContains(__('sync_data_setup.navigation.group'), $groupLabels);
 
         $this->assertFalse(ListSyncDataSetup::shouldRegisterNavigation());

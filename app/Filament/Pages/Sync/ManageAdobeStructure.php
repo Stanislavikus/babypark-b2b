@@ -276,7 +276,7 @@ class ManageAdobeStructure extends Page
                 WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
             );
         $this->canManageMappings = $canManageSyncSetup;
-        $this->canAccessWorkbenchSetup = $canManageSyncSetup;
+        $this->canAccessWorkbenchSetup = ManageAdobeProductsExportSetup::canAccess();
         $this->canAccessWorkbenchStructure = true;
     }
 

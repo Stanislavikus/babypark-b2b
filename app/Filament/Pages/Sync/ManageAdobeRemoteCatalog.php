@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Sync;
 
+use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
@@ -48,6 +49,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
 {
     use InteractsWithTable;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
+    use ResolvesMagentoWorkbenchTabAccess;
 
     protected static bool $shouldRegisterNavigation = false;
 
@@ -160,16 +162,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         $this->platformName = __('connectors.ui.layer_a.magento_name');
         $this->accountName = (string) $record->name;
         $this->accountBaseUrl = (string) $record->base_url;
-        $user = Auth::user();
-        if ($user instanceof User) {
-            $canManageSyncSetup = app(WorkspaceAuthorization::class)->allows(
-                $user,
-                app(WorkspaceContext::class)->current(),
-                WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
-            );
-            $this->canAccessWorkbenchSetup = $canManageSyncSetup;
-            $this->canAccessWorkbenchStructure = $canManageSyncSetup;
-        }
+        $this->resolveMagentoWorkbenchTabAccess((string) $record->id);
         $this->refreshProjectionState($record);
     }
 
