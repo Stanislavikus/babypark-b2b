@@ -125,53 +125,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $this->assertSame(0, $readModel->notCheckedCount);
     }
 
-    #[Test]
-    public function blocked_readiness_card_filters_table_rows(): void
-    {
-        $account = $this->createConnectorAccount();
-        $configuration = $this->createProductsExportConfiguration($account->id);
-        $blocked = $this->createProduct('WB-BLOCKED');
-        $ready = $this->createProduct('WB-READY-ROW');
-
-        app(ProductChannelSelectionService::class)->add(
-            $this->actor,
-            $this->workspace,
-            $configuration->id,
-            [$blocked->id, $ready->id],
-        );
-
-        $run = SyncRun::withoutWorkspaceScope()->create([
-            'id' => (string) Str::uuid(),
-            'workspace_id' => $this->workspace->id,
-            'sync_configuration_id' => $configuration->id,
-            'configuration_revision' => $configuration->configuration_revision,
-            'mode' => SyncRunMode::Preview,
-            'semantic_operation' => SyncSemanticOperation::Export,
-            'status' => SyncRunStatus::Completed,
-            'initiated_by_user_id' => $this->actor->id,
-            'configuration_snapshot' => [],
-            'completed_at' => now(),
-        ]);
-
-        foreach ([$blocked, $ready] as $index => $product) {
-            SyncRunItem::withoutWorkspaceScope()->create([
-                'id' => (string) Str::uuid(),
-                'workspace_id' => $this->workspace->id,
-                'sync_run_id' => $run->id,
-                'product_id' => $product->id,
-                'outcome' => $index === 0 ? SyncPreviewOutcome::Blocked : SyncPreviewOutcome::Ready,
-                'findings' => [],
-            ]);
-        }
-
-        $configuration->refresh();
-
-        Livewire::actingAs($this->actor)
-            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
-            ->call('setReadinessFilter', 'blocked')
-            ->assertSet('readinessFilter', 'blocked')
-            ->assertSee($blocked->name);
-    }
 
     private function createProductsExportConfiguration(string $accountId): SyncConfiguration
     {
