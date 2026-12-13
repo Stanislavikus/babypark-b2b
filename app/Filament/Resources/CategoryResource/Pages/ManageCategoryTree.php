@@ -169,11 +169,15 @@ class ManageCategoryTree extends TreePage
             ->visible(fn (): bool => CategoryResource::getCreateAuthorizationResponse()->allowed())
             ->schema(fn (Schema $schema): Schema => CategoryResource::form($schema->columns(2)))
             ->action(function (array $data): void {
-                $this->mutate(fn (User $actor) => app(CategoryTreeMutationService::class)->create(
-                    $actor,
-                    app(WorkspaceContext::class)->current(),
-                    $data,
-                ), 'Категорію створено');
+                $this->mutate(
+                    fn (User $actor) => app(CategoryTreeMutationService::class)->create(
+                        $actor,
+                        app(WorkspaceContext::class)->current(),
+                        $data,
+                    ),
+                    'Категорію створено',
+                    warnSiblingNameConflicts: true,
+                );
             });
     }
 
@@ -185,24 +189,42 @@ class ManageCategoryTree extends TreePage
             ->iconButton()
             ->visible(fn (?Category $record): bool => $record instanceof Category
                 && CategoryResource::getEditAuthorizationResponse($record)->allowed())
-            ->fillForm(fn (?Category $record): array => $record?->only([
-                'name',
-                'parent_id',
-                'is_active',
-                'stock_display_threshold',
-            ]) ?? [])
+            ->fillForm(function (?Category $record): array {
+                if (! $record instanceof Category) {
+                    return [];
+                }
+
+                $localized = $record->localizedNames();
+
+                $form = [
+                    'name' => $record->name,
+                    'parent_id' => $record->parent_id,
+                    'is_active' => $record->is_active,
+                    'stock_display_threshold' => $record->stock_display_threshold,
+                ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $form[Category::localizedNameFormField($locale)] = $localized[$locale] ?? null;
+                }
+
+                return $form;
+            })
             ->schema(fn (Schema $schema): Schema => CategoryResource::form($schema->columns(2)))
             ->action(function (array $data, ?Category $record): void {
                 if (! $record instanceof Category) {
                     throw new AuthorizationException('This action is unauthorized.');
                 }
 
-                $this->mutate(fn (User $actor) => app(CategoryTreeMutationService::class)->update(
-                    $actor,
-                    app(WorkspaceContext::class)->current(),
-                    $record,
-                    $data,
-                ), 'Категорію оновлено');
+                $this->mutate(
+                    fn (User $actor) => app(CategoryTreeMutationService::class)->update(
+                        $actor,
+                        app(WorkspaceContext::class)->current(),
+                        $record,
+                        $data,
+                    ),
+                    'Категорію оновлено',
+                    warnSiblingNameConflicts: true,
+                );
             });
     }
 
@@ -214,15 +236,27 @@ class ManageCategoryTree extends TreePage
             ->iconButton()
             ->visible(fn (?Category $record): bool => $record instanceof Category
                 && CategoryResource::getCreateAuthorizationResponse()->allowed())
-            ->schema([
-                TextInput::make('name')
-                    ->label('Назва')
-                    ->required()
-                    ->maxLength(255),
-                Toggle::make('is_active')
+            ->schema(function (): array {
+                $adminLabels = config('content_locales.admin_labels', []);
+                $fields = [
+                    TextInput::make('name')
+                        ->label($adminLabels[Category::primaryContentLocale()] ?? 'Назва (українська)')
+                        ->required()
+                        ->maxLength(255),
+                ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $fields[] = TextInput::make(Category::localizedNameFormField($locale))
+                        ->label($adminLabels[$locale] ?? $locale)
+                        ->maxLength(255);
+                }
+
+                $fields[] = Toggle::make('is_active')
                     ->label('Активна')
-                    ->default(true),
-            ])
+                    ->default(true);
+
+                return $fields;
+            })
             ->action(function (array $data, ?Category $record): void {
                 if (! $record instanceof Category) {
                     throw new AuthorizationException('This action is unauthorized.');
@@ -230,11 +264,15 @@ class ManageCategoryTree extends TreePage
 
                 $data['parent_id'] = $record->id;
 
-                $this->mutate(fn (User $actor) => app(CategoryTreeMutationService::class)->create(
-                    $actor,
-                    app(WorkspaceContext::class)->current(),
-                    $data,
-                ), 'Підкатегорію створено');
+                $this->mutate(
+                    fn (User $actor) => app(CategoryTreeMutationService::class)->create(
+                        $actor,
+                        app(WorkspaceContext::class)->current(),
+                        $data,
+                    ),
+                    'Підкатегорію створено',
+                    warnSiblingNameConflicts: true,
+                );
             });
     }
 
@@ -249,9 +287,7 @@ class ManageCategoryTree extends TreePage
                 && CategoryResource::getEditAuthorizationResponse($record)->allowed())
             ->requiresConfirmation()
             ->modalHeading(fn (?Category $record): string => $record?->is_active ? 'Приховати категорію?' : 'Показати категорію?')
-            ->modalDescription(fn (?Category $record): string => $record?->is_active
-                ? 'Категорія не видаляється. Товари та Magento-зв’язки зберігаються; ця категорія і її підкатегорії стануть недоступними для вибору та відображення.'
-                : 'Категорія знову стане доступною, якщо всі її батьківські категорії також активні.')
+            ->modalDescription(fn (?Category $record): string => $this->toggleActiveModalDescription($record))
             ->modalSubmitActionLabel(fn (?Category $record): string => $record?->is_active ? 'Приховати' : 'Показати')
             ->action(function (?Category $record): void {
                 if (! $record instanceof Category) {
@@ -530,7 +566,9 @@ class ManageCategoryTree extends TreePage
                 $nextAncestors = $ancestors;
                 $nextAncestors[$id] = true;
 
-                $nodes[] = [
+                $localized = $category->localizedNames();
+
+                $node = [
                     'id' => $id,
                     'parent_id' => $category->parent_id === null ? null : (int) $category->parent_id,
                     'original_parent_id' => $category->parent_id === null ? null : (int) $category->parent_id,
@@ -543,6 +581,12 @@ class ManageCategoryTree extends TreePage
                     'is_active' => (bool) $category->is_active,
                     'children' => $build((string) $id, $nextAncestors),
                 ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $node[Category::localizedNameFormField($locale)] = $localized[$locale] ?? null;
+                }
+
+                $nodes[] = $node;
             }
 
             return $nodes;
@@ -551,7 +595,7 @@ class ManageCategoryTree extends TreePage
         return $build('root');
     }
 
-    private function mutate(callable $callback, string $successTitle): void
+    private function mutate(callable $callback, string $successTitle, bool $warnSiblingNameConflicts = false): void
     {
         $actor = auth()->user();
 
@@ -560,7 +604,7 @@ class ManageCategoryTree extends TreePage
         }
 
         try {
-            $callback($actor);
+            $result = $callback($actor);
         } catch (CategoryTreeMutationException|AuthorizationException $exception) {
             Notification::make()
                 ->warning()
@@ -576,6 +620,92 @@ class ManageCategoryTree extends TreePage
             ->title($successTitle)
             ->send();
 
+        if ($warnSiblingNameConflicts && $result instanceof Category) {
+            $this->notifySiblingNameConflicts($result);
+        }
+
         $this->dispatch('tree-refresh');
+    }
+
+    private function notifySiblingNameConflicts(Category $category): void
+    {
+        $conflicts = app(CategoryTreeMutationService::class)->findSiblingNameConflicts(
+            app(WorkspaceContext::class)->current(),
+            $category,
+        );
+
+        foreach ($conflicts as $label) {
+            Notification::make()
+                ->warning()
+                ->title(sprintf(
+                    'Увага: у цьому розділі вже є категорія з такою назвою («%s»)',
+                    $label,
+                ))
+                ->send();
+        }
+    }
+
+    private function toggleActiveModalDescription(?Category $record): string
+    {
+        if (! $record instanceof Category || ! $record->is_active) {
+            return 'Категорія знову стане доступною, якщо всі її батьківські категорії також активні.';
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $impact = app(CategoryDeleteImpactService::class)->impact($workspace, $record);
+        $treeProducts = $this->descendantInclusiveProductCount($record);
+
+        return sprintf(
+            'Товарів у категорії: %d; у категорії та підкатегоріях: %d. Підкатегорій: %d. Зіставлень з каналами: %d (з них Adobe Commerce: %d). '
+            .'Підкатегорії також перестануть пропонуватися при виборі. '
+            .'Категорія не видаляється; товари та зв\'язки зберігаються.',
+            (int) $impact['products_count'],
+            $treeProducts,
+            (int) $impact['children_count'],
+            (int) $impact['mappings_count'],
+            (int) $impact['adobe_mappings_count'],
+        );
+    }
+
+    private function descendantInclusiveProductCount(Category $category): int
+    {
+        $categories = Category::query()
+            ->withCount('products')
+            ->orderBy('id')
+            ->get();
+
+        $byParent = [];
+        foreach ($categories as $node) {
+            $parentKey = $node->parent_id === null ? 'root' : (string) $node->parent_id;
+            $byParent[$parentKey] ??= [];
+            $byParent[$parentKey][] = $node;
+        }
+
+        $totals = [];
+        $totalProducts = function (int $id, array $ancestors = []) use (&$totalProducts, &$totals, $byParent, $categories): int {
+            if (isset($totals[$id])) {
+                return $totals[$id];
+            }
+
+            if (isset($ancestors[$id])) {
+                return 0;
+            }
+
+            $node = $categories->firstWhere('id', $id);
+            if (! $node instanceof Category) {
+                return 0;
+            }
+
+            $ancestors[$id] = true;
+            $total = (int) $node->products_count;
+
+            foreach ($byParent[(string) $id] ?? [] as $child) {
+                $total += $totalProducts((int) $child->id, $ancestors);
+            }
+
+            return $totals[$id] = $total;
+        };
+
+        return $totalProducts((int) $category->id);
     }
 }
