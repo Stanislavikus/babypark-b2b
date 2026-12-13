@@ -33,7 +33,7 @@ final class SyncPreviewProductIdentityPresenter
             $lines[] = $this->appendBrand($skuLine, $brand);
         } elseif ($count > 1) {
             $lines[] = $this->appendBrand(
-                __('sync_preview.product_identity.multi_sku', ['count' => $count]),
+                trans_choice('sync_preview.product_identity.multi_sku', $count, ['count' => $count]),
                 $brand,
             );
         } elseif ($brand !== '') {

@@ -290,13 +290,21 @@ class ManageAdobeStructure extends Page
         $refreshReader = app(AdobeMagentoStructureRefreshReadService::class);
         $latest = $refreshReader->latestRun($account);
 
+        $statusValue = $latest?->status?->value;
+
         $this->refreshModel = [
             'running' => $refreshReader->isRunning($account),
             'stale' => $refreshReader->isStale($account),
-            'latest_status' => $latest?->status?->value,
-            'latest_started_at' => $latest?->started_at?->toDateTimeString(),
-            'latest_finished_at' => $latest?->finished_at?->toDateTimeString(),
+            'latest_status' => $statusValue,
+            'latest_status_label' => $this->structureRefreshStatusLabel($latest?->status),
+            'latest_started_at' => $latest?->started_at?->format('d.m.Y H:i'),
+            'latest_finished_at' => $latest?->finished_at?->format('d.m.Y H:i'),
             'latest_duration_ms' => $latest?->duration_ms,
+            'latest_duration_display' => $latest?->duration_ms !== null
+                ? __('magento_structure.refresh.duration_seconds', [
+                    'seconds' => number_format($latest->duration_ms / 1000, 1, ',', ' '),
+                ])
+                : '—',
             'latest_error' => $latest?->error_message,
             'diff_counts' => $latest?->status === ConnectorStructureRefreshRunStatus::Success
                 ? ($latest->diff_counts ?? [])
@@ -345,5 +353,17 @@ class ManageAdobeStructure extends Page
         abort_unless($record->connectorDefinition?->code === 'adobe_commerce', 404);
 
         return $record;
+    }
+
+    private function structureRefreshStatusLabel(?ConnectorStructureRefreshRunStatus $status): string
+    {
+        if (! $status instanceof ConnectorStructureRefreshRunStatus) {
+            return '—';
+        }
+
+        $key = 'magento_structure.refresh.statuses.'.$status->value;
+        $label = __($key);
+
+        return $label !== $key ? $label : $status->value;
     }
 }

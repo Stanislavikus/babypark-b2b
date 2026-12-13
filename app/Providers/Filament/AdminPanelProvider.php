@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\AdminChannelsNavigationRegistrar;
+use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
 use App\Support\Brand;
 use App\Support\FilamentTableToolbar;
 use App\Support\ProductLightbox;
@@ -21,6 +22,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 class AdminPanelProvider extends PanelProvider
@@ -84,6 +86,14 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->authMiddleware([
                 Authenticate::class,
-            ]);
+            ])
+            ->routes(function (): void {
+                Route::get('sync-data-setup/{account}/products', function (string $account) {
+                    return redirect()->to(
+                        ManageAdobeProductsChannel::getUrl(['account' => $account]),
+                        302,
+                    );
+                })->name('sync-data-setup.products-channel-redirect');
+            });
     }
 }
