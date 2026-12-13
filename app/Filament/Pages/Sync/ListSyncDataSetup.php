@@ -15,6 +15,8 @@ class ListSyncDataSetup extends Page
 {
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
 
+    protected static bool $shouldRegisterNavigation = false;
+
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-adjustments-horizontal';
 
     protected static ?int $navigationSort = 3;

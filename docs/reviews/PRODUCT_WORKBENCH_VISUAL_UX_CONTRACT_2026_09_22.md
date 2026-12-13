@@ -592,3 +592,16 @@ After Projection V2 evidence is frozen:
 5. Master Product creation foundation;
 6. separate RED Magento CREATE;
 7. AI/SEO/Media capabilities on the same Workbench/data-quality foundation.
+
+---
+
+## Update 2026-12-13 (slice I-1 — navigation & product lists, UI only)
+
+Product-owner approved variant **A** for admin catalogue navigation:
+
+- **`Усі товари`** (`ProductResource` index) — lightweight master-catalogue list: identity, category tree fields, product type, lifecycle, **Заповненість** (`data_state` column key unchanged), channel badges, updated-at. No wholesale price, stock, RRP, cost, or margin columns.
+- **`Товари B2B`** (`/admin/products/b2b`) — former rich B2B trading table (price, availability, margin) without `data_state` / `sync_channels` / channel bulk actions. B2B workbench tabs: **Товари** (active list), **Категорії** and **Атрибути** (links to existing `ManageCategoryTree` and `FieldDefinitionResource` screens only in this slice).
+- **Left menu group `Канали`** — **B2B** entry plus one **Magento** entry per accessible connector account (links to channel **Товари** workbench). Legacy **`Синхронізація → Налаштування даних`** navigation item removed (route retained).
+- **Magento workbench tabs** (first scope rename): **Товари** (publication list), **У Magento** (remote catalogue), **Налаштування**, **Структура Magento** where permitted. Link columns split: publication **У Magento** (`Є в Magento` / `Ще немає в Magento`) vs overview **Зв'язок з платформою** (`Пов'язано з товаром платформи` / `Потребує зв'язку`).
+
+**Заповненість** remains platform-field completeness (`ProductListDataStateService`); **Готовність** per channel is explicitly out of scope for this slice and will follow in a later channel-readiness slice.

@@ -58,6 +58,10 @@ class ManageAdobeStructure extends Page
 
     public bool $canManageMappings = false;
 
+    public bool $canAccessWorkbenchSetup = false;
+
+    public bool $canAccessWorkbenchStructure = true;
+
     public bool $showAcceptGreenModal = false;
 
     /** @var array<string, int|string|null> */
@@ -265,12 +269,15 @@ class ManageAdobeStructure extends Page
         $user = Auth::user();
         $workspace = $this->resolveSyncDataSetupLandingWorkspace();
 
-        $this->canManageMappings = $user instanceof User
+        $canManageSyncSetup = $user instanceof User
             && app(WorkspaceAuthorization::class)->allows(
                 $user,
                 $workspace,
                 WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
             );
+        $this->canManageMappings = $canManageSyncSetup;
+        $this->canAccessWorkbenchSetup = $canManageSyncSetup;
+        $this->canAccessWorkbenchStructure = true;
     }
 
     private function reloadModels(ConnectorAccount $account): void

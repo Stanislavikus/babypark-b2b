@@ -20,8 +20,10 @@ use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\SyncConfigurationLookupService;
 use App\Services\Sync\SyncConfigurationReachabilityService;
 use App\Services\Sync\SyncDataSetupLandingService;
+use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandingPermission;
 use App\Support\Workspace\WorkspaceContext;
+use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Placeholder;
@@ -77,6 +79,10 @@ class ManageAdobeProductsChannel extends Page implements HasTable
 
     public bool $canExecuteRemoteMagentoActions = false;
 
+    public bool $canAccessWorkbenchSetup = false;
+
+    public bool $canAccessWorkbenchStructure = false;
+
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
@@ -125,6 +131,13 @@ class ManageAdobeProductsChannel extends Page implements HasTable
         $this->accountId = (string) $record->id;
         $this->platformName = __('connectors.ui.layer_a.magento_name');
         $this->accountName = (string) $record->name;
+        $canManageSyncSetup = app(WorkspaceAuthorization::class)->allows(
+            $user,
+            $workspace,
+            WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+        );
+        $this->canAccessWorkbenchSetup = $canManageSyncSetup;
+        $this->canAccessWorkbenchStructure = $canManageSyncSetup;
         $this->refreshChannelState($user);
     }
 
@@ -151,9 +164,9 @@ class ManageAdobeProductsChannel extends Page implements HasTable
                     ->sortable()
                     ->wrap(),
                 TextColumn::make('is_linked')
-                    ->label(__('product_channels.workbench.columns.link_status'))
+                    ->label(__('product_channels.workbench.publication.columns.in_magento'))
                     ->formatStateUsing(fn (mixed $state): string => $state
-                        ? __('product_channels.remote_catalog.link_status.linked')
+                        ? __('product_channels.workbench.publication.in_magento.present')
                         : __('product_channels.workbench.publication.not_in_magento'))
                     ->badge()
                     ->sortable()
@@ -171,9 +184,9 @@ class ManageAdobeProductsChannel extends Page implements HasTable
             ])
             ->filters([
                 SelectFilter::make('link_status')
-                    ->label(__('product_channels.workbench.columns.link_status'))
+                    ->label(__('product_channels.workbench.publication.columns.in_magento'))
                     ->options([
-                        'linked' => __('product_channels.remote_catalog.link_status.linked'),
+                        'linked' => __('product_channels.workbench.publication.in_magento.present'),
                         'unlinked' => __('product_channels.workbench.publication.not_in_magento'),
                     ])
                     ->query(fn (Builder $query, array $data): Builder => $this->filterByLinkStatus(
