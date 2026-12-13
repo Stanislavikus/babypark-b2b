@@ -11,12 +11,16 @@ use App\Models\AdobeProductAttributeLineage;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorAccount;
+use App\Models\FieldBinding;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\FieldMappingMutationService;
 use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\WorkspaceRbacPermissionSeeder;
+use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,9 +49,9 @@ class ManageSyncFieldMappingsAddMappingModalTest extends TestCase
     {
         parent::setUp();
 
-        $this->seed(\Database\Seeders\WorkspaceSeeder::class);
-        $this->seed(\Database\Seeders\ConnectorFoundationSeeder::class);
-        $this->seed(\Database\Seeders\WorkspaceRbacPermissionSeeder::class);
+        $this->seed(WorkspaceSeeder::class);
+        $this->seed(ConnectorFoundationSeeder::class);
+        $this->seed(WorkspaceRbacPermissionSeeder::class);
         $this->seedFieldDefinitions();
         $this->configureAdobeProductsExportSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
@@ -169,9 +173,18 @@ class ManageSyncFieldMappingsAddMappingModalTest extends TestCase
             'external_field_key' => 'c_set_color',
         ]);
 
-        $component->setActionData(['adobe_product_attribute_set_id' => 'global']);
+        $component->assertActionDataSet([
+            'adobe_product_attribute_set_id' => $set->id,
+            'field_binding_id' => $nameBinding->id,
+            'external_field_key' => 'c_set_color',
+        ]);
+
+        $component->fillForm([
+            'adobe_product_attribute_set_id' => 'global',
+        ]);
 
         $component->assertActionDataSet([
+            'adobe_product_attribute_set_id' => 'global',
             'field_binding_id' => null,
             'external_field_key' => null,
         ]);
@@ -193,7 +206,7 @@ class ManageSyncFieldMappingsAddMappingModalTest extends TestCase
     }
 
     /**
-     * @return array{0: ConnectorAccount, 1: SyncConfiguration, 2: \App\Models\FieldBinding, 3: \App\Models\FieldBinding}
+     * @return array{0: ConnectorAccount, 1: SyncConfiguration, 2: FieldBinding, 3: FieldBinding}
      */
     private function modalFixture(): array
     {
@@ -210,7 +223,7 @@ class ManageSyncFieldMappingsAddMappingModalTest extends TestCase
     }
 
     /**
-     * @return array{0: ConnectorAccount, 1: SyncConfiguration, 2: \App\Models\FieldBinding, 3: \App\Models\FieldBinding, 4: AdobeProductAttributeSet}
+     * @return array{0: ConnectorAccount, 1: SyncConfiguration, 2: FieldBinding, 3: FieldBinding, 4: AdobeProductAttributeSet}
      */
     private function modalFixtureWithSet(): array
     {
