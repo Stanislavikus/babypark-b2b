@@ -634,6 +634,123 @@ final class ProductImportWorkbench
         return $this->session($user, $workspace, $id);
     }
 
+    /**
+     * @return \Generator<int, array{source_row: int, row_key: string, error_count: int, fields: array<string, mixed>}>
+     */
+    public function stagedApplyRows(User $user, Workspace $workspace, string $id): \Generator
+    {
+        $meta = $this->session($user, $workspace, $id);
+        $this->assertDraft($meta);
+        $directory = $this->directory($workspace, $user, $id);
+        $fixes = $this->readJson($directory.'/corrections.json', []);
+
+        foreach ($this->readDraftRows($directory) as $record) {
+            $fixesForRow = $fixes[$record['row_key']] ?? [];
+            $formatted = $this->formatRecord($record, $meta, $fixesForRow);
+
+            yield [
+                'source_row' => (int) $formatted['source_row'],
+                'row_key' => (string) $formatted['row_key'],
+                'error_count' => (int) $formatted['_error_count'],
+                'fields' => $this->mappedFieldValues($record, $meta, $fixesForRow),
+            ];
+        }
+    }
+
+    public function writeSessionMeta(User $user, Workspace $workspace, string $id, array $patch): array
+    {
+        $meta = $this->session($user, $workspace, $id);
+        $directory = $this->directory($workspace, $user, $id);
+        foreach ($patch as $key => $value) {
+            $meta[$key] = $value;
+        }
+        $this->writeJson($directory.'/session.json', $meta);
+
+        return $meta;
+    }
+
+    /**
+     * @param  iterable<int, array{source_row:int, sku:?string, result:string, reason:string}>  $outcomes
+     */
+    public function applyReportCsv(iterable $outcomes): string
+    {
+        $stream = fopen('php://temp', 'r+');
+        fputcsv($stream, array_map(
+            fn ($value) => $this->protectCsv((string) $value),
+            [
+                __('product_import.apply.report.source_row'),
+                __('product_import.apply.report.sku'),
+                __('product_import.apply.report.result'),
+                __('product_import.apply.report.reason'),
+            ],
+        ));
+
+        foreach ($outcomes as $outcome) {
+            fputcsv($stream, array_map(
+                fn ($value) => $this->protectCsv((string) $value),
+                [
+                    (string) ($outcome['source_row'] ?? ''),
+                    (string) ($outcome['sku'] ?? ''),
+                    (string) ($outcome['result'] ?? ''),
+                    (string) ($outcome['reason'] ?? ''),
+                ],
+            ));
+        }
+
+        rewind($stream);
+        $csv = stream_get_contents($stream);
+        fclose($stream);
+
+        return (string) $csv;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function mappedFieldValues(array $record, array $meta, array $fixes): array
+    {
+        $values = [];
+
+        foreach ($meta['mapping'] as $column => $definition) {
+            $raw = trim((string) ($fixes[$column] ?? $record['original'][$column] ?? ''));
+            if ($raw === '') {
+                continue;
+            }
+
+            $code = (string) ($definition['code'] ?? '');
+            if ($code === '') {
+                continue;
+            }
+
+            $values[$code] = $this->applyScalarValue($raw, $definition, (string) ($meta['decimal_separator'] ?? '.'));
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param  array<string, mixed>  $definition
+     */
+    private function applyScalarValue(string $value, array $definition, string $decimalSeparator): mixed
+    {
+        $numeric = $this->decimal($value, $decimalSeparator);
+        $unit = (string) ($definition['unit'] ?? 'none');
+        $numericType = in_array($definition['data_type'] ?? '', ['decimal', 'integer', 'number', 'float'], true);
+
+        if ($numeric !== null && ($numericType || $unit !== 'none')) {
+            if ($unit !== 'none') {
+                [$factor] = $this->conversion($unit);
+                $scaled = (float) $numeric * $factor;
+
+                return ($definition['data_type'] ?? '') === 'integer' ? (int) round($scaled) : $scaled;
+            }
+
+            return ($definition['data_type'] ?? '') === 'integer' ? (int) round((float) $numeric) : $numeric;
+        }
+
+        return $value;
+    }
+
     private function formatRecord(array $record, array $meta, array $fixes): array
     {
         $row = ['row_key' => $record['row_key'], 'source_row' => $record['source_row']];
