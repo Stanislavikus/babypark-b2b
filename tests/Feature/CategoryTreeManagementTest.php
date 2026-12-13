@@ -511,7 +511,15 @@ class CategoryTreeManagementTest extends TestCase
     #[Test]
     public function category_writer_persists_localized_names_on_create_and_update(): void
     {
+        // MySQL JSON returns keys in its own order; display order is defined by localizedNames().
         $service = app(CategoryTreeMutationService::class);
+
+        $expectedFull = [
+            'uk' => 'Коляски',
+            'ru' => 'Коляски RU',
+            'en' => 'Strollers EN',
+            'de' => 'Kinderwagen DE',
+        ];
 
         $full = $service->create($this->actor, $this->workspace, [
             'name' => 'Коляски',
@@ -520,18 +528,8 @@ class CategoryTreeManagementTest extends TestCase
             'name_de' => 'Kinderwagen DE',
         ]);
 
-        $this->assertSame([
-            'uk' => 'Коляски',
-            'ru' => 'Коляски RU',
-            'en' => 'Strollers EN',
-            'de' => 'Kinderwagen DE',
-        ], $full->fresh()->localized_names);
-        $this->assertSame([
-            'uk' => 'Коляски',
-            'ru' => 'Коляски RU',
-            'en' => 'Strollers EN',
-            'de' => 'Kinderwagen DE',
-        ], $full->localizedNames());
+        $this->assertEquals($expectedFull, $full->fresh()->localized_names);
+        $this->assertSame($expectedFull, $full->fresh()->localizedNames());
 
         $minimal = $service->create($this->actor, $this->workspace, ['name' => 'Автокрісла']);
         $this->assertSame(['uk' => 'Автокрісла'], $minimal->fresh()->localized_names);
@@ -543,12 +541,14 @@ class CategoryTreeManagementTest extends TestCase
             'stock_display_threshold' => 10,
         ]);
 
-        $this->assertSame([
+        $this->assertEquals($expectedFull, $full->fresh()->localized_names);
+        $this->assertSame($expectedFull, $full->fresh()->localizedNames());
+
+        $expectedWithoutEn = [
             'uk' => 'Коляски',
             'ru' => 'Коляски RU',
-            'en' => 'Strollers EN',
             'de' => 'Kinderwagen DE',
-        ], $full->fresh()->localized_names);
+        ];
 
         $service->update($this->actor, $this->workspace, $full, [
             'name' => $full->name,
@@ -558,11 +558,8 @@ class CategoryTreeManagementTest extends TestCase
             'stock_display_threshold' => 10,
         ]);
 
-        $this->assertSame([
-            'uk' => 'Коляски',
-            'ru' => 'Коляски RU',
-            'de' => 'Kinderwagen DE',
-        ], $full->fresh()->localized_names);
+        $this->assertEquals($expectedWithoutEn, $full->fresh()->localized_names);
+        $this->assertSame($expectedWithoutEn, $full->fresh()->localizedNames());
     }
 
     #[Test]
