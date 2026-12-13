@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\UserRole;
-use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Filament\Resources\ProductResource\Pages\ListB2bProducts;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -30,7 +30,7 @@ class LivewireMarginFormatRegressionTest extends TestCase
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
 
-        $component = Livewire::actingAs($admin)->test(ListProducts::class);
+        $component = Livewire::actingAs($admin)->test(ListB2bProducts::class);
 
         $component
             ->assertSet('marginFormat', 'percent')

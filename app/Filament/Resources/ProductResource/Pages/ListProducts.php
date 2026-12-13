@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\ProductResource\Pages;
 
-use App\Filament\Concerns\HasMarginFormatToggle;
 use App\Filament\Resources\ProductResource;
 use App\Models\Product;
 use App\Services\Catalog\ProductListDataStateService;
@@ -20,9 +19,12 @@ use Livewire\Attributes\Url;
 
 class ListProducts extends ListRecords
 {
-    use HasMarginFormatToggle;
-
     protected static string $resource = ProductResource::class;
+
+    public function getTitle(): string|Htmlable
+    {
+        return __('products.navigation.all_products');
+    }
 
     public function mount(): void
     {

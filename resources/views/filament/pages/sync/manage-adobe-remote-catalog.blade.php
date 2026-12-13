@@ -65,6 +65,8 @@
     @include('filament.pages.sync.partials.product-workbench-shell', [
       'activeView' => 'overview',
       'accountId' => $accountId,
+      'canAccessSetup' => $canAccessWorkbenchSetup,
+      'canAccessStructure' => $canAccessWorkbenchStructure,
     ])
 
     {{ $this->table }}

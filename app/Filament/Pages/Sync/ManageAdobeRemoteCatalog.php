@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Sync;
 
+use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
@@ -48,6 +49,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
 {
     use InteractsWithTable;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
+    use ResolvesMagentoWorkbenchTabAccess;
 
     protected static bool $shouldRegisterNavigation = false;
 
@@ -123,6 +125,10 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
 
     public ?string $entityTrustErrorTitle = null;
 
+    public bool $canAccessWorkbenchSetup = false;
+
+    public bool $canAccessWorkbenchStructure = false;
+
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
@@ -156,6 +162,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         $this->platformName = __('connectors.ui.layer_a.magento_name');
         $this->accountName = (string) $record->name;
         $this->accountBaseUrl = (string) $record->base_url;
+        $this->resolveMagentoWorkbenchTabAccess((string) $record->id);
         $this->refreshProjectionState($record);
     }
 
@@ -228,10 +235,10 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                     ->sortable()
                     ->color(fn (mixed $state): string => (string) $state === '1' ? 'success' : ((string) $state === '2' ? 'gray' : 'warning')),
                 TextColumn::make('is_linked')
-                    ->label(__('product_channels.workbench.columns.link_status'))
+                    ->label(__('product_channels.workbench.overview.columns.platform_link'))
                     ->formatStateUsing(fn (mixed $state): string => $state
-                        ? __('product_channels.remote_catalog.link_status.linked')
-                        : __('product_channels.remote_catalog.link_status.unlinked'))
+                        ? __('product_channels.workbench.overview.platform_link.linked')
+                        : __('product_channels.workbench.overview.platform_link.unlinked'))
                     ->badge()
                     ->sortable()
                     ->color(fn (mixed $state): string => $state ? 'success' : 'warning'),
@@ -243,10 +250,10 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
             ])
             ->filters([
                 SelectFilter::make('link_status')
-                    ->label(__('product_channels.workbench.columns.link_status'))
+                    ->label(__('product_channels.workbench.overview.columns.platform_link'))
                     ->options([
-                        'linked' => __('product_channels.remote_catalog.link_status.linked'),
-                        'unlinked' => __('product_channels.remote_catalog.link_status.unlinked'),
+                        'linked' => __('product_channels.workbench.overview.platform_link.linked'),
+                        'unlinked' => __('product_channels.workbench.overview.platform_link.unlinked'),
                     ])
                     ->query(function (Builder $query, array $data): Builder {
                         $status = $data['value'] ?? null;
@@ -635,10 +642,10 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                         ->formatStateUsing(fn (mixed $state): string => $this->remoteStatusLabel($state))
                         ->badge(),
                     TextEntry::make('is_linked')
-                        ->label(__('product_channels.workbench.columns.link_status'))
+                        ->label(__('product_channels.workbench.overview.columns.platform_link'))
                         ->formatStateUsing(fn (mixed $state): string => $state
-                            ? __('product_channels.remote_catalog.link_status.linked')
-                            : __('product_channels.remote_catalog.link_status.unlinked'))
+                            ? __('product_channels.workbench.overview.platform_link.linked')
+                            : __('product_channels.workbench.overview.platform_link.unlinked'))
                         ->badge()
                         ->color(fn (mixed $state): string => $state ? 'success' : 'warning'),
                     TextEntry::make('remote_updated_at')
