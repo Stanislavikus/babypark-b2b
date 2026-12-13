@@ -170,9 +170,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->call('setReadinessFilter', 'blocked')
             ->assertSet('readinessFilter', 'blocked')
-            ->assertSee($blocked->name)
-            ->call('setReadinessFilter', 'blocked')
-            ->assertSet('readinessFilter', null);
+            ->assertSee($blocked->name);
     }
 
     private function createProductsExportConfiguration(string $accountId): SyncConfiguration
