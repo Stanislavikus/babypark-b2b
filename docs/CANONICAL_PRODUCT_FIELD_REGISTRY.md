@@ -652,6 +652,15 @@ connector-account-specific external references, not global Registry data.
 - **why not `add_to_platform_library`:** Tags are a Product classification relation, not an EAV/dynamic reusable characteristic.
 - `evidence_subject_key: decision:DEC-013`
 
+### DEC-014 — Product core text is localizable (JSONB translation objects + primary-locale projection)
+
+- **decision:** `name`, `description`, `meta_title`, `meta_description` become `is_localizable=true` / `value_localization_strategy=locale_value`. `description` is reclassified from `implementation_kind=dynamic_field` / `storage_owner=FieldDefinition` to `core_model_property` / `Product`, matching runtime (`database/seeders/FieldDefinitionSeeder.php`: Column `products.description`).
+- **storage:** values are JSONB translation objects in `products.<field>_translations`; the scalar columns are primary-locale projections. No new `value_localization_strategy` value is introduced: where a localized value is physically stored is a runtime `FieldBinding` concern, not a registry strategy.
+- **sources compared:** `docs/02-ATTRIBUTE_DICTIONARY.md` → Localization Architectural Rules; `docs/03-DOMAIN_MODEL.md` → Domain Decisions → JSONB localization, Multilingual product content; `database/seeders/FieldDefinitionSeeder.php`; Adobe Commerce attribute metadata (`name`, `meta_title`, `meta_description` scope `store`, `docs/connectors/adobe-commerce/magento_v1_store_scope_inheritance_probe_2026_09_12.json`).
+- **rejected alternatives:** a dedicated translation table with a new strategy value — introduces a second localization persistence system and a validator change; replacing the scalar columns with JSON — breaks sorting, search and legacy readers.
+- **applies with:** slice L-1b; registry rows flip in the same change as runtime.
+- `evidence_subject_key: decision:DEC-014`
+
 ### DEC-002 — identifier_exists connector-only
 
 - **candidate concepts:** FieldDefinition boolean, connector transformation flag, inferred-from-empty-fields
