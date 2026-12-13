@@ -128,6 +128,98 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
     }
 
     #[Test]
+    public function attribute_set_effective_summary_updates_when_set_filter_changes(): void
+    {
+        [$account, $configuration, $set] = $this->mappingFixture();
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ]);
+
+        $component->assertSet('attributeSetEffectiveSummary', null);
+
+        $component->set('setFilter', $set->id);
+
+        $summary = $component->get('attributeSetEffectiveSummary');
+        $this->assertNotNull($summary);
+        $this->assertSame(__('sync_mappings.attribute_set_effective_summary', [
+            'set' => 'Strollers',
+            'count' => 1,
+        ]), $summary);
+    }
+
+    #[Test]
+    public function attribute_set_effective_summary_reflects_newly_selected_set_not_initial_query(): void
+    {
+        $account = $this->createConnectorAccount();
+        $configuration = $this->createProductsExportConfiguration($account->id);
+        $setA = $this->attributeSet($account, 10, 'Strollers');
+        $setB = $this->attributeSet($account, 4, 'Default');
+        $this->membership($account, $setA, 'c_strollers_color');
+        $this->membership($account, $setB, 'c_default_color');
+        $this->publishAuthoritativeSnapshot($account, ['c_strollers_color', 'c_default_color', 'color', 'sku']);
+        $binding = $this->productVariantBinding('color');
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $binding->id, 'c_strollers_color', $setA->id);
+        $service->confirm($account, $configuration->id, $binding->id, 'c_default_color', $setB->id);
+
+        $component = Livewire::actingAs($this->actor)
+            ->withQueryParams(['set' => $setA->id])
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ]);
+
+        $component->assertSet('setFilter', $setA->id);
+        $summaryForSetA = $component->get('attributeSetEffectiveSummary');
+        $this->assertNotNull($summaryForSetA);
+
+        $component->set('setFilter', $setB->id);
+
+        $summaryForSetB = $component->get('attributeSetEffectiveSummary');
+        $this->assertNotNull($summaryForSetB);
+        $this->assertStringContainsString('Strollers', (string) $summaryForSetA);
+        $this->assertStringContainsString('Default', (string) $summaryForSetB);
+        $this->assertStringNotContainsString('Strollers', (string) $summaryForSetB);
+    }
+
+    #[Test]
+    public function attribute_set_effective_summary_updates_when_card_filter_applied(): void
+    {
+        [$account, $configuration, $set] = $this->mappingFixture();
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ]);
+
+        $component->assertSet('attributeSetEffectiveSummary', null);
+        $component->call('applyAttributeSetCardFilter', $set->id);
+
+        $this->assertSame($set->id, $component->get('setFilter'));
+        $this->assertStringContainsString('Strollers', (string) $component->get('attributeSetEffectiveSummary'));
+    }
+
+    #[Test]
+    public function attribute_set_effective_summary_hidden_for_all_and_global_filters(): void
+    {
+        [$account, $configuration, $set] = $this->mappingFixture();
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ])
+            ->set('setFilter', $set->id);
+
+        $component->set('setFilter', 'global')->assertSet('attributeSetEffectiveSummary', null);
+        $component->set('setFilter', 'all')->assertSet('attributeSetEffectiveSummary', null);
+    }
+
+    #[Test]
     public function field_mappings_page_renders_scoped_rows_and_set_filter(): void
     {
         [$account, $configuration, $set] = $this->mappingFixture();

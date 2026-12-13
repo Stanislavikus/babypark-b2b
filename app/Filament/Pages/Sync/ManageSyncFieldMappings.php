@@ -991,6 +991,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
         $this->displayRows = $rows;
         $this->progressSummary = $this->buildProgressSummary($readModel);
+        $this->attributeSetEffectiveSummary = $this->buildAttributeSetEffectiveSummary($readModel);
     }
 
     /**

@@ -474,7 +474,7 @@
     "sync_mappings.actions.change_set": "Изменить набор",
     "sync_mappings.actions.change_set_heading": "Изменить набор характеристик",
     "sync_mappings.notifications.scope_changed": "Область сопоставления обновлена",
-    "sync_mappings.attribute_set_effective_summary": "Эффективные сопоставления для {set}: {count}",
+    "sync_mappings.attribute_set_effective_summary": "Эффективные сопоставления для :set: :count",
     "sync_mappings.attribute_set_attention.effective_external_key_conflict": "Для {set} два поля каталога сопоставлены с одним полем Magento. Проверьте сопоставления.",
     "sync_mappings.magento_sets.heading": "Наборы Magento",
     "sync_mappings.magento_sets.attributes_in_set": "Атрибутов в наборе: {count}",

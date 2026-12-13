@@ -493,7 +493,7 @@
     "sync_mappings.actions.change_set": "Змінити набір",
     "sync_mappings.actions.change_set_heading": "Змінити набір характеристик",
     "sync_mappings.notifications.scope_changed": "Область зіставлення оновлено",
-    "sync_mappings.attribute_set_effective_summary": "Ефективні зіставлення для {set}: {count}",
+    "sync_mappings.attribute_set_effective_summary": "Ефективні зіставлення для :set: :count",
     "sync_mappings.attribute_set_attention.effective_external_key_conflict": "Для {set} два поля каталогу зіставлені з одним полем Magento. Перевірте зіставлення.",
     "sync_mappings.magento_sets.heading": "Набори Magento",
     "sync_mappings.magento_sets.attributes_in_set": "Атрибутів у наборі: {count}",

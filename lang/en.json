@@ -493,7 +493,7 @@
     "sync_mappings.actions.change_set": "Change set",
     "sync_mappings.actions.change_set_heading": "Change attribute set scope",
     "sync_mappings.notifications.scope_changed": "Mapping scope updated",
-    "sync_mappings.attribute_set_effective_summary": "Effective mappings for {set}: {count}",
+    "sync_mappings.attribute_set_effective_summary": "Effective mappings for :set: :count",
     "sync_mappings.attribute_set_attention.effective_external_key_conflict": "For {set}, two catalog fields map to the same Magento field. Review mappings.",
     "sync_mappings.magento_sets.heading": "Magento attribute sets",
     "sync_mappings.magento_sets.attributes_in_set": "Attributes in set: {count}",

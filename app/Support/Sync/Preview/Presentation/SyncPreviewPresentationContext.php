@@ -158,8 +158,9 @@ final readonly class SyncPreviewPresentationContext
         string $bindingId,
         ?string $externalFieldKey,
         ?string $externalOptionValue,
+        ?int $attributeSetScope = null,
     ): bool {
-        if ($this->fieldMappingChanged($bindingId)) {
+        if ($this->fieldMappingChanged($bindingId, $attributeSetScope)) {
             return true;
         }
 
@@ -174,11 +175,20 @@ final readonly class SyncPreviewPresentationContext
             return false;
         }
 
-        foreach ($historicalEntries as $historical) {
+        foreach ($historicalEntries as $indexKey => $historical) {
             if ($externalFieldKey !== null && $historical['external_field_key'] !== $externalFieldKey) {
                 continue;
             }
 
+            if ($attributeSetScope !== null) {
+                [, $scope] = $this->parseIndexKey($indexKey);
+
+                if ($scope !== $attributeSetScope) {
+                    continue;
+                }
+            }
+
+            $current = $currentEntries[$indexKey] ?? null;
             $historicalOptions = $this->canonicalizeOptions($historical['option_mappings']);
 
             foreach ($historicalOptions as $option) {
@@ -186,28 +196,17 @@ final readonly class SyncPreviewPresentationContext
                     continue;
                 }
 
-                $currentMatch = null;
-
-                foreach ($currentEntries as $current) {
-                    if ($externalFieldKey !== null && $current['external_field_key'] !== $externalFieldKey) {
-                        continue;
-                    }
-
-                    $currentOptions = $this->canonicalizeOptions($current['option_mappings']);
-
-                    foreach ($currentOptions as $currentOption) {
-                        if ($currentOption['internal_option_key'] === $option['internal_option_key']) {
-                            $currentMatch = $currentOption;
-                            break 2;
-                        }
-                    }
-                }
-
-                if ($currentMatch === null) {
+                if ($current === null) {
                     return true;
                 }
 
-                return $currentMatch['external_option_value'] !== $option['external_option_value'];
+                $currentExternal = $this->optionMappingForKey($current['option_mappings'], $option['internal_option_key']);
+
+                if ($currentExternal === null) {
+                    return true;
+                }
+
+                return $currentExternal !== $option['external_option_value'];
             }
         }
 

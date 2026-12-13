@@ -287,6 +287,7 @@ final class SyncPreviewFindingPresenter
                     $bindingId,
                     $reference->externalFieldKey,
                     $reference->externalOptionValue,
+                    $context->currentAttributeSetId,
                 ),
             };
 
