@@ -98,4 +98,92 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
         $this->assertSame('url_key', $reference->externalFieldKey);
         $this->assertFalse($reference->showsVariantContext);
     }
+
+    #[Test]
+    public function every_finding_code_resolves_without_exception(): void
+    {
+        foreach (SyncPreviewFindingCode::cases() as $code) {
+            $reference = $this->resolver->resolve($this->minimalFindingForCode($code));
+
+            $this->assertSame($code, $reference->code);
+        }
+    }
+
+    #[Test]
+    public function effective_mapping_external_key_conflict_uses_subject_and_context_binding(): void
+    {
+        $reference = $this->resolver->resolve([
+            'code' => SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict->value,
+            'subject' => 'color',
+            'context' => [
+                'field_binding_id' => '00000000-0000-4000-8000-000000000099',
+                'conflicting_field_binding_id' => '00000000-0000-4000-8000-000000000188',
+            ],
+        ]);
+
+        $this->assertSame(SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict, $reference->code);
+        $this->assertSame('00000000-0000-4000-8000-000000000099', $reference->fieldBindingId);
+        $this->assertSame('color', $reference->externalFieldKey);
+        $this->assertFalse($reference->showsVariantContext);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function minimalFindingForCode(SyncPreviewFindingCode $code): array
+    {
+        return match ($code) {
+            SyncPreviewFindingCode::MissingRequiredFieldMapping => [
+                'code' => $code->value,
+                'subject' => 'name',
+            ],
+            SyncPreviewFindingCode::MissingMappedProductValue,
+            SyncPreviewFindingCode::MissingOptionMapping,
+            SyncPreviewFindingCode::ExternalOptionMissingOrStale => [
+                'code' => $code->value,
+                'subject' => 'binding-subject',
+                'context' => [
+                    'internal_option_key' => 'red',
+                    'external_field_key' => 'magento_color',
+                    'external_option_value' => 'Red',
+                ],
+            ],
+            SyncPreviewFindingCode::MissingMappedVariantValue => [
+                'code' => $code->value,
+                'subject' => 'variant-1',
+                'context' => ['field_binding_id' => 'binding-size'],
+            ],
+            SyncPreviewFindingCode::MissingSku,
+            SyncPreviewFindingCode::PriceUnavailable,
+            SyncPreviewFindingCode::PriceConfigurationError => [
+                'code' => $code->value,
+                'subject' => 'variant-1',
+            ],
+            SyncPreviewFindingCode::MissingName,
+            SyncPreviewFindingCode::NoConfigurableDimension,
+            SyncPreviewFindingCode::NoSellableVariant,
+            SyncPreviewFindingCode::ConfigurableVariantsIncomplete,
+            SyncPreviewFindingCode::DuplicateConfigurableCombination => [
+                'code' => $code->value,
+                'subject' => 'product-1',
+            ],
+            SyncPreviewFindingCode::MissingCategoryMapping,
+            SyncPreviewFindingCode::InvalidCategoryMapping,
+            SyncPreviewFindingCode::AttributeSetUnconfigured => [
+                'code' => $code->value,
+            ],
+            SyncPreviewFindingCode::AttributeSetInvalid => [
+                'code' => $code->value,
+                'subject' => '4',
+            ],
+            SyncPreviewFindingCode::MappedFieldAbsentFromSelectedSet,
+            SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
+            SyncPreviewFindingCode::InvalidConfigurableAttribute,
+            SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => [
+                'code' => $code->value,
+                'subject' => 'magento_key',
+                'context' => ['field_binding_id' => 'binding-1'],
+            ],
+        };
+    }
 }

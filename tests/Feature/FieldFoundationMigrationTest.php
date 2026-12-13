@@ -338,6 +338,16 @@ class FieldFoundationMigrationTest extends TestCase
     {
         Artisan::call('migrate:fresh');
 
+        if (Schema::hasColumn('field_mappings', 'adobe_product_attribute_set_id')) {
+            $revisionV6Migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
+            $revisionV6Migration->down();
+
+            $attributeSetScopeMigration = require database_path('migrations/2026_12_12_100000_field_mappings_attribute_set_scope.php');
+            $attributeSetScopeMigration->down();
+
+            $this->assertFalse(Schema::hasColumn('field_mappings', 'adobe_product_attribute_set_id'));
+        }
+
         if (Schema::hasTable('connector_structure_refresh_runs')) {
             $structurePageMigration = require database_path('migrations/2026_12_11_180000_magento_structure_page_foundation.php');
             $structurePageMigration->down();
