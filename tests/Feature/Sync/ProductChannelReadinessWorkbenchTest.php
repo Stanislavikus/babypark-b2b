@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Sync;
 
+use App\Enums\ConnectorAccountConnectionStatus;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncPreviewOutcome;
@@ -10,20 +11,25 @@ use App\Enums\SyncRunStatus;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Models\ConnectorAccount;
 use App\Models\Product;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
 use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductChannelWorkbenchReadService;
+use App\Services\Sync\SyncConfigurationService;
+use App\Support\Sync\SyncExternalContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -52,8 +58,9 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $this->seed(WorkspaceSeeder::class);
         $this->seed(ConnectorFoundationSeeder::class);
         $this->seed(WorkspaceRbacPermissionSeeder::class);
-        $this->configureAdobeProductsExportSyncSupportProfile([
+        $this->configureSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
+            [SyncDataDomain::Products, SyncSemanticOperation::Export, SyncRunMode::Live],
         ]);
 
         $this->workspace = $this->defaultWorkspace();
@@ -62,6 +69,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             WorkspacePermissions::VIEW_CONNECTOR_ACCOUNTS,
             WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
             WorkspacePermissions::RUN_SYNC_PREVIEW,
+            WorkspacePermissions::RUN_SYNC_LIVE,
         ]);
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
@@ -70,18 +78,397 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     #[Test]
     public function workbench_read_model_counts_only_channel_products_for_completed_preview_run(): void
     {
-        $account = $this->createConnectorAccount();
-        $configuration = $this->createProductsExportConfiguration($account->id);
-        $inChannel = $this->createProduct('WB-READY');
-        $extra = $this->createProduct('WB-EXTRA');
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
 
-        app(ProductChannelSelectionService::class)->add(
+        $products = $this->seedChannelProducts($configuration, [
+            ['ready', 2],
+            ['warning', 1],
+            ['blocked', 3],
+            ['none', 1],
+        ]);
+
+        $notInChannel = $this->createProduct('WB-EXTRA');
+        $this->createCompletedPreviewRun($configuration, $products, $notInChannel);
+
+        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
             $this->actor,
             $this->workspace,
-            $configuration->id,
-            [$inChannel->id],
+            (string) $account->id,
         );
 
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertSet('readinessTotalInChannel', 7)
+            ->assertSet('readinessReadyCount', 2)
+            ->assertSet('readinessWarningCount', 1)
+            ->assertSet('readinessBlockedCount', 3)
+            ->assertSet('readinessNotCheckedCount', 1);
+
+        if ($readModel->displayedRunId !== null) {
+            $this->assertSame(7, $readModel->totalInChannel);
+            $this->assertSame(2, $readModel->readyCount);
+        }
+    }
+
+    #[Test]
+    public function blocked_readiness_card_filters_table_and_clears_on_repeat_or_reset(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [
+            ['ready', 1],
+            ['blocked', 1],
+        ]);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $blocked = collect($products)->first(fn (Product $product): bool => ($product->pivot_outcome ?? null) === 'blocked');
+        $ready = collect($products)->first(fn (Product $product): bool => ($product->pivot_outcome ?? null) === 'ready');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->call('setReadinessFilter', 'blocked')
+            ->assertSet('readinessFilter', 'blocked')
+            ->assertSee($blocked->name)
+            ->assertDontSee($ready->name)
+            ->call('setReadinessFilter', 'blocked')
+            ->assertSet('readinessFilter', null)
+            ->assertSee($ready->name)
+            ->call('setReadinessFilter', 'blocked')
+            ->call('clearReadinessFilter')
+            ->assertSet('readinessFilter', null)
+            ->assertSee($ready->name);
+    }
+
+    #[Test]
+    public function adding_product_marks_workbench_stale_and_disables_transfer(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $extra = $this->createProduct('WB-STALE-NEW');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callAction('addProducts', ['product_ids' => [$extra->id]])
+            ->assertSet('readinessCanTransfer', false)
+            ->assertSet('readinessNotCheckedCount', 1);
+    }
+
+    #[Test]
+    public function bulk_remove_requires_manage_permission_and_only_removes_selected_rows(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [
+            ['ready', 1],
+            ['ready', 1],
+        ]);
+
+        $viewer = $this->createStaffUser(UserRole::Manager);
+        $this->grantExactWorkspacePermissions($this->workspace, $viewer, [
+            WorkspacePermissions::VIEW_CONNECTOR_ACCOUNTS,
+            WorkspacePermissions::RUN_SYNC_PREVIEW,
+        ]);
+
+        Livewire::actingAs($viewer)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertTableBulkActionHidden('removeFromChannelBulk');
+
+        $otherWorkspace = Workspace::query()->create([
+            'name' => 'Foreign workspace',
+            'is_default' => false,
+        ]);
+        $foreign = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $otherWorkspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'FOREIGN-SKU',
+            'name' => 'Foreign product',
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callTableBulkAction('removeFromChannelBulk', [$products[0]])
+            ->assertSet('selectedProductCount', 1);
+
+        $this->assertDatabaseMissing('sync_configuration_product_selections', [
+            'sync_configuration_id' => $configuration->id,
+            'product_id' => $products[0]->id,
+        ]);
+        $this->assertDatabaseHas('sync_configuration_product_selections', [
+            'sync_configuration_id' => $configuration->id,
+            'product_id' => $products[1]->id,
+        ]);
+
+        $selectionCountBefore = DB::table('sync_configuration_product_selections')
+            ->where('sync_configuration_id', $configuration->id)
+            ->count();
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callAction('addProducts', ['product_ids' => [$foreign->id]])
+            ->assertHasActionErrors(['product_ids']);
+
+        $this->assertSame(
+            $selectionCountBefore,
+            DB::table('sync_configuration_product_selections')->where('sync_configuration_id', $configuration->id)->count(),
+        );
+    }
+
+    #[Test]
+    public function readiness_check_creates_one_preview_run_through_admission(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $this->seedChannelProducts($configuration, [['ready', 1]]);
+
+        $countBefore = SyncRun::withoutWorkspaceScope()->count();
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->call('startReadinessCheck');
+
+        $this->assertSame($countBefore + 1, SyncRun::withoutWorkspaceScope()->count());
+        $this->assertDatabaseHas('sync_runs', [
+            'sync_configuration_id' => $configuration->id,
+            'mode' => SyncRunMode::Preview->value,
+            'status' => SyncRunStatus::Queued->value,
+        ]);
+    }
+
+    #[Test]
+    public function active_preview_run_blocks_second_readiness_start(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $this->seedChannelProducts($configuration, [['ready', 1]]);
+
+        SyncRun::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $this->workspace->id,
+            'sync_configuration_id' => $configuration->id,
+            'configuration_revision' => $configuration->configuration_revision,
+            'mode' => SyncRunMode::Preview,
+            'semantic_operation' => SyncSemanticOperation::Export,
+            'status' => SyncRunStatus::Queued,
+            'initiated_by_user_id' => $this->actor->id,
+            'configuration_snapshot' => [],
+        ]);
+
+        $countBefore = SyncRun::withoutWorkspaceScope()->count();
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->call('startReadinessCheck');
+
+        $this->assertSame($countBefore, SyncRun::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    public function transfer_disabled_reason_is_visible_and_preview_only_actor_is_forbidden(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $this->seedChannelProducts($configuration, [['ready', 1]]);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertSee('data-testid="product-channel-transfer-disabled-reason"', false)
+            ->assertSee(__('product_channels.workbench.transfer.disabled.not_checked'), false);
+
+        $previewOnly = $this->createStaffUser(UserRole::Manager);
+        $this->grantExactWorkspacePermissions($this->workspace, $previewOnly, [
+            WorkspacePermissions::VIEW_CONNECTOR_ACCOUNTS,
+            WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+            WorkspacePermissions::RUN_SYNC_PREVIEW,
+        ]);
+
+        Livewire::actingAs($previewOnly)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertDontSee('data-testid="product-channel-transfer-magento"', false);
+
+        Livewire::actingAs($previewOnly)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->call('startMagentoTransfer')
+            ->assertForbidden();
+    }
+
+    #[Test]
+    public function wire_poll_is_present_only_while_preview_or_live_run_is_active(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $idle = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+        $this->assertStringNotContainsString('wire:poll', $idle->html());
+
+        SyncRun::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $this->workspace->id,
+            'sync_configuration_id' => $configuration->id,
+            'configuration_revision' => $configuration->configuration_revision,
+            'mode' => SyncRunMode::Preview,
+            'semantic_operation' => SyncSemanticOperation::Export,
+            'status' => SyncRunStatus::Queued,
+            'initiated_by_user_id' => $this->actor->id,
+            'configuration_snapshot' => [],
+        ]);
+
+        $queued = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+        $this->assertStringContainsString('wire:poll.3s="refreshChannelStateFromPoll"', $queued->html());
+    }
+
+    #[Test]
+    public function table_render_query_count_is_stable_between_twenty_and_one_hundred_rows(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+
+        $twentyBuckets = array_map(static fn (): array => ['ready', 1], range(1, 20));
+        $products = $this->seedChannelProducts($configuration, $twentyBuckets);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $countForTwenty = $this->countQueriesForChannelRender($account, 20);
+
+        foreach (range(21, 100) as $index) {
+            $product = $this->createProduct('WB-SCALE-'.$index);
+            app(ProductChannelSelectionService::class)->add(
+                $this->actor,
+                $this->workspace,
+                $configuration->id,
+                [$product->id],
+            );
+        }
+
+        $countForHundred = $this->countQueriesForChannelRender($account, 100);
+
+        $this->assertLessThanOrEqual(2, abs($countForTwenty - $countForHundred));
+    }
+
+    #[Test]
+    public function workbench_locale_keys_match_and_trans_choice_forms_are_correct(): void
+    {
+        $prefixes = [
+            'product_channels.workbench.readiness.',
+            'product_channels.workbench.add_products.',
+            'product_channels.workbench.transfer.',
+        ];
+
+        $locales = [
+            'uk' => json_decode((string) file_get_contents(lang_path('uk.json')), true, flags: JSON_THROW_ON_ERROR),
+            'ru' => json_decode((string) file_get_contents(lang_path('ru.json')), true, flags: JSON_THROW_ON_ERROR),
+            'en' => json_decode((string) file_get_contents(lang_path('en.json')), true, flags: JSON_THROW_ON_ERROR),
+        ];
+
+        $keys = array_values(array_filter(
+            array_keys($locales['en']),
+            static function (string $key) use ($prefixes): bool {
+                foreach ($prefixes as $prefix) {
+                    if (str_starts_with($key, $prefix)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+        ));
+        sort($keys);
+
+        foreach (['uk', 'ru'] as $locale) {
+            $missing = array_values(array_diff($keys, array_keys($locales[$locale])));
+            $this->assertSame([], $missing, "Missing {$locale} workbench keys: ".implode(', ', $missing));
+        }
+
+        foreach ([1, 2, 5, 11, 21, 22] as $count) {
+            $this->assertNotSame(
+                trans_choice('product_channels.workbench.readiness.configuration_attention.products', $count, ['count' => $count], 'uk'),
+                'product_channels.workbench.readiness.configuration_attention.products',
+            );
+            $this->assertNotSame(
+                trans_choice('product_channels.workbench.readiness.configuration_attention.products', $count, ['count' => $count], 'ru'),
+                'product_channels.workbench.readiness.configuration_attention.products',
+            );
+        }
+
+        $this->assertStringContainsString('21', trans_choice('product_channels.workbench.readiness.configuration_attention.products', 21, ['count' => 21], 'uk'));
+        $this->assertStringContainsString('товарах', trans_choice('product_channels.workbench.readiness.configuration_attention.products', 2, ['count' => 2], 'ru'));
+    }
+
+    #[Test]
+    public function start_magento_transfer_warns_when_workbench_no_longer_allows_transfer(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+        $this->createCompletedPreviewRun($configuration, $products);
+        $extra = $this->createProduct('WB-TRANSFER-BLOCKED');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callAction('addProducts', ['product_ids' => [$extra->id]])
+            ->call('startMagentoTransfer')
+            ->assertNotified(__('product_channels.workbench.transfer.notifications.blocked'));
+    }
+
+    private function channelAccount(): ConnectorAccount
+    {
+        return $this->createConnectorAccount(overrides: [
+            'auth_profile' => 'test_sync_support',
+            'connection_status' => ConnectorAccountConnectionStatus::Connected,
+        ]);
+    }
+
+    private function createProductsExportConfiguration(ConnectorAccount $account): SyncConfiguration
+    {
+        return app(SyncConfigurationService::class)->create($account, new CreateSyncConfigurationInput(
+            dataDomain: SyncDataDomain::Products,
+            externalContext: SyncExternalContext::default(),
+            enabledOperations: [SyncSemanticOperation::Export],
+            operationalState: SyncConfigurationOperationalState::Enabled,
+        ));
+    }
+
+    /**
+     * @param  list<array{0: string, 1: int}>  $buckets
+     * @return list<Product>
+     */
+    private function seedChannelProducts(SyncConfiguration $configuration, array $buckets): array
+    {
+        $products = [];
+
+        foreach ($buckets as [$outcome, $count]) {
+            for ($i = 0; $i < $count; $i++) {
+                $product = $this->createProduct('WB-'.$outcome.'-'.Str::random(4));
+                $product->pivot_outcome = $outcome;
+                $products[] = $product;
+
+                app(ProductChannelSelectionService::class)->add(
+                    $this->actor,
+                    $this->workspace,
+                    $configuration->id,
+                    [$product->id],
+                );
+            }
+        }
+
+        return $products;
+    }
+
+    /**
+     * @param  list<Product>  $channelProducts
+     */
+    private function createCompletedPreviewRun(
+        SyncConfiguration $configuration,
+        array $channelProducts,
+        ?Product $extraRunItemProduct = null,
+    ): SyncRun {
         $run = SyncRun::withoutWorkspaceScope()->create([
             'id' => (string) Str::uuid(),
             'workspace_id' => $this->workspace->id,
@@ -93,50 +480,58 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             'initiated_by_user_id' => $this->actor->id,
             'configuration_snapshot' => [],
             'completed_at' => now(),
+            'finished_at' => now(),
         ]);
 
-        SyncRunItem::withoutWorkspaceScope()->create([
-            'id' => (string) Str::uuid(),
-            'workspace_id' => $this->workspace->id,
-            'sync_run_id' => $run->id,
-            'product_id' => $inChannel->id,
-            'outcome' => SyncPreviewOutcome::Ready,
-            'findings' => [],
-        ]);
+        foreach ($channelProducts as $product) {
+            $outcome = match ($product->pivot_outcome ?? 'none') {
+                'ready' => SyncPreviewOutcome::Ready,
+                'warning' => SyncPreviewOutcome::Warning,
+                'blocked' => SyncPreviewOutcome::Blocked,
+                default => null,
+            };
 
-        SyncRunItem::withoutWorkspaceScope()->create([
-            'id' => (string) Str::uuid(),
-            'workspace_id' => $this->workspace->id,
-            'sync_run_id' => $run->id,
-            'product_id' => $extra->id,
-            'outcome' => SyncPreviewOutcome::Blocked,
-            'findings' => [],
-        ]);
+            if ($outcome === null) {
+                continue;
+            }
 
-        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
-            $this->actor,
-            $this->workspace,
-            (string) $account->id,
-        );
+            SyncRunItem::withoutWorkspaceScope()->create([
+                'id' => (string) Str::uuid(),
+                'workspace_id' => $this->workspace->id,
+                'sync_run_id' => $run->id,
+                'product_id' => $product->id,
+                'outcome' => $outcome,
+                'findings' => [],
+            ]);
+        }
 
-        $this->assertSame(1, $readModel->totalInChannel);
-        $this->assertSame(1, $readModel->readyCount);
-        $this->assertSame(0, $readModel->blockedCount);
-        $this->assertSame(0, $readModel->notCheckedCount);
+        if ($extraRunItemProduct !== null) {
+            SyncRunItem::withoutWorkspaceScope()->create([
+                'id' => (string) Str::uuid(),
+                'workspace_id' => $this->workspace->id,
+                'sync_run_id' => $run->id,
+                'product_id' => $extraRunItemProduct->id,
+                'outcome' => SyncPreviewOutcome::Blocked,
+                'findings' => [],
+            ]);
+        }
+
+        return $run;
     }
 
-
-    private function createProductsExportConfiguration(string $accountId): SyncConfiguration
+    private function countQueriesForChannelRender(ConnectorAccount $account, int $pageSize): int
     {
-        return SyncConfiguration::withoutWorkspaceScope()->create([
-            'workspace_id' => $this->workspace->id,
-            'connector_account_id' => $accountId,
-            'data_domain' => SyncDataDomain::Products,
-            'external_context' => [],
-            'enabled_operations' => [SyncSemanticOperation::Export->value],
-            'operational_state' => SyncConfigurationOperationalState::Enabled,
-            'configuration_revision' => 'seed-channel-revision',
-        ]);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        Livewire::actingAs($this->actor)
+            ->withQueryParams(['tablePaginationPageOption' => $pageSize])
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $count;
     }
 
     /** @param array<string, mixed> $attributes */

@@ -29,7 +29,7 @@
       ]"
     >
       <x-slot name="actions">
-        @if ($canManageSelection)
+        @if ($canManageSelection && $selectedProductCount > 0)
           <x-filament::button
             size="sm"
             wire:click="mountAction('addProducts')"
@@ -40,16 +40,25 @@
         @endif
 
         @if ($canRunPreview)
-          <x-filament::button
-            size="sm"
-            color="gray"
-            icon="heroicon-o-check-circle"
-            wire:click="startReadinessCheck"
-            :disabled="! $readinessCanStartPreview || $readinessPollActive"
-            data-testid="product-channel-start-readiness"
+          @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
+          <span
+            @if (filled($readinessCheckTip))
+              title="{{ $readinessCheckTip }}"
+              aria-label="{{ trim(__('product_channels.workbench.readiness.actions.check').': '.$readinessCheckTip) }}"
+            @endif
           >
-            {{ __('product_channels.workbench.readiness.actions.check') }}
-          </x-filament::button>
+            <x-filament::button
+              size="sm"
+              color="gray"
+              icon="heroicon-o-check-circle"
+              wire:click="startReadinessCheck"
+              :disabled="! $readinessCanStartPreview || $readinessPollActive"
+              @if (! $readinessCanStartPreview || $readinessPollActive) aria-disabled="true" @endif
+              data-testid="product-channel-start-readiness"
+            >
+              {{ __('product_channels.workbench.readiness.actions.check') }}
+            </x-filament::button>
+          </span>
         @endif
 
         @if ($canOpenExecution && $selectedProductCount > 0)
@@ -65,15 +74,24 @@
         @endif
 
         @if ($canAccessLiveTransfer)
-          <x-filament::button
-            size="sm"
-            color="primary"
-            wire:click="mountAction('transferToMagento')"
-            :disabled="! $readinessCanTransfer || $readinessPollActive"
-            data-testid="product-channel-transfer-magento"
+          @php($transferTip = $this->transferDisabledTooltip())
+          <span
+            @if (filled($transferTip))
+              title="{{ $transferTip }}"
+              aria-label="{{ trim(__('product_channels.workbench.transfer.action').': '.$transferTip) }}"
+            @endif
           >
-            {{ __('product_channels.workbench.transfer.action') }}
-          </x-filament::button>
+            <x-filament::button
+              size="sm"
+              color="primary"
+              wire:click="mountAction('transferToMagento')"
+              :disabled="! $readinessCanTransfer || $readinessPollActive"
+              @if (! $readinessCanTransfer || $readinessPollActive) aria-disabled="true" @endif
+              data-testid="product-channel-transfer-magento"
+            >
+              {{ __('product_channels.workbench.transfer.action') }}
+            </x-filament::button>
+          </span>
         @endif
       </x-slot>
     </x-filament.product-workbench-header>
@@ -89,8 +107,10 @@
       'accountId' => $accountId,
       'selectedProductCount' => $selectedProductCount,
       'canOpenExecution' => $canOpenExecution,
-      'readinessPanelState' => $readinessPanelState,
+      'canAccessLiveTransfer' => $canAccessLiveTransfer,
+      'readinessCanTransfer' => $readinessCanTransfer,
       'readinessPollActive' => $readinessPollActive,
+      'readinessPanelState' => $readinessPanelState,
       'readinessCompletedAtLabel' => $readinessCompletedAtLabel,
       'readinessTotalInChannel' => $readinessTotalInChannel,
       'readinessReadyCount' => $readinessReadyCount,
@@ -118,7 +138,7 @@
             <x-filament::button
               size="sm"
               wire:click="mountAction('addProducts')"
-              data-testid="product-channel-add-products"
+              data-testid="product-channel-add-products-empty"
             >
               {{ __('product_channels.workbench.add_products.action') }}
             </x-filament::button>

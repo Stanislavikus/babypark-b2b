@@ -20,6 +20,7 @@ use App\Models\AdobeProductCategory;
 use App\Models\AdobeProductCategoryOverride;
 use App\Models\AdobeProductTypeAttributeSetDefault;
 use App\Models\Category;
+use App\Models\ConnectorAccount;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
@@ -71,7 +72,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
         $this->seed(WorkspaceSeeder::class);
         $this->seed(ConnectorFoundationSeeder::class);
         $this->seed(WorkspaceRbacPermissionSeeder::class);
-        $this->configureAdobeProductsExportSyncSupportProfile([
+        $this->configureSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
         ]);
 
@@ -89,7 +90,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function empty_magento_channel_explains_selection_before_preview(): void
     {
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $this->createProduct('CHANNEL-EMPTY-A');
@@ -112,7 +113,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function channel_entry_url_lands_on_overview_not_publication(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
 
         $target = collect(app(SyncDataSetupLandingService::class)
             ->listLandingTargets($this->actor, $this->workspace))
@@ -138,7 +139,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function empty_channel_creates_configuration_only_after_explicit_select_products_action(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
 
         $this->assertSame(0, SyncConfiguration::withoutWorkspaceScope()
             ->where('workspace_id', $this->workspace->id)
@@ -164,7 +165,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function channel_workspace_shows_only_selected_master_products(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $selected = $this->createProduct('CHANNEL-SELECTED');
         $unselected = $this->createProduct('CHANNEL-OTHER');
@@ -197,7 +198,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             WorkspacePermissions::RUN_SYNC_PREVIEW,
         ]);
 
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $configuration = $this->createProductsExportConfiguration($account->id);
@@ -247,7 +248,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             WorkspacePermissions::RUN_SYNC_PREVIEW,
         ]);
 
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $configuration = $this->createProductsExportConfiguration($account->id);
@@ -424,7 +425,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             WorkspacePermissions::RUN_SYNC_PREVIEW,
         ]);
 
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $configuration = $this->createProductsExportConfiguration($account->id);
@@ -531,7 +532,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
         ]);
 
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $configuration = $this->createProductsExportConfiguration($account->id);
@@ -572,7 +573,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             WorkspacePermissions::RUN_SYNC_PREVIEW,
         ]);
 
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $category = Category::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
@@ -635,7 +636,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function publication_filters_selected_products_by_brand_status_and_product_type(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $active = $this->createProduct('CHANNEL-FILTER-A', [
             'brand' => 'Brand A',
@@ -736,7 +737,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function publication_treats_platform_created_variant_identity_as_linked_product(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $product = $this->createProduct('PLATFORM-LINKED-PRODUCT');
         $variant = ProductVariant::withoutWorkspaceScope()->create([
@@ -778,7 +779,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function live_only_actor_can_navigate_from_channel_to_combined_execution_page(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $selected = $this->createProduct('CHANNEL-LIVE-ONLY');
 
@@ -809,7 +810,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function remove_from_channel_table_action_removes_product_from_selection_without_notification_failure(): void
     {
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
         $configuration = $this->createProductsExportConfiguration($account->id);
@@ -841,7 +842,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function master_products_bulk_actions_mutate_the_same_channel_membership(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $productA = $this->createProduct('CHANNEL-BULK-A');
         $productB = $this->createProduct('CHANNEL-BULK-B');
@@ -876,7 +877,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function master_products_show_channel_badges_from_the_same_membership_relation(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $selected = $this->createProduct('CHANNEL-BADGE-SELECTED');
         $other = $this->createProduct('CHANNEL-BADGE-OTHER');
@@ -900,7 +901,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function direct_channel_url_fails_closed_for_ineligible_account_profile(): void
     {
-        $account = $this->createConnectorAccount(overrides: [
+        $account = $this->workspaceConnectorAccount(overrides: [
             'auth_profile' => 'missing-profile',
         ]);
 
@@ -912,7 +913,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function channel_assignment_rejects_tampered_import_only_configuration(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = SyncConfiguration::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
             'connector_account_id' => $account->id,
@@ -937,7 +938,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
     #[Test]
     public function master_products_channel_filter_returns_only_selected_membership(): void
     {
-        $account = $this->createConnectorAccount();
+        $account = $this->workspaceConnectorAccount();
         $configuration = $this->createProductsExportConfiguration($account->id);
         $selected = $this->createProduct('CHANNEL-FILTER-SELECTED');
         $other = $this->createProduct('CHANNEL-FILTER-OTHER');
@@ -957,6 +958,14 @@ class ProductChannelWorkspaceUiTest extends TestCase
 
         $this->assertContains($selected->id, $keys);
         $this->assertNotContains($other->id, $keys);
+    }
+
+    private function workspaceConnectorAccount(array $overrides = []): ConnectorAccount
+    {
+        return $this->workspaceConnectorAccount(overrides: array_merge([
+            'auth_profile' => 'test_sync_support',
+            'connection_status' => ConnectorAccountConnectionStatus::Connected,
+        ], $overrides));
     }
 
     private function createProductsExportConfiguration(string $accountId): SyncConfiguration

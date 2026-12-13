@@ -7,17 +7,11 @@ use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncLiveMerchantLifecycleState;
 use App\Enums\SyncPreviewMerchantPageState;
 use App\Enums\SyncPreviewOutcome;
-use App\Enums\SyncRunMode;
-use App\Enums\SyncRunStatus;
-use App\Enums\SyncSemanticOperation;
-use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Support\Connectors\Transport\TransportConfigurationException;
-use App\Support\Sync\Preview\Merchant\SyncPreviewMerchantReadModel;
 use App\Support\Sync\ProductChannel\ProductChannelWorkbenchReadModel;
 use Illuminate\Support\Facades\DB;
 
@@ -30,7 +24,6 @@ final class ProductChannelWorkbenchReadService
         private readonly SyncLiveMerchantReadService $liveMerchantReadService,
         private readonly SyncPreviewConfigurationAttentionPresenter $configurationAttentionPresenter,
         private readonly SyncPreviewWorklistQuery $worklistQuery,
-        private readonly SyncConfigurationLookupService $configurationLookupService,
     ) {}
 
     public function project(
@@ -43,21 +36,13 @@ final class ProductChannelWorkbenchReadService
         $liveEligible = $this->liveAuthorizationService
             ->isEligibleLiveTarget($actor, $workspace, $connectorAccountId);
 
-        try {
-            $previewRead = $previewEligible
-                ? $this->previewMerchantReadService->project($actor, $workspace, $connectorAccountId)
-                : null;
-        } catch (TransportConfigurationException) {
-            $previewRead = $this->degradedPreviewReadModel($actor, $workspace, $connectorAccountId);
-        }
+        $previewRead = $previewEligible
+            ? $this->previewMerchantReadService->project($actor, $workspace, $connectorAccountId)
+            : null;
 
-        try {
-            $liveRead = $liveEligible
-                ? $this->liveMerchantReadService->project($actor, $workspace, $connectorAccountId)
-                : null;
-        } catch (TransportConfigurationException) {
-            $liveRead = null;
-        }
+        $liveRead = $liveEligible
+            ? $this->liveMerchantReadService->project($actor, $workspace, $connectorAccountId)
+            : null;
 
         $configurationId = $previewRead?->configurationId ?? $liveRead?->configurationId;
 
@@ -352,103 +337,5 @@ final class ProductChannelWorkbenchReadService
         }
 
         return [true, null];
-    }
-
-    private function degradedPreviewReadModel(
-        User $actor,
-        Workspace $workspace,
-        string $connectorAccountId,
-    ): ?SyncPreviewMerchantReadModel {
-        if (! $this->previewAuthorizationService->isEligiblePreviewTarget($actor, $workspace, $connectorAccountId)) {
-            return null;
-        }
-
-        $account = ConnectorAccount::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('id', $connectorAccountId)
-            ->first();
-
-        if (! $account instanceof ConnectorAccount) {
-            return null;
-        }
-
-        $configuration = $this->configurationLookupService->findProductsDefaultContext($account);
-
-        if ($configuration === null) {
-            return null;
-        }
-
-        $activeRun = SyncRun::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('sync_configuration_id', $configuration->id)
-            ->where('mode', SyncRunMode::Preview)
-            ->where('semantic_operation', SyncSemanticOperation::Export)
-            ->whereIn('status', [SyncRunStatus::Queued, SyncRunStatus::Running])
-            ->latest('created_at')
-            ->first();
-
-        if ($activeRun !== null) {
-            $pageState = $activeRun->status === SyncRunStatus::Running
-                ? SyncPreviewMerchantPageState::Running
-                : SyncPreviewMerchantPageState::Queued;
-
-            return new SyncPreviewMerchantReadModel(
-                pageState: $pageState,
-                platformName: '',
-                accountName: (string) $account->name,
-                accountSetupUsable: true,
-                canManageSetup: $this->previewAuthorizationService->canManageSetup($actor, $workspace),
-                canStartPreview: false,
-                configurationChangedSinceRun: false,
-                displayedRunId: $activeRun->id,
-                configurationId: $configuration->id,
-                resultSummary: null,
-                hasActiveRun: true,
-            );
-        }
-
-        $latestRun = SyncRun::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('sync_configuration_id', $configuration->id)
-            ->where('mode', SyncRunMode::Preview)
-            ->where('semantic_operation', SyncSemanticOperation::Export)
-            ->whereIn('status', [SyncRunStatus::Completed, SyncRunStatus::Failed])
-            ->latest('finished_at')
-            ->latest('created_at')
-            ->first();
-
-        if ($latestRun === null) {
-            return new SyncPreviewMerchantReadModel(
-                pageState: SyncPreviewMerchantPageState::ReadyToPreview,
-                platformName: '',
-                accountName: (string) $account->name,
-                accountSetupUsable: true,
-                canManageSetup: $this->previewAuthorizationService->canManageSetup($actor, $workspace),
-                canStartPreview: true,
-                configurationChangedSinceRun: false,
-                displayedRunId: null,
-                configurationId: $configuration->id,
-                resultSummary: null,
-                hasActiveRun: false,
-            );
-        }
-
-        $pageState = $latestRun->status === SyncRunStatus::Failed
-            ? SyncPreviewMerchantPageState::Failed
-            : SyncPreviewMerchantPageState::Completed;
-
-        return new SyncPreviewMerchantReadModel(
-            pageState: $pageState,
-            platformName: '',
-            accountName: (string) $account->name,
-            accountSetupUsable: true,
-            canManageSetup: $this->previewAuthorizationService->canManageSetup($actor, $workspace),
-            canStartPreview: true,
-            configurationChangedSinceRun: $latestRun->configuration_revision !== $configuration->configuration_revision,
-            displayedRunId: $latestRun->id,
-            configurationId: $configuration->id,
-            resultSummary: null,
-            hasActiveRun: false,
-        );
     }
 }

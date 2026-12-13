@@ -46,6 +46,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Enums\FiltersLayout;
@@ -226,6 +227,48 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->updatedReadinessFilter();
     }
 
+    public function clearReadinessFilter(): void
+    {
+        if ($this->readinessFilter === null || $this->readinessFilter === '') {
+            return;
+        }
+
+        $this->readinessFilter = null;
+        $this->updatedReadinessFilter();
+    }
+
+    public function transferDisabledTooltip(): ?string
+    {
+        if ($this->readinessCanTransfer) {
+            return null;
+        }
+
+        $reason = ProductChannelTransferDisabledReason::tryFrom((string) $this->readinessTransferDisabledReason);
+
+        return match ($reason) {
+            ProductChannelTransferDisabledReason::NotChecked => __('product_channels.workbench.transfer.disabled.not_checked'),
+            ProductChannelTransferDisabledReason::Stale => __('product_channels.workbench.transfer.disabled.stale'),
+            ProductChannelTransferDisabledReason::ActiveRun => __('product_channels.workbench.transfer.disabled.active_run'),
+            ProductChannelTransferDisabledReason::SetupBarrier => __('product_channels.workbench.transfer.disabled.setup_barrier'),
+            ProductChannelTransferDisabledReason::LiveUnsupported => __('product_channels.workbench.transfer.disabled.live_unsupported'),
+            ProductChannelTransferDisabledReason::NothingReady => __('product_channels.workbench.transfer.disabled.nothing_ready'),
+            default => null,
+        };
+    }
+
+    public function readinessCheckDisabledTooltip(): ?string
+    {
+        if ($this->readinessCanStartPreview && ! $this->readinessPollActive) {
+            return null;
+        }
+
+        if ($this->readinessPollActive) {
+            return __('product_channels.workbench.transfer.disabled.active_run');
+        }
+
+        return __('product_channels.workbench.readiness.disabled.cannot_start');
+    }
+
     public function refreshChannelStateFromPoll(): void
     {
         $user = Auth::user();
@@ -267,7 +310,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $workbench = $this->currentWorkbenchReadModel($user);
 
         if (! $workbench->canTransfer) {
-            abort(403);
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->send();
+            $this->refreshChannelState($user);
+
+            return;
         }
 
         $result = app(AdobeProductsExportRunStarter::class)->startLive($user, $workspace, $this->accountId);
@@ -327,36 +376,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                         SyncPreviewOutcome::Blocked->value => 'danger',
                         default => 'gray',
                     }),
-                TextColumn::make('readiness_fix')
+                ViewColumn::make('readiness_fix')
                     ->label(__('product_channels.workbench.readiness.columns.fix'))
-                    ->state(function (Product $record): string {
-                        $row = $this->worklistRowForProduct((string) $record->id);
-
-                        if ($row === null) {
-                            return '—';
-                        }
-
-                        if (($row['outcome_label'] ?? '') === __('sync_preview.outcomes.ready')) {
-                            return '—';
-                        }
-
-                        $findings = $row['findings'] ?? [];
-
-                        if ($findings === []) {
-                            return is_string($row['attention_summary'] ?? null) && $row['attention_summary'] !== ''
-                                ? $row['attention_summary']
-                                : '—';
-                        }
-
-                        $first = $findings[0];
-                        $summary = is_string($first['summary'] ?? null) ? $first['summary'] : '—';
-                        $extra = count($findings) - 1;
-
-                        return $extra > 0
-                            ? $summary.' '.__('product_channels.workbench.readiness.more_findings', ['count' => $extra])
-                            : $summary;
-                    })
-                    ->html()
+                    ->view('filament.pages.sync.partials.product-channel-readiness-fix-cell')
+                    ->viewData(fn (Product $record): array => [
+                        'row' => $this->worklistRowForProduct((string) $record->id),
+                    ])
                     ->wrap()
                     ->toggleable(),
                 TextColumn::make('is_linked')
@@ -379,22 +404,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('readiness')
-                    ->label(__('product_channels.workbench.readiness.columns.readiness'))
-                    ->options([
-                        'ready' => __('product_channels.workbench.readiness.outcomes.ready'),
-                        'warning' => __('product_channels.workbench.readiness.outcomes.warning'),
-                        'blocked' => __('product_channels.workbench.readiness.outcomes.blocked'),
-                        'not_checked' => __('product_channels.workbench.readiness.outcomes.not_checked'),
-                        'needs_attention' => __('product_channels.workbench.readiness.filters.needs_attention'),
-                    ])
-                    ->default(fn (): ?string => $this->readinessFilter)
-                    ->query(function (Builder $query, array $data): Builder {
-                        $value = is_string($data['value'] ?? null) ? $data['value'] : null;
-                        $this->readinessFilter = $value;
-
-                        return $this->filterByReadiness($query, $value);
-                    }),
                 SelectFilter::make('link_status')
                     ->label(__('product_channels.workbench.publication.columns.in_magento'))
                     ->options([
@@ -1041,7 +1050,29 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         $workspace = $this->resolveSyncDataSetupLandingWorkspace();
 
-        if (count($productIds) > 200) {
+        $normalizedIds = array_values(array_unique(array_filter(
+            $productIds,
+            static fn (mixed $id): bool => is_int($id) || (is_string($id) && $id !== ''),
+        )));
+
+        if ($normalizedIds === []) {
+            throw ValidationException::withMessages([
+                'product_ids' => __('product_channels.workbench.add_products.invalid_products'),
+            ]);
+        }
+
+        $workspaceMatchCount = Product::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->whereIn('id', $normalizedIds)
+            ->count();
+
+        if ($workspaceMatchCount !== count($normalizedIds)) {
+            throw ValidationException::withMessages([
+                'product_ids' => __('product_channels.workbench.add_products.invalid_products'),
+            ]);
+        }
+
+        if (count($normalizedIds) > 200) {
             throw ValidationException::withMessages([
                 'product_ids' => __('product_channels.workbench.add_products.limit_exceeded'),
             ]);
@@ -1068,7 +1099,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $user,
             $workspace,
             $this->configurationId,
-            $productIds,
+            $normalizedIds,
         );
 
         $this->refreshChannelState($user);
@@ -1159,25 +1190,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             'blocked' => $workbench->blockedCount + $workbench->notCheckedCount,
             'channel' => $channelLabel,
         ]);
-    }
-
-    private function transferDisabledTooltip(): ?string
-    {
-        if ($this->readinessCanTransfer) {
-            return null;
-        }
-
-        $reason = ProductChannelTransferDisabledReason::tryFrom((string) $this->readinessTransferDisabledReason);
-
-        return match ($reason) {
-            ProductChannelTransferDisabledReason::NotChecked => __('product_channels.workbench.transfer.disabled.not_checked'),
-            ProductChannelTransferDisabledReason::Stale => __('product_channels.workbench.transfer.disabled.stale'),
-            ProductChannelTransferDisabledReason::ActiveRun => __('product_channels.workbench.transfer.disabled.active_run'),
-            ProductChannelTransferDisabledReason::SetupBarrier => __('product_channels.workbench.transfer.disabled.setup_barrier'),
-            ProductChannelTransferDisabledReason::LiveUnsupported => __('product_channels.workbench.transfer.disabled.live_unsupported'),
-            ProductChannelTransferDisabledReason::NothingReady => __('product_channels.workbench.transfer.disabled.nothing_ready'),
-            default => null,
-        };
     }
 
     /** @return array<string, Action> */
