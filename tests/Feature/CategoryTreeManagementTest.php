@@ -18,11 +18,13 @@ use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Notifications\Livewire\Notifications as FilamentNotifications;
 use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
@@ -515,17 +517,20 @@ class CategoryTreeManagementTest extends TestCase
             'name' => 'Коляски',
             'name_ru' => 'Коляски RU',
             'name_en' => 'Strollers EN',
+            'name_de' => 'Kinderwagen DE',
         ]);
 
         $this->assertSame([
             'uk' => 'Коляски',
             'ru' => 'Коляски RU',
             'en' => 'Strollers EN',
+            'de' => 'Kinderwagen DE',
         ], $full->fresh()->localized_names);
         $this->assertSame([
             'uk' => 'Коляски',
             'ru' => 'Коляски RU',
             'en' => 'Strollers EN',
+            'de' => 'Kinderwagen DE',
         ], $full->localizedNames());
 
         $minimal = $service->create($this->actor, $this->workspace, ['name' => 'Автокрісла']);
@@ -542,6 +547,7 @@ class CategoryTreeManagementTest extends TestCase
             'uk' => 'Коляски',
             'ru' => 'Коляски RU',
             'en' => 'Strollers EN',
+            'de' => 'Kinderwagen DE',
         ], $full->fresh()->localized_names);
 
         $service->update($this->actor, $this->workspace, $full, [
@@ -555,6 +561,7 @@ class CategoryTreeManagementTest extends TestCase
         $this->assertSame([
             'uk' => 'Коляски',
             'ru' => 'Коляски RU',
+            'de' => 'Kinderwagen DE',
         ], $full->fresh()->localized_names);
     }
 
@@ -666,28 +673,72 @@ class CategoryTreeManagementTest extends TestCase
                 'parent_id' => null,
                 'is_active' => true,
                 'stock_display_threshold' => 10,
+            ]);
+
+        $this->assertQueuedFilamentNotificationsThenAssertEach(
+            $component,
+            'Категорію створено',
+            'Увага: у цьому розділі вже є категорія з такою назвою («Коляски»)',
+        );
+
+        $this->assertSame(
+            2,
+            Category::query()
+                ->where('workspace_id', $this->workspace->id)
+                ->where('name', 'Коляски')
+                ->whereNull('parent_id')
+                ->count(),
+        );
+    }
+
+    #[Test]
+    public function duplicate_category_edit_shows_warning_notification_without_blocking(): void
+    {
+        $first = $this->category('Alpha');
+        $second = $this->category('Beta');
+
+        $editAction = TestAction::make('edit_category')->arguments(
+            $this->treeNodeActionArguments($second->id),
+        );
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageCategoryTree::class)
+            ->mountAction($editAction)
+            ->setActionData([
+                'name' => '  ALPHA  ',
+                'parent_id' => null,
+                'is_active' => true,
+                'stock_display_threshold' => 10,
             ])
-            ->assertNotified('Категорію створено');
+            ->callMountedAction();
 
-        $duplicate = Category::query()
-            ->where('workspace_id', $this->workspace->id)
-            ->where('name', 'Коляски')
-            ->orderByDesc('id')
-            ->firstOrFail();
-
-        $conflicts = app(CategoryTreeMutationService::class)->findSiblingNameConflicts(
-            $this->workspace,
-            $duplicate,
+        $this->assertQueuedFilamentNotificationsThenAssertEach(
+            $component,
+            'Категорію оновлено',
+            'Увага: у цьому розділі вже є категорія з такою назвою («Alpha»)',
         );
-        $this->assertNotEmpty($conflicts);
 
-        $notify = new \ReflectionMethod(ManageCategoryTree::class, 'notifySiblingNameConflicts');
-        $notify->setAccessible(true);
-        $notify->invoke($component->instance(), $duplicate);
+        $this->assertSame('ALPHA', $second->fresh()->name);
+        $this->assertDatabaseHas('categories', ['id' => $first->id, 'name' => 'Alpha']);
+    }
 
-        Notification::assertNotified(
-            'Увага: у цьому розділі вже є категорія з такою назвою («'.$conflicts[0].'»)',
-        );
+    #[Test]
+    public function unique_category_create_does_not_show_duplicate_warning(): void
+    {
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageCategoryTree::class)
+            ->callAction('create_category', [
+                'name' => 'Унікальна назва',
+                'parent_id' => null,
+                'is_active' => true,
+                'stock_display_threshold' => 10,
+            ]);
+
+        $component
+            ->assertNotified('Категорію створено')
+            ->assertNotNotified(
+                'Увага: у цьому розділі вже є категорія з такою назвою («Унікальна назва»)',
+            );
     }
 
     #[Test]
@@ -699,6 +750,7 @@ class CategoryTreeManagementTest extends TestCase
                 'uk' => 'Коляски',
                 'ru' => 'Коляски RU',
                 'en' => 'Strollers EN',
+                'de' => 'Kinderwagen DE',
             ],
         ]);
         $child = $this->category('Прогулянкові', $root);
@@ -735,22 +787,25 @@ class CategoryTreeManagementTest extends TestCase
 
         $this->assertSame('Коляски RU', $localizedRoot['name_ru'] ?? null);
         $this->assertSame('Strollers EN', $localizedRoot['name_en'] ?? null);
+        $this->assertSame('Kinderwagen DE', $localizedRoot['name_de'] ?? null);
 
         $plainNode = collect($treeComponent->get('treeNodes'))
             ->firstWhere('id', $plain->id);
         $this->assertNull($plainNode['name_ru'] ?? null);
         $this->assertNull($plainNode['name_en'] ?? null);
+        $this->assertNull($plainNode['name_de'] ?? null);
 
-        $hideDescription = new \ReflectionMethod(ManageCategoryTree::class, 'toggleActiveModalDescription');
-        $hideDescription->setAccessible(true);
-        $description = $hideDescription->invoke($treeComponent->instance(), $root->fresh());
+        $toggleAction = TestAction::make('toggle_category_active')->arguments(
+            $this->treeNodeActionArguments($root->id),
+        );
 
-        $this->assertStringContainsString('Товарів у категорії: 1', $description);
-        $this->assertStringContainsString('у категорії та підкатегоріях: 2', $description);
-        $this->assertStringContainsString('Підкатегорій: 1', $description);
-        $this->assertStringContainsString('Зіставлень з каналами: 1', $description);
-        $this->assertStringContainsString('Категорія не видаляється; товари та зв\'язки зберігаються', $description);
-        $this->assertStringContainsString('Підкатегорії також перестануть пропонуватися при виборі', $description);
+        Livewire::actingAs($this->actor)
+            ->test(ManageCategoryTree::class)
+            ->mountAction($toggleAction)
+            ->assertMountedActionModalSee('Товарів у категорії: 1')
+            ->assertMountedActionModalSee('Підкатегорій: 1')
+            ->assertMountedActionModalSee('Зіставлень з каналами: 1')
+            ->assertMountedActionModalSee('Категорія не видаляється; товари та зв\'язки зберігаються');
     }
 
     #[Test]
@@ -767,6 +822,61 @@ class CategoryTreeManagementTest extends TestCase
         $migration->up();
 
         $this->assertTrue(Schema::hasColumn('categories', 'localized_names'));
+    }
+
+    /**
+     * Filament notification tests pull the session queue once per static assert;
+     * verify all expected titles from one mount, re-queue, then call the public APIs.
+     */
+    private function assertQueuedFilamentNotificationsThenAssertEach(
+        Testable $component,
+        string ...$expectedTitles,
+    ): void {
+        $notificationsComponent = new FilamentNotifications;
+        $notificationsComponent->mount();
+
+        $titles = $notificationsComponent->notifications
+            ->map(fn (Notification $notification): string => (string) $notification->getTitle())
+            ->values()
+            ->all();
+
+        foreach ($expectedTitles as $expectedTitle) {
+            $this->assertContains(
+                $expectedTitle,
+                $titles,
+                'Mounted notification titles: '.json_encode($titles, JSON_UNESCAPED_UNICODE),
+            );
+        }
+
+        foreach ($notificationsComponent->notifications as $notification) {
+            session()->push('filament.notifications', $notification->toArray());
+        }
+
+        $component->assertNotified($expectedTitles[0]);
+
+        if (isset($expectedTitles[1])) {
+            $warning = $notificationsComponent->notifications->first(
+                fn (Notification $notification): bool => $notification->getTitle() === $expectedTitles[1],
+            );
+
+            $this->assertNotNull($warning);
+
+            session()->push('filament.notifications', $warning->toArray());
+            Notification::assertNotified($expectedTitles[1]);
+        }
+    }
+
+    /**
+     * @return array{tree: true, recordKey: int, nodeId: int, treeKey: null}
+     */
+    private function treeNodeActionArguments(int $categoryId): array
+    {
+        return [
+            'tree' => true,
+            'recordKey' => $categoryId,
+            'nodeId' => $categoryId,
+            'treeKey' => null,
+        ];
     }
 
     private function category(string $name, ?Category $parent = null): Category

@@ -526,10 +526,10 @@ final class CategoryTreeMutationService
     private function buildLocalizedNamesPayload(string $ukName, array $input, ?array $existingLocalized): array
     {
         $payload = ['uk' => $ukName];
-        $localeKeys = [
-            'ru' => 'name_ru',
-            'en' => 'name_en',
-        ];
+        $localeKeys = [];
+        foreach (Category::secondaryContentLocales() as $locale) {
+            $localeKeys[$locale] = Category::localizedNameFormField($locale);
+        }
 
         foreach ($localeKeys as $locale => $inputKey) {
             if (! array_key_exists($inputKey, $input)) {

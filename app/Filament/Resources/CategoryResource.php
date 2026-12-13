@@ -33,18 +33,24 @@ class CategoryResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
+        $adminLabels = config('content_locales.admin_labels', []);
+        $primary = Category::primaryContentLocale();
+        $nameFields = [
+            TextInput::make('name')
+                ->label($adminLabels[$primary] ?? 'Назва (українська)')
+                ->required()
+                ->maxLength(255),
+        ];
+
+        foreach (Category::secondaryContentLocales() as $locale) {
+            $nameFields[] = TextInput::make(Category::localizedNameFormField($locale))
+                ->label($adminLabels[$locale] ?? $locale)
+                ->maxLength(255);
+        }
+
         return $schema
             ->components([
-                TextInput::make('name')
-                    ->label('Назва (українська)')
-                    ->required()
-                    ->maxLength(255),
-                TextInput::make('name_ru')
-                    ->label('Назва (російська)')
-                    ->maxLength(255),
-                TextInput::make('name_en')
-                    ->label('Назва (англійська)')
-                    ->maxLength(255),
+                ...$nameFields,
                 Select::make('parent_id')
                     ->label('Батьківська категорія')
                     ->placeholder('Коренева категорія')

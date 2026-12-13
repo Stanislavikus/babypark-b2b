@@ -13,11 +13,33 @@ class Category extends Model
     use BelongsToWorkspace;
     use HasFactory;
 
-    /** @var list<string> */
-    public const LOCALES = ['uk', 'ru', 'en'];
+    /** @return list<string> */
+    public static function contentLocales(): array
+    {
+        /** @var list<string> $locales */
+        $locales = config('content_locales.locales', ['uk', 'ru', 'en']);
 
-    // Primary locale is fixed for now; stream L will move this to workspace settings.
-    public const PRIMARY_LOCALE = 'uk';
+        return $locales;
+    }
+
+    public static function primaryContentLocale(): string
+    {
+        return (string) config('content_locales.primary', 'uk');
+    }
+
+    /** @return list<string> */
+    public static function secondaryContentLocales(): array
+    {
+        return array_values(array_filter(
+            self::contentLocales(),
+            fn (string $locale): bool => $locale !== self::primaryContentLocale(),
+        ));
+    }
+
+    public static function localizedNameFormField(string $locale): string
+    {
+        return $locale === self::primaryContentLocale() ? 'name' : 'name_'.$locale;
+    }
 
     protected $fillable = [
         'workspace_id',
@@ -46,8 +68,8 @@ class Category extends Model
         $stored = is_array($this->localized_names) ? $this->localized_names : [];
         $names = ['uk' => (string) $this->name];
 
-        foreach (self::LOCALES as $locale) {
-            if ($locale === self::PRIMARY_LOCALE) {
+        foreach (self::contentLocales() as $locale) {
+            if ($locale === self::primaryContentLocale()) {
                 continue;
             }
 

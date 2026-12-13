@@ -1770,7 +1770,7 @@ A category may contain:
 
 - name;
 
-- localized_names (optional JSON map for `uk`, `ru`, `en`; `name` holds the primary locale, currently Ukrainian);
+- localized_names (optional JSON map; locales from `config/content_locales.php`, currently `uk`, `ru`, `en`, `de`; `name` holds the primary locale, currently Ukrainian);
 
 - slug;
 

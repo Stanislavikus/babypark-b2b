@@ -127,18 +127,14 @@
                                     :class="{ 'fi-tree-node-label--match': node._matchesSearch && searchQuery }"
                                     x-html="formatNodeText(node)"
                                 ></span>
-                                <span
-                                    class="bp-category-tree-localized-line"
-                                    x-show="node.name_ru"
-                                    x-cloak
-                                    x-text="'RU: ' + node.name_ru"
-                                ></span>
-                                <span
-                                    class="bp-category-tree-localized-line"
-                                    x-show="node.name_en"
-                                    x-cloak
-                                    x-text="'EN: ' + node.name_en"
-                                ></span>
+                                @foreach (\App\Models\Category::secondaryContentLocales() as $treeLocale)
+                                    <span
+                                        class="bp-category-tree-localized-line"
+                                        x-show="node.{{ \App\Models\Category::localizedNameFormField($treeLocale) }}"
+                                        x-cloak
+                                        x-text="'{{ strtoupper($treeLocale) }}: ' + node.{{ \App\Models\Category::localizedNameFormField($treeLocale) }}"
+                                    ></span>
+                                @endforeach
                             </div>
                         </div>
 

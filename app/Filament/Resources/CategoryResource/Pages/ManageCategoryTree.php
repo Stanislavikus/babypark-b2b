@@ -196,14 +196,18 @@ class ManageCategoryTree extends TreePage
 
                 $localized = $record->localizedNames();
 
-                return [
+                $form = [
                     'name' => $record->name,
-                    'name_ru' => $localized['ru'] ?? null,
-                    'name_en' => $localized['en'] ?? null,
                     'parent_id' => $record->parent_id,
                     'is_active' => $record->is_active,
                     'stock_display_threshold' => $record->stock_display_threshold,
                 ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $form[Category::localizedNameFormField($locale)] = $localized[$locale] ?? null;
+                }
+
+                return $form;
             })
             ->schema(fn (Schema $schema): Schema => CategoryResource::form($schema->columns(2)))
             ->action(function (array $data, ?Category $record): void {
@@ -232,21 +236,27 @@ class ManageCategoryTree extends TreePage
             ->iconButton()
             ->visible(fn (?Category $record): bool => $record instanceof Category
                 && CategoryResource::getCreateAuthorizationResponse()->allowed())
-            ->schema([
-                TextInput::make('name')
-                    ->label('Назва (українська)')
-                    ->required()
-                    ->maxLength(255),
-                TextInput::make('name_ru')
-                    ->label('Назва (російська)')
-                    ->maxLength(255),
-                TextInput::make('name_en')
-                    ->label('Назва (англійська)')
-                    ->maxLength(255),
-                Toggle::make('is_active')
+            ->schema(function (): array {
+                $adminLabels = config('content_locales.admin_labels', []);
+                $fields = [
+                    TextInput::make('name')
+                        ->label($adminLabels[Category::primaryContentLocale()] ?? 'Назва (українська)')
+                        ->required()
+                        ->maxLength(255),
+                ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $fields[] = TextInput::make(Category::localizedNameFormField($locale))
+                        ->label($adminLabels[$locale] ?? $locale)
+                        ->maxLength(255);
+                }
+
+                $fields[] = Toggle::make('is_active')
                     ->label('Активна')
-                    ->default(true),
-            ])
+                    ->default(true);
+
+                return $fields;
+            })
             ->action(function (array $data, ?Category $record): void {
                 if (! $record instanceof Category) {
                     throw new AuthorizationException('This action is unauthorized.');
@@ -558,21 +568,25 @@ class ManageCategoryTree extends TreePage
 
                 $localized = $category->localizedNames();
 
-                $nodes[] = [
+                $node = [
                     'id' => $id,
                     'parent_id' => $category->parent_id === null ? null : (int) $category->parent_id,
                     'original_parent_id' => $category->parent_id === null ? null : (int) $category->parent_id,
                     'original_sort_order' => (int) $category->sort_order,
                     'name' => (string) $category->name,
                     'tree_label' => (string) $category->name,
-                    'name_ru' => $localized['ru'] ?? null,
-                    'name_en' => $localized['en'] ?? null,
                     'children_count' => count($byParent[(string) $id] ?? []),
                     'products_count' => $totalProducts($id),
                     'stock_display_threshold' => (int) $category->stock_display_threshold,
                     'is_active' => (bool) $category->is_active,
                     'children' => $build((string) $id, $nextAncestors),
                 ];
+
+                foreach (Category::secondaryContentLocales() as $locale) {
+                    $node[Category::localizedNameFormField($locale)] = $localized[$locale] ?? null;
+                }
+
+                $nodes[] = $node;
             }
 
             return $nodes;
