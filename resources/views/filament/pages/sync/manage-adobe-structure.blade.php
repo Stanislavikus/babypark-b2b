@@ -22,6 +22,8 @@
       'accountId' => $accountId,
       'canAccessSetup' => $canAccessWorkbenchSetup,
       'canAccessStructure' => $canAccessWorkbenchStructure,
+      'canAccessAttributes' => $canAccessWorkbenchAttributes,
+      'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
 
   <x-filament::section>

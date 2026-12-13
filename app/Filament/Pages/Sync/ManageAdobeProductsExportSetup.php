@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Sync;
 
+use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
@@ -31,6 +32,7 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
 {
     use InteractsWithForms;
     use RequiresFreshWorkspaceSyncConfigurationPermission;
+    use ResolvesMagentoWorkbenchTabAccess;
 
     protected static bool $shouldRegisterNavigation = false;
 
@@ -62,10 +64,6 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
 
     public ?array $data = [];
 
-    public bool $canAccessWorkbenchSetup = true;
-
-    public bool $canAccessWorkbenchStructure = false;
-
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
@@ -91,8 +89,7 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
         abort_unless($user instanceof User, 403);
 
         $this->accountId = $account;
-        $this->canAccessWorkbenchSetup = true;
-        $this->canAccessWorkbenchStructure = ManageAdobeStructure::canAccess(['account' => $account]);
+        $this->resolveMagentoWorkbenchTabAccess($account);
         $this->refreshReadModel($user, $workspace);
     }
 

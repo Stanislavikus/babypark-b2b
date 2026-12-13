@@ -655,12 +655,13 @@ class ManageSyncFieldMappingsPageTest extends TestCase
             $jsChangeArguments = Js::from([
                 'fieldBindingId' => $mappedBinding->id,
                 'externalFieldKey' => $externalKey,
+                'adobeProductAttributeSetId' => null,
             ]);
 
             $suggestedHtml = $component->html();
 
             $this->assertStringContainsString(
-                'confirmMapping('.$jsSuggestedBindingId.', '.$jsExternalKey.')',
+                'confirmMapping('.$jsSuggestedBindingId.', '.$jsExternalKey.', null)',
                 $suggestedHtml,
             );
             $this->assertDoesNotMatchRegularExpression(
@@ -689,7 +690,7 @@ class ManageSyncFieldMappingsPageTest extends TestCase
             $mappedHtml = $mappedComponent->html();
 
             $this->assertStringContainsString(
-                'removeMapping('.Js::from($mappedRow['field_binding_id']).', '.$jsExternalKey.')',
+                'removeMapping('.Js::from($mappedRow['field_binding_id']).', '.$jsExternalKey.', null)',
                 $mappedHtml,
             );
             $this->assertStringContainsString(

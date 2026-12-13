@@ -5,6 +5,8 @@ namespace App\Services\Sync;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncDataDomain;
+use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
@@ -12,9 +14,13 @@ use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
+use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Exceptions\FieldMappingProjectionInvariantException;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
 use App\Support\Sync\FieldMappingReadModel\DiscoveredExternalFieldChoice;
+use App\Support\Sync\FieldMappingReadModel\FieldMappingAttributeSetAttention;
+use App\Support\Sync\FieldMappingReadModel\FieldMappingAvailableSet;
+use App\Support\Sync\FieldMappingReadModel\FieldMappingEligibleBinding;
 use App\Support\Sync\FieldMappingReadModel\FieldMappingInternalRow;
 use App\Support\Sync\FieldMappingReadModel\FieldMappingReadModel;
 use App\Support\Workspace\WorkspaceOrGlobalScope;
@@ -64,41 +70,52 @@ final class FieldMappingReadModelProjector
         }
 
         $snapshotExternalFieldKeys = array_fill_keys(array_keys($snapshotFieldsByKey), true);
-        $suggestionEligibleExternalFieldKeys = $snapshot === null
-            ? []
-            : $this->mappingEligibilityResolver->eligibleExternalKeys($account, $snapshot, $snapshotFieldsByKey);
+        $discoveredExternalChoices = $this->buildDiscoveredExternalChoices($snapshotFieldsByKey);
 
         if ($configuration->data_domain !== SyncDataDomain::Products) {
             return new FieldMappingReadModel(
                 syncConfigurationId: $configuration->id,
                 discoveryAvailable: $discoveryAvailable,
                 internalRows: [],
-                discoveredExternalChoices: $this->buildDiscoveredExternalChoices($snapshotFieldsByKey),
+                discoveredExternalChoices: $discoveredExternalChoices,
             );
         }
 
         $existingMappings = FieldMapping::withoutWorkspaceScope()
             ->where('sync_configuration_id', $configuration->id)
+            ->with('adobeProductAttributeSet')
+            ->withCount('optionMappings')
             ->get();
 
-        $mappingByBindingId = $existingMappings->keyBy('field_binding_id');
-        $reservedBindingIds = array_fill_keys($mappingByBindingId->keys()->all(), true);
-        $reservedExternalKeys = array_fill_keys(
-            $existingMappings->pluck('external_field_key')->all(),
-            true,
-        );
-
+        $availableSets = $this->loadAvailableSets($account);
+        $setMemberKeys = $this->loadSetMemberKeys($account, $availableSets);
         $eligibleBindingIds = $this->eligibleManualBindingIds($configuration->workspace_id);
-        $mappedBindingIds = $mappingByBindingId->keys()->all();
-        $rowBindingIds = array_values(array_unique(array_merge($eligibleBindingIds, $mappedBindingIds)));
+        $bindings = $this->loadBindingsWithDefinitions($eligibleBindingIds);
 
-        $bindings = $this->loadBindingsWithDefinitions($rowBindingIds);
+        $bindingsById = collect($bindings)->keyBy('id');
+        $this->assertPersistedMappingsUseKnownBindings($configuration->workspace_id, $bindingsById, $existingMappings);
 
-        $this->assertPersistedMappingsBelongToWorkspace(
-            $configuration->workspace_id,
-            $bindings,
-            $mappingByBindingId,
-        );
+        $bindingsWithAnyMapping = [];
+        $mappedBindingIdsGlobal = [];
+
+        foreach ($existingMappings as $mapping) {
+            $bindingsWithAnyMapping[$mapping->field_binding_id] = true;
+
+            if ($mapping->adobe_product_attribute_set_id === null) {
+                $mappedBindingIdsGlobal[$mapping->field_binding_id] = true;
+            }
+        }
+
+        $reservedBindingIds = $mappedBindingIdsGlobal;
+        $reservedExternalKeys = [];
+
+        foreach ($existingMappings as $mapping) {
+            $reservedExternalKeys[$mapping->external_field_key] = true;
+        }
+
+        $suggestionEligibleExternalFieldKeys = $snapshot === null
+            ? []
+            : $this->mappingEligibilityResolver->eligibleExternalKeys($account, $snapshot, $snapshotFieldsByKey);
 
         $suggestions = $discoveryAvailable
             ? $this->suggestionProvider->suggest(
@@ -110,21 +127,221 @@ final class FieldMappingReadModelProjector
             )
             : [];
 
-        $internalRows = $this->buildInternalRows(
+        $internalRows = [];
+
+        foreach ($existingMappings as $mapping) {
+            $binding = $bindingsById->get($mapping->field_binding_id);
+
+            if ($binding === null) {
+                continue;
+            }
+
+            $internalRows[] = $this->rowFromMapping(
+                $binding,
+                $mapping,
+                suggestedExternalKey: null,
+                discoveryAvailable: $discoveryAvailable,
+                snapshotExternalFieldKeys: $snapshotExternalFieldKeys,
+                workspaceId: $configuration->workspace_id,
+                setMemberKeys: $setMemberKeys,
+                setsById: collect($availableSets)->keyBy(
+                    static fn (FieldMappingAvailableSet $set): string => $set->adobeProductAttributeSetId,
+                ),
+            );
+        }
+
+        foreach ($bindings as $binding) {
+            if (isset($bindingsWithAnyMapping[$binding->id])) {
+                continue;
+            }
+
+            $suggestedExternalKey = $suggestions[$binding->id] ?? null;
+
+            $internalRows[] = $this->rowFromBinding(
+                $binding,
+                existingExternalKey: null,
+                suggestedExternalKey: $suggestedExternalKey,
+                discoveryAvailable: $discoveryAvailable,
+                snapshotExternalFieldKeys: $snapshotExternalFieldKeys,
+                workspaceId: $configuration->workspace_id,
+                setMemberKeys: $setMemberKeys,
+            );
+        }
+
+        $sortOrdersByBindingId = [];
+
+        foreach ($bindings as $binding) {
+            $sortOrdersByBindingId[$binding->id] = $binding->sort_order;
+        }
+
+        $setLabelsById = [];
+
+        foreach ($availableSets as $set) {
+            $setLabelsById[$set->adobeProductAttributeSetId] = $set->label;
+        }
+
+        usort(
+            $internalRows,
+            fn (FieldMappingInternalRow $left, FieldMappingInternalRow $right): int => $this->compareInternalRows(
+                $sortOrdersByBindingId,
+                $setLabelsById,
+                $left,
+                $right,
+            ),
+        );
+
+        $eligibleBindings = array_map(
+            fn (FieldBinding $binding): FieldMappingEligibleBinding => new FieldMappingEligibleBinding(
+                fieldBindingId: $binding->id,
+                internalFieldCode: $binding->fieldDefinition?->code ?? '',
+                objectType: $binding->object_type,
+                label: $binding->fieldDefinition?->localizedLabel() ?? '',
+            ),
             $bindings,
-            $mappingByBindingId,
-            $suggestions,
-            $discoveryAvailable,
-            $snapshotExternalFieldKeys,
-            $configuration->workspace_id,
+        );
+
+        $attributeSetAttention = $this->buildAttributeSetAttention(
+            $existingMappings,
+            $availableSets,
+            $setMemberKeys,
         );
 
         return new FieldMappingReadModel(
             syncConfigurationId: $configuration->id,
             discoveryAvailable: $discoveryAvailable,
             internalRows: $internalRows,
-            discoveredExternalChoices: $this->buildDiscoveredExternalChoices($snapshotFieldsByKey),
+            discoveredExternalChoices: $discoveredExternalChoices,
+            availableSets: $availableSets,
+            eligibleBindings: $eligibleBindings,
+            setMemberKeys: $setMemberKeys,
+            attributeSetAttention: $attributeSetAttention,
         );
+    }
+
+    /**
+     * @param  list<FieldMappingAvailableSet>  $availableSets
+     * @param  array<string, list<string>>  $setMemberKeys
+     * @return list<FieldMappingAttributeSetAttention>
+     */
+    private function buildAttributeSetAttention(
+        Collection $existingMappings,
+        array $availableSets,
+        array $setMemberKeys,
+    ): array {
+        $payload = $existingMappings
+            ->map(static fn (FieldMapping $mapping): array => [
+                'field_binding_id' => $mapping->field_binding_id,
+                'external_field_key' => $mapping->external_field_key,
+                'attribute_set_scope' => $mapping->adobeProductAttributeSet?->provider_attribute_set_id,
+            ])
+            ->values()
+            ->all();
+
+        $attention = [];
+
+        foreach ($availableSets as $set) {
+            $effective = EffectiveFieldMappingResolver::forAttributeSet($payload, $set->providerAttributeSetId);
+            $externalKeys = [];
+
+            foreach ($effective as $row) {
+                $externalKey = $row['external_field_key'] ?? null;
+
+                if (! is_string($externalKey) || $externalKey === '') {
+                    continue;
+                }
+
+                if (isset($externalKeys[$externalKey])) {
+                    $attention[] = new FieldMappingAttributeSetAttention(
+                        adobeProductAttributeSetId: $set->adobeProductAttributeSetId,
+                        providerAttributeSetId: $set->providerAttributeSetId,
+                        label: $set->label,
+                        effectiveExternalKeyConflict: true,
+                    );
+
+                    continue 2;
+                }
+
+                $memberKeys = $setMemberKeys[$set->adobeProductAttributeSetId] ?? [];
+
+                if ($memberKeys !== [] && ! in_array($externalKey, $memberKeys, true)) {
+                    // Optional non-blocking attention could be added later; conflict is the blocking case.
+                }
+
+                $externalKeys[$externalKey] = true;
+            }
+        }
+
+        return $attention;
+    }
+
+    /**
+     * @return list<FieldMappingAvailableSet>
+     */
+    private function loadAvailableSets(ConnectorAccount $account): array
+    {
+        $sets = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereNull('missing_since')
+            ->orderBy('name')
+            ->orderBy('provider_attribute_set_id')
+            ->get();
+
+        $available = [];
+
+        foreach ($sets as $set) {
+            $available[] = new FieldMappingAvailableSet(
+                adobeProductAttributeSetId: $set->id,
+                providerAttributeSetId: (int) $set->provider_attribute_set_id,
+                label: $set->name !== '' ? $set->name : (string) $set->provider_attribute_set_id,
+            );
+        }
+
+        return $available;
+    }
+
+    /**
+     * @param  list<FieldMappingAvailableSet>  $availableSets
+     * @return array<string, list<string>>
+     */
+    private function loadSetMemberKeys(ConnectorAccount $account, array $availableSets): array
+    {
+        if ($availableSets === []) {
+            return [];
+        }
+
+        $setIds = array_map(
+            static fn (FieldMappingAvailableSet $set): string => $set->adobeProductAttributeSetId,
+            $availableSets,
+        );
+
+        $memberships = AdobeProductAttributeSetMembership::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereIn('adobe_product_attribute_set_id', $setIds)
+            ->whereNull('missing_since')
+            ->with('lineage:id,last_external_field_key')
+            ->get();
+
+        $keysBySetId = [];
+
+        foreach ($memberships as $membership) {
+            $externalKey = $membership->lineage?->last_external_field_key;
+
+            if (! is_string($externalKey) || $externalKey === '') {
+                continue;
+            }
+
+            $keysBySetId[$membership->adobe_product_attribute_set_id] ??= [];
+            $keysBySetId[$membership->adobe_product_attribute_set_id][] = $externalKey;
+        }
+
+        foreach ($keysBySetId as $setId => $keys) {
+            $keysBySetId[$setId] = array_values(array_unique($keys));
+            sort($keysBySetId[$setId]);
+        }
+
+        return $keysBySetId;
     }
 
     /**
@@ -171,17 +388,19 @@ final class FieldMappingReadModelProjector
     }
 
     /**
-     * @param  list<FieldBinding>  $bindings
-     * @param  Collection<string, FieldMapping>  $mappingByBindingId
+     * @param  Collection<string, FieldBinding>  $bindingsById
+     * @param  Collection<int, FieldMapping>  $existingMappings
      */
-    private function assertPersistedMappingsBelongToWorkspace(
+    private function assertPersistedMappingsUseKnownBindings(
         string $workspaceId,
-        array $bindings,
-        Collection $mappingByBindingId,
+        Collection $bindingsById,
+        Collection $existingMappings,
     ): void {
-        foreach ($bindings as $binding) {
-            if (! $mappingByBindingId->has($binding->id)) {
-                continue;
+        foreach ($existingMappings as $mapping) {
+            $binding = $bindingsById->get($mapping->field_binding_id);
+
+            if ($binding === null) {
+                throw FieldMappingProjectionInvariantException::invalidPersistedMapping();
             }
 
             $definition = $binding->fieldDefinition;
@@ -207,90 +426,153 @@ final class FieldMappingReadModelProjector
     }
 
     /**
-     * @param  list<FieldBinding>  $bindings
-     * @param  Collection<string, FieldMapping>  $mappingByBindingId
-     * @param  array<string, string>  $suggestions
      * @param  array<string, true>  $snapshotExternalFieldKeys
-     * @return list<FieldMappingInternalRow>
      */
-    private function buildInternalRows(
-        array $bindings,
-        $mappingByBindingId,
-        array $suggestions,
+    /**
+     * @param  array<string, list<string>>  $setMemberKeys
+     * @param  Collection<string, FieldMappingAvailableSet>  $setsById
+     */
+    private function rowFromMapping(
+        FieldBinding $binding,
+        FieldMapping $mapping,
+        ?string $suggestedExternalKey,
         bool $discoveryAvailable,
         array $snapshotExternalFieldKeys,
         string $workspaceId,
-    ): array {
-        $rows = [];
+        array $setMemberKeys,
+        Collection $setsById,
+    ): FieldMappingInternalRow {
+        $setId = $mapping->adobe_product_attribute_set_id;
+        $attributeSet = $mapping->adobeProductAttributeSet;
+        $attributeSetLabel = $attributeSet?->name;
 
-        foreach ($bindings as $binding) {
-            $definition = $binding->fieldDefinition;
-
-            if ($definition === null) {
-                continue;
-            }
-
-            if (
-                ! $this->bindingBelongsToWorkspace($binding, $workspaceId)
-                || ! $this->definitionBelongsToWorkspace($definition, $workspaceId)
-            ) {
-                continue;
-            }
-
-            $mapping = $mappingByBindingId->get($binding->id);
-            $existingExternalKey = $mapping?->external_field_key;
-            $suggestedExternalKey = $existingExternalKey === null
-                ? ($suggestions[$binding->id] ?? null)
-                : null;
-
-            $needsAttention = $binding->status !== AttributeStatus::Active
-                || $definition->status !== AttributeStatus::Active;
-
-            if (
-                $discoveryAvailable
-                && $existingExternalKey !== null
-                && ! isset($snapshotExternalFieldKeys[$existingExternalKey])
-            ) {
-                $needsAttention = true;
-            }
-
-            $rows[] = new FieldMappingInternalRow(
-                fieldBindingId: $binding->id,
-                internalFieldCode: $definition->code,
-                objectType: $binding->object_type,
-                label: $definition->localizedLabel(),
-                existingExternalFieldKey: $existingExternalKey,
-                suggestedExternalFieldKey: $suggestedExternalKey,
-                needsAttention: $needsAttention,
-            );
+        if ($setId !== null && $attributeSetLabel === null) {
+            $attributeSetLabel = $setsById->get($setId)?->label;
         }
 
-        $sortOrdersByBindingId = [];
-
-        foreach ($bindings as $binding) {
-            $sortOrdersByBindingId[$binding->id] = $binding->sort_order;
-        }
-
-        usort(
-            $rows,
-            fn (FieldMappingInternalRow $left, FieldMappingInternalRow $right): int => $this->compareInternalRows(
-                $sortOrdersByBindingId,
-                $left,
-                $right,
-            ),
+        return $this->rowFromBinding(
+            $binding,
+            existingExternalKey: $mapping->external_field_key,
+            suggestedExternalKey: $suggestedExternalKey,
+            discoveryAvailable: $discoveryAvailable,
+            snapshotExternalFieldKeys: $snapshotExternalFieldKeys,
+            workspaceId: $workspaceId,
+            setMemberKeys: $setMemberKeys,
+            attributeSet: $attributeSet,
+            fieldMappingId: $mapping->id,
+            adobeProductAttributeSetId: $setId,
+            providerAttributeSetScope: $attributeSet?->provider_attribute_set_id
+                ?? $setsById->get((string) $setId)?->providerAttributeSetId,
+            attributeSetLabel: $attributeSetLabel,
+            optionMappingCount: (int) ($mapping->option_mappings_count ?? 0),
         );
+    }
 
-        return $rows;
+    /**
+     * @param  array<string, true>  $snapshotExternalFieldKeys
+     * @param  array<string, list<string>>  $setMemberKeys
+     */
+    private function rowFromBinding(
+        FieldBinding $binding,
+        ?string $existingExternalKey,
+        ?string $suggestedExternalKey,
+        bool $discoveryAvailable,
+        array $snapshotExternalFieldKeys,
+        string $workspaceId,
+        array $setMemberKeys = [],
+        ?AdobeProductAttributeSet $attributeSet = null,
+        ?string $fieldMappingId = null,
+        ?string $adobeProductAttributeSetId = null,
+        ?int $providerAttributeSetScope = null,
+        ?string $attributeSetLabel = null,
+        int $optionMappingCount = 0,
+    ): FieldMappingInternalRow {
+        $definition = $binding->fieldDefinition;
+
+        if ($definition === null) {
+            throw FieldMappingProjectionInvariantException::invalidPersistedMapping();
+        }
+
+        $attentionReason = null;
+        $needsAttention = false;
+
+        if ($binding->status !== AttributeStatus::Active || $definition->status !== AttributeStatus::Active) {
+            $needsAttention = true;
+            $attentionReason = 'binding_or_definition_inactive';
+        }
+
+        if ($adobeProductAttributeSetId !== null && ($attributeSet === null || $attributeSet->missing_since !== null)) {
+            $needsAttention = true;
+            $attentionReason = 'attribute_set_missing';
+        }
+
+        if (
+            $discoveryAvailable
+            && $existingExternalKey !== null
+            && ! isset($snapshotExternalFieldKeys[$existingExternalKey])
+        ) {
+            $needsAttention = true;
+            $attentionReason = 'external_key_not_in_schema';
+        }
+
+        if (
+            $adobeProductAttributeSetId !== null
+            && $existingExternalKey !== null
+            && $attentionReason !== 'attribute_set_missing'
+        ) {
+            $memberKeys = $setMemberKeys[$adobeProductAttributeSetId] ?? [];
+
+            if ($memberKeys !== [] && ! in_array($existingExternalKey, $memberKeys, true)) {
+                $needsAttention = true;
+                $attentionReason = 'external_key_not_in_set';
+            }
+        }
+
+        return new FieldMappingInternalRow(
+            fieldBindingId: $binding->id,
+            internalFieldCode: $definition->code,
+            objectType: $binding->object_type,
+            label: $definition->localizedLabel(),
+            existingExternalFieldKey: $existingExternalKey,
+            suggestedExternalFieldKey: $existingExternalKey === null ? $suggestedExternalKey : null,
+            needsAttention: $needsAttention,
+            fieldMappingId: $fieldMappingId,
+            adobeProductAttributeSetId: $adobeProductAttributeSetId,
+            providerAttributeSetScope: $providerAttributeSetScope,
+            attributeSetLabel: $attributeSetLabel,
+            optionMappingCount: $optionMappingCount,
+            attentionReason: $attentionReason,
+        );
     }
 
     /**
      * @param  array<string, int>  $sortOrdersByBindingId
+     * @param  array<string, string>  $setLabelsById
      */
     private function compareInternalRows(
         array $sortOrdersByBindingId,
+        array $setLabelsById,
         FieldMappingInternalRow $left,
         FieldMappingInternalRow $right,
     ): int {
+        $leftGlobal = $left->adobeProductAttributeSetId === null;
+        $rightGlobal = $right->adobeProductAttributeSetId === null;
+
+        if ($leftGlobal !== $rightGlobal) {
+            return $leftGlobal ? -1 : 1;
+        }
+
+        if (! $leftGlobal && ! $rightGlobal) {
+            $leftSetLabel = $left->attributeSetLabel
+                ?? $setLabelsById[$left->adobeProductAttributeSetId] ?? '';
+            $rightSetLabel = $right->attributeSetLabel
+                ?? $setLabelsById[$right->adobeProductAttributeSetId] ?? '';
+
+            if ($leftSetLabel !== $rightSetLabel) {
+                return $leftSetLabel <=> $rightSetLabel;
+            }
+        }
+
         $leftSortOrder = $sortOrdersByBindingId[$left->fieldBindingId] ?? 0;
         $rightSortOrder = $sortOrdersByBindingId[$right->fieldBindingId] ?? 0;
 

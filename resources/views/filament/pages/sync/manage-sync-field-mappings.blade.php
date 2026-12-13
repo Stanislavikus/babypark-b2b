@@ -1,5 +1,57 @@
 <x-filament-panels::page>
+  @if ($showMagentoWorkbenchShell)
+    <div class="mb-4 space-y-2" data-testid="product-workbench-focus-mode">
+      <x-filament.product-workbench-header :account-name="$accountNameForWorkbench" />
+      @include('filament.pages.sync.partials.product-workbench-shell', [
+        'activeView' => 'attributes',
+        'accountId' => $accountId,
+        'canAccessSetup' => $canAccessWorkbenchSetup,
+        'canAccessStructure' => $canAccessWorkbenchStructure,
+        'canAccessAttributes' => $canAccessWorkbenchAttributes,
+        'workbenchAttributesUrl' => $workbenchAttributesUrl,
+      ])
+    </div>
+  @endif
+
   <div class="space-y-4">
+    @if (! empty($attributeSetAttentionRows))
+      <x-filament::section data-testid="sync-mappings-attribute-set-attention">
+        @foreach ($attributeSetAttentionRows as $attention)
+          <p class="text-sm text-warning-700 dark:text-warning-400">{{ $attention['message'] }}</p>
+        @endforeach
+      </x-filament::section>
+    @endif
+
+    @if ($showMagentoWorkbenchShell && ! empty($magentoAttributeSetCards))
+      <x-filament::section data-testid="sync-mappings-magento-sets">
+        <x-filament::section.heading>{{ __('sync_mappings.magento_sets.heading') }}</x-filament::section.heading>
+        <div class="mt-3 flex flex-wrap gap-3">
+          @foreach ($magentoAttributeSetCards as $card)
+            <button
+              type="button"
+              class="rounded-lg border border-gray-200 bg-white px-4 py-3 text-left text-sm shadow-sm transition hover:border-primary-500 dark:border-white/10 dark:bg-gray-900"
+              wire:click="applyAttributeSetCardFilter({{ \Illuminate\Support\Js::from($card['id']) }})"
+              data-testid="sync-mappings-magento-set-card"
+            >
+              <div class="font-medium text-gray-950 dark:text-white">{{ $card['name'] }}</div>
+              <div class="mt-1 text-gray-600 dark:text-gray-300">
+                {{ __('sync_mappings.magento_sets.attributes_in_set', ['count' => $card['attribute_count']]) }}
+              </div>
+              <div class="text-gray-600 dark:text-gray-300">
+                {{ __('sync_mappings.magento_sets.mapped_in_set', ['count' => $card['mapped_count']]) }}
+              </div>
+            </button>
+          @endforeach
+        </div>
+      </x-filament::section>
+    @endif
+
+    @if ($attributeSetEffectiveSummary)
+      <p class="text-sm text-gray-600 dark:text-gray-300" data-testid="sync-mappings-attribute-set-effective-summary">
+        {{ $attributeSetEffectiveSummary }}
+      </p>
+    @endif
+
     @if (! $discoveryAvailable)
       <x-filament::section>
         <p class="text-sm text-gray-700 dark:text-gray-200">
@@ -9,7 +61,7 @@
     @endif
 
     <x-filament.data-list-toolbar
-      :filters-count="$statusFilter !== 'all' ? 1 : 0"
+      :filters-count="($statusFilter !== 'all' ? 1 : 0) + ($setFilter !== 'all' ? 1 : 0)"
       :has-filters="true"
       :filters-label="__('sync_mappings.filters.label')"
       panel-id="sync-mappings-toolbar-panel"
@@ -32,6 +84,17 @@
           <span class="text-sm text-gray-600 dark:text-gray-300" data-testid="sync-mappings-progress">
             {{ $progressSummary }}
           </span>
+        @endif
+
+        @if ($canMutate && $discoveryAvailable)
+          <x-filament::button
+            size="sm"
+            color="primary"
+            wire:click="mountAction('addMapping')"
+            data-testid="sync-mapping-add"
+          >
+            {{ __('sync_mappings.actions.add_mapping') }}
+          </x-filament::button>
         @endif
 
         @if ($showDiscoveryRefreshAction)
@@ -73,6 +136,18 @@
                 <option value="needs_attention">{{ __('sync_mappings.filters.needs_attention') }}</option>
                 <option value="mapped">{{ __('sync_mappings.filters.mapped') }}</option>
                 <option value="unmapped">{{ __('sync_mappings.filters.unmapped') }}</option>
+              </x-filament::input.select>
+            </x-filament::input.wrapper>
+          </div>
+          <div>
+            <label for="sync-mappings-set-filter" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-200">
+              {{ __('sync_mappings.filters.attribute_set') }}
+            </label>
+            <x-filament::input.wrapper>
+              <x-filament::input.select id="sync-mappings-set-filter" wire:model.live="setFilter" data-testid="sync-mappings-set-filter">
+                @foreach ($attributeSetFilterOptions as $value => $label)
+                  <option value="{{ $value }}">{{ $label }}</option>
+                @endforeach
               </x-filament::input.select>
             </x-filament::input.wrapper>
           </div>
@@ -138,6 +213,9 @@
               {{ __('sync_mappings.columns.catalog_field') }}
             </th>
             <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              {{ __('sync_mappings.columns.scope') }}
+            </th>
+            <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
               {{ __('sync_mappings.columns.platform_field', ['platform' => $platformName]) }}
             </th>
             <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -150,9 +228,16 @@
         </thead>
         <tbody class="divide-y divide-gray-200 dark:divide-white/10">
           @forelse ($displayRows as $row)
-            <tr data-testid="sync-mapping-row" data-state="{{ $row['semantic_state'] }}">
+            <tr
+              data-testid="sync-mapping-row"
+              data-state="{{ $row['semantic_state'] }}"
+              @if (! empty($row['mapping_id'])) data-mapping-id="{{ $row['mapping_id'] }}" @endif
+            >
               <td class="px-4 py-3 text-sm text-gray-950 dark:text-white">
                 {{ $row['internal_label'] }}
+              </td>
+              <td class="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
+                {{ $row['scope_label'] }}
               </td>
               <td class="px-4 py-3 text-sm text-gray-700 dark:text-gray-200">
                 {{ $row['external_label'] ?? __('sync_mappings.external_field_empty') }}
@@ -177,7 +262,9 @@
                       color="gray"
                       data-testid="sync-mapping-option-values"
                     >
-                      {{ $canMutate ? __('sync_mappings.actions.option_values') : __('sync_mappings.actions.view_option_values') }}
+                      {{ $canMutate
+                        ? __('sync_mappings.actions.option_values_count', ['count' => $row['option_mapping_count'] ?? 0])
+                        : __('sync_mappings.actions.view_option_values_count', ['count' => $row['option_mapping_count'] ?? 0]) }}
                     </x-filament::button>
                   @endif
 
@@ -187,7 +274,7 @@
                         <x-filament::button
                           size="xs"
                           color="primary"
-                          wire:click="confirmMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['suggested_external_field_key']) }})"
+                          wire:click="confirmMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['suggested_external_field_key']) }}, {{ \Illuminate\Support\Js::from($row['adobe_product_attribute_set_id']) }})"
                           data-testid="sync-mapping-confirm"
                         >
                           {{ __('sync_mappings.actions.confirm') }}
@@ -198,16 +285,25 @@
                         <x-filament::button
                           size="xs"
                           color="gray"
-                          wire:click="mountAction('changeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key']]) }})"
+                          wire:click="mountAction('changeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id']]) }})"
                           data-testid="sync-mapping-change"
                         >
-                          {{ __('sync_mappings.actions.change') }}
+                          {{ __('sync_mappings.actions.change_attribute') }}
+                        </x-filament::button>
+
+                        <x-filament::button
+                          size="xs"
+                          color="gray"
+                          wire:click="mountAction('changeSet', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => $row['existing_external_field_key'], 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id']]) }})"
+                          data-testid="sync-mapping-change-set"
+                        >
+                          {{ __('sync_mappings.actions.change_set') }}
                         </x-filament::button>
 
                         <x-filament::button
                           size="xs"
                           color="danger"
-                          wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }})"
+                          wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }}, {{ \Illuminate\Support\Js::from($row['adobe_product_attribute_set_id']) }})"
                           data-testid="sync-mapping-remove"
                         >
                           {{ __('sync_mappings.actions.remove') }}
@@ -218,7 +314,7 @@
                         <x-filament::button
                           size="xs"
                           color="gray"
-                          wire:click="mountAction('changeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => '' ]) }})"
+                          wire:click="mountAction('changeMapping', {{ \Illuminate\Support\Js::from(['fieldBindingId' => $row['field_binding_id'], 'externalFieldKey' => '', 'adobeProductAttributeSetId' => $row['adobe_product_attribute_set_id']]) }})"
                           data-testid="sync-mapping-choose"
                         >
                           {{ __('sync_mappings.actions.choose') }}
@@ -228,7 +324,7 @@
                       <x-filament::button
                         size="xs"
                         color="danger"
-                        wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }})"
+                        wire:click="removeMapping({{ \Illuminate\Support\Js::from($row['field_binding_id']) }}, {{ \Illuminate\Support\Js::from($row['existing_external_field_key']) }}, {{ \Illuminate\Support\Js::from($row['adobe_product_attribute_set_id']) }})"
                         data-testid="sync-mapping-remove"
                       >
                         {{ __('sync_mappings.actions.remove') }}
@@ -240,7 +336,7 @@
             </tr>
           @empty
             <tr>
-              <td colspan="4" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
                 {{ __('sync_mappings.empty') }}
               </td>
             </tr>
