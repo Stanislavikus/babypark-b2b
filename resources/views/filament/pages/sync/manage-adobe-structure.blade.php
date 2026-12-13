@@ -17,6 +17,13 @@
   @endphp
 
   <div class="space-y-4" data-testid="magento-structure-page">
+    @include('filament.pages.sync.partials.product-workbench-shell', [
+      'activeView' => 'structure',
+      'accountId' => $accountId,
+      'canAccessSetup' => $canAccessWorkbenchSetup,
+      'canAccessStructure' => $canAccessWorkbenchStructure,
+    ])
+
   <x-filament::section>
       <p class="text-sm text-gray-700 dark:text-gray-200" data-testid="magento-structure-context">
         {{ __('magento_structure.context', ['platform' => $platformName, 'account' => $accountName]) }}

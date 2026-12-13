@@ -1,5 +1,11 @@
 <x-filament-panels::page>
   <div class="space-y-4">
+    @include('filament.pages.sync.partials.product-workbench-shell', [
+      'activeView' => 'setup',
+      'accountId' => $accountId,
+      'canAccessSetup' => $canAccessWorkbenchSetup,
+      'canAccessStructure' => $canAccessWorkbenchStructure,
+    ])
     <x-filament::section>
       <div class="space-y-2 text-sm text-gray-700 dark:text-gray-200">
         <p data-testid="sync-data-setup-context">

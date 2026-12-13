@@ -6,11 +6,13 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
 use App\Services\Sync\ConnectorAccountLayerBSetupProjectionQuery;
+use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Sync\AdobeProductExportSetup\AdobeProductExportSetupSafeMessagePresenter;
 use App\Support\Sync\Exceptions\ConnectorExecutionConfigurationValidationException;
 use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncConfigurationPermission;
 use App\Support\Workspace\WorkspaceContext;
+use App\Support\Workspace\WorkspacePermissions;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
@@ -60,13 +62,21 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
 
     public ?array $data = [];
 
+    public bool $canAccessWorkbenchSetup = true;
+
+    public bool $canAccessWorkbenchStructure = false;
+
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
         $workspace = app(WorkspaceContext::class)->current();
 
         return $user instanceof User
-            && app(AdobeProductExportSetupAuthorizationService::class)->canAccess($user, $workspace);
+            && app(WorkspaceAuthorization::class)->allows(
+                $user,
+                $workspace,
+                WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
+            );
     }
 
     public function getTitle(): string|Htmlable
@@ -81,6 +91,8 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
         abort_unless($user instanceof User, 403);
 
         $this->accountId = $account;
+        $this->canAccessWorkbenchSetup = true;
+        $this->canAccessWorkbenchStructure = ManageAdobeStructure::canAccess(['account' => $account]);
         $this->refreshReadModel($user, $workspace);
     }
 

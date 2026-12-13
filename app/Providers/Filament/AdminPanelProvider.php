@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\AdminChannelsNavigationRegistrar;
 use App\Support\Brand;
 use App\Support\FilamentTableToolbar;
 use App\Support\ProductLightbox;
@@ -44,6 +45,14 @@ class AdminPanelProvider extends PanelProvider
             )
             ->maxContentWidth(Width::Full)
             ->sidebarCollapsibleOnDesktop()
+            ->navigationGroups([
+                'Каталог',
+                'Канали',
+                'B2B',
+                'Модель даних і коннектори',
+                'Налаштування',
+                'Система',
+            ])
             ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn () => ProductLightbox::bodyEndHook()
@@ -56,6 +65,7 @@ class AdminPanelProvider extends PanelProvider
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->pages([
                 Dashboard::class,
+                AdminChannelsNavigationRegistrar::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->widgets([

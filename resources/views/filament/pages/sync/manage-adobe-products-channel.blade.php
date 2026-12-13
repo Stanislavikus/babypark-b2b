@@ -53,6 +53,8 @@
     @include('filament.pages.sync.partials.product-workbench-shell', [
       'activeView' => 'publication',
       'accountId' => $accountId,
+      'canAccessSetup' => $canAccessWorkbenchSetup,
+      'canAccessStructure' => $canAccessWorkbenchStructure,
     ])
 
     @if ($selectedProductCount === 0)
