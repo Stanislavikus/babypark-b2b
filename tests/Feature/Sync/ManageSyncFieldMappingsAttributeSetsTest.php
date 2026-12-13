@@ -8,6 +8,7 @@ use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
 use App\Filament\Pages\Sync\ManageSyncFieldMappings;
+use App\Filament\Resources\ConnectorAccountResource\Pages\ViewConnectorSchemaSnapshot;
 use App\Models\AdobeProductAttributeLineage;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductAttributeSetMembership;
@@ -163,6 +164,33 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
     }
 
     #[Test]
+    public function schema_snapshot_mapped_summary_counts_distinct_external_keys_across_sets(): void
+    {
+        $account = $this->createConnectorAccount();
+        $configuration = $this->createProductsExportConfiguration($account->id);
+        $setA = $this->attributeSet($account, 10, 'Strollers');
+        $setB = $this->attributeSet($account, 11, 'Furniture');
+        $this->membershipsForSameAttributeKey($account, [$setA, $setB], 'shared_color');
+        $snapshot = $this->publishAuthoritativeSnapshot($account, ['shared_color', 'sku']);
+        $binding = $this->productVariantBinding('color');
+        $service = app(FieldMappingMutationService::class);
+        $service->confirm($account, $configuration->id, $binding->id, 'shared_color', $setA->id);
+        $service->confirm($account, $configuration->id, $binding->id, 'shared_color', $setB->id);
+
+        $component = Livewire::actingAs($this->actor)
+            ->withQueryParams(['configuration' => $configuration->id])
+            ->test(ViewConnectorSchemaSnapshot::class, [
+                'record' => $account->id,
+                'snapshot' => $snapshot->id,
+            ]);
+
+        $mapped = collect($component->get('classificationSummary'))->firstWhere('code', 'mapped');
+
+        $this->assertNotNull($mapped);
+        $this->assertSame(1, $mapped['count']);
+    }
+
+    #[Test]
     public function add_mapping_action_creates_set_scoped_row(): void
     {
         [$account, $configuration, $set] = $this->mappingFixture();
@@ -235,6 +263,38 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
             'operational_state' => SyncConfigurationOperationalState::Enabled,
             'configuration_revision' => 'seed-channel-revision',
         ]);
+    }
+
+    /**
+     * @param  list<AdobeProductAttributeSet>  $sets
+     */
+    private function membershipsForSameAttributeKey(
+        ConnectorAccount $account,
+        array $sets,
+        string $externalKey,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_id' => abs(crc32($externalKey)),
+            'last_external_field_key' => $externalKey,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+
+        foreach ($sets as $set) {
+            AdobeProductAttributeSetMembership::withoutWorkspaceScope()->create([
+                'workspace_id' => $account->workspace_id,
+                'connector_account_id' => $account->id,
+                'connector_schema_source_id' => $source->id,
+                'adobe_product_attribute_lineage_id' => $lineage->id,
+                'adobe_product_attribute_set_id' => $set->id,
+                'first_seen_at' => now(),
+                'last_seen_at' => now(),
+            ]);
+        }
     }
 
     private function membership(

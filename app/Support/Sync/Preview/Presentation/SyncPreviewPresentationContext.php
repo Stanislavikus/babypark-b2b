@@ -14,13 +14,14 @@ use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
+use App\Support\Sync\FieldMappingScopeIndex;
 
 final readonly class SyncPreviewPresentationContext
 {
     /**
      * @param  array<string, FieldBinding>  $bindingsById
-     * @param  array<string, array{external_field_key: string, option_mappings: list<array<string, mixed>>}>  $historicalMappingsByBindingId
-     * @param  array<string, array{external_field_key: string, option_mappings: list<array<string, mixed>>}>  $currentMappingsByBindingId
+     * @param  array<string, array{external_field_key: string, attribute_set_scope: ?int, option_mappings: list<array<string, mixed>>}>  $historicalMappingsByBindingId
+     * @param  array<string, array{external_field_key: string, attribute_set_scope: ?int, option_mappings: list<array<string, mixed>>}>  $currentMappingsByBindingId
      * @param  array<string, ProductVariant>  $variantsById
      */
     public function __construct(
@@ -63,10 +64,11 @@ final readonly class SyncPreviewPresentationContext
         return $this->fieldMappingChanged($bindingId);
     }
 
-    public function fieldMappingChanged(string $bindingId): bool
+    public function fieldMappingChanged(string $bindingId, ?int $attributeSetScope = null): bool
     {
-        $historical = $this->historicalMappingsByBindingId[$bindingId] ?? null;
-        $current = $this->currentMappingsByBindingId[$bindingId] ?? null;
+        $indexKey = FieldMappingScopeIndex::key($bindingId, $attributeSetScope);
+        $historical = $this->historicalMappingsByBindingId[$indexKey] ?? null;
+        $current = $this->currentMappingsByBindingId[$indexKey] ?? null;
 
         if ($historical === null && $current === null) {
             return false;
@@ -79,10 +81,11 @@ final readonly class SyncPreviewPresentationContext
         return $historical['external_field_key'] !== $current['external_field_key'];
     }
 
-    public function optionMappingChanged(string $bindingId, ?string $internalOptionKey = null): bool
+    public function optionMappingChanged(string $bindingId, ?string $internalOptionKey = null, ?int $attributeSetScope = null): bool
     {
-        $historical = $this->historicalMappingsByBindingId[$bindingId] ?? null;
-        $current = $this->currentMappingsByBindingId[$bindingId] ?? null;
+        $indexKey = FieldMappingScopeIndex::key($bindingId, $attributeSetScope);
+        $historical = $this->historicalMappingsByBindingId[$indexKey] ?? null;
+        $current = $this->currentMappingsByBindingId[$indexKey] ?? null;
 
         if ($historical === null && $current === null) {
             return false;
@@ -163,8 +166,10 @@ final readonly class SyncPreviewPresentationContext
             return true;
         }
 
-        foreach ($historicalKeys as $bindingId) {
-            if ($this->fullMappingPayloadChanged($bindingId)) {
+        foreach ($historicalKeys as $indexKey) {
+            [$bindingId, $scope] = $this->parseIndexKey($indexKey);
+
+            if ($this->fullMappingPayloadChanged($bindingId, $scope)) {
                 return true;
             }
         }
@@ -172,13 +177,13 @@ final readonly class SyncPreviewPresentationContext
         return false;
     }
 
-    public function fullMappingPayloadChanged(string $bindingId): bool
+    public function fullMappingPayloadChanged(string $bindingId, ?int $attributeSetScope = null): bool
     {
-        if ($this->fieldMappingChanged($bindingId)) {
+        if ($this->fieldMappingChanged($bindingId, $attributeSetScope)) {
             return true;
         }
 
-        return $this->optionMappingChanged($bindingId);
+        return $this->optionMappingChanged($bindingId, attributeSetScope: $attributeSetScope);
     }
 
     public function connectorSetupChanged(): bool
@@ -202,16 +207,33 @@ final readonly class SyncPreviewPresentationContext
         ]);
     }
 
-    public function optionMappingUrl(?string $fieldBindingId): ?string
+    public function optionMappingUrl(?string $fieldBindingId, ?int $attributeSetScope = null): ?string
     {
         if ($this->configuration === null || $fieldBindingId === null || $fieldBindingId === '') {
             return null;
         }
 
-        $mapping = FieldMapping::withoutWorkspaceScope()
+        $mappingQuery = FieldMapping::withoutWorkspaceScope()
             ->where('sync_configuration_id', $this->configuration->id)
-            ->where('field_binding_id', $fieldBindingId)
-            ->first();
+            ->where('field_binding_id', $fieldBindingId);
+
+        if ($attributeSetScope === null) {
+            $mappingQuery->whereNull('adobe_product_attribute_set_id');
+        } else {
+            $mappingQuery->whereHas('adobeProductAttributeSet', function ($query) use ($attributeSetScope): void {
+                $query->where('provider_attribute_set_id', $attributeSetScope);
+            });
+        }
+
+        $mapping = $mappingQuery->first();
+
+        if ($mapping === null) {
+            $mapping = FieldMapping::withoutWorkspaceScope()
+                ->where('sync_configuration_id', $this->configuration->id)
+                ->where('field_binding_id', $fieldBindingId)
+                ->orderByRaw('adobe_product_attribute_set_id IS NULL DESC')
+                ->first();
+        }
 
         if ($mapping === null) {
             return null;
@@ -296,5 +318,18 @@ final readonly class SyncPreviewPresentationContext
         }
 
         return null;
+    }
+
+    /**
+     * @return array{0: string, 1: ?int}
+     */
+    private function parseIndexKey(string $indexKey): array
+    {
+        $parts = explode('|', $indexKey, 2);
+        $bindingId = $parts[0];
+        $scopePart = $parts[1] ?? '';
+        $scope = $scopePart === '' ? null : (int) $scopePart;
+
+        return [$bindingId, $scope];
     }
 }
