@@ -1702,7 +1702,7 @@ Do not assume one language or one storefront scope as permanent Product semantic
 
 Preserve compatibility with:
 
-- localized product content (JSONB translation objects for `is_localizable = true`; MVP UI shows the primary workspace language);
+- localized product content (JSONB translation objects for `is_localizable = true`; the main product card shows the primary content locale, other enabled content locales are edited in the product card "Переклади" tab — see Domain Decisions → "Multilingual product content");
 - multi-store / store-view external contexts (`SyncConfiguration.external_context` is connector-owned, not Product-core columns);
 - channel-specific presentation.
 
@@ -7223,6 +7223,16 @@ Future multi-store extensibility is preserved by routing additional
 Store Views through their own explicit execution contexts, not by
 relaxing the above.
 
+**[Proposed — Magento localized content contexts, 2026-12-13; approved in principle by the owner on 2026-12-13 (13:07 Vienna); becomes Resolved only after the certification gate below has passed and its result is recorded]**
+
+This amends the E12 freeze ("multiple store views are out of Magento V1"; "localized/store-scoped value fan-out is out of Magento V1") and DECISION 5 ("Automatic multi-Store-View fan-out within one V1 run is OUT"; "Localized / store-scoped fan-out remains OUT of first V1") for localizable content only:
+
+- The connector stores a merchant-confirmed mapping Store View ↔ content locale per Products SyncConfiguration (`sync_configuration_locale_contexts`: `workspace_id`, `sync_configuration_id`, `store_code`, `provider_store_id`, `website_id`, `locale`, `enabled`, `confirmed_by_user_id`, `confirmed_at`; unique (`sync_configuration_id`, `store_code`)). Store views and their configured locale are read with stock read-only endpoints (`GET /V1/store/storeViews`, `GET /V1/store/storeConfigs`); the platform never creates or changes store views.
+- Each enabled locale context is its own explicit execution context with its own Preview operation and audit record: one stock `PUT /V1/products/{sku}` through that store code, with a payload limited to store-scoped attributes mapped to localizable master fields. Non-localizable values, prices, stock, media, categories, status and `url_key` are never sent in a locale context. `all` remains forbidden.
+- Locale contexts run only after the primary context operation for the product is known-applied, and only for store views whose website the product is assigned to.
+- Clearing a translation in a locale context is unsupported in the first release (fail closed with a finding).
+- **Certification gate (before any Live use):** on `B2BTEST-*` products in at least one non-default store view, prove with raw-EAV evidence (P-10 method) that the PUT writes only the sent attributes at that store id, materializes no untouched store/website overrides, and does not change `url_key` or create URL rewrites.
+
 PO-2 remains open for later merchant-configurable independent contexts.
 
 #### E13. Deactivation / removal semantics
@@ -10125,11 +10135,56 @@ All attributes with `is_localizable = true` store values as JSONB translation ob
 
 Flat string overwrites are strictly prohibited.
 
-The MVP UI shows the primary workspace language only.
+The main product card shows the primary content locale; other enabled content locales are edited in the product card "Переклади" tab (amended 2026-12-13 by owner decision — see "Multilingual product content").
 
 Dedicated translation tables are a future migration path after architecture review.
 
 This decision is closed and must not be reopened without a documentation-level decision.
+
+### Multilingual product content [Resolved — 2026-12-13]
+
+**Scope:** Product-level user-facing text: `name`, `description`, `short_description`, `meta_title`, `meta_description`, and any other Product `FieldDefinition` with `is_localizable = true`. Variant-level values, Category names (slice D-1) and media locale scoping are outside this entry except where stated.
+
+**1. Content locales (workspace setting).**
+- `workspaces.content_primary_locale` (string, required) and `workspaces.content_locales` (ordered JSON array that always contains the primary locale).
+- The supported set is configuration (`config/content_locales.php`): `uk`, `ru`, `en`, `de`. Codes are ISO 639-1 language codes (`uk`, never `ua`; never `uk_UA`). Channel-specific codes (Magento locale `uk_UA`, store code `babypark_ua`) are mapped at the connector boundary.
+- Existing workspaces are backfilled with primary `uk` and locales `["uk","ru","en","de"]`. New workspaces start with the primary locale chosen at onboarding (default `uk`) as the only enabled locale.
+- Disabling a locale hides it from editing and export; stored values are kept.
+- The interface locale never selects the content locale.
+
+**2. Value storage.** Values of every localizable field are JSONB translation objects keyed by content locale. This applies "JSONB localization" above; no other localization persistence system is introduced.
+- Dynamic fields: `*_field_values.value_jsonb[locale]` (existing `GovernedDynamicFieldValueWriter` contract).
+- Product core content: JSON columns `products.name_translations`, `products.description_translations`, `products.meta_title_translations`, `products.meta_description_translations`. The `FieldBinding.storage_path` of these fields points to the `*_translations` column.
+- Writes are single-locale Set/Clear operations under a row lock (same contract as the dynamic writer); whole-object overwrites are not exposed to callers. An empty string clears the locale key.
+
+**3. Primary-locale projections.** `products.name`, `products.description`, `products.meta_title`, `products.meta_description` are projections maintained by the write path in the same transaction: the primary-locale value if present, otherwise the first non-empty value in `content_locales` order (`name` stays NOT NULL). Projections serve list display, admin search and sorting, B2B cabinet display and legacy readers. Channel export, import/export files, API and completeness read the translation object with an explicit locale and never the projection. A legacy write that sets only a projection column is treated as a primary-locale write and re-synced into the translation object.
+
+**4. Provenance (not a value store).** Table `product_localized_value_provenance`, one row per (`workspace_id`, `product_id`, `field_binding_id`, `locale`), unique: `origin` (`manual` | `import` | `channel_receive` | `ai_accepted` | `legacy_backfill`), `source_locale` (nullable; locale of the text this value was translated from), `source_hash` (nullable; SHA-256 of the normalized source text at write/acceptance time), `confirmed_by_user_id` (nullable), `confirmed_at`, `ai_suggestion_id` (nullable; no FK until the AI slice). Each accepted value write upserts its provenance row in the same transaction; clearing a locale deletes the row.
+- Derived per-locale state (not stored): `missing` (no value); `outdated` (`source_locale` is set and `source_hash` differs from the hash of the current source-locale value); `current` (otherwise).
+
+**5. Machine-generated text.** Machine-generated text (translation or description, in any locale including the primary one) never enters master values directly. It is stored as a suggestion (AI slice) and becomes a value only through an explicit human accept action, recorded as `origin = ai_accepted` with `confirmed_by_user_id`. Every stored value is therefore publishable by construction. Paid AI calls and sending texts to an external provider require a separate owner GO.
+
+**6. Primary locale change.** Admin-only guarded operation (not exposed in the first UI slices). It recomputes projections from translation objects; values, provenance and channel locale mappings are unchanged. Before confirmation it reports products without a value in the new primary locale.
+
+**7. Source systems.** Each import profile / connector mapping declares the content locale of incoming localizable text (default: workspace primary locale). Text arriving in a non-primary locale is stored under that locale; no automatic translation happens. There is no product-level `source_locale` column.
+
+**8. Channel publication.** A channel store context is mapped to exactly one content locale (connector-owned mapping; see E12 → "Magento localized content contexts"). For a mapped context and a localizable mapped field:
+- value present → exported for that context;
+- value outdated → exported, Preview warning `translation_outdated`;
+- value missing → nothing is written for that field in that context, Preview warning `translation_missing` (non-blocking for the product; the channel keeps its current or inherited value). Text of another locale is never written as a fallback.
+- Blocking findings of the primary context (e.g. required `name`) are unchanged.
+
+**9. Import/export files and API.** Column `<field_code>` = primary content locale (backward compatible); `<field_code>-<locale>` = explicit locale (`name-ru`, `description-de`). Import mapping targets for localizable bindings are (`field_binding_id`, `locale`) pairs. The API representation of a localizable field is its translation object; partial updates merge per locale key.
+
+**10. Search and sorting.** The admin product table searches the `name` projection and the names in all enabled locales through a maintained search column; sorting uses the primary-locale projection only.
+
+**11. Channel overrides.** When channel-specific value overrides are implemented, an override of a localizable field is itself a translation object; precedence is override[locale] → master[locale]; no cross-locale fallback.
+
+**12. Migration of existing values.** A backfill writes each non-empty scalar column into `*_translations[primary]` with provenance `origin = legacy_backfill`. Existing dynamic localized values are verified (keys must be content locale codes) before the cut-over.
+
+**Revisit triggers for dedicated translation tables** (architecture review required, never automatic): admin search or sorting by a non-primary locale becomes a hard requirement on a catalog where JSON scans are too slow; more than about six enabled locales per workspace; per-locale permissions or workflow beyond provenance.
+
+**Decision authority:** owner decisions 2026-12-13 (Europe/Vienna): 12:10 requirement of a multilingual product card created in several locales and published; 13:07 approval in chat of the storage model, publication of an outdated translation with a Preview warning, in-principle approval of per-Store-View translation writes (Live only after certification), and German from day one; Opus arbitration 2026-12-13; independent verification by Verifier 2026-12-13.
 
 ### Price resolver priority
 
