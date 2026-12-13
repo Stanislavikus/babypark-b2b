@@ -25,7 +25,7 @@ use App\Services\Fields\Exceptions\UnsupportedFieldObjectTypeException;
 use App\Services\Fields\Exceptions\UnsupportedFieldValidationRulesException;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 final class ProductImportApplyEngine
@@ -160,21 +160,21 @@ final class ProductImportApplyEngine
         $dynamicValues = $this->dynamicPayload($context, $fields);
 
         try {
-            $product = DB::transaction(function () use ($workspace, $creatorInput, $context, $sku, $dynamicValues, &$warnings): Product {
+            $product = DB::transaction(function () use ($workspace, $creatorInput, $dynamicValues, &$warnings): Product {
                 $created = $this->draftCreator->create($workspace, $creatorInput);
-                $context->registerSku($sku);
                 $this->writeDynamicValues($workspace, $created, $dynamicValues, $warnings);
 
                 return $created;
             });
-        } catch (InvalidArgumentException) {
-            return new ProductImportApplyRowOutcome(
-                sourceRow: $sourceRow,
-                sku: $sku,
-                result: ProductImportApplyRowOutcome::RESULT_SKIPPED,
-                reason: __('product_import.apply.reason.create_failed'),
-            );
-        } catch (Throwable) {
+            $context->registerSku($sku);
+        } catch (Throwable $exception) {
+            Log::warning('product_import.apply_row_failed', [
+                'workspace_id' => (string) $workspace->id,
+                'source_row' => $sourceRow,
+                'sku' => $sku,
+                'exception' => $exception,
+            ]);
+
             return new ProductImportApplyRowOutcome(
                 sourceRow: $sourceRow,
                 sku: $sku,

@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspacePermissions;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -15,6 +16,8 @@ use Throwable;
 final class ProductImportApplier
 {
     public const APPLY_PROGRESS_EVERY = 200;
+
+    public const APPLY_STALE_SECONDS = 600;
 
     public function __construct(
         private readonly ProductImportWorkbench $workbench,
@@ -36,21 +39,9 @@ final class ProductImportApplier
 
     public function applyStatus(User $user, Workspace $workspace, string $sessionId): array
     {
-        $meta = $this->workbench->sessionInfo($user, $workspace, $sessionId);
-        $progress = is_array($meta['apply_progress'] ?? null) ? $meta['apply_progress'] : [];
+        $meta = $this->reconcileInterruptedRunningApply($user, $workspace, $sessionId);
 
-        return [
-            'status' => (string) ($meta['apply_status'] ?? 'none'),
-            'progress' => [
-                'processed' => (int) ($progress['processed'] ?? 0),
-                'created' => (int) ($progress['created'] ?? 0),
-                'skipped' => (int) ($progress['skipped'] ?? 0),
-                'warnings' => (int) ($progress['warnings'] ?? 0),
-                'total' => (int) ($progress['total'] ?? ($meta['row_count'] ?? 0)),
-            ],
-            'started_at' => $meta['apply_started_at'] ?? null,
-            'finished_at' => $meta['apply_finished_at'] ?? null,
-        ];
+        return $this->formatApplyStatus($meta);
     }
 
     public function dispatchApply(
@@ -61,7 +52,7 @@ final class ProductImportApplier
         string $mappingContextFingerprint,
     ): void {
         $this->assertCanManageProducts($user, $workspace);
-        $meta = $this->workbench->sessionInfo($user, $workspace, $sessionId);
+        $meta = $this->reconcileInterruptedRunningApply($user, $workspace, $sessionId);
         $this->assertDraftWithMapping($meta);
         $this->assertStructureSignature($meta, $mappingStructureSignature, $mappingContextFingerprint);
 
@@ -74,10 +65,13 @@ final class ProductImportApplier
         }
 
         $rowCount = (int) ($meta['row_count'] ?? 0);
+        $now = now()->toIso8601String();
         $this->workbench->writeSessionMeta($user, $workspace, $sessionId, [
             'apply_status' => 'running',
-            'apply_started_at' => now()->toIso8601String(),
+            'apply_started_at' => $now,
+            'apply_progress_at' => $now,
             'apply_finished_at' => null,
+            'apply_interrupted' => false,
             'apply_applied_by' => (string) $user->getAuthIdentifier(),
             'apply_progress' => [
                 'processed' => 0,
@@ -88,6 +82,7 @@ final class ProductImportApplier
             ],
         ]);
 
+        // Each apply run starts a fresh apply_report.jsonl; existing SKUs are skipped on retry.
         Storage::disk('local')->delete($this->reportLinesPath($workspace, $user, $sessionId));
 
         ApplyProductImportJob::dispatch(
@@ -178,6 +173,7 @@ final class ProductImportApplier
                                 'warnings' => $warnings,
                                 'total' => (int) ($meta['row_count'] ?? $processed),
                             ],
+                            'apply_progress_at' => now()->toIso8601String(),
                         ]);
                     }
                 }
@@ -185,9 +181,11 @@ final class ProductImportApplier
                 fclose($reportHandle);
             }
 
+            $finishedAt = now()->toIso8601String();
             $this->workbench->writeSessionMeta($user, $workspace, $sessionId, [
                 'apply_status' => 'done',
-                'apply_finished_at' => now()->toIso8601String(),
+                'apply_finished_at' => $finishedAt,
+                'apply_progress_at' => $finishedAt,
                 'apply_progress' => [
                     'processed' => $processed,
                     'created' => $created,
@@ -237,6 +235,76 @@ final class ProductImportApplier
         }
 
         return $this->workbench->applyReportCsv($outcomes);
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @return array<string, mixed>
+     */
+    private function formatApplyStatus(array $meta): array
+    {
+        $progress = is_array($meta['apply_progress'] ?? null) ? $meta['apply_progress'] : [];
+
+        return [
+            'status' => (string) ($meta['apply_status'] ?? 'none'),
+            'interrupted' => (bool) ($meta['apply_interrupted'] ?? false),
+            'progress' => [
+                'processed' => (int) ($progress['processed'] ?? 0),
+                'created' => (int) ($progress['created'] ?? 0),
+                'skipped' => (int) ($progress['skipped'] ?? 0),
+                'warnings' => (int) ($progress['warnings'] ?? 0),
+                'total' => (int) ($progress['total'] ?? ($meta['row_count'] ?? 0)),
+            ],
+            'started_at' => $meta['apply_started_at'] ?? null,
+            'finished_at' => $meta['apply_finished_at'] ?? null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function reconcileInterruptedRunningApply(User $user, Workspace $workspace, string $sessionId): array
+    {
+        $meta = $this->workbench->sessionInfo($user, $workspace, $sessionId);
+        if (($meta['apply_status'] ?? '') !== 'running' || ! $this->isApplyHeartbeatStale($meta)) {
+            return $meta;
+        }
+
+        $lock = Cache::lock($this->lockKey($sessionId), 3600);
+        if (! $lock->get()) {
+            return $meta;
+        }
+
+        try {
+            $meta = $this->workbench->sessionInfo($user, $workspace, $sessionId);
+            if (($meta['apply_status'] ?? '') !== 'running' || ! $this->isApplyHeartbeatStale($meta)) {
+                return $meta;
+            }
+
+            $finishedAt = now()->toIso8601String();
+
+            return $this->workbench->writeSessionMeta($user, $workspace, $sessionId, [
+                'apply_status' => 'failed',
+                'apply_finished_at' => $finishedAt,
+                'apply_progress_at' => $finishedAt,
+                'apply_interrupted' => true,
+            ]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     */
+    private function isApplyHeartbeatStale(array $meta): bool
+    {
+        $heartbeat = $meta['apply_progress_at'] ?? $meta['apply_started_at'] ?? null;
+        if (! is_string($heartbeat) || trim($heartbeat) === '') {
+            return false;
+        }
+
+        return now()->greaterThan(Carbon::parse($heartbeat)->addSeconds(self::APPLY_STALE_SECONDS));
     }
 
     private function resultLabel(string $result): string

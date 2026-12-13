@@ -100,6 +100,9 @@ return [
         'progress' => 'Processed :processed / :total. Created: :created, skipped: :skipped, with warnings: :warnings.',
         'done' => 'Created :created, skipped :skipped, with warnings :warnings.',
         'failed' => 'Draft creation could not be completed.',
+        'status' => [
+            'interrupted' => 'Creation was interrupted. You can run it again; products already created will be skipped (SKU exists).',
+        ],
         'download_report' => 'Download report',
         'open_products' => 'Open all products',
         'report' => [

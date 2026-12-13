@@ -82,7 +82,11 @@
         </p>
     @elseif ($status === 'failed')
         <p class="text-sm text-danger-800 dark:text-danger-200" role="status">
-            {{ __('product_import.apply.failed') }}
+            @if (! empty($this->applyStatus['interrupted']))
+                {{ __('product_import.apply.status.interrupted') }}
+            @else
+                {{ __('product_import.apply.failed') }}
+            @endif
         </p>
     @endif
 </div>

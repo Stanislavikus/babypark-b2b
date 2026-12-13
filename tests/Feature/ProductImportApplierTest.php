@@ -27,7 +27,9 @@ use Database\Seeders\FieldDefinitionSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -235,13 +237,143 @@ class ProductImportApplierTest extends TestCase
         $signature = $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
         $contextFingerprint = hash('sha256', $sessionId."\0".$signature);
         $applier = app(ProductImportApplier::class);
+        $now = now()->toIso8601String();
 
         $this->workbench->writeSessionMeta($this->user, $this->workspace, $sessionId, [
             'apply_status' => 'running',
+            'apply_started_at' => $now,
+            'apply_progress_at' => $now,
         ]);
 
         $this->expectException(RuntimeException::class);
         $applier->dispatchApply($this->user, $this->workspace, $sessionId, $signature, $contextFingerprint);
+    }
+
+    public function test_failed_apply_row_is_logged_and_other_rows_still_create(): void
+    {
+        Log::spy();
+
+        $mapping = $this->sessionMapping(['sku', 'name']);
+        $engine = app(ProductImportApplyEngine::class);
+        $context = new ProductImportApplyContext($this->workspace, $mapping);
+        $seen = [];
+
+        $first = $engine->applySingleRow($this->workspace, $context, [
+            'source_row' => 2,
+            'error_count' => 0,
+            'fields' => ['sku' => 'FAIL-1', 'name' => ''],
+        ], $seen);
+        $second = $engine->applySingleRow($this->workspace, $context, [
+            'source_row' => 3,
+            'error_count' => 0,
+            'fields' => ['sku' => 'GOOD-1', 'name' => 'Works'],
+        ], $seen);
+
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_SKIPPED, $first->result);
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_CREATED, $second->result);
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(function (string $message, array $context): bool {
+                return $message === 'product_import.apply_row_failed'
+                    && ($context['sku'] ?? null) === 'FAIL-1'
+                    && ($context['source_row'] ?? null) === 2
+                    && isset($context['exception']);
+            });
+        $this->assertNotNull(Product::withoutWorkspaceScope()->where('sku', 'GOOD-1')->first());
+        $this->assertNull(Product::withoutWorkspaceScope()->where('sku', 'FAIL-1')->first());
+    }
+
+    public function test_rolled_back_row_does_not_register_sku_for_retry_in_same_file(): void
+    {
+        $mapping = $this->sessionMapping(['sku', 'name']);
+        $engine = app(ProductImportApplyEngine::class);
+        $context = new ProductImportApplyContext($this->workspace, $mapping);
+        $seen = [];
+
+        $first = $engine->applySingleRow($this->workspace, $context, [
+            'source_row' => 2,
+            'error_count' => 0,
+            'fields' => ['sku' => 'ROLL-1', 'name' => ''],
+        ], $seen);
+        $second = $engine->applySingleRow($this->workspace, $context, [
+            'source_row' => 3,
+            'error_count' => 0,
+            'fields' => ['sku' => 'ROLL-1', 'name' => 'Rolled back then created'],
+        ], $seen);
+
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_SKIPPED, $first->result);
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_CREATED, $second->result);
+        $this->assertSame(1, Product::withoutWorkspaceScope()->where('sku', 'ROLL-1')->count());
+    }
+
+    public function test_stale_running_apply_is_marked_interrupted_and_can_restart(): void
+    {
+        $this->grantManageProducts();
+        $sessionId = $this->stageCsvSession(["SKU;Name\r\n", "STALE-1;One\r\n", "STALE-2;Two\r\n"]);
+        $signature = $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
+        $contextFingerprint = hash('sha256', $sessionId."\0".$signature);
+        $applier = app(ProductImportApplier::class);
+        $staleAt = now()->subMinutes(11)->toIso8601String();
+
+        $this->workbench->writeSessionMeta($this->user, $this->workspace, $sessionId, [
+            'apply_status' => 'running',
+            'apply_started_at' => $staleAt,
+            'apply_progress_at' => $staleAt,
+        ]);
+
+        $status = $applier->applyStatus($this->user, $this->workspace, $sessionId);
+        $this->assertSame('failed', $status['status']);
+        $this->assertTrue($status['interrupted']);
+
+        $applier->dispatchApply($this->user, $this->workspace, $sessionId, $signature, $contextFingerprint);
+        $this->assertSame('done', $applier->applyStatus($this->user, $this->workspace, $sessionId)['status']);
+    }
+
+    public function test_fresh_running_apply_still_blocks_dispatch(): void
+    {
+        $this->grantManageProducts();
+        $sessionId = $this->stageCsvSession(["SKU;Name\r\n", "FRESH-1;One\r\n"]);
+        $signature = $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
+        $contextFingerprint = hash('sha256', $sessionId."\0".$signature);
+        $applier = app(ProductImportApplier::class);
+        $now = now()->toIso8601String();
+
+        $this->workbench->writeSessionMeta($this->user, $this->workspace, $sessionId, [
+            'apply_status' => 'running',
+            'apply_started_at' => $now,
+            'apply_progress_at' => $now,
+        ]);
+
+        $this->assertSame('running', $applier->applyStatus($this->user, $this->workspace, $sessionId)['status']);
+        $this->expectException(RuntimeException::class);
+        $applier->dispatchApply($this->user, $this->workspace, $sessionId, $signature, $contextFingerprint);
+    }
+
+    public function test_stale_running_apply_stays_blocked_when_worker_lock_is_held(): void
+    {
+        $this->grantManageProducts();
+        $sessionId = $this->stageCsvSession(["SKU;Name\r\n", "LOCK-1;One\r\n"]);
+        $signature = $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
+        $contextFingerprint = hash('sha256', $sessionId."\0".$signature);
+        $applier = app(ProductImportApplier::class);
+        $staleAt = now()->subMinutes(11)->toIso8601String();
+
+        $this->workbench->writeSessionMeta($this->user, $this->workspace, $sessionId, [
+            'apply_status' => 'running',
+            'apply_started_at' => $staleAt,
+            'apply_progress_at' => $staleAt,
+        ]);
+
+        $held = Cache::lock('product-import:apply:'.$sessionId, 3600);
+        $held->get();
+
+        try {
+            $this->assertSame('running', $applier->applyStatus($this->user, $this->workspace, $sessionId)['status']);
+            $this->expectException(RuntimeException::class);
+            $applier->dispatchApply($this->user, $this->workspace, $sessionId, $signature, $contextFingerprint);
+        } finally {
+            $held->release();
+        }
     }
 
     public function test_apply_report_csv_protects_formula_prefixes(): void
