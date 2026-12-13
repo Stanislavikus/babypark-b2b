@@ -305,23 +305,25 @@ separate documentation-level decision.
 
 ### Localizable vs Non-Localizable Split:
 
+**Decision [Resolved — Multilingual product content, 2026-12-13]** (see `03-DOMAIN_MODEL.md` → Domain Decisions → "Multilingual product content"):
 
-**Current implemented contract (Product-Level, user-facing content):**
+- `name`, `description`, `meta_title` / `meta_description` — `is_localizable = true`. Values are JSONB translation objects keyed by content locale (`{"uk": "...", "ru": "...", "en": "...", "de": "..."}`) stored in dedicated JSON columns `products.name_translations`, `products.description_translations`, `products.meta_title_translations`, `products.meta_description_translations` (`storage_type: Column`, `storage_path` = the `*_translations` column). The scalar columns `products.name`, `products.description`, `products.meta_title`, `products.meta_description` are kept as **primary-locale projections** for list display, admin search, sorting and legacy readers only; they are never a value source for channel export, import/export files, API or completeness.
+- `short_description` — `is_localizable = true`. Stored via dynamic value storage (`storage_type: Dynamic`, `value_jsonb[locale]`), not as a scalar column. Unchanged.
+- User-facing localized content fields that use dynamic storage must be marked `is_localizable = true`.
 
-- `name` — `is_localizable = false`. Stored as a scalar database column (`products.name`, `string`), not as a translation object. `storage_type: Column`, `storage_path: products.name`.
-- `description` — `is_localizable = false`. Stored as a scalar database column (`products.description`, `text`), not as a translation object. `storage_type: Column`, `storage_path: products.description`.
-- `short_description` — `is_localizable = true`. Stored via dynamic value storage (`storage_type: Dynamic`), not as a scalar column. User-facing localized content fields that use dynamic storage must be marked `is_localizable = true`.
-- `meta_title` / `meta_description` — `products.meta_title` and `products.meta_description` columns exist, but no `FieldDefinition`/`FieldBinding` is seeded yet; there is no current runtime contract for `is_localizable` or storage model. When these fields are added to the governed Field Foundation surface, their localizable/storage model must be decided explicitly before seed — not assumed here.
+**Implementation status:** until slice L-1b is merged, runtime still stores `name` / `description` as non-localizable scalar columns and `meta_title` / `meta_description` have no seeded `FieldDefinition` / `FieldBinding`. Slice L-1b flips runtime and the canonical registry rows in the same change.
 
-**Reason (`name` / `description`):** Both fields are scalar database columns, not translation objects. Localized field labels (`localized_labels`) describe the attribute name in the UI; they do not mean the field value itself is localized.
+The items previously listed under "Future multilingual `name` / `description`" (storage migration, fallback locale, API/import/export contract, search/indexing behavior, channel override behavior, migration of existing values) are decided in the Domain Decision referenced above.
 
-**Future multilingual `name` / `description`:** Requires a separate architectural decision before implementation — storage migration, fallback locale, API/import/export contract, search/indexing behavior, channel override behavior, and migration of existing values.
+Localized field labels (`localized_labels`) describe the attribute name in the UI; they do not make the field value localized.
 
 Custom text attributes can also toggle `is_localizable` per field definition.
 
 - Operational and identity fields assigned at the Variant-Level (sku, gtin, price, sale_price, cost_price, availability) are strictly `is_localizable = false`.
 
-**MVP UI Constraint: **The database schema must support multilingual structures from day one (e.g., via JSONB translation objects), but the MVP admin interface will only render a single primary workspace language selected during onboarding. No complex language tabs or toggles on the primary product card view for MVP. Dedicated translation tables are a future migration path only, subject to explicit architecture review before implementation.
+**Content locales vs interface locales:** content locales are a workspace setting (`workspaces.content_primary_locale`, `workspaces.content_locales`; supported set `uk`, `ru`, `en`, `de`, ISO 639-1 codes). The interface locale (`app()->getLocale()`, `lang/*.json`) never selects which content locale is read or written.
+
+**UI constraint (amended 2026-12-13, owner decision):** the main product card is edited in the workspace primary content locale. Other enabled content locales are edited in a dedicated "Переклади" tab of the product card, side by side with the primary-locale text, with missing / outdated indicators. No locale toggles are added to other product card tabs. Dedicated translation tables remain a future migration path only, subject to explicit architecture review (see revisit triggers in the Domain Decision).
 
 ### Attribute Groups
 
@@ -502,6 +504,8 @@ The following architectural decisions must be finalized before implementation, k
 - **Translation storage:**
 
 - **Direction:** Final Domain Model Decision: Localizable attribute values are strictly stored as JSONB translation objects inside the database. If is_localizable = true for an attribute definition, flat string overwrites upon the value record are strictly prohibited. The MVP administration interface will expose and accept only the primary workspace language to minimize onboarding friction. However, the underlying database structure must enforce this JSONB localized layout from day one. Dedicated translation tables are a future migration path only, subject to explicit architecture review before implementation.
+
+- **Applied to Product core content (2026-12-13):** `name`, `description`, `meta_title`, `meta_description` follow this decision via JSON translation columns with primary-locale projections, plus a provenance table that stores no values. See `03-DOMAIN_MODEL.md` → Domain Decisions → "Multilingual product content". This is not the dedicated-translation-table migration path.
 
 - **Readiness profiles configuration:**
 
