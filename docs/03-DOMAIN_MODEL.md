@@ -1770,6 +1770,8 @@ A category may contain:
 
 - name;
 
+- localized_names (optional JSON map for `uk`, `ru`, `en`; `name` holds the primary locale, currently Ukrainian);
+
 - slug;
 
 - sort order;

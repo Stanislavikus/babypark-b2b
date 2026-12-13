@@ -36,8 +36,14 @@ class CategoryResource extends Resource
         return $schema
             ->components([
                 TextInput::make('name')
-                    ->label('Назва')
+                    ->label('Назва (українська)')
                     ->required()
+                    ->maxLength(255),
+                TextInput::make('name_ru')
+                    ->label('Назва (російська)')
+                    ->maxLength(255),
+                TextInput::make('name_en')
+                    ->label('Назва (англійська)')
                     ->maxLength(255),
                 Select::make('parent_id')
                     ->label('Батьківська категорія')

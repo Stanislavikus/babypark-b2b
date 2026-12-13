@@ -121,11 +121,25 @@
                                 <span class="fi-tree-drag-handle" title="Перетягніть, щоб змінити порядок"></span>
                             @endif
 
-                            <span
-                                class="fi-tree-node-label"
-                                :class="{ 'fi-tree-node-label--match': node._matchesSearch && searchQuery }"
-                                x-html="formatNodeText(node)"
-                            ></span>
+                            <div class="bp-category-tree-name-stack min-w-0 flex-1">
+                                <span
+                                    class="fi-tree-node-label"
+                                    :class="{ 'fi-tree-node-label--match': node._matchesSearch && searchQuery }"
+                                    x-html="formatNodeText(node)"
+                                ></span>
+                                <span
+                                    class="bp-category-tree-localized-line"
+                                    x-show="node.name_ru"
+                                    x-cloak
+                                    x-text="'RU: ' + node.name_ru"
+                                ></span>
+                                <span
+                                    class="bp-category-tree-localized-line"
+                                    x-show="node.name_en"
+                                    x-cloak
+                                    x-text="'EN: ' + node.name_en"
+                                ></span>
+                            </div>
                         </div>
 
                         <div class="bp-category-tree-cell bp-category-tree-number-cell" x-text="node.children_count"></div>

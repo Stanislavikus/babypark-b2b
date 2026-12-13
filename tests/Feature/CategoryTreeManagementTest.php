@@ -7,12 +7,14 @@ use App\Exceptions\Catalog\CategoryTreeMutationException;
 use App\Filament\Resources\CategoryResource;
 use App\Filament\Resources\CategoryResource\Pages\ManageCategoryTree;
 use App\Models\Category;
+use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\CategoryHierarchyService;
 use App\Services\Catalog\CategoryTreeMutationService;
 use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
@@ -23,11 +25,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithWorkspaceRbac;
 use Tests\TestCase;
 
 class CategoryTreeManagementTest extends TestCase
 {
+    use CreatesConnectorAccountFixtures;
     use InteractsWithWorkspaceRbac;
     use RefreshDatabase;
 
@@ -500,6 +504,269 @@ class CategoryTreeManagementTest extends TestCase
         $this->assertTrue($component->instance()->getCachedTree()->isDraggable());
         $this->assertSame(0, $rootB->fresh()->sort_order);
         $this->assertSame(1, $rootA->fresh()->sort_order);
+    }
+
+    #[Test]
+    public function category_writer_persists_localized_names_on_create_and_update(): void
+    {
+        $service = app(CategoryTreeMutationService::class);
+
+        $full = $service->create($this->actor, $this->workspace, [
+            'name' => 'Коляски',
+            'name_ru' => 'Коляски RU',
+            'name_en' => 'Strollers EN',
+        ]);
+
+        $this->assertSame([
+            'uk' => 'Коляски',
+            'ru' => 'Коляски RU',
+            'en' => 'Strollers EN',
+        ], $full->fresh()->localized_names);
+        $this->assertSame([
+            'uk' => 'Коляски',
+            'ru' => 'Коляски RU',
+            'en' => 'Strollers EN',
+        ], $full->localizedNames());
+
+        $minimal = $service->create($this->actor, $this->workspace, ['name' => 'Автокрісла']);
+        $this->assertSame(['uk' => 'Автокрісла'], $minimal->fresh()->localized_names);
+
+        $service->update($this->actor, $this->workspace, $full, [
+            'name' => $full->name,
+            'parent_id' => null,
+            'is_active' => true,
+            'stock_display_threshold' => 10,
+        ]);
+
+        $this->assertSame([
+            'uk' => 'Коляски',
+            'ru' => 'Коляски RU',
+            'en' => 'Strollers EN',
+        ], $full->fresh()->localized_names);
+
+        $service->update($this->actor, $this->workspace, $full, [
+            'name' => $full->name,
+            'name_en' => '',
+            'parent_id' => null,
+            'is_active' => true,
+            'stock_display_threshold' => 10,
+        ]);
+
+        $this->assertSame([
+            'uk' => 'Коляски',
+            'ru' => 'Коляски RU',
+        ], $full->fresh()->localized_names);
+    }
+
+    #[Test]
+    public function category_writer_rejects_localized_name_longer_than_255_characters(): void
+    {
+        $service = app(CategoryTreeMutationService::class);
+
+        $this->expectException(CategoryTreeMutationException::class);
+
+        $service->create($this->actor, $this->workspace, [
+            'name' => 'Коляски',
+            'name_ru' => str_repeat('а', 256),
+        ]);
+    }
+
+    #[Test]
+    public function category_localized_name_helpers_fall_back_to_primary_name(): void
+    {
+        $category = Category::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'name' => 'Primary UA',
+            'localized_names' => null,
+            'parent_id' => null,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame(['uk' => 'Primary UA'], $category->localizedNames());
+        $this->assertSame('Primary UA', $category->nameFor('ru'));
+        $this->assertSame('Primary UA', $category->nameFor('en'));
+
+        $category->update([
+            'name' => 'Canonical UA',
+            'localized_names' => [
+                'uk' => 'Stale stored uk',
+                'ru' => 'Russian',
+            ],
+        ]);
+
+        $this->assertSame([
+            'uk' => 'Canonical UA',
+            'ru' => 'Russian',
+        ], $category->fresh()->localizedNames());
+        $this->assertSame('Russian', $category->fresh()->nameFor('ru'));
+        $this->assertSame('Canonical UA', $category->fresh()->nameFor('en'));
+    }
+
+    #[Test]
+    public function sibling_name_conflict_detection_is_scoped_and_non_blocking(): void
+    {
+        $service = app(CategoryTreeMutationService::class);
+        $first = $service->create($this->actor, $this->workspace, [
+            'name' => 'Коляски',
+            'name_en' => 'Strollers',
+        ]);
+        $service->create($this->actor, $this->workspace, ['name' => 'Інша']);
+
+        $duplicate = $service->create($this->actor, $this->workspace, [
+            'name' => '  КОЛЯСКИ  ',
+        ]);
+
+        $conflicts = $service->findSiblingNameConflicts($this->workspace, $duplicate);
+        $this->assertNotEmpty($conflicts);
+        $this->assertDatabaseHas('categories', ['id' => $duplicate->id, 'name' => 'КОЛЯСКИ']);
+
+        $crossLanguage = $service->create($this->actor, $this->workspace, [
+            'name' => 'New category',
+            'name_ru' => 'Strollers',
+        ]);
+        $conflicts = $service->findSiblingNameConflicts($this->workspace, $crossLanguage);
+        $this->assertNotEmpty($conflicts);
+
+        $otherParent = $service->create($this->actor, $this->workspace, [
+            'name' => 'Коляски',
+            'parent_id' => $first->id,
+        ]);
+        $this->assertSame([], $service->findSiblingNameConflicts($this->workspace, $otherParent));
+
+        $solo = $service->create($this->actor, $this->workspace, ['name' => 'Унікальна гілка']);
+        $this->assertSame([], $service->findSiblingNameConflicts($this->workspace, $solo));
+
+        $foreignWorkspace = Workspace::query()->create([
+            'name' => 'Foreign sibling workspace',
+            'is_default' => false,
+        ]);
+        Category::withoutWorkspaceScope()->create([
+            'workspace_id' => $foreignWorkspace->id,
+            'name' => 'Коляски',
+            'parent_id' => null,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame([], $service->findSiblingNameConflicts($this->workspace, $otherParent->fresh()));
+    }
+
+    #[Test]
+    public function duplicate_category_create_shows_warning_notification_without_blocking(): void
+    {
+        app(CategoryTreeMutationService::class)->create($this->actor, $this->workspace, [
+            'name' => 'Коляски',
+        ]);
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageCategoryTree::class)
+            ->callAction('create_category', [
+                'name' => 'Коляски',
+                'parent_id' => null,
+                'is_active' => true,
+                'stock_display_threshold' => 10,
+            ])
+            ->assertNotified('Категорію створено');
+
+        $duplicate = Category::query()
+            ->where('workspace_id', $this->workspace->id)
+            ->where('name', 'Коляски')
+            ->orderByDesc('id')
+            ->firstOrFail();
+
+        $conflicts = app(CategoryTreeMutationService::class)->findSiblingNameConflicts(
+            $this->workspace,
+            $duplicate,
+        );
+        $this->assertNotEmpty($conflicts);
+
+        $notify = new \ReflectionMethod(ManageCategoryTree::class, 'notifySiblingNameConflicts');
+        $notify->setAccessible(true);
+        $notify->invoke($component->instance(), $duplicate);
+
+        Notification::assertNotified(
+            'Увага: у цьому розділі вже є категорія з такою назвою («'.$conflicts[0].'»)',
+        );
+    }
+
+    #[Test]
+    public function category_tree_renders_secondary_localized_labels_and_hide_modal_counts(): void
+    {
+        $root = $this->category('Коляски');
+        $root->update([
+            'localized_names' => [
+                'uk' => 'Коляски',
+                'ru' => 'Коляски RU',
+                'en' => 'Strollers EN',
+            ],
+        ]);
+        $child = $this->category('Прогулянкові', $root);
+
+        Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'name' => 'Root product',
+            'category_id' => $root->id,
+            'is_active' => true,
+        ]);
+        Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'name' => 'Child product',
+            'category_id' => $child->id,
+            'is_active' => true,
+        ]);
+
+        $this->seed(ConnectorFoundationSeeder::class);
+        $account = $this->createConnectorAccount($this->workspace);
+        ConnectorCategoryMapping::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'category_id' => $root->id,
+            'external_category_id' => '42',
+        ]);
+
+        $plain = $this->category('Без перекладу');
+
+        $treeComponent = Livewire::actingAs($this->actor)
+            ->test(ManageCategoryTree::class);
+
+        $localizedRoot = collect($treeComponent->get('treeNodes'))
+            ->firstWhere('id', $root->id);
+
+        $this->assertSame('Коляски RU', $localizedRoot['name_ru'] ?? null);
+        $this->assertSame('Strollers EN', $localizedRoot['name_en'] ?? null);
+
+        $plainNode = collect($treeComponent->get('treeNodes'))
+            ->firstWhere('id', $plain->id);
+        $this->assertNull($plainNode['name_ru'] ?? null);
+        $this->assertNull($plainNode['name_en'] ?? null);
+
+        $hideDescription = new \ReflectionMethod(ManageCategoryTree::class, 'toggleActiveModalDescription');
+        $hideDescription->setAccessible(true);
+        $description = $hideDescription->invoke($treeComponent->instance(), $root->fresh());
+
+        $this->assertStringContainsString('Товарів у категорії: 1', $description);
+        $this->assertStringContainsString('у категорії та підкатегоріях: 2', $description);
+        $this->assertStringContainsString('Підкатегорій: 1', $description);
+        $this->assertStringContainsString('Зіставлень з каналами: 1', $description);
+        $this->assertStringContainsString('Категорія не видаляється; товари та зв\'язки зберігаються', $description);
+        $this->assertStringContainsString('Підкатегорії також перестануть пропонуватися при виборі', $description);
+    }
+
+    #[Test]
+    public function localized_names_migration_is_reversible(): void
+    {
+        $migration = require database_path('migrations/2026_12_13_120000_add_localized_names_to_categories_table.php');
+
+        $this->assertTrue(Schema::hasColumn('categories', 'localized_names'));
+
+        $migration->down();
+
+        $this->assertFalse(Schema::hasColumn('categories', 'localized_names'));
+
+        $migration->up();
+
+        $this->assertTrue(Schema::hasColumn('categories', 'localized_names'));
     }
 
     private function category(string $name, ?Category $parent = null): Category

@@ -21,7 +21,16 @@ final class CategoryTreeMutationService
         private readonly CategoryDeleteImpactService $deleteImpact,
     ) {}
 
-    /** @param array{name?: mixed, parent_id?: mixed, is_active?: mixed, stock_display_threshold?: mixed} $input */
+    /**
+     * @param  array{
+     *     name?: mixed,
+     *     name_ru?: mixed,
+     *     name_en?: mixed,
+     *     parent_id?: mixed,
+     *     is_active?: mixed,
+     *     stock_display_threshold?: mixed
+     * }  $input
+     */
     public function create(User $actor, Workspace $workspace, array $input): Category
     {
         return DB::transaction(function () use ($actor, $workspace, $input): Category {
@@ -40,6 +49,7 @@ final class CategoryTreeMutationService
                 'workspace_id' => $lockedWorkspace->id,
                 'onec_guid' => null,
                 'name' => $name,
+                'localized_names' => $this->buildLocalizedNamesPayload($name, $input, null),
                 'parent_id' => $parentId,
                 'sort_order' => ((int) ($nextSort ?? -1)) + 1,
                 'is_active' => (bool) ($input['is_active'] ?? true),
@@ -48,7 +58,16 @@ final class CategoryTreeMutationService
         });
     }
 
-    /** @param array{name?: mixed, parent_id?: mixed, is_active?: mixed, stock_display_threshold?: mixed} $input */
+    /**
+     * @param  array{
+     *     name?: mixed,
+     *     name_ru?: mixed,
+     *     name_en?: mixed,
+     *     parent_id?: mixed,
+     *     is_active?: mixed,
+     *     stock_display_threshold?: mixed
+     * }  $input
+     */
     public function update(User $actor, Workspace $workspace, Category $category, array $input): Category
     {
         return DB::transaction(function () use ($actor, $workspace, $category, $input): Category {
@@ -73,8 +92,15 @@ final class CategoryTreeMutationService
                 $sortOrder = ((int) ($maxSort ?? -1)) + 1;
             }
 
+            $name = $this->name($input['name'] ?? null);
+
             $lockedCategory->update([
-                'name' => $this->name($input['name'] ?? null),
+                'name' => $name,
+                'localized_names' => $this->buildLocalizedNamesPayload(
+                    $name,
+                    $input,
+                    is_array($lockedCategory->localized_names) ? $lockedCategory->localized_names : null,
+                ),
                 'parent_id' => $parentId,
                 'sort_order' => $sortOrder,
                 'is_active' => (bool) ($input['is_active'] ?? true),
@@ -83,6 +109,53 @@ final class CategoryTreeMutationService
 
             return $lockedCategory->refresh();
         });
+    }
+
+    /**
+     * @return list<string> Human-readable labels of conflicting names among siblings (same parent).
+     */
+    public function findSiblingNameConflicts(Workspace $workspace, Category $category): array
+    {
+        $fresh = Category::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->whereKey($category->id)
+            ->first();
+
+        if (! $fresh instanceof Category) {
+            return [];
+        }
+
+        $myNormalized = $this->normalizedComparableNames($fresh);
+
+        if ($myNormalized === []) {
+            return [];
+        }
+
+        $siblings = Category::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', '!=', $fresh->id)
+            ->when(
+                $fresh->parent_id === null,
+                fn ($query) => $query->whereNull('parent_id'),
+                fn ($query) => $query->where('parent_id', $fresh->parent_id),
+            )
+            ->get();
+
+        $conflictLabels = [];
+
+        foreach ($siblings as $sibling) {
+            if (! $sibling instanceof Category) {
+                continue;
+            }
+
+            foreach ($this->normalizedComparableNames($sibling) as $normalized => $display) {
+                if (isset($myNormalized[$normalized])) {
+                    $conflictLabels[$normalized] = $display;
+                }
+            }
+        }
+
+        return array_values($conflictLabels);
     }
 
     public function setActive(User $actor, Workspace $workspace, Category $category, bool $active): Category
@@ -443,6 +516,88 @@ final class CategoryTreeMutationService
         }
 
         return $name;
+    }
+
+    /**
+     * @param  array{name_ru?: mixed, name_en?: mixed}  $input
+     * @param  array<string, mixed>|null  $existingLocalized
+     * @return array<string, string>
+     */
+    private function buildLocalizedNamesPayload(string $ukName, array $input, ?array $existingLocalized): array
+    {
+        $payload = ['uk' => $ukName];
+        $localeKeys = [
+            'ru' => 'name_ru',
+            'en' => 'name_en',
+        ];
+
+        foreach ($localeKeys as $locale => $inputKey) {
+            if (! array_key_exists($inputKey, $input)) {
+                $existing = $existingLocalized[$locale] ?? null;
+                if (is_string($existing) && trim($existing) !== '') {
+                    $payload[$locale] = $this->optionalLocalizedName($existing);
+                }
+
+                continue;
+            }
+
+            $optional = $this->optionalLocalizedName($input[$inputKey]);
+            if ($optional !== null) {
+                $payload[$locale] = $optional;
+            }
+        }
+
+        return $payload;
+    }
+
+    private function optionalLocalizedName(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $name = trim($value);
+
+        if ($name === '') {
+            return null;
+        }
+
+        if (mb_strlen($name) > 255) {
+            throw CategoryTreeMutationException::invalidName();
+        }
+
+        return $name;
+    }
+
+    /**
+     * @return array<string, string> normalized => display label
+     */
+    private function normalizedComparableNames(Category $category): array
+    {
+        $result = [];
+
+        foreach ($category->localizedNames() as $display) {
+            $normalized = $this->normalizeComparableName($display);
+            if ($normalized === '') {
+                continue;
+            }
+
+            $result[$normalized] = $display;
+        }
+
+        return $result;
+    }
+
+    private function normalizeComparableName(string $value): string
+    {
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $collapsed = preg_replace('/\s+/u', ' ', $trimmed) ?? $trimmed;
+
+        return mb_strtolower($collapsed);
     }
 
     private function nullableId(mixed $value): ?int
