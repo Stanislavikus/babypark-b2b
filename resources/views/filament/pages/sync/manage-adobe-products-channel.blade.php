@@ -53,7 +53,6 @@
               icon="heroicon-o-check-circle"
               wire:click="startReadinessCheck"
               :disabled="! $readinessCanStartPreview || $readinessPollActive"
-              @if (! $readinessCanStartPreview || $readinessPollActive) aria-disabled="true" @endif
               data-testid="product-channel-start-readiness"
             >
               {{ __('product_channels.workbench.readiness.actions.check') }}
@@ -86,7 +85,6 @@
               color="primary"
               wire:click="mountAction('transferToMagento')"
               :disabled="! $readinessCanTransfer || $readinessPollActive"
-              @if (! $readinessCanTransfer || $readinessPollActive) aria-disabled="true" @endif
               data-testid="product-channel-transfer-magento"
             >
               {{ __('product_channels.workbench.transfer.action') }}

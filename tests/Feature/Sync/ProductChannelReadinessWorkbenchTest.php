@@ -91,12 +91,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $notInChannel = $this->createProduct('WB-EXTRA');
         $this->createCompletedPreviewRun($configuration, $products, $notInChannel);
 
-        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
-            $this->actor,
-            $this->workspace,
-            (string) $account->id,
-        );
-
         Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertSet('readinessTotalInChannel', 7)
@@ -105,10 +99,17 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             ->assertSet('readinessBlockedCount', 3)
             ->assertSet('readinessNotCheckedCount', 1);
 
-        if ($readModel->displayedRunId !== null) {
-            $this->assertSame(7, $readModel->totalInChannel);
-            $this->assertSame(2, $readModel->readyCount);
-        }
+        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
+            $this->actor,
+            $this->workspace,
+            (string) $account->id,
+        );
+
+        $this->assertSame(7, $readModel->totalInChannel);
+        $this->assertSame(2, $readModel->readyCount);
+        $this->assertSame(1, $readModel->warningCount);
+        $this->assertSame(3, $readModel->blockedCount);
+        $this->assertSame(1, $readModel->notCheckedCount);
     }
 
     #[Test]

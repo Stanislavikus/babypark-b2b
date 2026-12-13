@@ -19,7 +19,7 @@
 <div
   class="space-y-3 rounded-xl border border-gray-200 px-3 py-3 dark:border-white/10"
   data-testid="product-channel-readiness-panel"
-  @if ($readinessPollActive) wire:poll.3s="refreshChannelStateFromPoll" @endif
+  {!! $readinessPollActive ? 'wire:poll.3s="refreshChannelStateFromPoll"' : '' !!}
 >
   @if ($panelState === \App\Enums\ProductChannelWorkbenchPanelState::NeverChecked->value)
     <div>
