@@ -47,14 +47,14 @@ class SyncRunPersistenceMySqlTest extends TestCase
         ]);
     }
 
-    public function test_revision_v5_rebaseline_matches_runtime_hasher_on_mysql(): void
+    public function test_revision_v6_rebaseline_matches_runtime_hasher_on_mysql(): void
     {
         $account = $this->createConnectorAccount(null, ['auth_profile' => 'test_sync_support']);
         $configuration = $this->createProductsSyncConfiguration($account);
 
-        $migration = require database_path('migrations/2026_09_15_211000_sync_configuration_revision_v5.php');
+        $migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
         $reflection = new \ReflectionClass($migration);
-        $hashMethod = $reflection->getMethod('hashRevisionV5');
+        $hashMethod = $reflection->getMethod('hashRevisionV6');
         $hashMethod->setAccessible(true);
         $canonicalMethod = $reflection->getMethod('canonicalizePersistedOperations');
         $canonicalMethod->setAccessible(true);

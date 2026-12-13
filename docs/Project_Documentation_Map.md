@@ -133,7 +133,11 @@ This document describes:
   workspace language only; dedicated translation tables are a future migration path.
 - Readiness profiles: stored as configuration / seed data, not hardcoded.
 - Product type UI: hidden in MVP.
-- Category-specific attributes: future scope only.
+- Category-specific attributes: **[Reopened 2026-12-11]** Magento attribute-set
+  scope on FieldMappings (connector layer); product card will show fields for the
+  product’s set with AI-suggested values (variant A — three follow-on tasks).
+  Master attributes stay workspace-global; see `03-DOMAIN_MODEL.md` → [Resolved —
+  Field mapping attribute-set scope, 2026-12-11].
 
 This file must be read before adding any new product field, import column,
 connector mapping, export field or B2B-specific product field.

@@ -374,6 +374,185 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
     }
 
     #[Test]
+    public function set_only_mapping_for_other_attribute_set_does_not_project_or_block(): void
+    {
+        $aggregate = $this->simpleAggregateWithOptionalColor();
+        $snapshot = $this->snapshotWithCoreMappings();
+        $snapshot['adobe_product_classifications'] = [$this->classificationRow('product-1', 4)];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-color',
+            'external_field_key' => 'c_strollers_color',
+            'attribute_set_scope' => 10,
+        ];
+        $metadata = $this->metadataForSets([4, 10], [
+            'c_strollers_color' => new AdobeAttributeMetadata(201, 'c_strollers_color', 'select', 'global', ['1' => 'Pink']),
+        ]);
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $metadata);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $mappedVariant = $result->operations[0]->context['mapped_variant_values'] ?? [];
+        $this->assertArrayNotHasKey('binding-color', $mappedVariant);
+        foreach ($mappedVariant as $mapped) {
+            $this->assertNotNull($mapped['external_field_key'] ?? null);
+        }
+    }
+
+    public function set_scoped_mapping_overrides_global_for_same_binding(): void
+    {
+        $setXAggregate = $this->simpleAggregateWithOptionalColor(color: 'blue');
+        $setYAggregate = $this->simpleAggregateWithOptionalColor(color: 'red');
+        $snapshot = $this->snapshotWithCoreMappings();
+        $snapshot['adobe_product_classifications'] = [
+            $this->classificationRow('product-1', 9),
+        ];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-color',
+            'external_field_key' => 'c_color',
+            'attribute_set_scope' => null,
+        ];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-color',
+            'external_field_key' => 'c_strollers_color',
+            'attribute_set_scope' => 9,
+            'option_mappings' => [
+                ['internal_option_key' => 'blue', 'external_option_value' => '5491'],
+                ['internal_option_key' => 'red', 'external_option_value' => '5492'],
+            ],
+        ];
+        $metadata = $this->metadataForSets([4, 9], [
+            'c_color' => new AdobeAttributeMetadata(200, 'c_color', 'select', 'global', ['1' => 'Generic']),
+            'c_strollers_color' => new AdobeAttributeMetadata(201, 'c_strollers_color', 'select', 'global', [
+                '5491' => 'Blue',
+                '5492' => 'Red',
+            ]),
+        ]);
+
+        $setXResult = $this->planner->evaluate($setXAggregate, $snapshot, $metadata);
+        $setYSnapshot = $snapshot;
+        $setYSnapshot['adobe_product_classifications'] = [$this->classificationRow('product-1', 4)];
+        $setYResult = $this->planner->evaluate($setYAggregate, $setYSnapshot, $metadata);
+
+        $setXMapped = $setXResult->operations[0]->context['mapped_variant_values']['binding-color'];
+        $setYMapped = $setYResult->operations[0]->context['mapped_variant_values']['binding-color'];
+
+        $this->assertSame('c_strollers_color', $setXMapped['external_field_key']);
+        $this->assertSame('5491', $setXMapped['external_value']);
+        $this->assertSame('c_color', $setYMapped['external_field_key']);
+    }
+
+    public function unconfigured_product_attribute_set_keeps_global_mappings_and_emits_finding(): void
+    {
+        $aggregate = $this->simpleAggregate();
+        $snapshot = $this->snapshotWithCoreMappings();
+        $snapshot['adobe_product_classifications'] = [[
+            'product_id' => 'product-1',
+            'category_source' => 'unconfigured',
+            'external_category_ids' => [],
+            'attribute_set_source' => 'unconfigured',
+            'provider_attribute_set_id' => null,
+            'has_trusted_remote_subject' => false,
+            'blockers' => [],
+            'advisories' => [],
+        ]];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-color',
+            'external_field_key' => 'c_strollers_color',
+            'attribute_set_scope' => 10,
+        ];
+        $baseline = $this->planner->evaluate($aggregate, $this->snapshotWithCoreMappings(), $this->metadataFixture());
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture());
+
+        $this->assertTrue($result->hasFindingCode('attribute_set_unconfigured'));
+        $this->assertSame($baseline->operations[0]->context['mapped_variant_values'], $result->operations[0]->context['mapped_variant_values']);
+    }
+
+    public function legacy_snapshot_without_attribute_set_scope_key_matches_global_semantics(): void
+    {
+        $aggregate = $this->simpleAggregate();
+        $explicit = $this->snapshotWithCoreMappings();
+        foreach ($explicit['field_mappings'] as $index => $mapping) {
+            $explicit['field_mappings'][$index]['attribute_set_scope'] = null;
+        }
+        $legacy = $this->snapshotWithCoreMappings();
+
+        $explicitResult = $this->planner->evaluate($aggregate, $explicit, $this->metadataFixture());
+        $legacyResult = $this->planner->evaluate($aggregate, $legacy, $this->metadataFixture());
+
+        $this->assertSame($explicitResult->hasBlockingFindings(), $legacyResult->hasBlockingFindings());
+        $this->assertSame(
+            $explicitResult->operations[0]->context['mapped_variant_values'],
+            $legacyResult->operations[0]->context['mapped_variant_values'],
+        );
+    }
+
+    public function duplicate_external_key_in_effective_list_emits_conflict_finding(): void
+    {
+        $aggregate = $this->simpleAggregate();
+        $snapshot = $this->snapshotWithCoreMappings();
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-a',
+            'external_field_key' => 'shared_custom',
+            'attribute_set_scope' => null,
+        ];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-b',
+            'external_field_key' => 'shared_custom',
+            'attribute_set_scope' => null,
+        ];
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture([
+            'shared_custom' => new AdobeAttributeMetadata(301, 'shared_custom', 'text', 'global', []),
+        ]));
+
+        $this->assertTrue($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('effective_mapping_external_key_conflict'));
+    }
+
+    public function configurable_dimension_requires_set_scoped_effective_mapping(): void
+    {
+        $aggregate = $this->configurableAggregate();
+        $snapshot = $this->configurableSnapshot();
+        $snapshot['adobe_product_classifications'] = [$this->classificationRow('product-cfg', 4)];
+        foreach ($snapshot['field_mappings'] as $index => $mapping) {
+            if (($mapping['external_field_key'] ?? null) === 'color') {
+                $snapshot['field_mappings'][$index]['external_field_key'] = 'c_strollers_color';
+                $snapshot['field_mappings'][$index]['attribute_set_scope'] = 10;
+            }
+        }
+        $metadata = $this->metadataForSets([4, 10], [
+            'c_strollers_color' => new AdobeAttributeMetadata(100, 'c_strollers_color', 'select', 'global', [
+                '93' => 'Blue',
+                '94' => 'Red',
+            ]),
+        ]);
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $metadata);
+
+        $this->assertTrue($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('no_configurable_dimension'));
+    }
+
+    public function required_binding_mapped_only_for_other_set_does_not_emit_missing_mapped_product_value(): void
+    {
+        $aggregate = $this->simpleAggregate(requiredDescriptionMissing: true);
+        $snapshot = $this->snapshotWithCoreMappings(includeDescription: false);
+        $snapshot['adobe_product_classifications'] = [$this->classificationRow('product-1', 4)];
+        $snapshot['field_mappings'][] = [
+            'field_binding_id' => 'binding-description',
+            'external_field_key' => 'description',
+            'attribute_set_scope' => 9,
+        ];
+        $metadata = $this->metadataForSets([4, 9], [
+            'description' => new AdobeAttributeMetadata(76, 'description', 'textarea', 'global', []),
+        ]);
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $metadata);
+
+        $this->assertFalse($result->hasFindingCode('missing_mapped_product_value'));
+    }
+
     public function frozen_product_classification_outranks_legacy_global_attribute_set(): void
     {
         $aggregate = $this->simpleAggregate();
@@ -441,6 +620,90 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
             isRequired: $isRequired,
             isMultiValue: false,
             value: $value,
+        );
+    }
+
+    private function simpleAggregateWithOptionalColor(string $color = 'blue'): ProductExecutionAggregate
+    {
+        return new ProductExecutionAggregate(
+            productId: 'product-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Simple Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
+                        'binding-color' => $this->mappedValue('binding-color', 'color', FieldObjectType::ProductVariant, AttributeDataType::Select, $color),
+                    ],
+                    resolvedPrice: $this->makeResolvedPrice(),
+                    priceResolutionStatus: PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+        );
+    }
+
+    /**
+     * @param  array<string, AdobeAttributeMetadata>  $extraAttributes
+     */
+    private function metadataForSets(array $setIds, array $extraAttributes = []): AdobeProductExportExecutionMetadata
+    {
+        $base = $this->metadataFixture();
+        $attributes = array_merge($base->attributes, $extraAttributes);
+        $attributeSets = array_map(
+            static fn (int $id): array => ['attribute_set_id' => $id, 'attribute_set_name' => 'Set '.$id],
+            $setIds,
+        );
+        $bySet = [];
+        foreach ($setIds as $setId) {
+            $bySet[$setId] = $attributes;
+        }
+
+        return new AdobeProductExportExecutionMetadata(
+            selectedAttributeSetId: $setIds[0],
+            attributeSets: $attributeSets,
+            attributes: $attributes,
+            attributesByAttributeSetId: $bySet,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function classificationRow(string $productId, int $providerAttributeSetId): array
+    {
+        return [
+            'product_id' => $productId,
+            'category_source' => 'product_override',
+            'external_category_ids' => ['7'],
+            'attribute_set_source' => 'product_override',
+            'provider_attribute_set_id' => $providerAttributeSetId,
+            'has_trusted_remote_subject' => false,
+            'blockers' => [],
+            'advisories' => [],
+        ];
+    }
+
+    /**
+     * @param  array<string, AdobeAttributeMetadata>  $extraAttributes
+     */
+    private function metadataFixture(array $extraAttributes = [], bool $withDescription = false): AdobeProductExportExecutionMetadata
+    {
+        $fixture = $this->baseMetadataFixture($withDescription);
+
+        if ($extraAttributes === []) {
+            return $fixture;
+        }
+
+        return new AdobeProductExportExecutionMetadata(
+            selectedAttributeSetId: $fixture->selectedAttributeSetId,
+            attributeSets: $fixture->attributeSets,
+            attributes: array_merge($fixture->attributes, $extraAttributes),
+            attributesByAttributeSetId: $fixture->attributesByAttributeSetId,
         );
     }
 
@@ -563,7 +826,7 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         ];
     }
 
-    private function metadataFixture(bool $withDescription = false): AdobeProductExportExecutionMetadata
+    private function baseMetadataFixture(bool $withDescription = false): AdobeProductExportExecutionMetadata
     {
         $attributes = [
             'name' => new AdobeAttributeMetadata(71, 'name', 'text', 'global', []),

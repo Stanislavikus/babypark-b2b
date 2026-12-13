@@ -5,6 +5,7 @@ namespace App\Services\Sync;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncDataDomain;
+use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -12,6 +13,7 @@ use App\Models\SyncConfiguration;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
 use App\Support\Sync\Exceptions\AuthoritativeDiscoveryValidationException;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
+use Illuminate\Support\Facades\DB;
 
 final class FieldMappingBindingValidator
 {
@@ -74,5 +76,74 @@ final class FieldMappingBindingValidator
         if (! $this->authoritativeSnapshotResolver->externalFieldKeyExists($snapshot, $externalFieldKey)) {
             throw AuthoritativeDiscoveryValidationException::externalFieldKeyAbsent($externalFieldKey);
         }
+    }
+
+    public function assertEligibleAttributeSetScope(
+        ConnectorAccount $account,
+        SyncConfiguration $configuration,
+        string $adobeProductAttributeSetId,
+    ): AdobeProductAttributeSet {
+        $attributeSet = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $configuration->workspace_id)
+            ->whereKey($adobeProductAttributeSetId)
+            ->lockForUpdate()
+            ->first();
+
+        if ($attributeSet === null) {
+            throw FieldMappingValidationException::attributeSetNotEligible($adobeProductAttributeSetId);
+        }
+
+        if ($attributeSet->connector_account_id !== $account->id) {
+            throw FieldMappingValidationException::attributeSetNotEligible($adobeProductAttributeSetId);
+        }
+
+        if ($attributeSet->missing_since !== null) {
+            throw FieldMappingValidationException::attributeSetLocked($adobeProductAttributeSetId);
+        }
+
+        return $attributeSet;
+    }
+
+    public function assertExternalKeyMemberOfAttributeSet(
+        ConnectorAccount $account,
+        string $adobeProductAttributeSetId,
+        string $externalFieldKey,
+    ): void {
+        $attributeSet = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereKey($adobeProductAttributeSetId)
+            ->first();
+
+        if ($attributeSet === null) {
+            throw FieldMappingValidationException::attributeSetNotEligible($adobeProductAttributeSetId);
+        }
+
+        $isMember = DB::table('adobe_product_attribute_set_memberships as membership')
+            ->join('adobe_product_attribute_lineages as lineage', 'lineage.id', '=', 'membership.adobe_product_attribute_lineage_id')
+            ->where('membership.workspace_id', $account->workspace_id)
+            ->where('membership.connector_account_id', $account->id)
+            ->where('membership.adobe_product_attribute_set_id', $attributeSet->id)
+            ->whereNull('membership.missing_since')
+            ->whereNull('lineage.missing_since')
+            ->where('lineage.last_external_field_key', $externalFieldKey)
+            ->lockForUpdate()
+            ->exists();
+
+        if (! $isMember) {
+            throw FieldMappingValidationException::externalKeyNotMemberOfAttributeSet($externalFieldKey, $adobeProductAttributeSetId);
+        }
+    }
+
+    public function providerAttributeSetIdForScope(
+        SyncConfiguration $configuration,
+        string $adobeProductAttributeSetId,
+    ): ?int {
+        $attributeSet = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $configuration->workspace_id)
+            ->whereKey($adobeProductAttributeSetId)
+            ->first();
+
+        return $attributeSet?->provider_attribute_set_id;
     }
 }

@@ -2,6 +2,10 @@
 
 namespace Tests\Feature\Sync;
 
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\AttributeStatus;
+use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
@@ -9,12 +13,23 @@ use App\Enums\SyncLiveOutcome;
 use App\Enums\SyncRunMode;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
+use App\Models\AdobeProductAttributeLineage;
+use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
+use App\Models\ConnectorAccount;
 use App\Models\ExternalRecordLink;
+use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
+use App\Models\FieldMapping;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
 use App\Models\SyncRunItem;
+use App\Models\VariantFieldValue;
+use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\FieldMappingMutationService;
+use App\Services\Sync\FieldOptionMappingMutationService;
 use App\Support\Connectors\AdobePaaS\Receive\AdobeProductReceiveApplyException;
 use App\Support\Connectors\AdobePaaS\Receive\AdobeProductReceiveApplyService;
 use App\Support\Connectors\AdobePaaS\Receive\AdobeProductReceiveProposalService;
@@ -221,6 +236,28 @@ class AdobeProductReceiveApplyServiceTest extends TestCase
     }
 
     #[Test]
+    public function set_only_dynamic_mapping_applies_when_document_attribute_set_matches(): void
+    {
+        $fixture = $this->setOnlyDynamicSelectFixture(documentSetId: 10);
+
+        $run = app(AdobeProductReceiveApplyService::class)->apply(
+            $fixture['actor'],
+            $fixture['proposal']->flowId,
+            $fixture['workspace']->id,
+            $fixture['account']->id,
+            $fixture['configuration']->id,
+            FieldObjectType::ProductVariant,
+            $fixture['variant']->id,
+        );
+
+        $this->assertSame('completed', $run->status->value);
+        $this->assertSame('internal_red', VariantFieldValue::withoutWorkspaceScope()
+            ->where('variant_id', $fixture['variant']->id)
+            ->where('field_binding_id', $fixture['binding']->id)
+            ->sole()->value_text);
+    }
+
+    #[Test]
     public function support_false_consumes_flow_but_creates_no_run_or_remote_apply_read(): void
     {
         $fixture = $this->fixture('Local Name', 'Remote Name');
@@ -326,6 +363,176 @@ class AdobeProductReceiveApplyServiceTest extends TestCase
             'transport',
             'proposal',
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function setOnlyDynamicSelectFixture(int $documentSetId = 10): array
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $configuration = SyncConfiguration::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'data_domain' => SyncDataDomain::Products,
+            'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Import->value],
+            'operational_state' => SyncConfigurationOperationalState::Enabled,
+            'configuration_revision' => hash('sha256', 'set-only-apply-'.Str::uuid()),
+        ]);
+        $product = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'SET-ONLY-P',
+            'name' => 'Set Only Apply',
+            'is_active' => true,
+        ]);
+        $variant = ProductVariant::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_id' => $product->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'SET-ONLY-V',
+            'is_active' => true,
+        ]);
+        $definition = FieldDefinition::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'code' => 'merchant_color_set_only',
+            'data_type' => AttributeDataType::Select,
+            'scope' => AttributeScope::WorkspaceCustom,
+            'localized_labels' => ['uk' => 'Set Only Color'],
+            'description' => null,
+            'validation_rules' => ['options' => [
+                ['code' => 'internal_red', 'labels' => ['uk' => 'Red']],
+            ]],
+            'is_localizable' => false,
+            'is_multi_value' => false,
+            'status' => AttributeStatus::Active,
+        ]);
+        $binding = FieldBinding::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'field_definition_id' => $definition->id,
+            'object_type' => FieldObjectType::ProductVariant,
+            'storage_type' => AttributeStorageType::Dynamic,
+            'storage_path' => null,
+            'field_group' => 'characteristics',
+            'is_required' => false,
+            'is_filterable' => false,
+            'is_sortable' => false,
+            'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []],
+            'sort_order' => 100,
+            'status' => AttributeStatus::Active,
+        ]);
+        $set = $this->attributeSet($account, 10, 'Set Only');
+        $this->attributeSetMembership($account, $set, 'merchant_color_set_only');
+        $this->publishAuthoritativeSnapshot($account, ['name', 'merchant_color_set_only']);
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $this->productBinding('name')->id,
+            'name',
+        );
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'merchant_color_set_only',
+            $set->id,
+        );
+        $mapping = FieldMapping::withoutWorkspaceScope()
+            ->where('sync_configuration_id', $configuration->id)
+            ->where('field_binding_id', $binding->id)
+            ->sole();
+        app(FieldOptionMappingMutationService::class)->replaceAuthoritativeSet(
+            $account,
+            $configuration->id,
+            $mapping->id,
+            [['internal_option_key' => 'internal_red', 'external_option_value' => '902']],
+        );
+        $configuration = $configuration->fresh();
+
+        $actor = $this->createStaffUser(UserRole::Manager);
+        $membership = $this->grantExactWorkspacePermissions(
+            $workspace,
+            $actor,
+            [WorkspacePermissions::RUN_SYNC_LIVE],
+        );
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->merchantConfirmedVariantLinkAttributes(
+                $workspace,
+                $account->id,
+                $variant,
+                'SET-ONLY-V',
+                '88',
+                $membership,
+            ),
+        );
+
+        $this->bindTransport(function (ConnectorOutboundRequest $request, int $count) use ($documentSetId): ConnectorHttpResult {
+            return new ConnectorHttpResult(200, [], json_encode([
+                'id' => 88,
+                'sku' => 'SET-ONLY-V',
+                'type_id' => 'simple',
+                'attribute_set_id' => $documentSetId,
+                'name' => 'Set Only Apply',
+                'custom_attributes' => [
+                    ['attribute_code' => 'merchant_color_set_only', 'value' => '902'],
+                ],
+            ], JSON_THROW_ON_ERROR));
+        });
+
+        $proposal = app(AdobeProductReceiveProposalService::class)->build(
+            actorUserId: $actor->id,
+            workspaceId: $workspace->id,
+            connectorAccountId: $account->id,
+            targetType: FieldObjectType::ProductVariant,
+            targetId: $variant->id,
+        );
+
+        return compact('workspace', 'account', 'configuration', 'variant', 'binding', 'actor', 'proposal');
+    }
+
+    private function attributeSet(ConnectorAccount $account, int $providerId, string $name): AdobeProductAttributeSet
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+
+        return AdobeProductAttributeSet::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_set_id' => $providerId,
+            'name' => $name,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    private function attributeSetMembership(
+        ConnectorAccount $account,
+        AdobeProductAttributeSet $set,
+        string $externalKey,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_id' => abs(crc32($externalKey)),
+            'last_external_field_key' => $externalKey,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'adobe_product_attribute_set_id' => $set->id,
+            'adobe_product_attribute_lineage_id' => $lineage->id,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+            'missing_since' => null,
+        ]);
     }
 
     private function bindTransport(callable $responder): RecordingConnectorHttpTransport

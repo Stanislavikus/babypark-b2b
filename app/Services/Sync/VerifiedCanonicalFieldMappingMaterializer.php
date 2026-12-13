@@ -59,6 +59,7 @@ final class VerifiedCanonicalFieldMappingMaterializer
         foreach ($configurations as $configuration) {
             $existingMappings = FieldMapping::withoutWorkspaceScope()
                 ->where('sync_configuration_id', $configuration->id)
+                ->whereNull('adobe_product_attribute_set_id')
                 ->get();
 
             $suggestions = $this->suggestionProvider->suggest(
