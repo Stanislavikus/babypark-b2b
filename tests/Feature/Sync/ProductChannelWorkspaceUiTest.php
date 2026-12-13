@@ -101,7 +101,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             ->assertSet('masterProductCount', 2)
             ->assertSee('data-testid="product-channel-empty-selection"', false)
             ->assertSee(__('product_channels.channel.empty_title'))
-            ->assertSee(__('product_channels.channel.select_products'))
+            ->assertSee(__('product_channels.workbench.add_products.action'))
             ->assertSee('data-testid="product-workbench-shell"', false)
             ->assertSee('data-testid="product-workbench-tab-overview"', false)
             ->assertSee('data-testid="product-workbench-tab-publication"', false)

@@ -32,10 +32,23 @@
         @if ($canManageSelection)
           <x-filament::button
             size="sm"
-            wire:click="selectProducts"
-            data-testid="product-channel-select-products"
+            wire:click="mountAction('addProducts')"
+            data-testid="product-channel-add-products"
           >
-            {{ __('product_channels.channel.select_products') }}
+            {{ __('product_channels.workbench.add_products.action') }}
+          </x-filament::button>
+        @endif
+
+        @if ($canRunPreview)
+          <x-filament::button
+            size="sm"
+            color="gray"
+            icon="heroicon-o-check-circle"
+            wire:click="startReadinessCheck"
+            :disabled="! $readinessCanStartPreview || $readinessPollActive"
+            data-testid="product-channel-start-readiness"
+          >
+            {{ __('product_channels.workbench.readiness.actions.check') }}
           </x-filament::button>
         @endif
 
@@ -44,11 +57,22 @@
             size="sm"
             tag="a"
             color="gray"
-            icon="heroicon-o-check-circle"
             :href="\App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId])"
             data-testid="product-channel-open-preview"
           >
-            {{ __('product_channels.channel.open_preview') }}
+            {{ __('product_channels.workbench.readiness.detail_report') }}
+          </x-filament::button>
+        @endif
+
+        @if ($canAccessLiveTransfer)
+          <x-filament::button
+            size="sm"
+            color="primary"
+            wire:click="mountAction('transferToMagento')"
+            :disabled="! $readinessCanTransfer || $readinessPollActive"
+            data-testid="product-channel-transfer-magento"
+          >
+            {{ __('product_channels.workbench.transfer.action') }}
           </x-filament::button>
         @endif
       </x-slot>
@@ -61,6 +85,26 @@
       'canAccessStructure' => $canAccessWorkbenchStructure,
     ])
 
+    @include('filament.pages.sync.partials.product-channel-readiness-panel', [
+      'accountId' => $accountId,
+      'selectedProductCount' => $selectedProductCount,
+      'canOpenExecution' => $canOpenExecution,
+      'readinessPanelState' => $readinessPanelState,
+      'readinessPollActive' => $readinessPollActive,
+      'readinessCompletedAtLabel' => $readinessCompletedAtLabel,
+      'readinessTotalInChannel' => $readinessTotalInChannel,
+      'readinessReadyCount' => $readinessReadyCount,
+      'readinessWarningCount' => $readinessWarningCount,
+      'readinessBlockedCount' => $readinessBlockedCount,
+      'readinessNotCheckedCount' => $readinessNotCheckedCount,
+      'readinessFilter' => $readinessFilter,
+      'configurationAttentionRows' => $configurationAttentionRows,
+      'liveCompletedAtLabel' => $liveCompletedAtLabel,
+      'liveSynchronizedCount' => $liveSynchronizedCount,
+      'liveNotAppliedCount' => $liveNotAppliedCount,
+      'liveNeedsAttentionCount' => $liveNeedsAttentionCount,
+    ])
+
     @if ($selectedProductCount === 0)
       <div class="rounded-xl border border-gray-200 px-3 py-2 dark:border-white/10" data-testid="product-channel-empty-selection">
         <p class="text-sm font-medium text-gray-950 dark:text-white">
@@ -69,6 +113,17 @@
         <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">
           {{ __('product_channels.channel.empty_body') }}
         </p>
+        @if ($canManageSelection)
+          <div class="mt-3">
+            <x-filament::button
+              size="sm"
+              wire:click="mountAction('addProducts')"
+              data-testid="product-channel-add-products"
+            >
+              {{ __('product_channels.workbench.add_products.action') }}
+            </x-filament::button>
+          </div>
+        @endif
       </div>
     @elseif (! $canManageSelection)
       <p class="text-sm text-gray-600 dark:text-gray-300">
@@ -79,5 +134,7 @@
     @if ($selectedProductCount > 0)
       {{ $this->table }}
     @endif
+
+    <x-filament-actions::modals />
   </div>
 </x-filament-panels::page>
