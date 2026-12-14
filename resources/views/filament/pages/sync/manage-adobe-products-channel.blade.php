@@ -99,6 +99,8 @@
       'accountId' => $accountId,
       'canAccessSetup' => $canAccessWorkbenchSetup,
       'canAccessStructure' => $canAccessWorkbenchStructure,
+      'canAccessAttributes' => $canAccessWorkbenchAttributes,
+      'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
 
     @include('filament.pages.sync.partials.product-channel-readiness-panel', [

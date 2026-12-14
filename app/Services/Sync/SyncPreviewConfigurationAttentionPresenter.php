@@ -163,6 +163,11 @@ final class SyncPreviewConfigurationAttentionPresenter
                 'external_field_key' => $this->scalarIdentity($context['external_field_key'] ?? null),
                 'external_option_value' => $this->scalarIdentity($context['external_option_value'] ?? null),
             ],
+            SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => [
+                'code' => $code->value,
+                'external_field_key' => $this->scalarIdentity($context['external_field_key'] ?? $subject),
+                'field_binding_id' => $this->scalarIdentity($context['field_binding_id'] ?? null),
+            ],
             SyncPreviewFindingCode::AttributeSetUnconfigured => [
                 'code' => $code->value,
             ],
@@ -203,6 +208,7 @@ final class SyncPreviewConfigurationAttentionPresenter
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute => $identity['external_field_key'] !== null
                 && $identity['field_binding_id'] !== null,
+            SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => $identity['external_field_key'] !== null,
             SyncPreviewFindingCode::AttributeSetUnconfigured,
             SyncPreviewFindingCode::AttributeSetInvalid => true,
             default => false,

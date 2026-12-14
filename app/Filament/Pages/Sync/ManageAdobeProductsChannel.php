@@ -98,10 +98,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
     public bool $canExecuteRemoteMagentoActions = false;
 
-    public bool $canAccessWorkbenchSetup = false;
-
-    public bool $canAccessWorkbenchStructure = false;
-
     public bool $canAccessLiveTransfer = false;
 
     public string $readinessPanelState = '';

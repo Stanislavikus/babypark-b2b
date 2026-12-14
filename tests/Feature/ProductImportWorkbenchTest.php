@@ -5,12 +5,16 @@ namespace Tests\Feature;
 use App\Enums\UserRole;
 use App\Filament\Resources\ProductResource\Pages\ProductImport;
 use App\Models\FieldBinding;
+use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\User;
+use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
 use App\Models\WorkspacePermission;
 use App\Models\WorkspaceRole;
 use App\Models\WorkspaceUser;
+use App\Services\ProductImport\ProductImportApplier;
 use App\Services\ProductImport\ProductImportWorkbench;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
@@ -777,6 +781,106 @@ class ProductImportWorkbenchTest extends TestCase
     }
 
     /** @return array<string, int|null> */
+    public function test_width_mm_apply_values_respect_storage_units(): void
+    {
+        $mapping = [
+            0 => ['binding_id' => 'fixture-sku', 'code' => 'sku', 'label' => 'SKU', 'data_type' => 'text', 'required' => false, 'object_type' => 'product_variant', 'unit' => 'none'],
+            1 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
+            2 => ['binding_id' => 'fixture-width', 'code' => 'width_mm', 'label' => 'Width', 'data_type' => 'number', 'required' => false, 'object_type' => 'product', 'unit' => 'none'],
+        ];
+        $csv = "SKU;Name;Width\r\nW-1;Chair;250\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'width.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $applier = app(ProductImportApplier::class);
+        $plan = $applier->plan($this->user, $this->workspace, $started['id']);
+        $this->assertSame(1, $plan->willCreate);
+
+        $mapping[2]['unit'] = 'cm_to_mm';
+        $csv2 = "SKU;Name;Width\r\nW-2;Table;25\r\n";
+        $path2 = $this->temporaryFile($csv2);
+        $started2 = $this->workbench->begin($this->user, $this->workspace, $path2, 'csv', 'width2.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started2['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $applier->dispatchApply(
+            $this->user,
+            $this->workspace,
+            $started2['id'],
+            (string) $this->workbench->sessionInfo($this->user, $this->workspace, $started2['id'])['mapping_structure_signature'],
+            hash('sha256', $started2['id']."\0".$this->workbench->sessionInfo($this->user, $this->workspace, $started2['id'])['mapping_structure_signature']),
+        );
+        $product = Product::withoutWorkspaceScope()->where('sku', 'W-2')->firstOrFail();
+        $this->assertSame(250, (int) $product->width_mm);
+
+        $mapping[2]['unit'] = 'mm_to_cm';
+        $csv3 = "SKU;Name;Width\r\nW-3;Desk;250\r\n";
+        $path3 = $this->temporaryFile($csv3);
+        $started3 = $this->workbench->begin($this->user, $this->workspace, $path3, 'csv', 'width3.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started3['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $row = $this->workbench->grid($this->user, $this->workspace, $started3['id'], [], '', false)['data'][0];
+        $this->assertNotSame('', $row['_errors_text']);
+        $this->assertStringContainsString('Width', $row['_errors_text']);
+    }
+
+    public function test_net_weight_g_to_kg_applies_in_kilograms(): void
+    {
+        $mapping = [
+            0 => ['binding_id' => 'fixture-sku', 'code' => 'sku', 'label' => 'SKU', 'data_type' => 'text', 'required' => false, 'object_type' => 'product_variant', 'unit' => 'none'],
+            1 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
+            2 => ['binding_id' => 'fixture-weight', 'code' => 'net_weight', 'label' => 'Net weight', 'data_type' => 'decimal', 'required' => false, 'object_type' => 'product', 'unit' => 'g_to_kg'],
+        ];
+        $csv = "SKU;Name;Weight\r\nG-1;Bag;1500\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'weight.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $applier = app(ProductImportApplier::class);
+        $signature = (string) $this->workbench->sessionInfo($this->user, $this->workspace, $started['id'])['mapping_structure_signature'];
+        $applier->dispatchApply($this->user, $this->workspace, $started['id'], $signature, hash('sha256', $started['id']."\0".$signature));
+        $product = Product::withoutWorkspaceScope()->where('sku', 'G-1')->firstOrFail();
+        $this->assertEqualsWithDelta(1.5, (float) $product->net_weight, 0.0001);
+    }
+
+    public function test_boolean_dynamic_field_preview_and_apply(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $binding = FieldBinding::query()
+            ->whereHas('fieldDefinition', fn ($query) => $query->where('code', 'shipping_required'))
+            ->where('object_type', 'product_variant')
+            ->firstOrFail();
+        $mapping = [
+            0 => ['binding_id' => (string) $binding->id, 'code' => 'shipping_required', 'label' => 'Ship', 'data_type' => 'boolean', 'required' => false, 'object_type' => 'product_variant', 'unit' => 'none'],
+            1 => ['binding_id' => 'fixture-sku', 'code' => 'sku', 'label' => 'SKU', 'data_type' => 'text', 'required' => false, 'object_type' => 'product_variant', 'unit' => 'none'],
+            2 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
+        ];
+        $csv = "Ship;SKU;Name\r\nтак;BOOL-1;Bool product\r\nmaybe;BOOL-2;Bad\r\n";
+        $path = $this->temporaryFile($csv);
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'bool.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $rows = $this->workbench->grid($this->user, $this->workspace, $started['id'], [], '', false)['data'];
+        $this->assertSame('', $rows[0]['_errors_text']);
+        $this->assertNotSame('', $rows[1]['_errors_text']);
+
+        $this->grantWorkspacePermission($this->workspace, $this->user, WorkspacePermissions::MANAGE_PRODUCTS);
+        $signature = (string) $this->workbench->sessionInfo($this->user, $this->workspace, $started['id'])['mapping_structure_signature'];
+        app(ProductImportApplier::class)->dispatchApply(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            $signature,
+            hash('sha256', $started['id']."\0".$signature),
+        );
+        $product = Product::withoutWorkspaceScope()->where('sku', 'BOOL-1')->firstOrFail();
+        $variant = ProductVariant::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
+        $stored = VariantFieldValue::withoutWorkspaceScope()
+            ->where('field_binding_id', $binding->id)
+            ->where('variant_id', $variant->id)
+            ->first();
+        $this->assertNotNull($stored);
+        $this->assertSame('1.000000', (string) $stored->value_num);
+        $this->assertNull(Product::withoutWorkspaceScope()->where('sku', 'BOOL-2')->first());
+    }
+
     private function catalogSnapshot(): array
     {
         $tables = [

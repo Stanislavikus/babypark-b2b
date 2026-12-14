@@ -127,10 +127,6 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
 
     public ?string $entityTrustErrorTitle = null;
 
-    public bool $canAccessWorkbenchSetup = false;
-
-    public bool $canAccessWorkbenchStructure = false;
-
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();

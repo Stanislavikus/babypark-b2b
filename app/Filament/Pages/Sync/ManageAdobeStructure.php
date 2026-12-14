@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Sync;
 
 use App\Enums\ConnectorStructureRefreshRunStatus;
+use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Models\ConnectorAccount;
 use App\Models\User;
 use App\Services\Sync\AdobeMagentoStructureAttributeSetReadService;
@@ -25,6 +26,7 @@ use Livewire\Attributes\Locked;
 class ManageAdobeStructure extends Page
 {
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
+    use ResolvesMagentoWorkbenchTabAccess;
 
     protected static bool $shouldRegisterNavigation = false;
 
@@ -57,10 +59,6 @@ class ManageAdobeStructure extends Page
     public array $refreshModel = [];
 
     public bool $canManageMappings = false;
-
-    public bool $canAccessWorkbenchSetup = false;
-
-    public bool $canAccessWorkbenchStructure = true;
 
     public bool $showAcceptGreenModal = false;
 
@@ -276,8 +274,8 @@ class ManageAdobeStructure extends Page
                 WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,
             );
         $this->canManageMappings = $canManageSyncSetup;
-        $this->canAccessWorkbenchSetup = ManageAdobeProductsExportSetup::canAccess();
         $this->canAccessWorkbenchStructure = true;
+        $this->resolveMagentoWorkbenchTabAccess($this->accountId);
     }
 
     private function reloadModels(ConnectorAccount $account): void

@@ -88,7 +88,14 @@ final class SyncPreviewFindingPresenter
             ),
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
-            SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict,
+            SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => $this->presentFieldMappingFinding(
+                $code,
+                $fieldContext,
+                $variantContext,
+                $reference->fieldBindingId,
+                $context,
+                fieldMappingActionUrl: $context->fieldMappingSearchUrl($reference->externalFieldKey),
+            ),
             SyncPreviewFindingCode::NoConfigurableDimension => $this->presentFieldMappingFinding(
                 $code,
                 $fieldContext,
@@ -142,6 +149,7 @@ final class SyncPreviewFindingPresenter
         ?string $variantContext,
         ?string $bindingId,
         SyncPreviewPresentationContext $context,
+        ?string $fieldMappingActionUrl = null,
     ): SyncPreviewFindingPresentation {
         if ($code === SyncPreviewFindingCode::NoConfigurableDimension) {
             $actionability = $context->mappingSetChanged()
@@ -158,7 +166,7 @@ final class SyncPreviewFindingPresenter
             fieldContext: $fieldContext,
             variantContext: $variantContext,
             destinations: [
-                $this->fieldMappingDestination($context, $actionability),
+                $this->fieldMappingDestination($context, $actionability, $fieldMappingActionUrl),
             ],
         );
     }
@@ -279,6 +287,7 @@ final class SyncPreviewFindingPresenter
                     $bindingId,
                     $reference->externalFieldKey,
                     $reference->externalOptionValue,
+                    $context->currentAttributeSetId,
                 ),
             };
 
@@ -421,6 +430,7 @@ final class SyncPreviewFindingPresenter
     private function fieldMappingDestination(
         SyncPreviewPresentationContext $context,
         SyncPreviewRemediationActionability $actionability,
+        ?string $actionUrlOverride = null,
     ): SyncPreviewRemediationDestinationPresentation {
         return new SyncPreviewRemediationDestinationPresentation(
             area: SyncPreviewRemediationArea::FieldMapping,
@@ -435,7 +445,7 @@ final class SyncPreviewFindingPresenter
                 SyncPreviewRemediationActionability::ActionAvailable,
                 SyncPreviewRemediationActionability::ViewOnly,
             ], true)
-                ? $context->fieldMappingUrl()
+                ? ($actionUrlOverride ?? $context->fieldMappingUrl())
                 : null,
             statusMessage: $this->statusMessageFor($actionability),
         );

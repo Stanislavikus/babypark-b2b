@@ -37,27 +37,10 @@ class BladeComponentTagsCompileTest extends TestCase
         return $paths;
     }
 
-    /**
-     * @return list<string>
-     */
-    private function branchChangedSyncBladePaths(): array
-    {
-        $command = 'git diff --name-only '.escapeshellarg('origin/feat/channel-polish-p0').'...HEAD';
-        $output = [];
-        exec($command, $output);
-
-        return array_values(array_filter(
-            $output,
-            static fn (string $path): bool => str_starts_with(str_replace('\\', '/', $path), 'resources/views/filament/pages/sync/')
-                && str_ends_with($path, '.blade.php'),
-        ));
-    }
-
     #[Test]
     public function filament_sync_blade_views_compile_without_raw_component_tags(): void
     {
         $failures = [];
-        $changedPaths = $this->branchChangedSyncBladePaths();
 
         foreach ($this->syncWorkbenchBladePaths() as $path) {
             $contents = file_get_contents($path);
@@ -68,12 +51,8 @@ class BladeComponentTagsCompileTest extends TestCase
                 continue;
             }
 
-            $relative = str_replace('\\', '/', substr($path, strlen(base_path()) + 1));
-
-            if (in_array($relative, $changedPaths, true)) {
-                if ($contents !== '' && ! str_ends_with($contents, "\n")) {
-                    $failures[] = $path.' (missing trailing newline)';
-                }
+            if ($contents !== '' && ! str_ends_with($contents, "\n")) {
+                $failures[] = $path.' (missing trailing newline)';
             }
 
             if (preg_match('/<x-[^>]*@(if|foreach|php|unless|empty|isset|for|while|switch)\b/s', $contents) === 1) {

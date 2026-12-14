@@ -12,6 +12,34 @@ use Tests\TestCase;
 class FieldMappingSafeMessagePresenterTest extends TestCase
 {
     #[Test]
+    public function presenter_messages_for_ru_and_en_locales_for_selected_errors(): void
+    {
+        $presenter = app(FieldMappingSafeMessagePresenter::class);
+
+        app()->setLocale('ru');
+        $this->assertSame(
+            __('sync_mappings.errors.global_scope_only'),
+            $presenter->present(FieldMappingValidationException::globalScopeOnlyExternalKey('sku')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.external_key_not_in_set'),
+            $presenter->present(FieldMappingValidationException::externalKeyNotMemberOfAttributeSet('color', 'set-id')),
+        );
+
+        app()->setLocale('en');
+        $this->assertSame(
+            __('sync_mappings.errors.global_scope_only'),
+            $presenter->present(FieldMappingValidationException::globalScopeOnlyExternalKey('sku')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.external_key_not_in_set'),
+            $presenter->present(FieldMappingValidationException::externalKeyNotMemberOfAttributeSet('color', 'set-id')),
+        );
+
+        app()->setLocale('uk');
+    }
+
+    #[Test]
     public function presenter_returns_layer_b_messages_without_technical_exception_text(): void
     {
         $presenter = app(FieldMappingSafeMessagePresenter::class);
@@ -41,5 +69,34 @@ class FieldMappingSafeMessagePresenterTest extends TestCase
         $this->assertSame(__('sync_mappings.errors.invalid_action'), $invalidMessage);
         $this->assertStringNotContainsString($bindingId, $invalidMessage);
         $this->assertStringNotContainsString('archived', strtolower($invalidMessage));
+
+        $this->assertSame(
+            __('sync_mappings.errors.global_scope_only'),
+            $presenter->present(FieldMappingValidationException::globalScopeOnlyExternalKey('sku')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.effective_external_key_conflict'),
+            $presenter->present(FieldMappingConflictException::effectiveExternalKeyConflict('shared_key')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.duplicate_global_mapping'),
+            $presenter->present(FieldMappingConflictException::duplicateGlobalMapping($bindingId, 'key')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.attribute_set_not_eligible'),
+            $presenter->present(FieldMappingValidationException::attributeSetNotEligible('set-id')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.attribute_set_locked'),
+            $presenter->present(FieldMappingValidationException::attributeSetLocked('set-id')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.external_key_not_in_set'),
+            $presenter->present(FieldMappingValidationException::externalKeyNotMemberOfAttributeSet('color', 'set-id')),
+        );
+        $this->assertSame(
+            __('sync_mappings.errors.invalid_batch_action'),
+            $presenter->present(FieldMappingValidationException::invalidBatchAction()),
+        );
     }
 }
