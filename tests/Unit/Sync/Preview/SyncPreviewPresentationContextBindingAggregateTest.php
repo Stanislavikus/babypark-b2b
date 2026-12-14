@@ -158,6 +158,82 @@ class SyncPreviewPresentationContextBindingAggregateTest extends TestCase
     }
 
     #[Test]
+    public function external_option_target_changed_for_product_set_when_effective_global_option_mapping_changed(): void
+    {
+        $context = $this->makeContext(
+            historical: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, null) => $this->mappingPayload('color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '93'],
+                ]),
+            ],
+            current: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, null) => $this->mappingPayload('color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '94'],
+                ]),
+            ],
+        );
+
+        $this->assertTrue($context->externalOptionTargetChanged(self::BINDING_ID, 'color', '93', 7));
+    }
+
+    #[Test]
+    public function external_option_target_changed_for_scoped_row_when_product_set_scope_matches(): void
+    {
+        $context = $this->makeContext(
+            historical: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, 7) => $this->scopedMappingPayload(7, 'color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '93'],
+                ]),
+            ],
+            current: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, 7) => $this->scopedMappingPayload(7, 'color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '94'],
+                ]),
+            ],
+        );
+
+        $this->assertTrue($context->externalOptionTargetChanged(self::BINDING_ID, 'color', '93', 7));
+    }
+
+    #[Test]
+    public function external_option_target_unchanged_for_other_attribute_set_scope(): void
+    {
+        $context = $this->makeContext(
+            historical: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, 8) => $this->scopedMappingPayload(8, 'color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '93'],
+                ]),
+            ],
+            current: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, 8) => $this->scopedMappingPayload(8, 'color', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '94'],
+                ]),
+            ],
+        );
+
+        $this->assertFalse($context->externalOptionTargetChanged(self::BINDING_ID, 'color', '93', 7));
+    }
+
+    #[Test]
+    public function external_option_target_changed_when_global_field_mapping_changed_for_product_set_scope(): void
+    {
+        $context = $this->makeContext(
+            historical: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, null) => $this->mappingPayload('color_old', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '93'],
+                ]),
+            ],
+            current: [
+                FieldMappingScopeIndex::key(self::BINDING_ID, null) => $this->mappingPayload('color_new', [
+                    ['internal_option_key' => 'blue', 'external_option_value' => '93'],
+                ]),
+            ],
+        );
+
+        $this->assertTrue($context->externalOptionTargetChanged(self::BINDING_ID, 'color_old', '93', 7));
+    }
+
+    #[Test]
     public function external_option_target_unchanged_for_global_mapping_without_scopes(): void
     {
         $payload = $this->mappingPayload('sku', [

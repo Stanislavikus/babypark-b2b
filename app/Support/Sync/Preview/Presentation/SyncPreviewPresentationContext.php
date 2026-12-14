@@ -160,7 +160,13 @@ final readonly class SyncPreviewPresentationContext
         ?string $externalOptionValue,
         ?int $attributeSetScope = null,
     ): bool {
-        if ($this->fieldMappingChanged($bindingId, $attributeSetScope)) {
+        if ($attributeSetScope !== null) {
+            foreach ([$attributeSetScope, null] as $scope) {
+                if ($this->exactEntryFieldChanged($bindingId, $scope)) {
+                    return true;
+                }
+            }
+        } elseif ($this->fieldMappingChanged($bindingId)) {
             return true;
         }
 
@@ -175,15 +181,17 @@ final readonly class SyncPreviewPresentationContext
             return false;
         }
 
+        $allowedScopes = $attributeSetScope !== null ? [$attributeSetScope, null] : null;
+
         foreach ($historicalEntries as $indexKey => $historical) {
             if ($externalFieldKey !== null && $historical['external_field_key'] !== $externalFieldKey) {
                 continue;
             }
 
-            if ($attributeSetScope !== null) {
+            if ($allowedScopes !== null) {
                 [, $scope] = $this->parseIndexKey($indexKey);
 
-                if ($scope !== $attributeSetScope) {
+                if (! in_array($scope, $allowedScopes, true)) {
                     continue;
                 }
             }
@@ -365,6 +373,23 @@ final readonly class SyncPreviewPresentationContext
         }
 
         return $entries;
+    }
+
+    private function exactEntryFieldChanged(string $bindingId, ?int $scope): bool
+    {
+        $indexKey = FieldMappingScopeIndex::key($bindingId, $scope);
+        $historical = $this->historicalMappingsByBindingId[$indexKey] ?? null;
+        $current = $this->currentMappingsByBindingId[$indexKey] ?? null;
+
+        if ($historical === null && $current === null) {
+            return false;
+        }
+
+        if ($historical === null || $current === null) {
+            return true;
+        }
+
+        return $historical['external_field_key'] !== $current['external_field_key'];
     }
 
     private function optionMappingChangedInScope(
