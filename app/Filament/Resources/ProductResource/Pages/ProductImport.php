@@ -6,6 +6,9 @@ use App\Filament\Resources\ProductResource;
 use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\ProductImport\ProductImportApplier;
+use App\Services\ProductImport\ProductImportApplyPlan;
+use App\Services\ProductImport\ProductImportFieldCoercion;
 use App\Services\ProductImport\ProductImportWorkbench;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
@@ -102,6 +105,14 @@ class ProductImport extends ResourcePage implements HasForms
 
     public ?string $completionMessage = null;
 
+    public bool $confirm_apply_catalog = false;
+
+    #[Locked]
+    public ?array $applyPlanSnapshot = null;
+
+    #[Locked]
+    public array $applyStatus = [];
+
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();
@@ -154,6 +165,7 @@ class ProductImport extends ResourcePage implements HasForms
             'profile_name' => '',
             'confirm_preview' => false,
         ]);
+        $this->refreshApplyState();
     }
 
     public function form(Schema $schema): Schema
@@ -246,7 +258,8 @@ class ProductImport extends ResourcePage implements HasForms
                     ->schema([
                         ViewField::make('draft_grid')
                             ->view('filament.product-import.grid'),
-                    ]),
+                    ])
+                    ->afterValidation(fn () => $this->refreshApplyPlan()),
                 Step::make(__('product_import.steps.finish'))
                     ->description(__('product_import.steps.finish_help'))
                     ->schema([
@@ -264,6 +277,8 @@ class ProductImport extends ResourcePage implements HasForms
                         Checkbox::make('confirm_preview')
                             ->label(__('product_import.confirm_no_catalog_write'))
                             ->required(),
+                        ViewField::make('apply_catalog')
+                            ->view('filament.product-import.apply-catalog'),
                     ]),
             ])
                 ->skippable(false)
@@ -290,9 +305,25 @@ class ProductImport extends ResourcePage implements HasForms
                 ->label($header.($samples !== '' ? ' — '.$samples : ''))
                 ->options($this->fieldOptions)
                 ->placeholder(__('product_import.skip_column'))
-                ->helperText(isset($this->fuzzyMappingSuggestions[$index])
-                    ? __('product_import.fuzzy_suggestion', ['field' => $this->fieldOptions[$this->fuzzyMappingSuggestions[$index]] ?? ''])
-                    : null)
+                ->helperText(function (Get $get) use ($index): ?string {
+                    $messages = [];
+                    if (isset($this->fuzzyMappingSuggestions[$index])) {
+                        $messages[] = __('product_import.fuzzy_suggestion', [
+                            'field' => $this->fieldOptions[$this->fuzzyMappingSuggestions[$index]] ?? '',
+                        ]);
+                    }
+                    $target = $get('mapping.'.$index);
+                    if (is_string($target) && $target !== '' && $target !== ProductImportWorkbench::PRICE_TARGET_ID) {
+                        $binding = FieldBinding::query()
+                            ->with('fieldDefinition')
+                            ->find($target);
+                        if ($binding?->fieldDefinition?->is_localizable === true) {
+                            $messages[] = __('product_import.mapping.localizable_not_imported');
+                        }
+                    }
+
+                    return $messages === [] ? null : implode(' ', $messages);
+                })
                 ->searchable()
                 ->live();
             $components[] = Select::make('unit_conversions.'.$index)
@@ -301,6 +332,7 @@ class ProductImport extends ResourcePage implements HasForms
                     'none' => __('product_import.units.none'),
                     'g_to_kg' => __('product_import.units.g_to_kg'),
                     'mm_to_cm' => __('product_import.units.mm_to_cm'),
+                    'cm_to_mm' => __('product_import.units.cm_to_mm'),
                     'cm_to_m' => __('product_import.units.cm_to_m'),
                     'cm3_to_m3' => __('product_import.units.cm3_to_m3'),
                 ])
@@ -416,6 +448,9 @@ class ProductImport extends ResourcePage implements HasForms
         $this->summary = [];
         $this->parseMetrics = [];
         $this->completionMessage = null;
+        $this->applyPlanSnapshot = null;
+        $this->applyStatus = [];
+        $this->confirm_apply_catalog = false;
         $this->data['mapping'] = [];
         $this->data['unit_conversions'] = [];
     }
@@ -602,6 +637,22 @@ class ProductImport extends ResourcePage implements HasForms
                 'unit' => $this->data['unit_conversions'][$column] ?? 'none',
             ];
         }
+
+        $unitValidationErrors = [];
+        foreach (ProductImportFieldCoercion::mappingUnitErrors($mapping) as $column => $code) {
+            $unit = (string) ($mapping[$column]['unit'] ?? 'none');
+            [, $resultUnit] = ProductImportFieldCoercion::conversion($unit);
+            $storageUnit = ProductImportFieldCoercion::storageUnitForCode($code) ?? '';
+            $unitValidationErrors['data.unit_conversions.'.$column] = __('product_import.validation.unit_mismatch', [
+                'field' => (string) ($mapping[$column]['label'] ?? $code),
+                'result_unit' => $this->storageUnitLabel($resultUnit),
+                'storage_unit' => $this->storageUnitLabel($storageUnit),
+            ]);
+        }
+        if ($unitValidationErrors !== []) {
+            throw ValidationException::withMessages($unitValidationErrors);
+        }
+
         $this->parseMetrics = app(ProductImportWorkbench::class)->buildDraft(
             $this->actor(), $this->workspace(), $this->sourceSessionId,
             (string) ($this->data['sheet'] ?? 'CSV'), max(1, (int) ($this->data['header_row'] ?? 1)),
@@ -610,6 +661,7 @@ class ProductImport extends ResourcePage implements HasForms
             $this->mappingStructureSignature,
         );
         $this->dispatch('product-import-grid-refresh');
+        $this->refreshApplyPlan();
     }
 
     public function gridColumns(): array
@@ -653,6 +705,7 @@ class ProductImport extends ResourcePage implements HasForms
     public function updateDraftCell(string $rowKey, string $field, mixed $value): array
     {
         $this->guard();
+        $this->applyPlanSnapshot = null;
 
         return app(ProductImportWorkbench::class)->updateCell($this->actor(), $this->workspace(), (string) $this->sourceSessionId, $rowKey, $field, $value);
     }
@@ -679,6 +732,7 @@ class ProductImport extends ResourcePage implements HasForms
                 $this->actor(), $this->workspace(), (string) $this->sourceSessionId,
                 $this->bulkColumn, $this->bulkFind, $this->bulkReplacement,
             );
+            $this->applyPlanSnapshot = null;
             Notification::make()->title(__('product_import.bulk_updated', ['count' => $count]))->success()->send();
             $this->dispatch('product-import-grid-refresh');
         } catch (Throwable $exception) {
@@ -761,7 +815,7 @@ class ProductImport extends ResourcePage implements HasForms
             $submittedUnitConversions = is_array($this->data['unit_conversions'] ?? null)
                 ? $this->data['unit_conversions']
                 : [];
-            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_m', 'cm3_to_m3'];
+            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_mm', 'cm_to_m', 'cm3_to_m3'];
             $unitConversions = [];
             foreach ($meta['headers'] as $column => $_header) {
                 $unit = $submittedUnitConversions[$column] ?? 'none';
@@ -788,6 +842,166 @@ class ProductImport extends ResourcePage implements HasForms
         $summary = $this->currentSummary();
         $this->completionMessage = __('product_import.completed', ['ready' => $summary['ready'] ?? 0, 'errors' => $summary['errors'] ?? 0]);
         Notification::make()->title(__('product_import.preview_done'))->body($this->completionMessage)->success()->send();
+    }
+
+    public function refreshApplyPlan(): void
+    {
+        $this->guard();
+        if (! $this->sourceSessionId) {
+            $this->applyPlanSnapshot = null;
+
+            return;
+        }
+
+        try {
+            $plan = app(ProductImportApplier::class)->plan($this->actor(), $this->workspace(), (string) $this->sourceSessionId);
+            $this->applyPlanSnapshot = $this->planToArray($plan);
+        } catch (Throwable) {
+            $this->applyPlanSnapshot = null;
+        }
+    }
+
+    public function refreshApplyState(): void
+    {
+        $this->guard();
+        if (! $this->sourceSessionId) {
+            $this->applyStatus = [];
+
+            return;
+        }
+
+        try {
+            $this->applyStatus = app(ProductImportApplier::class)->applyStatus(
+                $this->actor(),
+                $this->workspace(),
+                (string) $this->sourceSessionId,
+            );
+        } catch (Throwable) {
+            $this->applyStatus = [];
+        }
+    }
+
+    public function startApplyCatalog(): void
+    {
+        $this->guard();
+
+        if (! $this->confirm_apply_catalog) {
+            throw ValidationException::withMessages([
+                'confirm_apply_catalog' => __('product_import.apply.errors.confirm'),
+            ]);
+        }
+
+        $this->refreshApplyPlan();
+        $plan = $this->applyPlanSnapshot ?? [];
+        if ((int) ($plan['will_create'] ?? 0) < 1) {
+            throw ValidationException::withMessages([
+                'confirm_apply_catalog' => __('product_import.apply.errors.nothing_to_create'),
+            ]);
+        }
+
+        if (in_array((string) ($this->applyStatus['status'] ?? 'none'), ['running', 'done'], true)) {
+            throw ValidationException::withMessages([
+                'confirm_apply_catalog' => __('product_import.apply.errors.locked'),
+            ]);
+        }
+
+        try {
+            app(ProductImportApplier::class)->dispatchApply(
+                $this->actor(),
+                $this->workspace(),
+                (string) $this->sourceSessionId,
+                (string) $this->mappingStructureSignature,
+                (string) $this->mappingContextFingerprint,
+            );
+        } catch (Throwable $exception) {
+            Notification::make()
+                ->title(__('product_import.error_title'))
+                ->body($exception->getMessage())
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $this->refreshApplyState();
+        Notification::make()
+            ->title(__('product_import.apply.started'))
+            ->success()
+            ->send();
+    }
+
+    public function downloadApplyReport(): StreamedResponse
+    {
+        $this->guard();
+        $csv = app(ProductImportApplier::class)->applyReportCsv(
+            $this->actor(),
+            $this->workspace(),
+            (string) $this->sourceSessionId,
+        );
+
+        return response()->streamDownload(static function () use ($csv): void {
+            echo "\xEF\xBB\xBF".$csv;
+        }, 'babypark-product-import-apply-report.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function applyCatalogProductListUrl(): string
+    {
+        return ProductResource::getUrl('index', [
+            'sort' => 'updated_at:desc',
+        ]);
+    }
+
+    public function canStartApplyCatalog(): bool
+    {
+        if (! $this->confirm_apply_catalog) {
+            return false;
+        }
+
+        $plan = $this->applyPlanSnapshot ?? [];
+        if ((int) ($plan['will_create'] ?? 0) < 1) {
+            return false;
+        }
+
+        $status = (string) ($this->applyStatus['status'] ?? 'none');
+
+        return ! in_array($status, ['running', 'done'], true);
+    }
+
+    public function applyIsRunning(): bool
+    {
+        return ($this->applyStatus['status'] ?? null) === 'running';
+    }
+
+    public function applyIsDone(): bool
+    {
+        return ($this->applyStatus['status'] ?? null) === 'done';
+    }
+
+    private function storageUnitLabel(string $unit): string
+    {
+        if ($unit === '') {
+            return '';
+        }
+
+        $key = 'product_import.storage_unit_labels.'.$unit;
+        $label = __($key);
+
+        return $label !== $key ? $label : $unit;
+    }
+
+    /** @return array<string, mixed> */
+    private function planToArray(ProductImportApplyPlan $plan): array
+    {
+        return [
+            'will_create' => $plan->willCreate,
+            'skip_errors' => $plan->skipErrors,
+            'skip_no_sku' => $plan->skipNoSku,
+            'skip_sku_exists' => $plan->skipSkuExists,
+            'skip_file_duplicate' => $plan->skipFileDuplicate,
+            'brand_unresolved' => $plan->brandUnresolved,
+            'category_unresolved' => $plan->categoryUnresolved,
+            'not_applied_field_codes' => $plan->notAppliedFieldCodes,
+        ];
     }
 
     public function downloadDemo(): BinaryFileResponse
