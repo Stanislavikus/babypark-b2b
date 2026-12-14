@@ -8,7 +8,6 @@ use App\Enums\SyncLiveMerchantLifecycleState;
 use App\Enums\SyncLiveWorklistFilter;
 use App\Enums\SyncPreviewMerchantPageState;
 use App\Enums\SyncPreviewWorklistFilter;
-use App\Enums\SyncSemanticOperation;
 use App\Models\ConnectorAccount;
 use App\Models\Product;
 use App\Models\SyncConfiguration;
@@ -17,37 +16,30 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\AdobeProductsExportLiveAuthorizationService;
 use App\Services\Sync\AdobeProductsExportPreviewAuthorizationService;
+use App\Services\Sync\AdobeProductsExportRunStarter;
 use App\Services\Sync\ConnectorAccountLayerBSetupProjectionQuery;
 use App\Services\Sync\EntityTrust\AdobeProductEntityTrustAuthorizationService;
 use App\Services\Sync\EntityTrust\EntityTrustFailureReasonPresenter;
 use App\Services\Sync\EntityTrust\EntityTrustMerchantOrchestrator;
 use App\Services\Sync\EntityTrust\EntityTrustMerchantReadService;
 use App\Services\Sync\SyncActiveRunReadQuery;
-use App\Services\Sync\SyncConfigurationLookupService;
-use App\Services\Sync\SyncLiveAdmissionService;
 use App\Services\Sync\SyncLiveMerchantReadService;
 use App\Services\Sync\SyncLiveWorklistPresenter;
 use App\Services\Sync\SyncLiveWorklistQuery;
-use App\Services\Sync\SyncPreviewAdmissionService;
 use App\Services\Sync\SyncPreviewConfigurationAttentionPresenter;
 use App\Services\Sync\SyncPreviewMerchantReadService;
 use App\Services\Sync\SyncPreviewWorklistPresenter;
 use App\Services\Sync\SyncPreviewWorklistQuery;
 use App\Support\Sync\EntityTrust\EntityTrustMerchantOutcome;
-use App\Support\Sync\Exceptions\SyncLiveAdmissionException;
-use App\Support\Sync\Exceptions\SyncPreviewAdmissionException;
 use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceAdobeProductsExportExecutionAccess;
 use App\Support\Workspace\WorkspaceContext;
 use Closure;
-use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
-use Throwable;
 
 class ManageAdobeProductsExportPreview extends Page
 {
@@ -305,52 +297,10 @@ class ManageAdobeProductsExportPreview extends Page
 
         $workspace = $this->resolveAdobeProductsExportExecutionWorkspace();
 
-        if (! app(AdobeProductsExportPreviewAuthorizationService::class)->canAccess($user, $workspace)) {
-            abort(403);
-        }
-
-        $readModel = app(SyncPreviewMerchantReadService::class)->project($user, $workspace, $this->accountId);
-
-        if ($readModel->hasActiveRun || ! $readModel->canStartPreview || $this->isBlockedByAnyActiveRun($workspace, $readModel->configurationId)) {
-            $this->refreshPresentation();
-
-            return;
-        }
-
         try {
-            $account = app(AdobeProductsExportPreviewAuthorizationService::class)
-                ->resolveConnectorAccount($user, $workspace, $this->accountId);
-            $configuration = app(SyncConfigurationLookupService::class)->findProductsDefaultContext($account);
-
-            if ($configuration === null) {
-                $this->refreshPresentation();
-
-                return;
-            }
-
-            app(SyncPreviewAdmissionService::class)->admit(
-                $user,
-                $account,
-                $configuration->id,
-                SyncSemanticOperation::Export,
-            );
+            app(AdobeProductsExportRunStarter::class)->startPreview($user, $workspace, $this->accountId);
         } catch (AuthorizationException) {
             abort(403);
-        } catch (SyncPreviewAdmissionException) {
-            $this->refreshPresentation();
-
-            return;
-        } catch (Throwable $exception) {
-            Log::warning('sync_preview.start_failed', [
-                'workspace_id' => $workspace->id,
-                'connector_account_id' => $this->accountId,
-                'exception' => $exception,
-            ]);
-
-            Notification::make()
-                ->title(__('sync_preview.errors.start_failed'))
-                ->danger()
-                ->send();
         }
 
         $this->refreshPresentation();
@@ -363,58 +313,10 @@ class ManageAdobeProductsExportPreview extends Page
 
         $workspace = $this->resolveAdobeProductsExportExecutionWorkspace();
 
-        if (! app(AdobeProductsExportLiveAuthorizationService::class)->canAccessLive($user, $workspace)) {
-            abort(403);
-        }
-
-        $readModel = app(SyncLiveMerchantReadService::class)->project($user, $workspace, $this->accountId);
-
-        if (! $readModel->canStartLive) {
-            $this->refreshPresentation();
-
-            return;
-        }
-
         try {
-            $account = app(AdobeProductsExportLiveAuthorizationService::class)
-                ->resolveConnectorAccount($user, $workspace, $this->accountId);
-            $configuration = app(SyncConfigurationLookupService::class)->findProductsDefaultContext($account);
-
-            if ($configuration === null) {
-                $this->refreshPresentation();
-
-                return;
-            }
-
-            app(SyncLiveAdmissionService::class)->admit(
-                $user,
-                $account,
-                $configuration->id,
-            );
+            app(AdobeProductsExportRunStarter::class)->startLive($user, $workspace, $this->accountId);
         } catch (AuthorizationException) {
             abort(403);
-        } catch (SyncLiveAdmissionException $exception) {
-            if ($exception->isRuntimeNotReady()) {
-                Notification::make()
-                    ->title(__('sync_live.errors.runtime_not_ready'))
-                    ->danger()
-                    ->send();
-            }
-
-            $this->refreshPresentation();
-
-            return;
-        } catch (Throwable $exception) {
-            Log::warning('sync_live.start_failed', [
-                'workspace_id' => $workspace->id,
-                'connector_account_id' => $this->accountId,
-                'exception' => $exception,
-            ]);
-
-            Notification::make()
-                ->title(__('sync_live.errors.start_failed'))
-                ->danger()
-                ->send();
         }
 
         $this->refreshPresentation();

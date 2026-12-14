@@ -34,6 +34,9 @@ use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductMagentoClassificationEditor;
 use App\Services\Sync\SyncDataSetupLandingService;
 use App\Services\Sync\SyncProductSelectionService;
+use App\Support\Connectors\Transport\ConnectorTransportDeadline;
+use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
+use App\Support\Connectors\Transport\Dns\DnsResolver;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
@@ -75,6 +78,26 @@ class ProductChannelWorkspaceUiTest extends TestCase
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
         ]);
 
+        if (PHP_OS_FAMILY !== 'Linux') {
+            app()->instance(DnsResolver::class, new class implements DnsResolver
+            {
+                public function resolve(string $absoluteHostname, ConnectorTransportDeadline $deadline): DnsResolutionResult
+                {
+                    return new DnsResolutionResult(
+                        success: true,
+                        requestedHostname: $absoluteHostname,
+                        cnameChain: [],
+                        terminalOwner: $absoluteHostname,
+                        addresses: ['127.0.0.1'],
+                        errorReason: null,
+                        timedOut: false,
+                        protocolFailed: false,
+                        cleanupFailed: false,
+                    );
+                }
+            });
+        }
+
         $this->workspace = $this->defaultWorkspace();
         $this->actor = $this->createStaffUser(UserRole::Admin);
         $this->grantExactWorkspacePermissions($this->workspace, $this->actor, [
@@ -101,7 +124,7 @@ class ProductChannelWorkspaceUiTest extends TestCase
             ->assertSet('masterProductCount', 2)
             ->assertSee('data-testid="product-channel-empty-selection"', false)
             ->assertSee(__('product_channels.channel.empty_title'))
-            ->assertSee(__('product_channels.channel.select_products'))
+            ->assertSee(__('product_channels.workbench.add_products.action'))
             ->assertSee('data-testid="product-workbench-shell"', false)
             ->assertSee('data-testid="product-workbench-tab-overview"', false)
             ->assertSee('data-testid="product-workbench-tab-publication"', false)

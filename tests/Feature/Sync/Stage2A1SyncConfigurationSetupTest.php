@@ -190,7 +190,7 @@ class Stage2A1SyncConfigurationSetupTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertOk()
             ->assertSee(__('product_channels.channel.empty_title'))
-            ->assertSee(__('product_channels.channel.select_products'));
+            ->assertSee(__('product_channels.workbench.add_products.action'));
     }
 
     #[Test]

@@ -94,6 +94,7 @@ final class SyncPreviewWorklistPresenter
                 : $this->summarizeAttention($findings);
 
             $rows[] = [
+                'product_id' => $item->product_id,
                 'identity_html' => $this->identityPresenter->presentHtml($product, $product->variants),
                 'outcome_label' => $this->outcomeLabel($item->previewOutcome()),
                 'outcome_color' => $this->outcomeColor($item->previewOutcome()),
