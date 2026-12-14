@@ -269,6 +269,59 @@ class FieldMappingAuthorizationServiceTest extends TestCase
     }
 
     #[Test]
+    public function change_scope_denied_without_manage_sync_mappings_permission(): void
+    {
+        [$workspace, $account, $configuration] = $this->mappingFixture();
+
+        $actor = User::factory()->create(['is_active' => true]);
+        $membership = $this->makeWorkspaceMembership($workspace, $actor, true);
+        $role = $this->createRoleWithPermissions(
+            $workspace->id,
+            'Mapping Viewer',
+            [WorkspacePermissions::VIEW_SYNC_MAPPINGS],
+        );
+        $this->assignRoleToMembership($membership, $role);
+
+        $binding = $this->productBinding('name');
+
+        $this->expectException(AuthorizationException::class);
+        $this->authorizationService->changeScope(
+            $actor,
+            $workspace->id,
+            $account->id,
+            $configuration->id,
+            $binding->id,
+            'name',
+            null,
+            null,
+        );
+    }
+
+    #[Test]
+    public function apply_batch_denied_without_manage_sync_mappings_permission(): void
+    {
+        [$workspace, $account, $configuration] = $this->mappingFixture();
+
+        $actor = User::factory()->create(['is_active' => true]);
+        $membership = $this->makeWorkspaceMembership($workspace, $actor, true);
+        $role = $this->createRoleWithPermissions(
+            $workspace->id,
+            'Mapping Viewer',
+            [WorkspacePermissions::VIEW_SYNC_MAPPINGS],
+        );
+        $this->assignRoleToMembership($membership, $role);
+
+        $this->expectException(AuthorizationException::class);
+        $this->authorizationService->applyBatch(
+            $actor,
+            $workspace->id,
+            $account->id,
+            $configuration->id,
+            [],
+        );
+    }
+
+    #[Test]
     public function inner_services_remain_actor_agnostic(): void
     {
         $mutation = app(FieldMappingMutationService::class);

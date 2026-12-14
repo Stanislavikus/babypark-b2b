@@ -1402,7 +1402,10 @@ class Stage2BOptionMappingTest extends TestCase
     #[Test]
     public function manage_sync_field_mappings_shows_option_values_link_for_eligible_color_mapping(): void
     {
-        [$account, $configuration] = $this->colorMappingFixture();
+        [$account, $configuration, $mapping] = $this->colorMappingFixture();
+        $optionMappingCount = FieldOptionMapping::withoutWorkspaceScope()
+            ->where('field_mapping_id', $mapping->id)
+            ->count();
         $actor = $this->actorWithPermissions([WorkspacePermissions::MANAGE_SYNC_MAPPINGS]);
 
         Livewire::actingAs($actor)
@@ -1411,7 +1414,7 @@ class Stage2BOptionMappingTest extends TestCase
                 'configuration' => $configuration->id,
             ])
             ->assertSeeHtml('data-testid="sync-mapping-option-values"')
-            ->assertSee(__('sync_mappings.actions.option_values'));
+            ->assertSee(__('sync_mappings.actions.option_values_count', ['count' => $optionMappingCount]));
     }
 
     /**
