@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\ProductImport\ProductImportApplier;
 use App\Services\ProductImport\ProductImportApplyPlan;
+use App\Services\ProductImport\ProductImportFieldCoercion;
 use App\Services\ProductImport\ProductImportWorkbench;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
@@ -257,7 +258,8 @@ class ProductImport extends ResourcePage implements HasForms
                     ->schema([
                         ViewField::make('draft_grid')
                             ->view('filament.product-import.grid'),
-                    ]),
+                    ])
+                    ->afterValidation(fn () => $this->refreshApplyPlan()),
                 Step::make(__('product_import.steps.finish'))
                     ->description(__('product_import.steps.finish_help'))
                     ->schema([
@@ -303,9 +305,25 @@ class ProductImport extends ResourcePage implements HasForms
                 ->label($header.($samples !== '' ? ' — '.$samples : ''))
                 ->options($this->fieldOptions)
                 ->placeholder(__('product_import.skip_column'))
-                ->helperText(isset($this->fuzzyMappingSuggestions[$index])
-                    ? __('product_import.fuzzy_suggestion', ['field' => $this->fieldOptions[$this->fuzzyMappingSuggestions[$index]] ?? ''])
-                    : null)
+                ->helperText(function (Get $get) use ($index): ?string {
+                    $messages = [];
+                    if (isset($this->fuzzyMappingSuggestions[$index])) {
+                        $messages[] = __('product_import.fuzzy_suggestion', [
+                            'field' => $this->fieldOptions[$this->fuzzyMappingSuggestions[$index]] ?? '',
+                        ]);
+                    }
+                    $target = $get('mapping.'.$index);
+                    if (is_string($target) && $target !== '' && $target !== ProductImportWorkbench::PRICE_TARGET_ID) {
+                        $binding = FieldBinding::query()
+                            ->with('fieldDefinition')
+                            ->find($target);
+                        if ($binding?->fieldDefinition?->is_localizable === true) {
+                            $messages[] = __('product_import.mapping.localizable_not_imported');
+                        }
+                    }
+
+                    return $messages === [] ? null : implode(' ', $messages);
+                })
                 ->searchable()
                 ->live();
             $components[] = Select::make('unit_conversions.'.$index)
@@ -314,6 +332,7 @@ class ProductImport extends ResourcePage implements HasForms
                     'none' => __('product_import.units.none'),
                     'g_to_kg' => __('product_import.units.g_to_kg'),
                     'mm_to_cm' => __('product_import.units.mm_to_cm'),
+                    'cm_to_mm' => __('product_import.units.cm_to_mm'),
                     'cm_to_m' => __('product_import.units.cm_to_m'),
                     'cm3_to_m3' => __('product_import.units.cm3_to_m3'),
                 ])
@@ -618,6 +637,22 @@ class ProductImport extends ResourcePage implements HasForms
                 'unit' => $this->data['unit_conversions'][$column] ?? 'none',
             ];
         }
+
+        $unitValidationErrors = [];
+        foreach (ProductImportFieldCoercion::mappingUnitErrors($mapping) as $column => $code) {
+            $unit = (string) ($mapping[$column]['unit'] ?? 'none');
+            [, $resultUnit] = ProductImportFieldCoercion::conversion($unit);
+            $storageUnit = ProductImportFieldCoercion::storageUnitForCode($code) ?? '';
+            $unitValidationErrors['data.unit_conversions.'.$column] = __('product_import.validation.unit_mismatch', [
+                'field' => (string) ($mapping[$column]['label'] ?? $code),
+                'result_unit' => $this->storageUnitLabel($resultUnit),
+                'storage_unit' => $this->storageUnitLabel($storageUnit),
+            ]);
+        }
+        if ($unitValidationErrors !== []) {
+            throw ValidationException::withMessages($unitValidationErrors);
+        }
+
         $this->parseMetrics = app(ProductImportWorkbench::class)->buildDraft(
             $this->actor(), $this->workspace(), $this->sourceSessionId,
             (string) ($this->data['sheet'] ?? 'CSV'), max(1, (int) ($this->data['header_row'] ?? 1)),
@@ -670,6 +705,7 @@ class ProductImport extends ResourcePage implements HasForms
     public function updateDraftCell(string $rowKey, string $field, mixed $value): array
     {
         $this->guard();
+        $this->applyPlanSnapshot = null;
 
         return app(ProductImportWorkbench::class)->updateCell($this->actor(), $this->workspace(), (string) $this->sourceSessionId, $rowKey, $field, $value);
     }
@@ -696,6 +732,7 @@ class ProductImport extends ResourcePage implements HasForms
                 $this->actor(), $this->workspace(), (string) $this->sourceSessionId,
                 $this->bulkColumn, $this->bulkFind, $this->bulkReplacement,
             );
+            $this->applyPlanSnapshot = null;
             Notification::make()->title(__('product_import.bulk_updated', ['count' => $count]))->success()->send();
             $this->dispatch('product-import-grid-refresh');
         } catch (Throwable $exception) {
@@ -778,7 +815,7 @@ class ProductImport extends ResourcePage implements HasForms
             $submittedUnitConversions = is_array($this->data['unit_conversions'] ?? null)
                 ? $this->data['unit_conversions']
                 : [];
-            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_m', 'cm3_to_m3'];
+            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_mm', 'cm_to_m', 'cm3_to_m3'];
             $unitConversions = [];
             foreach ($meta['headers'] as $column => $_header) {
                 $unit = $submittedUnitConversions[$column] ?? 'none';
@@ -854,6 +891,7 @@ class ProductImport extends ResourcePage implements HasForms
             ]);
         }
 
+        $this->refreshApplyPlan();
         $plan = $this->applyPlanSnapshot ?? [];
         if ((int) ($plan['will_create'] ?? 0) < 1) {
             throw ValidationException::withMessages([
@@ -937,6 +975,18 @@ class ProductImport extends ResourcePage implements HasForms
     public function applyIsDone(): bool
     {
         return ($this->applyStatus['status'] ?? null) === 'done';
+    }
+
+    private function storageUnitLabel(string $unit): string
+    {
+        if ($unit === '') {
+            return '';
+        }
+
+        $key = 'product_import.storage_unit_labels.'.$unit;
+        $label = __($key);
+
+        return $label !== $key ? $label : $unit;
     }
 
     /** @return array<string, mixed> */

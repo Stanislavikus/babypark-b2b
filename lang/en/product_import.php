@@ -38,7 +38,11 @@ return [
     'variant' => 'Variant',
     'price_target' => 'Price (price list)',
     'unit_rule' => 'Unit conversion',
-    'units' => ['none' => 'No conversion', 'g_to_kg' => 'g → kg', 'mm_to_cm' => 'mm → cm', 'cm_to_m' => 'cm → m', 'cm3_to_m3' => 'cm³ → m³'],
+    'units' => ['none' => 'No conversion', 'g_to_kg' => 'g → kg', 'mm_to_cm' => 'mm → cm', 'cm_to_mm' => 'cm → mm', 'cm_to_m' => 'cm → m', 'cm3_to_m3' => 'cm³ → m³'],
+    'mapping' => [
+        'localizable_not_imported' => 'Requires content language: not imported in this version.',
+    ],
+    'storage_unit_labels' => ['mm' => 'mm', 'cm' => 'cm', 'kg' => 'kg', 'm' => 'm', 'm3' => 'm³'],
     'unnamed_column' => 'Column :number',
     'search' => 'Search draft',
     'show_all_rows' => 'Show all rows',
@@ -86,6 +90,8 @@ return [
     'validation' => [
         'required' => 'Required field “:field” is empty.',
         'number' => 'Field “:field” contains an invalid number: :value.',
+        'boolean' => 'Field “:field” contains an invalid boolean value: :value.',
+        'unit_mismatch' => 'Result unit (:result_unit) does not match the storage unit for “:field” (:storage_unit).',
         'name' => 'Required product name is empty.',
         'identifier_text' => ':field looks numeric. Check its text representation and leading zeros.',
     ],
@@ -122,6 +128,7 @@ return [
             'sku_exists' => 'SKU already exists in the catalogue',
             'file_duplicate' => 'Duplicate SKU in file (first row :row)',
             'create_failed' => 'Product could not be created',
+            'unit_mismatch' => 'Incompatible unit conversion for a catalogue field',
             'unknown' => 'Skipped',
         ],
         'warning' => [

@@ -152,11 +152,25 @@ final class ProductImportApplyContext
 
             $bindingId = (string) ($definition['binding_id'] ?? '');
             $binding = $bindings->get($bindingId);
+            $fieldDefinition = $binding?->fieldDefinition;
+            if ($fieldDefinition?->is_localizable === true) {
+                $notApplied[$code] = true;
+
+                continue;
+            }
+
             if ($binding && $binding->storage_type === AttributeStorageType::Dynamic) {
+                if (! ProductImportFieldCoercion::isImportableDynamicDataType($fieldDefinition?->data_type)) {
+                    $notApplied[$code] = true;
+
+                    continue;
+                }
+
                 $dynamic[$code] = [
                     'binding_id' => $bindingId,
                     'object_type' => $binding->object_type?->value ?? (string) $binding->object_type,
                     'storage_type' => $binding->storage_type,
+                    'data_type' => $fieldDefinition->data_type?->value ?? (string) $fieldDefinition->data_type,
                 ];
 
                 continue;

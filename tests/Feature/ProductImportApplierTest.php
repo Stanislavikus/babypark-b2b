@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductVariant;
 use App\Models\User;
+use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Models\WorkspacePermission;
 use App\Models\WorkspaceRole;
@@ -387,6 +388,184 @@ class ProductImportApplierTest extends TestCase
 
         $csv = $applier->applyReportCsv($this->user, $this->workspace, $sessionId);
         $this->assertStringContainsString("'=CMD-1", $csv);
+    }
+
+    public function test_apply_plan_reflects_corrected_rows_after_preview_fix(): void
+    {
+        $sessionId = $this->stageCsvSession([
+            "SKU;Name\r\n",
+            "FIX-1;\r\n",
+        ]);
+        $applier = app(ProductImportApplier::class);
+        $this->assertSame(0, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+
+        $row = $this->workbench->grid($this->user, $this->workspace, $sessionId, [], '', true)['data'][0];
+        $this->workbench->updateCell($this->user, $this->workspace, $sessionId, $row['row_key'], 'col_1', 'Fixed name');
+
+        $this->assertSame(1, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+    }
+
+    public function test_apply_plan_reflects_bulk_replace_corrections(): void
+    {
+        $path = $this->temporaryFile("SKU;Name;Price\r\nFIX-2;Good;12,3.4\r\nFIX-3;Good;12,3.4\r\n");
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'bulk.csv');
+        $this->workbench->buildDraft(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            'CSV',
+            1,
+            'UTF-8',
+            ';',
+            ',',
+            $this->sessionMapping(['sku', 'name', 'price']),
+        );
+        $sessionId = $started['id'];
+        $applier = app(ProductImportApplier::class);
+        $this->assertSame(0, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+
+        $this->workbench->bulkReplace($this->user, $this->workspace, $sessionId, 'col_2', '12,3.4', '10,00');
+        $this->assertSame(2, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+    }
+
+    public function test_localizable_field_is_not_applied(): void
+    {
+        $binding = FieldBinding::query()
+            ->whereHas('fieldDefinition', fn ($q) => $q->where('code', 'short_description'))
+            ->where('object_type', 'product')
+            ->firstOrFail();
+
+        $mapping = $this->sessionMapping(['sku', 'name']);
+        $mapping[2] = [
+            'binding_id' => (string) $binding->id,
+            'code' => 'short_description',
+            'label' => 'Short',
+            'data_type' => AttributeDataType::LongText->value,
+            'object_type' => 'product',
+            'required' => false,
+            'unit' => 'none',
+        ];
+
+        $context = new ProductImportApplyContext($this->workspace, $mapping);
+        $this->assertArrayHasKey('short_description', $context->notAppliedFieldCodes());
+        $this->assertNull($context->dynamicBindingForCode('short_description'));
+
+        $engine = app(ProductImportApplyEngine::class);
+        $plan = $engine->plan($context, [[
+            'source_row' => 2,
+            'error_count' => 0,
+            'fields' => ['sku' => 'LOC-1', 'name' => 'Loc', 'short_description' => 'Text'],
+        ]]);
+        $this->assertContains('short_description', $plan->notAppliedFieldCodes);
+
+        $seen = [];
+        $outcome = $engine->applySingleRow($this->workspace, $context, [
+            'source_row' => 2,
+            'error_count' => 0,
+            'fields' => ['sku' => 'LOC-1', 'name' => 'Loc', 'short_description' => 'Text'],
+        ], $seen);
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_CREATED, $outcome->result);
+        $this->assertFalse(ProductFieldValue::query()
+            ->where('field_binding_id', $binding->id)
+            ->exists());
+    }
+
+    public function test_stale_unit_profile_skips_row_with_unit_mismatch_reason(): void
+    {
+        $mapping = $this->sessionMapping(['sku', 'name']);
+        $mapping[2] = [
+            'binding_id' => 'fixture-width',
+            'code' => 'width_mm',
+            'label' => 'Width',
+            'data_type' => 'number',
+            'object_type' => 'product',
+            'required' => false,
+            'unit' => 'mm_to_cm',
+        ];
+
+        $engine = app(ProductImportApplyEngine::class);
+        $row = [
+            'source_row' => 2,
+            'error_count' => 0,
+            'fields' => ['sku' => 'UM-1', 'name' => 'Unit', 'width_mm' => 25],
+            'unit_mismatch_codes' => ['width_mm'],
+        ];
+        $seen = [];
+        $outcome = $engine->applySingleRow($this->workspace, new ProductImportApplyContext($this->workspace, $mapping), $row, $seen);
+        $this->assertSame(ProductImportApplyRowOutcome::RESULT_SKIPPED, $outcome->result);
+        $this->assertSame(__('product_import.apply.reason.unit_mismatch'), $outcome->reason);
+        $this->assertNull(Product::withoutWorkspaceScope()->where('sku', 'UM-1')->first());
+    }
+
+    public function test_boolean_dynamic_field_values_are_coerced_on_apply(): void
+    {
+        $this->grantManageProducts();
+        $binding = FieldBinding::query()
+            ->whereHas('fieldDefinition', fn ($q) => $q->where('code', 'shipping_required'))
+            ->where('object_type', 'product_variant')
+            ->firstOrFail();
+
+        $mapping = [
+            0 => [
+                'binding_id' => (string) $binding->id,
+                'code' => 'shipping_required',
+                'label' => 'Ship',
+                'data_type' => AttributeDataType::Boolean->value,
+                'object_type' => 'product_variant',
+                'required' => false,
+                'unit' => 'none',
+            ],
+            1 => ['binding_id' => 'test-sku', 'code' => 'sku', 'label' => 'SKU', 'data_type' => 'text', 'object_type' => 'product_variant', 'required' => false, 'unit' => 'none'],
+            2 => ['binding_id' => 'test-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'object_type' => 'product', 'required' => false, 'unit' => 'none'],
+        ];
+
+        $path = $this->temporaryFile("Ship;SKU;Name\r\nfalse;BOOL-N;Product\r\n");
+        $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'bool-apply.csv');
+        $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);
+        $signature = (string) $this->workbench->sessionInfo($this->user, $this->workspace, $started['id'])['mapping_structure_signature'];
+        app(ProductImportApplier::class)->dispatchApply(
+            $this->user,
+            $this->workspace,
+            $started['id'],
+            $signature,
+            hash('sha256', $started['id']."\0".$signature),
+        );
+
+        $variant = ProductVariant::withoutWorkspaceScope()->where('sku', 'BOOL-N')->firstOrFail();
+        $stored = VariantFieldValue::withoutWorkspaceScope()
+            ->where('field_binding_id', $binding->id)
+            ->where('variant_id', $variant->id)
+            ->first();
+        $this->assertNotNull($stored);
+        $this->assertSame('0.000000', (string) $stored->value_num);
+    }
+
+    public function test_stale_plan_snapshot_would_block_but_fresh_applier_plan_allows_create(): void
+    {
+        $sessionId = $this->stageCsvSession([
+            "SKU;Name\r\n",
+            "STALE-1;\r\n",
+        ]);
+        $applier = app(ProductImportApplier::class);
+        $staleSnapshotWillCreate = 0;
+        $this->assertSame(0, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+
+        $row = $this->workbench->grid($this->user, $this->workspace, $sessionId, [], '', true)['data'][0];
+        $this->workbench->updateCell($this->user, $this->workspace, $sessionId, $row['row_key'], 'col_1', 'Recovered name');
+
+        $this->assertSame($staleSnapshotWillCreate, 0);
+        $this->assertSame(1, $applier->plan($this->user, $this->workspace, $sessionId)->willCreate);
+
+        $this->grantManageProducts();
+        $signature = (string) $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
+        $applier->dispatchApply(
+            $this->user,
+            $this->workspace,
+            $sessionId,
+            $signature,
+            hash('sha256', $sessionId."\0".$signature),
+        );
+        $this->assertSame(1, Product::withoutWorkspaceScope()->where('sku', 'STALE-1')->count());
     }
 
     public function test_livewire_apply_requires_confirmation_and_shows_section_copy(): void

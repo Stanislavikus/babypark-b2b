@@ -648,11 +648,14 @@ final class ProductImportWorkbench
             $fixesForRow = $fixes[$record['row_key']] ?? [];
             $formatted = $this->formatRecord($record, $meta, $fixesForRow);
 
+            [$fields, $unitMismatchCodes] = $this->mappedFieldValuesWithMeta($record, $meta, $fixesForRow);
+
             yield [
                 'source_row' => (int) $formatted['source_row'],
                 'row_key' => (string) $formatted['row_key'],
                 'error_count' => (int) $formatted['_error_count'],
-                'fields' => $this->mappedFieldValues($record, $meta, $fixesForRow),
+                'fields' => $fields,
+                'unit_mismatch_codes' => $unitMismatchCodes,
             ];
         }
     }
@@ -705,11 +708,12 @@ final class ProductImportWorkbench
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array{0: array<string, mixed>, 1: list<string>}
      */
-    private function mappedFieldValues(array $record, array $meta, array $fixes): array
+    private function mappedFieldValuesWithMeta(array $record, array $meta, array $fixes): array
     {
         $values = [];
+        $unitMismatchCodes = [];
 
         foreach ($meta['mapping'] as $column => $definition) {
             $raw = trim((string) ($fixes[$column] ?? $record['original'][$column] ?? ''));
@@ -722,10 +726,22 @@ final class ProductImportWorkbench
                 continue;
             }
 
-            $values[$code] = $this->applyScalarValue($raw, $definition, (string) ($meta['decimal_separator'] ?? '.'));
+            $unit = (string) ($definition['unit'] ?? 'none');
+            if (! ProductImportFieldCoercion::isUnitPresetCompatible($code, $unit)) {
+                $unitMismatchCodes[] = $code;
+
+                continue;
+            }
+
+            $scalar = $this->applyScalarValue($raw, $definition, (string) ($meta['decimal_separator'] ?? '.'));
+            if ($scalar === null) {
+                continue;
+            }
+
+            $values[$code] = $scalar;
         }
 
-        return $values;
+        return [$values, array_values(array_unique($unitMismatchCodes))];
     }
 
     /**
@@ -733,19 +749,29 @@ final class ProductImportWorkbench
      */
     private function applyScalarValue(string $value, array $definition, string $decimalSeparator): mixed
     {
+        $dataType = (string) ($definition['data_type'] ?? '');
+        if ($dataType === 'boolean') {
+            [$parsed, $bool] = ProductImportFieldCoercion::parseBoolean($value);
+            if (! $parsed) {
+                return null;
+            }
+
+            return $bool;
+        }
+
         $numeric = $this->decimal($value, $decimalSeparator);
         $unit = (string) ($definition['unit'] ?? 'none');
-        $numericType = in_array($definition['data_type'] ?? '', ['decimal', 'integer', 'number', 'float'], true);
+        $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
 
         if ($numeric !== null && ($numericType || $unit !== 'none')) {
             if ($unit !== 'none') {
-                [$factor] = $this->conversion($unit);
+                [$factor] = ProductImportFieldCoercion::conversion($unit);
                 $scaled = (float) $numeric * $factor;
 
-                return ($definition['data_type'] ?? '') === 'integer' ? (int) round($scaled) : $scaled;
+                return $dataType === 'integer' || $dataType === 'number' ? (int) round($scaled) : $scaled;
             }
 
-            return ($definition['data_type'] ?? '') === 'integer' ? (int) round((float) $numeric) : $numeric;
+            return $dataType === 'integer' || $dataType === 'number' ? (int) round((float) $numeric) : $numeric;
         }
 
         return $value;
@@ -768,15 +794,37 @@ final class ProductImportWorkbench
             if (($definition['required'] ?? false) && $value === '') {
                 $errors[] = __('product_import.validation.required', ['field' => $definition['label'] ?? $code]);
             }
-            $numeric = $value === '' ? null : $this->decimal($value, $meta['decimal_separator'] ?? '.');
+
             $unit = (string) ($definition['unit'] ?? 'none');
-            $numericType = in_array($definition['data_type'] ?? '', ['decimal', 'integer', 'number', 'float'], true);
-            if ($value !== '' && ($numericType || $unit !== 'none') && $numeric === null) {
+            if ($unit !== 'none' && $code !== '' && ! ProductImportFieldCoercion::isUnitPresetCompatible($code, $unit)) {
+                [, $resultUnit] = ProductImportFieldCoercion::conversion($unit);
+                $storageUnit = ProductImportFieldCoercion::storageUnitForCode($code) ?? '';
+                $errors[] = __('product_import.validation.unit_mismatch', [
+                    'field' => $definition['label'] ?? $code,
+                    'result_unit' => $this->storageUnitLabel($resultUnit),
+                    'storage_unit' => $this->storageUnitLabel($storageUnit),
+                ]);
+            }
+
+            $dataType = (string) ($definition['data_type'] ?? '');
+            if ($value !== '' && $dataType === 'boolean') {
+                [$parsed, $bool] = ProductImportFieldCoercion::parseBoolean($value);
+                if (! $parsed) {
+                    $errors[] = __('product_import.validation.boolean', ['field' => $definition['label'] ?? $code, 'value' => $value]);
+                } else {
+                    $normalized[] = ($definition['label'] ?? $code).': '.($bool ? 'true' : 'false');
+                }
+            }
+
+            $numeric = $value === '' ? null : $this->decimal($value, $meta['decimal_separator'] ?? '.');
+            $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
+            if ($value !== '' && $dataType !== 'boolean' && ($numericType || $unit !== 'none') && $numeric === null) {
                 $errors[] = __('product_import.validation.number', ['field' => $definition['label'] ?? $code, 'value' => $value]);
-            } elseif ($value !== '' && $numeric !== null && $unit !== 'none') {
-                [$factor, $unitLabel] = $this->conversion($unit);
+            } elseif ($value !== '' && $dataType !== 'boolean' && $numeric !== null && $unit !== 'none' && ProductImportFieldCoercion::isUnitPresetCompatible($code, $unit)) {
+                [$factor, $unitLabel] = ProductImportFieldCoercion::conversion($unit);
                 if ($factor !== 1.0) {
-                    $normalized[] = ($definition['label'] ?? $code).': '.$this->formatNumber((float) $numeric * $factor).' '.$unitLabel;
+                    $displayUnit = $unitLabel === 'm3' ? 'm³' : $unitLabel;
+                    $normalized[] = ($definition['label'] ?? $code).': '.$this->formatNumber((float) $numeric * $factor).' '.$displayUnit;
                 }
             } elseif ($value !== '' && $numeric !== null && $numericType) {
                 $normalized[] = ($definition['label'] ?? $code).': '.$numeric;
@@ -850,20 +898,21 @@ final class ProductImportWorkbench
         return preg_match('/^-?\d+(?:\.\d+)?$/', $normalized) ? $normalized : null;
     }
 
-    private function conversion(string $unit): array
-    {
-        return match ($unit) {
-            'g_to_kg' => [0.001, 'kg'],
-            'mm_to_cm' => [0.1, 'cm'],
-            'cm_to_m' => [0.01, 'm'],
-            'cm3_to_m3' => [0.000001, 'm³'],
-            default => [1.0, ''],
-        };
-    }
-
     private function formatNumber(float $value): string
     {
         return rtrim(rtrim(number_format($value, 6, '.', ''), '0'), '.');
+    }
+
+    private function storageUnitLabel(string $unit): string
+    {
+        if ($unit === '') {
+            return '';
+        }
+
+        $key = 'product_import.storage_unit_labels.'.$unit;
+        $label = __($key);
+
+        return $label !== $key ? $label : $unit;
     }
 
     private function matchesSearch(array $row, string $search): bool

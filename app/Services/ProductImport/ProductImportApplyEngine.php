@@ -139,6 +139,7 @@ final class ProductImportApplyEngine
                     'skip_no_sku' => __('product_import.apply.reason.no_sku'),
                     'skip_sku_exists' => __('product_import.apply.reason.sku_exists'),
                     'skip_file_duplicate' => __('product_import.apply.reason.file_duplicate', ['row' => $decision['first_row']]),
+                    'skip_unit_mismatch' => __('product_import.apply.reason.unit_mismatch'),
                     default => __('product_import.apply.reason.unknown'),
                 },
             );
@@ -206,6 +207,11 @@ final class ProductImportApplyEngine
     {
         if (($row['error_count'] ?? 0) > 0) {
             return ['kind' => 'skip_errors'];
+        }
+
+        $unitMismatchCodes = $row['unit_mismatch_codes'] ?? [];
+        if (is_array($unitMismatchCodes) && $unitMismatchCodes !== []) {
+            return ['kind' => 'skip_unit_mismatch'];
         }
 
         $sku = trim((string) ($row['fields']['sku'] ?? ''));
