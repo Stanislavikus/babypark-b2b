@@ -67,6 +67,8 @@
       'accountId' => $accountId,
       'canAccessSetup' => $canAccessWorkbenchSetup,
       'canAccessStructure' => $canAccessWorkbenchStructure,
+      'canAccessAttributes' => $canAccessWorkbenchAttributes,
+      'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
 
     {{ $this->table }}

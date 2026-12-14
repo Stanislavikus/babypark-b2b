@@ -79,10 +79,6 @@ class ManageAdobeProductsChannel extends Page implements HasTable
 
     public bool $canExecuteRemoteMagentoActions = false;
 
-    public bool $canAccessWorkbenchSetup = false;
-
-    public bool $canAccessWorkbenchStructure = false;
-
     public static function canAccess(array $parameters = []): bool
     {
         $user = Auth::user();

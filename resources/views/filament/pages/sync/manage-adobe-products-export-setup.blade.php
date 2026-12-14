@@ -5,6 +5,8 @@
       'accountId' => $accountId,
       'canAccessSetup' => $canAccessWorkbenchSetup,
       'canAccessStructure' => $canAccessWorkbenchStructure,
+      'canAccessAttributes' => $canAccessWorkbenchAttributes,
+      'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
     <x-filament::section>
       <div class="space-y-2 text-sm text-gray-700 dark:text-gray-200">

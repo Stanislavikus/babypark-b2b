@@ -48,6 +48,7 @@ final class FieldMappingAuthorizationService
         string $syncConfigurationId,
         string $fieldBindingId,
         string $externalFieldKey,
+        ?string $adobeProductAttributeSetId = null,
     ): SyncConfiguration {
         [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
 
@@ -62,6 +63,7 @@ final class FieldMappingAuthorizationService
             $syncConfigurationId,
             $fieldBindingId,
             $externalFieldKey,
+            $adobeProductAttributeSetId,
         );
     }
 
@@ -74,6 +76,7 @@ final class FieldMappingAuthorizationService
         string $externalFieldKey,
         ?string $newFieldBindingId = null,
         ?string $newExternalFieldKey = null,
+        ?string $adobeProductAttributeSetId = null,
     ): SyncConfiguration {
         [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
 
@@ -90,6 +93,7 @@ final class FieldMappingAuthorizationService
             $externalFieldKey,
             $newFieldBindingId,
             $newExternalFieldKey,
+            $adobeProductAttributeSetId,
         );
     }
 
@@ -100,6 +104,7 @@ final class FieldMappingAuthorizationService
         string $syncConfigurationId,
         string $fieldBindingId,
         string $externalFieldKey,
+        ?string $adobeProductAttributeSetId = null,
     ): SyncConfiguration {
         [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
 
@@ -114,6 +119,60 @@ final class FieldMappingAuthorizationService
             $syncConfigurationId,
             $fieldBindingId,
             $externalFieldKey,
+            $adobeProductAttributeSetId,
+        );
+    }
+
+    public function changeScope(
+        User $actor,
+        string $workspaceId,
+        string $connectorAccountId,
+        string $syncConfigurationId,
+        string $fieldBindingId,
+        string $externalFieldKey,
+        ?string $fromAdobeProductAttributeSetId,
+        ?string $toAdobeProductAttributeSetId,
+    ): SyncConfiguration {
+        [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
+
+        if (! $this->canMutate($actor, $workspace)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->resolveSyncConfiguration($account, $syncConfigurationId);
+
+        return $this->mutationService->changeScope(
+            $account,
+            $syncConfigurationId,
+            $fieldBindingId,
+            $externalFieldKey,
+            $fromAdobeProductAttributeSetId,
+            $toAdobeProductAttributeSetId,
+        );
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $actions
+     */
+    public function applyBatch(
+        User $actor,
+        string $workspaceId,
+        string $connectorAccountId,
+        string $syncConfigurationId,
+        array $actions,
+    ): SyncConfiguration {
+        [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
+
+        if (! $this->canMutate($actor, $workspace)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->resolveSyncConfiguration($account, $syncConfigurationId);
+
+        return $this->mutationService->applyBatch(
+            $account,
+            $syncConfigurationId,
+            $actions,
         );
     }
 

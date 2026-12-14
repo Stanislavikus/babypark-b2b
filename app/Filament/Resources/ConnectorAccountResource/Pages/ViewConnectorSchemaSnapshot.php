@@ -413,7 +413,8 @@ class ViewConnectorSchemaSnapshot extends Page implements HasTable
             $mapped = FieldMapping::withoutWorkspaceScope()
                 ->where('sync_configuration_id', $configurationId)
                 ->whereIn('external_field_key', $externalKeys->all())
-                ->count();
+                ->distinct()
+                ->count('external_field_key');
             $summary[] = [
                 'code' => 'mapped',
                 'label' => ConnectorSchemaFieldReadinessPresenter::readinessLabel('mapped'),

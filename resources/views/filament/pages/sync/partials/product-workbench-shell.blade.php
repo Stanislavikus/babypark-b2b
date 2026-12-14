@@ -2,6 +2,8 @@
     $activeView = $activeView ?? 'publication';
     $canAccessSetup = $canAccessSetup ?? false;
     $canAccessStructure = $canAccessStructure ?? false;
+    $canAccessAttributes = $canAccessAttributes ?? false;
+    $workbenchAttributesUrl = $workbenchAttributesUrl ?? null;
 @endphp
 
 <nav
@@ -32,6 +34,20 @@
     >
         {{ __('product_channels.workbench.tabs.overview') }}
     </a>
+
+    @if ($canAccessAttributes && $workbenchAttributesUrl)
+        <a
+            href="{{ $workbenchAttributesUrl }}"
+            @class([
+                'relative -mb-px -ms-px rounded-t-xl border px-5 py-2 text-sm font-medium transition',
+                'z-10 border-gray-200 border-b-white bg-white text-primary-600 shadow-sm dark:border-white/10 dark:border-b-gray-900 dark:bg-gray-900 dark:text-primary-400' => $activeView === 'attributes',
+                'border-transparent bg-gray-50/80 text-gray-500 hover:border-gray-200 hover:bg-gray-100 hover:text-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-white/10 dark:hover:bg-white/10 dark:hover:text-gray-200' => $activeView !== 'attributes',
+            ])
+            data-testid="product-workbench-tab-attributes"
+        >
+            {{ __('product_channels.workbench.tabs.attributes') }}
+        </a>
+    @endif
 
     @if ($canAccessSetup)
         <a
