@@ -172,6 +172,8 @@ final class FieldMappingMutationService
     }
 
     /**
+     * Applies mapping mutations in deterministic order: remove, change_scope, confirm.
+     *
      * @param  list<array<string, mixed>>  $actions
      */
     public function applyBatch(
@@ -179,6 +181,8 @@ final class FieldMappingMutationService
         string $syncConfigurationId,
         array $actions,
     ): SyncConfiguration {
+        $actions = $this->sortBatchActions($actions);
+
         return $this->mutateLocked(
             $account,
             $syncConfigurationId,
@@ -225,6 +229,31 @@ final class FieldMappingMutationService
                 }
             },
         );
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $actions
+     * @return list<array<string, mixed>>
+     */
+    private function sortBatchActions(array $actions): array
+    {
+        $priority = [
+            'remove' => 0,
+            'change_scope' => 1,
+            'confirm' => 2,
+        ];
+
+        usort(
+            $actions,
+            static function (array $left, array $right) use ($priority): int {
+                $leftType = is_string($left['type'] ?? null) ? $left['type'] : '';
+                $rightType = is_string($right['type'] ?? null) ? $right['type'] : '';
+
+                return ($priority[$leftType] ?? 99) <=> ($priority[$rightType] ?? 99);
+            },
+        );
+
+        return $actions;
     }
 
     /**

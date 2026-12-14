@@ -10,6 +10,7 @@ use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionConfiguration;
+use App\Support\Sync\FieldMappingScopeIndex;
 use App\Support\Sync\Preview\Presentation\SyncPreviewFindingReferenceResolver;
 use App\Support\Sync\Preview\Presentation\SyncPreviewPresentationContext;
 use Illuminate\Support\Collection;
@@ -113,6 +114,7 @@ final class SyncPreviewPresentationContextLoader
                 static fn ($entry): array => [
                     'field_binding_id' => $entry->fieldBindingId,
                     'external_field_key' => $entry->externalFieldKey,
+                    'attribute_set_scope' => $entry->attributeSetScope,
                     'option_mappings' => array_map(
                         static fn ($option): array => $option->toRevisionArray(),
                         $entry->optionMappings,
@@ -141,7 +143,7 @@ final class SyncPreviewPresentationContextLoader
 
     /**
      * @param  list<array<string, mixed>>  $mappings
-     * @return array<string, array{external_field_key: string, option_mappings: list<array<string, mixed>>}>
+     * @return array<string, array{external_field_key: string, attribute_set_scope: ?int, option_mappings: list<array<string, mixed>>}>
      */
     private function indexMappings(array $mappings): array
     {
@@ -152,17 +154,20 @@ final class SyncPreviewPresentationContextLoader
                 continue;
             }
 
-            $bindingId = $mapping['field_binding_id'] ?? null;
+            $indexKey = FieldMappingScopeIndex::keyFromMapping($mapping);
             $externalKey = $mapping['external_field_key'] ?? null;
 
-            if (! is_string($bindingId) || $bindingId === '' || ! is_string($externalKey)) {
+            if ($indexKey === null || ! is_string($externalKey)) {
                 continue;
             }
 
+            $scope = $mapping['attribute_set_scope'] ?? null;
+            $scopeInt = is_int($scope) ? $scope : (is_numeric($scope) ? (int) $scope : null);
             $options = $mapping['option_mappings'] ?? [];
 
-            $indexed[$bindingId] = [
+            $indexed[$indexKey] = [
                 'external_field_key' => $externalKey,
+                'attribute_set_scope' => $scopeInt,
                 'option_mappings' => is_array($options) ? $options : [],
             ];
         }

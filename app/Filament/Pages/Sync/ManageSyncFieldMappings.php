@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Sync;
 
 use App\Enums\ConnectorDiscoveryRunStatus;
+use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ConnectorAccountResource;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorDiscoveryRun;
@@ -21,9 +22,11 @@ use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Connectors\ConnectorSafeMessagePresenter;
 use App\Support\Connectors\Exceptions\ConnectorAccountDisabledException;
 use App\Support\Connectors\Exceptions\ConnectorDiscoverySourceResolutionException;
+use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
+use App\Support\Sync\FieldMappingGlobalScopeExternalKeyPolicy;
 use App\Support\Sync\FieldMappingPresentation\FieldMappingSafeMessagePresenter;
 use App\Support\Sync\FieldMappingPresentation\SyncFieldMappingRowPresenter;
 use App\Support\Sync\FieldMappingPresentation\SyncFieldMappingRowState;
@@ -39,6 +42,8 @@ use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -54,6 +59,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     use InteractsWithActions;
     use InteractsWithSchemas;
     use RequiresFreshWorkspaceMappingPermission;
+    use ResolvesMagentoWorkbenchTabAccess;
 
     protected static bool $shouldRegisterNavigation = false;
 
@@ -102,13 +108,40 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     #[Url(as: 'status')]
     public ?string $statusFilter = 'all';
 
+    #[Url(as: 'set')]
+    public ?string $setFilter = 'all';
+
+    public bool $showMagentoWorkbenchShell = false;
+
+    public string $accountNameForWorkbench = '';
+
+    /** @var array<string, string> */
+    public array $attributeSetFilterOptions = [];
+
+    /** @var array<string, list<string>> */
+    public array $setMemberKeys = [];
+
+    public ?string $attributeSetEffectiveSummary = null;
+
+    /** @var list<array<string, mixed>> */
+    public array $attributeSetAttentionRows = [];
+
+    /** @var list<array{id: string, name: string, attribute_count: int, mapped_count: int}> */
+    public array $magentoAttributeSetCards = [];
+
     /** @var list<array<string, mixed>> */
     public array $displayRows = [];
 
     public ?string $progressSummary = null;
 
     /** @var array<string, string> */
+    public array $eligibleBindingOptions = [];
+
+    /** @var array<string, string> */
     public array $externalFieldOptions = [];
+
+    /** @var list<string> */
+    public array $mappedBindingScopes = [];
 
     public static function canAccess(array $parameters = []): bool
     {
@@ -139,7 +172,14 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
         $this->configurationId = $configuration;
         $this->accountName = $resolvedAccount->name;
+        $this->accountNameForWorkbench = $resolvedAccount->name;
         $this->platformName = $resolvedAccount->connectorDefinition->name;
+
+        $this->showMagentoWorkbenchShell = $resolvedAccount->connectorDefinition?->code === 'adobe_commerce';
+
+        if ($this->showMagentoWorkbenchShell) {
+            $this->resolveMagentoWorkbenchTabAccess($this->accountId);
+        }
 
         $this->refreshReadModel();
     }
@@ -150,6 +190,11 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     }
 
     public function updatedStatusFilter(): void
+    {
+        $this->refreshDisplayRows();
+    }
+
+    public function updatedSetFilter(): void
     {
         $this->refreshDisplayRows();
     }
@@ -256,8 +301,11 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         }
     }
 
-    public function confirmMapping(string $fieldBindingId, string $externalFieldKey): void
-    {
+    public function confirmMapping(
+        string $fieldBindingId,
+        string $externalFieldKey,
+        ?string $adobeProductAttributeSetId = null,
+    ): void {
         if (! $this->canMutate || ! $this->discoveryAvailable) {
             abort(403);
         }
@@ -273,6 +321,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $this->configurationId,
                 $fieldBindingId,
                 $externalFieldKey,
+                $adobeProductAttributeSetId,
             );
 
             Notification::make()
@@ -288,8 +337,34 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         $this->refreshReadModel();
     }
 
-    public function removeMapping(string $fieldBindingId, string $externalFieldKey): void
+    public function removeMappingAction(): Action
     {
+        return Action::make('removeMapping')
+            ->requiresConfirmation()
+            ->modalHeading(__('sync_mappings.actions.remove_confirm_heading'))
+            ->modalDescription(function (array $arguments): string {
+                $count = (int) ($arguments['optionMappingCount'] ?? 0);
+
+                return __('sync_mappings.actions.remove_confirm_body', [
+                    'field' => $arguments['internalLabel'] ?? '',
+                    'scope' => $arguments['scopeLabel'] ?? __('sync_mappings.scope.global'),
+                    'count' => $count,
+                ]);
+            })
+            ->action(function (array $arguments): void {
+                $this->removeMapping(
+                    $arguments['fieldBindingId'] ?? '',
+                    $arguments['externalFieldKey'] ?? '',
+                    $arguments['adobeProductAttributeSetId'] ?? null,
+                );
+            });
+    }
+
+    public function removeMapping(
+        string $fieldBindingId,
+        string $externalFieldKey,
+        ?string $adobeProductAttributeSetId = null,
+    ): void {
         if (! $this->canMutate) {
             abort(403);
         }
@@ -305,6 +380,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $this->configurationId,
                 $fieldBindingId,
                 $externalFieldKey,
+                $adobeProductAttributeSetId,
             );
 
             Notification::make()
@@ -318,6 +394,42 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         }
 
         $this->refreshReadModel();
+    }
+
+    public function addMappingAction(): Action
+    {
+        return Action::make('addMapping')
+            ->label(__('sync_mappings.actions.add_mapping'))
+            ->modalHeading(__('sync_mappings.actions.add_mapping_heading'))
+            ->schema([
+                Select::make('adobe_product_attribute_set_id')
+                    ->label(__('sync_mappings.filters.attribute_set'))
+                    ->options(fn (): array => ['global' => __('sync_mappings.scope.global')] + $this->scopedAttributeSetSelectOptions())
+                    ->default('global')
+                    ->native(false)
+                    ->live()
+                    ->afterStateUpdated(function (Set $set): void {
+                        $set('field_binding_id', null);
+                        $set('external_field_key', null);
+                    }),
+                Select::make('field_binding_id')
+                    ->label(__('sync_mappings.columns.catalog_field'))
+                    ->options(fn (Get $get): array => $this->addMappingBindingOptions($get('adobe_product_attribute_set_id')))
+                    ->searchable()
+                    ->required(),
+                Select::make('external_field_key')
+                    ->label(__('sync_mappings.columns.platform_field', ['platform' => $this->platformName]))
+                    ->options(fn (Get $get): array => $this->addMappingExternalFieldOptions($get('adobe_product_attribute_set_id')))
+                    ->searchable()
+                    ->required(),
+            ])
+            ->action(function (array $data): void {
+                $this->performConfirmMapping(
+                    $data['field_binding_id'] ?? '',
+                    $data['external_field_key'] ?? '',
+                    $this->nullableSetId($data['adobe_product_attribute_set_id'] ?? null),
+                );
+            });
     }
 
     public function changeMappingAction(): Action
@@ -342,6 +454,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $fieldBindingId = $arguments['fieldBindingId'] ?? '';
                 $currentExternalFieldKey = $arguments['externalFieldKey'] ?? '';
                 $newExternalFieldKey = $data['external_field_key'] ?? '';
+                $adobeProductAttributeSetId = $arguments['adobeProductAttributeSetId'] ?? null;
 
                 try {
                     if ($currentExternalFieldKey === '') {
@@ -352,6 +465,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                             $this->configurationId,
                             $fieldBindingId,
                             $newExternalFieldKey,
+                            $adobeProductAttributeSetId,
                         );
                     } else {
                         app(FieldMappingAuthorizationService::class)->replace(
@@ -362,6 +476,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                             $fieldBindingId,
                             $currentExternalFieldKey,
                             newExternalFieldKey: $newExternalFieldKey,
+                            adobeProductAttributeSetId: $adobeProductAttributeSetId,
                         );
                     }
 
@@ -377,6 +492,100 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
                 $this->refreshReadModel();
             });
+    }
+
+    public function changeSetAction(): Action
+    {
+        return Action::make('changeSet')
+            ->modalHeading(__('sync_mappings.actions.change_set_heading'))
+            ->modalDescription(function (array $arguments): string {
+                $count = (int) ($arguments['optionMappingCount'] ?? 0);
+
+                if ($count <= 0) {
+                    return '';
+                }
+
+                return __('sync_mappings.actions.change_set_option_values_notice', ['count' => $count]);
+            })
+            ->fillForm(fn (array $arguments): array => [
+                'to_adobe_product_attribute_set_id' => $arguments['adobeProductAttributeSetId'] === null
+                    ? 'global'
+                    : ($arguments['adobeProductAttributeSetId'] ?? 'global'),
+            ])
+            ->schema([
+                Select::make('to_adobe_product_attribute_set_id')
+                    ->label(__('sync_mappings.filters.attribute_set'))
+                    ->options(fn (): array => ['global' => __('sync_mappings.scope.global')] + $this->scopedAttributeSetSelectOptions())
+                    ->native(false),
+            ])
+            ->action(function (array $data, array $arguments): void {
+                if (! $this->canMutate) {
+                    abort(403);
+                }
+
+                $user = Auth::user();
+                abort_unless($user instanceof User, 403);
+
+                try {
+                    app(FieldMappingAuthorizationService::class)->changeScope(
+                        $user,
+                        $this->resolveMappingWorkspace()->id,
+                        $this->accountId,
+                        $this->configurationId,
+                        $arguments['fieldBindingId'] ?? '',
+                        $arguments['externalFieldKey'] ?? '',
+                        $arguments['adobeProductAttributeSetId'] ?? null,
+                        $this->nullableSetId($data['to_adobe_product_attribute_set_id'] ?? null),
+                    );
+
+                    Notification::make()
+                        ->title(__('sync_mappings.notifications.scope_changed'))
+                        ->success()
+                        ->send();
+                } catch (AuthorizationException) {
+                    abort(403);
+                } catch (FieldMappingConflictException|FieldMappingValidationException $exception) {
+                    $this->notifyMappingFailure($exception);
+                }
+
+                $this->refreshReadModel();
+            });
+    }
+
+    protected function performConfirmMapping(
+        string $fieldBindingId,
+        string $externalFieldKey,
+        ?string $adobeProductAttributeSetId,
+    ): void {
+        if (! $this->canMutate || ! $this->discoveryAvailable) {
+            abort(403);
+        }
+
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        try {
+            app(FieldMappingAuthorizationService::class)->confirm(
+                $user,
+                $this->resolveMappingWorkspace()->id,
+                $this->accountId,
+                $this->configurationId,
+                $fieldBindingId,
+                $externalFieldKey,
+                $adobeProductAttributeSetId,
+            );
+
+            Notification::make()
+                ->title(__('sync_mappings.notifications.confirmed'))
+                ->success()
+                ->send();
+        } catch (AuthorizationException) {
+            abort(403);
+        } catch (FieldMappingConflictException|FieldMappingValidationException $exception) {
+            $this->notifyMappingFailure($exception);
+        }
+
+        $this->refreshReadModel();
     }
 
     protected function refreshReadModel(): void
@@ -418,8 +627,259 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         $this->discoveryAvailable = $readModel->discoveryAvailable;
         $this->externalFieldOptions = $this->buildExternalFieldOptions($readModel);
         $this->availableFieldsUrl = $this->buildAvailableFieldsUrl($workspace);
+        $this->setMemberKeys = $readModel->setMemberKeys;
+        $this->eligibleBindingOptions = $this->buildEligibleBindingOptions($readModel);
+        $this->attributeSetFilterOptions = $this->buildAttributeSetFilterOptions($readModel);
+        $this->attributeSetAttentionRows = array_map(
+            static fn ($attention): array => [
+                'label' => $attention->label,
+                'message' => __('sync_mappings.attribute_set_attention.effective_external_key_conflict', [
+                    'set' => $attention->label,
+                ]),
+            ],
+            $readModel->attributeSetAttention,
+        );
+        $this->attributeSetEffectiveSummary = $this->buildAttributeSetEffectiveSummary($readModel);
+        $this->magentoAttributeSetCards = $this->showMagentoWorkbenchShell
+            ? $this->buildMagentoAttributeSetCards($readModel)
+            : [];
+
+        $this->mappedBindingScopes = $this->buildMappedBindingScopes($readModel);
 
         $this->refreshDisplayRows($readModel);
+    }
+
+    /**
+     * @return list<array{id: string, name: string, attribute_count: int, mapped_count: int}>
+     */
+    protected function buildMagentoAttributeSetCards(FieldMappingReadModel $readModel): array
+    {
+        $payload = [];
+
+        foreach ($readModel->internalRows as $row) {
+            if ($row->existingExternalFieldKey === null) {
+                continue;
+            }
+
+            $payload[] = [
+                'field_binding_id' => $row->fieldBindingId,
+                'external_field_key' => $row->existingExternalFieldKey,
+                'attribute_set_scope' => $row->providerAttributeSetScope,
+            ];
+        }
+
+        $cards = [];
+
+        foreach ($readModel->availableSets as $set) {
+            $memberKeys = $readModel->setMemberKeys[$set->adobeProductAttributeSetId] ?? [];
+            $effective = EffectiveFieldMappingResolver::forAttributeSet($payload, $set->providerAttributeSetId);
+            $mappedMemberKeys = [];
+
+            foreach ($effective as $mapping) {
+                $key = $mapping['external_field_key'] ?? null;
+
+                if (is_string($key) && $key !== '' && in_array($key, $memberKeys, true)) {
+                    $mappedMemberKeys[$key] = true;
+                }
+            }
+
+            $cards[] = [
+                'id' => $set->adobeProductAttributeSetId,
+                'name' => $set->label,
+                'attribute_count' => count($memberKeys),
+                'mapped_count' => count($mappedMemberKeys),
+            ];
+        }
+
+        return $cards;
+    }
+
+    public function applyAttributeSetCardFilter(string $setId): void
+    {
+        $this->setFilter = $setId;
+        $this->refreshDisplayRows();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function scopedAttributeSetSelectOptions(): array
+    {
+        $options = [];
+
+        foreach ($this->attributeSetFilterOptions as $id => $label) {
+            if ($id === 'all' || $id === 'global') {
+                continue;
+            }
+
+            $options[$id] = $label;
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function buildAttributeSetFilterOptions(FieldMappingReadModel $readModel): array
+    {
+        $options = [
+            'all' => __('sync_mappings.filters.attribute_set_all'),
+            'global' => __('sync_mappings.scope.global'),
+        ];
+
+        foreach ($readModel->availableSets as $set) {
+            $options[$set->adobeProductAttributeSetId] = $set->label;
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function buildEligibleBindingOptions(FieldMappingReadModel $readModel): array
+    {
+        $options = [];
+
+        foreach ($readModel->eligibleBindings as $binding) {
+            $options[$binding->fieldBindingId] = $binding->label;
+        }
+
+        return $options;
+    }
+
+    protected function buildAttributeSetEffectiveSummary(FieldMappingReadModel $readModel): ?string
+    {
+        $filter = $this->setFilter ?? 'all';
+
+        if ($filter === 'all' || $filter === 'global') {
+            return null;
+        }
+
+        $selectedSet = null;
+
+        foreach ($readModel->availableSets as $set) {
+            if ($set->adobeProductAttributeSetId === $filter) {
+                $selectedSet = $set;
+                break;
+            }
+        }
+
+        if ($selectedSet === null) {
+            return null;
+        }
+
+        $payload = [];
+
+        foreach ($readModel->internalRows as $row) {
+            if ($row->existingExternalFieldKey === null) {
+                continue;
+            }
+
+            $payload[] = [
+                'field_binding_id' => $row->fieldBindingId,
+                'external_field_key' => $row->existingExternalFieldKey,
+                'attribute_set_scope' => $row->providerAttributeSetScope,
+            ];
+        }
+
+        $effective = EffectiveFieldMappingResolver::forAttributeSet($payload, $selectedSet->providerAttributeSetId);
+
+        return __('sync_mappings.attribute_set_effective_summary', [
+            'set' => $selectedSet->label,
+            'count' => count($effective),
+        ]);
+    }
+
+    protected function nullableSetId(mixed $value): ?string
+    {
+        if (! is_string($value) || $value === '' || $value === 'global') {
+            return null;
+        }
+
+        return $value;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function addMappingBindingOptions(mixed $scopeSetId): array
+    {
+        $mappedBindingIds = $this->mappedBindingIdsForScope($scopeSetId);
+        $options = [];
+
+        foreach ($this->eligibleBindingOptions as $bindingId => $label) {
+            if (isset($mappedBindingIds[$bindingId])) {
+                continue;
+            }
+
+            $options[$bindingId] = $label;
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function addMappingExternalFieldOptions(mixed $scopeSetId): array
+    {
+        $setId = $this->nullableSetId(is_string($scopeSetId) ? $scopeSetId : null);
+
+        if ($setId === null) {
+            return $this->externalFieldOptions;
+        }
+
+        $memberKeys = $this->setMemberKeys[$setId] ?? [];
+        $options = [];
+
+        foreach ($memberKeys as $key) {
+            if (FieldMappingGlobalScopeExternalKeyPolicy::isGlobalScopeOnly($key)) {
+                continue;
+            }
+
+            $options[$key] = $this->externalFieldOptions[$key] ?? $key;
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function buildMappedBindingScopes(FieldMappingReadModel $readModel): array
+    {
+        $scopes = [];
+
+        foreach ($readModel->internalRows as $row) {
+            if ($row->existingExternalFieldKey === null) {
+                continue;
+            }
+
+            $scopeKey = $row->adobeProductAttributeSetId ?? 'global';
+            $scopes[] = $row->fieldBindingId.'|'.$scopeKey;
+        }
+
+        return $scopes;
+    }
+
+    protected function mappedBindingIdsForScope(mixed $scopeSetId): array
+    {
+        $targetScopeKey = $this->nullableSetId(is_string($scopeSetId) ? $scopeSetId : null) ?? 'global';
+        $mapped = [];
+
+        foreach ($this->mappedBindingScopes as $scopedKey) {
+            $parts = explode('|', $scopedKey, 2);
+            $bindingId = $parts[0] ?? '';
+            $scope = $parts[1] ?? 'global';
+
+            if ($bindingId !== '' && $scope === $targetScopeKey) {
+                $mapped[$bindingId] = true;
+            }
+        }
+
+        return $mapped;
     }
 
     private function hydrateDiscoveryPresentation(Workspace $workspace, ConnectorAccount $account): void
@@ -479,11 +939,31 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
         $presenter = app(SyncFieldMappingRowPresenter::class);
         $labelsByKey = $this->externalLabelsByKey($readModel);
-        $mappingsByBindingId = $this->mappingsByBindingId($readModel->syncConfigurationId);
+        $mappingIds = [];
+
+        foreach ($readModel->internalRows as $row) {
+            if ($row->fieldMappingId !== null) {
+                $mappingIds[] = $row->fieldMappingId;
+            }
+        }
+
+        $mappingsById = $mappingIds === []
+            ? collect()
+            : FieldMapping::withoutWorkspaceScope()
+                ->whereIn('id', $mappingIds)
+                ->with('fieldBinding.fieldDefinition')
+                ->get()
+                ->keyBy('id');
+
+        $eligibilityResolver = app(FieldOptionMappingEligibilityResolver::class);
 
         $rows = [];
 
         foreach ($readModel->internalRows as $row) {
+            if (! $this->matchesSetFilter($row)) {
+                continue;
+            }
+
             $semanticState = $presenter->semanticState($row, $readModel->discoveryAvailable);
 
             if (! $this->matchesStatusFilter($semanticState)) {
@@ -494,7 +974,9 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 continue;
             }
 
-            $mapping = $mappingsByBindingId[$row->fieldBindingId] ?? null;
+            $mapping = $row->fieldMappingId !== null
+                ? $mappingsById->get($row->fieldMappingId)
+                : null;
 
             $rows[] = $this->serializeRow(
                 $row,
@@ -503,11 +985,13 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $readModel->discoveryAvailable,
                 $labelsByKey,
                 $mapping,
+                $mapping !== null && $eligibilityResolver->isEligibleMapping($mapping),
             );
         }
 
         $this->displayRows = $rows;
         $this->progressSummary = $this->buildProgressSummary($readModel);
+        $this->attributeSetEffectiveSummary = $this->buildAttributeSetEffectiveSummary($readModel);
     }
 
     /**
@@ -589,16 +1073,15 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         ]);
     }
 
-    /**
-     * @return array<string, FieldMapping>
-     */
-    protected function mappingsByBindingId(string $syncConfigurationId): array
+    protected function matchesSetFilter(FieldMappingInternalRow $row): bool
     {
-        return FieldMapping::withoutWorkspaceScope()
-            ->where('sync_configuration_id', $syncConfigurationId)
-            ->get()
-            ->keyBy('field_binding_id')
-            ->all();
+        $filter = $this->setFilter ?? 'all';
+
+        return match ($filter) {
+            'global' => $row->adobeProductAttributeSetId === null,
+            'all' => true,
+            default => $row->adobeProductAttributeSetId === $filter,
+        };
     }
 
     /**
@@ -612,13 +1095,14 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         bool $discoveryAvailable,
         array $labelsByKey,
         ?FieldMapping $mapping = null,
+        bool $optionMappingEligible = false,
     ): array {
         $externalKey = $row->existingExternalFieldKey
             ?? ($discoveryAvailable ? $row->suggestedExternalFieldKey : null);
 
         $optionMappingUrl = null;
 
-        if ($mapping !== null && app(FieldOptionMappingEligibilityResolver::class)->isEligibleMapping($mapping)) {
+        if ($mapping !== null && $optionMappingEligible) {
             $optionMappingUrl = ManageSyncFieldOptionMappings::getUrl([
                 'account' => $this->accountId,
                 'configuration' => $this->configurationId,
@@ -626,8 +1110,15 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             ]);
         }
 
+        $scopeLabel = $row->adobeProductAttributeSetId === null
+            ? __('sync_mappings.scope.global')
+            : ($row->attributeSetLabel ?? __('sync_mappings.scope.set'));
+
         return [
+            'mapping_id' => $row->fieldMappingId,
             'field_binding_id' => $row->fieldBindingId,
+            'adobe_product_attribute_set_id' => $row->adobeProductAttributeSetId,
+            'scope_label' => $scopeLabel,
             'internal_label' => $row->label,
             'external_key' => $externalKey,
             'external_label' => $presenter->effectiveExternalLabel($row, $discoveryAvailable, $labelsByKey),
@@ -641,6 +1132,10 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 default => null,
             },
             'option_mapping_url' => $optionMappingUrl,
+            'option_mapping_count' => $row->optionMappingCount,
+            'attention_reason_label' => $row->attentionReason !== null
+                ? __("sync_mappings.attention.{$row->attentionReason}")
+                : null,
         ];
     }
 

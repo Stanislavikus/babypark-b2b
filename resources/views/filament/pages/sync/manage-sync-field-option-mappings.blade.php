@@ -3,6 +3,9 @@
     <div class="space-y-1">
       <p class="text-sm text-gray-600 dark:text-gray-300">
         {{ $internalFieldLabel }} → {{ $externalFieldLabel }}
+        @if ($mappingScopeLabel)
+          <span class="text-gray-500 dark:text-gray-400">· {{ __('sync_option_mappings.header_scope', ['scope' => $mappingScopeLabel]) }}</span>
+        @endif
       </p>
       <p class="text-xs text-gray-500 dark:text-gray-400">
         {{ $platformName }} · {{ $accountName }}

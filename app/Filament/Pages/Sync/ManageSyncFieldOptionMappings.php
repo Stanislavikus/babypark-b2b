@@ -65,6 +65,8 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
 
     public string $externalFieldLabel = '';
 
+    public ?string $mappingScopeLabel = null;
+
     public bool $canMutate = false;
 
     public bool $externalChoicesResolvable = false;
@@ -364,8 +366,30 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
         $this->internalFieldLabel = $readModel->internalFieldLabel;
         $this->externalFieldLabel = $readModel->externalFieldLabel;
         $this->externalChoicesResolvable = $readModel->externalChoicesResolvable;
+        $this->mappingScopeLabel = $this->resolveMappingScopeLabel();
 
         $this->refreshDisplayRows($readModel);
+    }
+
+    protected function resolveMappingScopeLabel(): ?string
+    {
+        $mapping = FieldMapping::withoutWorkspaceScope()
+            ->with('adobeProductAttributeSet')
+            ->find($this->fieldMappingId);
+
+        if ($mapping === null) {
+            return null;
+        }
+
+        if ($mapping->adobe_product_attribute_set_id === null) {
+            return __('sync_mappings.scope.global');
+        }
+
+        $setName = $mapping->adobeProductAttributeSet?->name;
+
+        return $setName !== null && $setName !== ''
+            ? $setName
+            : __('sync_mappings.scope.set');
     }
 
     protected function refreshDisplayRows(?FieldOptionMappingReadModel $readModel = null): void

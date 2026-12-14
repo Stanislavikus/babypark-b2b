@@ -12,8 +12,12 @@ use App\Enums\ConnectorSchemaScope;
 use App\Enums\ConnectorSchemaSourceKind;
 use App\Enums\ConnectorSchemaVerificationStatus;
 use App\Enums\FieldObjectType;
+use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
+use App\Models\AdobeProductAttributeLineage;
+use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorDefinition;
 use App\Models\ConnectorDiscoveryRun;
@@ -25,6 +29,7 @@ use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Models\Workspace;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
+use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\CanonicalFieldMappingSuggestionProvider;
 use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\FieldMappingReadModelProjector;
@@ -1073,6 +1078,68 @@ class FieldMappingSuggestionReadModelTest extends TestCase
         $this->assertNotNull($row);
         $this->assertSame('archived_mapped_key', $row->existingExternalFieldKey);
         $this->assertTrue($row->needsAttention);
+        $this->assertSame('binding_or_definition_inactive', $row->attentionReason);
+    }
+
+    #[Test]
+    public function archived_mapped_binding_in_attribute_set_scope_projects_with_attention(): void
+    {
+        $this->configureAdobeProductsExportSyncSupportProfile([
+            [SyncDataDomain::Products, SyncSemanticOperation::Export],
+        ]);
+
+        $account = $this->createConnectorAccount(null, [
+            'auth_profile' => 'test_adobe_products_export_sync_support',
+        ]);
+        $configuration = $this->createProductsExportSyncConfiguration($account);
+        $set = $this->suggestionAttributeSet($account, 42, 'Scoped archive set');
+        $this->suggestionSetMembership($account, $set, 'scoped_archived_field');
+        $binding = $this->productVariantBinding('color');
+        $this->publishAuthoritativeSnapshot($account, ['scoped_archived_field', 'color', 'sku']);
+
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'scoped_archived_field',
+            $set->id,
+        );
+
+        $binding->update(['status' => AttributeStatus::Archived]);
+
+        $model = $this->project($account, $configuration);
+        $row = $this->rowForBindingIdInSetScope($model, $binding->id, $set->id);
+
+        $this->assertSame('scoped_archived_field', $row->existingExternalFieldKey);
+        $this->assertTrue($row->needsAttention);
+        $this->assertSame('binding_or_definition_inactive', $row->attentionReason);
+        $this->assertSame($set->id, $row->adobeProductAttributeSetId);
+    }
+
+    #[Test]
+    public function archived_mapped_binding_is_excluded_from_eligible_bindings(): void
+    {
+        $account = $this->createSyncSupportAccount();
+        $configuration = $this->createProductsSyncConfiguration($account);
+        $binding = $this->productVariantBinding('sku');
+        $this->publishAuthoritativeSnapshot($account, ['archived_eligible_key']);
+
+        app(FieldMappingMutationService::class)->confirm(
+            $account,
+            $configuration->id,
+            $binding->id,
+            'archived_eligible_key',
+        );
+
+        $binding->update(['status' => AttributeStatus::Archived]);
+
+        $model = $this->project($account, $configuration);
+
+        $eligibleIds = collect($model->eligibleBindings)
+            ->pluck('fieldBindingId')
+            ->all();
+
+        $this->assertNotContains($binding->id, $eligibleIds);
     }
 
     #[Test]
@@ -1148,6 +1215,75 @@ class FieldMappingSuggestionReadModelTest extends TestCase
         }
 
         $this->fail(sprintf('Row for binding [%s] not found.', $bindingId));
+    }
+
+    private function rowForBindingIdInSetScope(
+        FieldMappingReadModel $model,
+        string $bindingId,
+        string $attributeSetId,
+    ): FieldMappingInternalRow {
+        foreach ($model->internalRows as $row) {
+            if ($row->fieldBindingId === $bindingId && $row->adobeProductAttributeSetId === $attributeSetId) {
+                return $row;
+            }
+        }
+
+        $this->fail(sprintf('Row for binding [%s] in attribute set [%s] not found.', $bindingId, $attributeSetId));
+    }
+
+    private function createProductsExportSyncConfiguration(ConnectorAccount $account): SyncConfiguration
+    {
+        return SyncConfiguration::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'data_domain' => SyncDataDomain::Products,
+            'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Export->value],
+            'operational_state' => SyncConfigurationOperationalState::Enabled,
+            'configuration_revision' => 'suggestion-export-revision',
+        ]);
+    }
+
+    private function suggestionAttributeSet(ConnectorAccount $account, int $providerId, string $name): AdobeProductAttributeSet
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+
+        return AdobeProductAttributeSet::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_set_id' => $providerId,
+            'name' => $name,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    private function suggestionSetMembership(
+        ConnectorAccount $account,
+        AdobeProductAttributeSet $set,
+        string $externalKey,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_id' => abs(crc32($externalKey)),
+            'last_external_field_key' => $externalKey,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'adobe_product_attribute_lineage_id' => $lineage->id,
+            'adobe_product_attribute_set_id' => $set->id,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
     }
 
     private function bindCustomRegistry(array $datasets): void
