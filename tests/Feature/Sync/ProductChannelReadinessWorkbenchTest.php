@@ -22,6 +22,9 @@ use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductChannelWorkbenchReadService;
 use App\Services\Sync\SyncConfigurationService;
+use App\Support\Connectors\Transport\ConnectorTransportDeadline;
+use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
+use App\Support\Connectors\Transport\Dns\DnsResolver;
 use App\Support\Sync\SyncExternalContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
@@ -58,10 +61,30 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $this->seed(WorkspaceSeeder::class);
         $this->seed(ConnectorFoundationSeeder::class);
         $this->seed(WorkspaceRbacPermissionSeeder::class);
-        $this->configureSyncSupportProfile([
+        $this->configureAdobeProductsExportSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Export],
             [SyncDataDomain::Products, SyncSemanticOperation::Export, SyncRunMode::Live],
         ]);
+
+        if (PHP_OS_FAMILY !== 'Linux') {
+            app()->instance(DnsResolver::class, new class implements DnsResolver
+            {
+                public function resolve(string $absoluteHostname, ConnectorTransportDeadline $deadline): DnsResolutionResult
+                {
+                    return new DnsResolutionResult(
+                        success: true,
+                        requestedHostname: $absoluteHostname,
+                        cnameChain: [],
+                        terminalOwner: $absoluteHostname,
+                        addresses: ['127.0.0.1'],
+                        errorReason: null,
+                        timedOut: false,
+                        protocolFailed: false,
+                        cleanupFailed: false,
+                    );
+                }
+            });
+        }
 
         $this->workspace = $this->defaultWorkspace();
         $this->actor = $this->createStaffUser(UserRole::Admin);
@@ -73,6 +96,92 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         ]);
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    #[Test]
+    public function readiness_severity_sorting_loads_with_mixed_preview_outcomes_without_sql_binding_errors(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+
+        $blocked = $this->createProduct('WB-SORT-BLOCKED');
+        $blocked->pivot_outcome = 'blocked';
+        $warning = $this->createProduct('WB-SORT-WARN');
+        $warning->pivot_outcome = 'warning';
+        $ready = $this->createProduct('WB-SORT-READY');
+        $ready->pivot_outcome = 'ready';
+        $notChecked = $this->createProduct('WB-SORT-NONE');
+        $notChecked->pivot_outcome = 'none';
+
+        foreach ([$blocked, $warning, $ready, $notChecked] as $product) {
+            app(ProductChannelSelectionService::class)->add(
+                $this->actor,
+                $this->workspace,
+                $configuration->id,
+                [$product->id],
+            );
+        }
+
+        $this->createCompletedPreviewRun($configuration, [$blocked, $warning, $ready, $notChecked]);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->sortTable('preview_outcome', 'asc')
+            ->assertSeeInOrder([
+                'Product WB-SORT-BLOCKED',
+                'Product WB-SORT-WARN',
+                'Product WB-SORT-NONE',
+                'Product WB-SORT-READY',
+            ]);
+    }
+
+    #[Test]
+    public function add_products_search_finds_workspace_products_before_export_configuration_exists(): void
+    {
+        $account = $this->channelAccount();
+        $product = $this->createProduct('WB-NOCONF-ADD');
+
+        $this->assertNull(
+            SyncConfiguration::withoutWorkspaceScope()
+                ->where('workspace_id', $this->workspace->id)
+                ->where('connector_account_id', $account->id)
+                ->where('data_domain', SyncDataDomain::Products)
+                ->first(),
+        );
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertSet('configurationId', null);
+
+        $page = $component->instance();
+        $this->assertInstanceOf(ManageAdobeProductsChannel::class, $page);
+
+        $search = new \ReflectionMethod(ManageAdobeProductsChannel::class, 'addProductsSearchOptions');
+        $search->setAccessible(true);
+
+        $options = $search->invoke($page, 'WB-NOCONF-ADD');
+        $this->assertArrayHasKey((string) $product->id, $options);
+
+        $component
+            ->callAction('addProducts', ['product_ids' => [$product->id]])
+            ->assertSet('configurationId', fn (?string $id): bool => $id !== null)
+            ->assertSet('selectedProductCount', 1);
+
+        $configuration = SyncConfiguration::withoutWorkspaceScope()
+            ->where('workspace_id', $this->workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->where('data_domain', SyncDataDomain::Products)
+            ->first();
+
+        $this->assertNotNull($configuration);
+        $this->assertDatabaseHas('sync_configuration_product_selections', [
+            'workspace_id' => $this->workspace->id,
+            'sync_configuration_id' => $configuration->id,
+            'product_id' => $product->id,
+        ]);
+
+        $optionsAfter = $search->invoke($component->instance(), 'WB-NOCONF-ADD');
+        $this->assertArrayNotHasKey((string) $product->id, $optionsAfter);
     }
 
     #[Test]
@@ -210,8 +319,12 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
 
         Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
-            ->callAction('addProducts', ['product_ids' => [$foreign->id]])
-            ->assertHasActionErrors(['product_ids']);
+            ->callAction('addProducts', ['product_ids' => [$foreign->id]]);
+
+        $this->assertDatabaseMissing('sync_configuration_product_selections', [
+            'sync_configuration_id' => $configuration->id,
+            'product_id' => $foreign->id,
+        ]);
 
         $this->assertSame(
             $selectionCountBefore,
@@ -421,19 +534,27 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     private function channelAccount(): ConnectorAccount
     {
         return $this->createConnectorAccount(overrides: [
-            'auth_profile' => 'test_sync_support',
+            'auth_profile' => 'test_adobe_products_export_sync_support',
             'connection_status' => ConnectorAccountConnectionStatus::Connected,
         ]);
     }
 
     private function createProductsExportConfiguration(ConnectorAccount $account): SyncConfiguration
     {
-        return app(SyncConfigurationService::class)->create($account, new CreateSyncConfigurationInput(
+        $configuration = app(SyncConfigurationService::class)->create($account, new CreateSyncConfigurationInput(
             dataDomain: SyncDataDomain::Products,
             externalContext: SyncExternalContext::default(),
             enabledOperations: [SyncSemanticOperation::Export],
             operationalState: SyncConfigurationOperationalState::Enabled,
         ));
+
+        SyncConfiguration::withoutWorkspaceScope()
+            ->where('id', $configuration->id)
+            ->update([
+                'connector_execution_configuration' => json_encode(['attribute_set_id' => 4], JSON_THROW_ON_ERROR),
+            ]);
+
+        return $configuration->refresh();
     }
 
     /**

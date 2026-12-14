@@ -93,13 +93,10 @@
     </p>
   @endif
 
-  @if (($canAccessLiveTransfer ?? false) && $selectedProductCount > 0 && ! ($readinessCanTransfer ?? true) && ! ($readinessPollActive ?? false))
-  @php($transferReason = $this->transferDisabledTooltip())
-    @if (filled($transferReason))
-      <p class="text-xs text-gray-600 dark:text-gray-300" data-testid="product-channel-transfer-disabled-reason">
-        {{ $transferReason }}
-      </p>
-    @endif
+  @if (($canAccessLiveTransfer ?? false) && $selectedProductCount > 0 && ! ($readinessCanTransfer ?? true) && ! ($readinessPollActive ?? false) && filled($transferDisabledReasonText ?? null))
+    <p class="text-xs text-gray-600 dark:text-gray-300" data-testid="product-channel-transfer-disabled-reason">
+      {{ $transferDisabledReasonText }}
+    </p>
   @endif
 
   @if ($selectedProductCount > 0)

@@ -2,6 +2,7 @@
   $row = $row ?? null;
 @endphp
 
+<div class="whitespace-normal break-words">
 @if ($row === null)
   <span class="text-sm text-gray-500">—</span>
 @elseif (($row['outcome_label'] ?? '') === __('sync_preview.outcomes.ready'))
@@ -31,3 +32,4 @@
     </div>
   @endif
 @endif
+</div>

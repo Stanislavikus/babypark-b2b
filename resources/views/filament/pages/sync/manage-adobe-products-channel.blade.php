@@ -42,10 +42,8 @@
         @if ($canRunPreview)
           @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
           <span
-            @if (filled($readinessCheckTip))
-              title="{{ $readinessCheckTip }}"
-              aria-label="{{ trim(__('product_channels.workbench.readiness.actions.check').': '.$readinessCheckTip) }}"
-            @endif
+            title="{{ filled($readinessCheckTip) ? $readinessCheckTip : '' }}"
+            aria-label="{{ filled($readinessCheckTip) ? trim(__('product_channels.workbench.readiness.actions.check').': '.$readinessCheckTip) : __('product_channels.workbench.readiness.actions.check') }}"
           >
             <x-filament::button
               size="sm"
@@ -75,10 +73,8 @@
         @if ($canAccessLiveTransfer)
           @php($transferTip = $this->transferDisabledTooltip())
           <span
-            @if (filled($transferTip))
-              title="{{ $transferTip }}"
-              aria-label="{{ trim(__('product_channels.workbench.transfer.action').': '.$transferTip) }}"
-            @endif
+            title="{{ filled($transferTip) ? $transferTip : '' }}"
+            aria-label="{{ filled($transferTip) ? trim(__('product_channels.workbench.transfer.action').': '.$transferTip) : __('product_channels.workbench.transfer.action') }}"
           >
             <x-filament::button
               size="sm"
@@ -123,6 +119,7 @@
       'liveSynchronizedCount' => $liveSynchronizedCount,
       'liveNotAppliedCount' => $liveNotAppliedCount,
       'liveNeedsAttentionCount' => $liveNeedsAttentionCount,
+      'transferDisabledReasonText' => $this->transferDisabledTooltip(),
     ])
 
     @if ($selectedProductCount === 0)

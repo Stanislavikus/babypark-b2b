@@ -378,7 +378,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'row' => $this->worklistRowForProduct((string) $record->id),
                     ])
-                    ->wrap()
                     ->toggleable(),
                 TextColumn::make('is_linked')
                     ->label(__('product_channels.workbench.publication.columns.in_magento'))
@@ -697,27 +696,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->where('sync_configuration_id', $this->configurationId),
             );
 
-        $previewOutcomeSql = $displayedRunId !== null
-            ? '(SELECT sync_run_items.outcome FROM sync_run_items WHERE sync_run_items.product_id = products.id AND sync_run_items.workspace_id = ? AND sync_run_items.sync_run_id = ? LIMIT 1)'
-            : 'NULL';
-        $previewOutcomeBindings = $displayedRunId !== null ? [$workspaceId, $displayedRunId] : [];
+        [$previewOutcomeSql, $previewOutcomeBindings] = $this->previewOutcomeSubquerySql($displayedRunId, $workspaceId);
 
         $query->selectRaw("{$previewOutcomeSql} as preview_outcome", $previewOutcomeBindings);
 
-        $blocked = SyncPreviewOutcome::Blocked->value;
-        $warning = SyncPreviewOutcome::Warning->value;
-        $ready = SyncPreviewOutcome::Ready->value;
+        [$readinessSeveritySql, $readinessSeverityBindings] = $this->readinessSeverityCaseSql($displayedRunId, $workspaceId);
 
-        $query->selectRaw(
-            "CASE
-                WHEN {$previewOutcomeSql} = ? THEN 1
-                WHEN {$previewOutcomeSql} = ? THEN 2
-                WHEN {$previewOutcomeSql} IS NULL THEN 3
-                WHEN {$previewOutcomeSql} = ? THEN 4
-                ELSE 3
-            END as readiness_severity",
-            [...$previewOutcomeBindings, $blocked, ...$previewOutcomeBindings, $warning, ...$previewOutcomeBindings, $ready],
-        );
+        $query->selectRaw("{$readinessSeveritySql} as readiness_severity", $readinessSeverityBindings);
 
         $query = $this->filterByReadiness($query, $this->readinessFilter);
 
@@ -729,6 +714,57 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             'CASE WHEN products.id IN ('.implode(',', array_fill(0, count($trustedLinkedProductIds), '?')).') THEN 1 ELSE 0 END AS is_linked',
             $trustedLinkedProductIds,
         );
+    }
+
+    /**
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private function previewOutcomeSubquerySql(?string $displayedRunId, string $workspaceId): array
+    {
+        if ($displayedRunId === null) {
+            return ['NULL', []];
+        }
+
+        return [
+            '(SELECT sync_run_items.outcome FROM sync_run_items WHERE sync_run_items.product_id = products.id AND sync_run_items.workspace_id = ? AND sync_run_items.sync_run_id = ? LIMIT 1)',
+            [$workspaceId, $displayedRunId],
+        ];
+    }
+
+    /**
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private function readinessSeverityCaseSql(?string $displayedRunId, string $workspaceId): array
+    {
+        [$previewOutcomeSql, $previewOutcomeBindings] = $this->previewOutcomeSubquerySql($displayedRunId, $workspaceId);
+
+        $blocked = SyncPreviewOutcome::Blocked->value;
+        $warning = SyncPreviewOutcome::Warning->value;
+        $ready = SyncPreviewOutcome::Ready->value;
+
+        $sql = "CASE
+                WHEN {$previewOutcomeSql} = ? THEN 1
+                WHEN {$previewOutcomeSql} = ? THEN 2
+                WHEN {$previewOutcomeSql} IS NULL THEN 3
+                WHEN {$previewOutcomeSql} = ? THEN 4
+                ELSE 3
+            END";
+
+        if ($displayedRunId === null) {
+            return [$sql, [$blocked, $warning, $ready]];
+        }
+
+        $bindings = [
+            ...$previewOutcomeBindings,
+            $blocked,
+            ...$previewOutcomeBindings,
+            $warning,
+            ...$previewOutcomeBindings,
+            ...$previewOutcomeBindings,
+            $ready,
+        ];
+
+        return [$sql, $bindings];
     }
 
     /** @return list<int|string> */
@@ -959,9 +995,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = [];
 
         try {
-            $records = $this->getTableRecords();
+            $productIds = $this->selectedProductsQuery()->pluck('products.id')->all();
 
-            if ($records->isEmpty()) {
+            if ($productIds === []) {
                 return;
             }
 
@@ -973,7 +1009,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 $this->accountId,
                 $this->readinessDisplayedRunId,
                 $this->configurationId,
-                $records->pluck('id')->all(),
+                $productIds,
             );
         } finally {
             $this->pageWorklistRowsLoading = false;
@@ -1111,16 +1147,18 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     {
         $term = trim($search);
 
-        if ($term === '' || $this->configurationId === null) {
+        if ($term === '') {
             return [];
         }
 
         $workspaceId = $this->resolveSyncDataSetupLandingWorkspace()->id;
-        $selectedIds = SyncConfigurationProductSelection::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)
-            ->where('sync_configuration_id', $this->configurationId)
-            ->pluck('product_id')
-            ->all();
+        $selectedIds = $this->configurationId === null
+            ? []
+            : SyncConfigurationProductSelection::withoutWorkspaceScope()
+                ->where('workspace_id', $workspaceId)
+                ->where('sync_configuration_id', $this->configurationId)
+                ->pluck('product_id')
+                ->all();
 
         $like = '%'.addcslashes($term, '%_\\').'%';
 

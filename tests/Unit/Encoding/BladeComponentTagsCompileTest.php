@@ -40,9 +40,12 @@ class BladeComponentTagsCompileTest extends TestCase
     #[Test]
     public function filament_sync_blade_views_compile_without_raw_component_tags(): void
     {
+        $paths = $this->syncWorkbenchBladePaths();
+        $this->assertNotEmpty($paths, 'Expected at least one Blade view under resources/views/filament/pages/sync');
+
         $failures = [];
 
-        foreach ($this->syncWorkbenchBladePaths() as $path) {
+        foreach ($paths as $path) {
             $contents = file_get_contents($path);
 
             if ($contents === false) {
