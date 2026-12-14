@@ -807,7 +807,6 @@
     "product_channels.channel.summary": "Products for channel: :selected of :total",
     "product_channels.channel.empty_title": "No products have been selected for this store yet.",
     "product_channels.channel.empty_body": "Choose products from your catalogue that should be prepared for Magento.",
-    "product_channels.channel.select_products": "Select products for Magento",
     "product_channels.channel.selection_permission_required": "An authorized workspace administrator is required to change product selection.",
     "product_channels.channel.open_setup": "Data setup",
     "product_channels.channel.open_preview": "Check readiness",

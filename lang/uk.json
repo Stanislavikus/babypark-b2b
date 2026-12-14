@@ -807,7 +807,6 @@
     "product_channels.channel.summary": "Товари для каналу: :selected із :total",
     "product_channels.channel.empty_title": "Для цього магазину ще не вибрано товари.",
     "product_channels.channel.empty_body": "Виберіть товари з вашого каталогу, які потрібно підготувати для Magento.",
-    "product_channels.channel.select_products": "Вибрати товари для Magento",
     "product_channels.channel.selection_permission_required": "Змінити вибір товарів може уповноважений адміністратор робочого простору.",
     "product_channels.channel.open_setup": "Налаштування даних",
     "product_channels.channel.open_preview": "Перевірити готовність",

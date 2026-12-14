@@ -21,8 +21,6 @@ final class AdobeProductsExportRunStarter
         private readonly SyncPreviewMerchantReadService $previewMerchantReadService,
         private readonly SyncLiveMerchantReadService $liveMerchantReadService,
         private readonly SyncConfigurationLookupService $configurationLookupService,
-        private readonly SyncPreviewAdmissionService $previewAdmissionService,
-        private readonly SyncLiveAdmissionService $liveAdmissionService,
         private readonly SyncActiveRunReadQuery $activeRunReadQuery,
     ) {}
 
@@ -52,7 +50,8 @@ final class AdobeProductsExportRunStarter
                 return AdobeProductsExportRunStartResult::Blocked;
             }
 
-            $this->previewAdmissionService->admit(
+            // Resolved at call time: final service, tests substitute it through the container (Stage2A2MerchantPreviewConformanceTest).
+            app(SyncPreviewAdmissionService::class)->admit(
                 $user,
                 $account,
                 $configuration->id,
@@ -104,7 +103,8 @@ final class AdobeProductsExportRunStarter
                 return AdobeProductsExportRunStartResult::Blocked;
             }
 
-            $this->liveAdmissionService->admit(
+            // Resolved at call time: final service, tests substitute it through the container (Stage2A2MerchantPreviewConformanceTest).
+            app(SyncLiveAdmissionService::class)->admit(
                 $user,
                 $account,
                 $configuration->id,
