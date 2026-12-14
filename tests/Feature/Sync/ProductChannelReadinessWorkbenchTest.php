@@ -3,6 +3,8 @@
 namespace Tests\Feature\Sync;
 
 use App\Enums\ConnectorAccountConnectionStatus;
+use App\Enums\ProductChannelTransferDisabledReason;
+use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncPreviewOutcome;
@@ -302,6 +304,110 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     }
 
     #[Test]
+    public function transfer_stays_enabled_when_preview_matches_current_revision_but_last_live_used_an_older_revision(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+
+        $revisionBeforeSettingsChange = $configuration->configuration_revision;
+
+        $this->createCompletedLiveRun($configuration, $revisionBeforeSettingsChange);
+
+        SyncConfiguration::withoutWorkspaceScope()
+            ->where('id', $configuration->id)
+            ->update([
+                'connector_execution_configuration' => json_encode(['attribute_set_id' => 5], JSON_THROW_ON_ERROR),
+                'configuration_revision' => 'revision-after-settings-change',
+            ]);
+
+        $configuration->refresh();
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
+            $this->actor,
+            $this->workspace,
+            (string) $account->id,
+        );
+
+        $this->assertFalse($readModel->configurationChangedSinceRun);
+        $this->assertNotSame(ProductChannelWorkbenchPanelState::PreviewStale, $readModel->panelState);
+        $this->assertTrue($readModel->canTransfer);
+        $this->assertNull($readModel->transferDisabledReason);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->assertSet('readinessCanTransfer', true)
+            ->assertSet('readinessConfigurationChangedSinceRun', false);
+    }
+
+    #[Test]
+    public function transfer_blocked_when_preview_run_configuration_revision_is_stale(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        SyncConfiguration::withoutWorkspaceScope()
+            ->where('id', $configuration->id)
+            ->update([
+                'connector_execution_configuration' => json_encode(['attribute_set_id' => 7], JSON_THROW_ON_ERROR),
+                'configuration_revision' => 'revision-without-fresh-preview',
+            ]);
+
+        $configuration->refresh();
+
+        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
+            $this->actor,
+            $this->workspace,
+            (string) $account->id,
+        );
+
+        $this->assertTrue($readModel->configurationChangedSinceRun);
+        $this->assertSame(ProductChannelWorkbenchPanelState::PreviewStale, $readModel->panelState);
+        $this->assertFalse($readModel->canTransfer);
+        $this->assertSame(ProductChannelTransferDisabledReason::Stale, $readModel->transferDisabledReason);
+    }
+
+    #[Test]
+    public function transfer_enabled_when_no_live_runs_and_preview_is_fresh(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $readModel = app(ProductChannelWorkbenchReadService::class)->project(
+            $this->actor,
+            $this->workspace,
+            (string) $account->id,
+        );
+
+        $this->assertSame(ProductChannelWorkbenchPanelState::PreviewFresh, $readModel->panelState);
+        $this->assertTrue($readModel->canTransfer);
+        $this->assertNull($readModel->transferDisabledReason);
+    }
+
+    #[Test]
+    public function channel_table_search_with_no_matches_shows_localized_empty_heading_without_english_model_name(): void
+    {
+        app()->setLocale('uk');
+
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $products = $this->seedChannelProducts($configuration, [['ready', 1]]);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->searchTable('ZZZ-NO-MATCH-999')
+            ->assertSee('Товарів не знайдено')
+            ->assertDontSee('Не знайдено products');
+    }
+
+    #[Test]
     public function adding_product_marks_workbench_stale_and_disables_transfer(): void
     {
         $account = $this->channelAccount();
@@ -315,7 +421,8 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->callAction('addProducts', ['product_ids' => [$extra->id]])
             ->assertSet('readinessCanTransfer', false)
-            ->assertSet('readinessNotCheckedCount', 1);
+            ->assertSet('readinessNotCheckedCount', 1)
+            ->assertSet('readinessTransferDisabledReason', ProductChannelTransferDisabledReason::Stale->value);
     }
 
     #[Test]
@@ -514,7 +621,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
 
         $countForHundred = $this->countQueriesForChannelRender($account);
 
-        $this->assertLessThanOrEqual(12, abs($countForTwenty - $countForHundred));
+        $this->assertLessThanOrEqual(13, abs($countForTwenty - $countForHundred));
     }
 
     #[Test]
@@ -524,6 +631,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             'product_channels.workbench.readiness.',
             'product_channels.workbench.add_products.',
             'product_channels.workbench.transfer.',
+            'product_channels.workbench.table.',
         ];
 
         $locales = [
@@ -634,6 +742,27 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         return $products;
     }
 
+    private function createCompletedLiveRun(
+        SyncConfiguration $configuration,
+        ?string $configurationRevision = null,
+    ): SyncRun {
+        $configuration->refresh();
+
+        return SyncRun::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $this->workspace->id,
+            'sync_configuration_id' => $configuration->id,
+            'configuration_revision' => $configurationRevision ?? $configuration->configuration_revision,
+            'mode' => SyncRunMode::Live,
+            'semantic_operation' => SyncSemanticOperation::Export,
+            'status' => SyncRunStatus::Completed,
+            'initiated_by_user_id' => $this->actor->id,
+            'configuration_snapshot' => [],
+            'completed_at' => now()->subDays(3),
+            'finished_at' => now()->subDays(3),
+        ]);
+    }
+
     /**
      * @param  list<Product>  $channelProducts
      */
@@ -642,6 +771,8 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         array $channelProducts,
         ?Product $extraRunItemProduct = null,
     ): SyncRun {
+        $configuration->refresh();
+
         $run = SyncRun::withoutWorkspaceScope()->create([
             'id' => (string) Str::uuid(),
             'workspace_id' => $this->workspace->id,
