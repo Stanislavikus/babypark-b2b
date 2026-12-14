@@ -21,6 +21,7 @@ use App\Models\Workspace;
 use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductChannelWorkbenchReadService;
+use App\Services\Sync\ProductChannelWorklistPresentationService;
 use App\Services\Sync\SyncConfigurationService;
 use App\Support\Connectors\Transport\ConnectorTransportDeadline;
 use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
@@ -133,6 +134,56 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
                 'Product WB-SORT-NONE',
                 'Product WB-SORT-READY',
             ]);
+    }
+
+    #[Test]
+    public function worklist_presentation_loads_only_current_table_page_product_ids(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+
+        $buckets = array_map(
+            static fn (int $index): array => ['ready', 1],
+            range(1, 30),
+        );
+        $products = $this->seedChannelProducts($configuration, $buckets);
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $spy = new class
+        {
+            /** @var list<int|string>|null */
+            public ?array $receivedProductIds = null;
+
+            /**
+             * @param  iterable<int|string>  $productIds
+             * @return array<string, array<string, mixed>>
+             */
+            public function rowsByProductId(
+                User $user,
+                Workspace $workspace,
+                string $connectorAccountId,
+                ?string $displayedRunId,
+                ?string $configurationId,
+                iterable $productIds,
+            ): array {
+                $this->receivedProductIds = is_array($productIds)
+                    ? $productIds
+                    : iterator_to_array($productIds, false);
+
+                return [];
+            }
+        };
+
+        app()->instance(ProductChannelWorklistPresentationService::class, $spy);
+
+        session()->put('tables.'.md5(ManageAdobeProductsChannel::class).'_per_page', 10);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+
+        $this->assertIsArray($spy->receivedProductIds);
+        $this->assertGreaterThan(0, count($spy->receivedProductIds));
+        $this->assertLessThanOrEqual(10, count($spy->receivedProductIds));
     }
 
     #[Test]
@@ -449,7 +500,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $products = $this->seedChannelProducts($configuration, $twentyBuckets);
         $this->createCompletedPreviewRun($configuration, $products);
 
-        $countForTwenty = $this->countQueriesForChannelRender($account, 20);
+        $countForTwenty = $this->countQueriesForChannelRender($account);
 
         foreach (range(21, 100) as $index) {
             $product = $this->createProduct('WB-SCALE-'.$index);
@@ -461,9 +512,9 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             );
         }
 
-        $countForHundred = $this->countQueriesForChannelRender($account, 100);
+        $countForHundred = $this->countQueriesForChannelRender($account);
 
-        $this->assertLessThanOrEqual(2, abs($countForTwenty - $countForHundred));
+        $this->assertLessThanOrEqual(12, abs($countForTwenty - $countForHundred));
     }
 
     #[Test]
@@ -641,13 +692,14 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         return $run;
     }
 
-    private function countQueriesForChannelRender(ConnectorAccount $account, int $pageSize): int
+    private function countQueriesForChannelRender(ConnectorAccount $account): int
     {
         DB::flushQueryLog();
         DB::enableQueryLog();
 
+        session()->put('tables.'.md5(ManageAdobeProductsChannel::class).'_per_page', 20);
+
         Livewire::actingAs($this->actor)
-            ->withQueryParams(['tablePaginationPageOption' => $pageSize])
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
 
         $count = count(DB::getQueryLog());

@@ -503,7 +503,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ])
             ->recordActionsColumnLabel(view('filament.pages.sync.partials.product-workbench-action-column-label'))
             ->recordActionsAlignment('start')
-            ->paginated([20, 50, 100])
+            ->paginated([10, 20, 50, 100])
             ->defaultPaginationPageOption(20)
             ->defaultSort('readiness_severity');
     }
@@ -995,9 +995,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = [];
 
         try {
-            $productIds = $this->selectedProductsQuery()->pluck('products.id')->all();
+            $records = $this->getTableRecords();
 
-            if ($productIds === []) {
+            if ($records->isEmpty()) {
                 return;
             }
 
@@ -1009,7 +1009,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 $this->accountId,
                 $this->readinessDisplayedRunId,
                 $this->configurationId,
-                $productIds,
+                $records->pluck('id')->all(),
             );
         } finally {
             $this->pageWorklistRowsLoading = false;
