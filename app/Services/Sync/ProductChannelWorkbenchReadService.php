@@ -49,8 +49,7 @@ final class ProductChannelWorkbenchReadService
         $counts = $this->channelOutcomeCounts($workspace, $configurationId, $previewRead?->displayedRunId);
 
         $previewPageState = $previewRead?->pageState ?? SyncPreviewMerchantPageState::ConfigurationAbsent;
-        $configurationChangedSinceRun = ($previewRead?->configurationChangedSinceRun ?? false)
-            || ($liveRead?->configurationChangedSinceRun ?? false);
+        $previewConfigurationChangedSinceRun = $previewRead?->configurationChangedSinceRun ?? false;
         $hasChannelProductsWithoutRunItem = $counts['not_checked'] > 0
             && $previewRead?->pageState === SyncPreviewMerchantPageState::Completed;
 
@@ -67,7 +66,7 @@ final class ProductChannelWorkbenchReadService
         $panelState = $this->resolvePanelState(
             $previewRead,
             $liveRead,
-            $configurationChangedSinceRun,
+            $previewConfigurationChangedSinceRun,
             $hasChannelProductsWithoutRunItem,
         );
 
@@ -85,7 +84,7 @@ final class ProductChannelWorkbenchReadService
             $liveEligible,
             $liveRead,
             $previewRead,
-            $configurationChangedSinceRun,
+            $previewConfigurationChangedSinceRun,
             $hasChannelProductsWithoutRunItem,
             $counts,
         );
@@ -113,7 +112,7 @@ final class ProductChannelWorkbenchReadService
             pollActive: $pollActive,
             displayedRunId: $previewRead?->displayedRunId,
             configurationId: $configurationId,
-            configurationChangedSinceRun: $configurationChangedSinceRun,
+            configurationChangedSinceRun: $previewConfigurationChangedSinceRun,
             hasChannelProductsWithoutRunItem: $hasChannelProductsWithoutRunItem,
             totalInChannel: $counts['total'],
             readyCount: $counts['ready'],

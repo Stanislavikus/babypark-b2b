@@ -445,12 +445,14 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->slideOver()
             )
             ->searchPlaceholder(__('product_channels.workbench.search_placeholder'))
+            ->emptyStateHeading(__('product_channels.workbench.table.empty_state_heading'))
             ->recordUrl(null)
             ->recordAction('openProduct')
             ->bulkActions([
                 BulkActionGroup::make([
                     BulkAction::make('removeFromChannelBulk')
                         ->label(__('product_channels.actions.remove'))
+                        ->modalDescription(__('product_channels.actions.remove_description'))
                         ->icon('heroicon-o-trash')
                         ->color('gray')
                         ->visible(fn (): bool => $this->canManageSelection)
@@ -487,6 +489,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->color('gray')
                     ->visible(fn (): bool => $this->canManageSelection)
                     ->requiresConfirmation()
+                    ->modalDescription(__('product_channels.actions.remove_description'))
                     ->action(fn (Product $record) => $this->removeProduct($record)),
                 Action::make('readinessDetails')
                     ->label(__('product_channels.workbench.readiness.actions.details'))
@@ -1036,11 +1039,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->label(__('product_channels.workbench.add_products.action'))
             ->visible(fn (): bool => $this->canManageSelection)
             ->slideOver()
+            ->modalSubmitActionLabel(__('product_channels.workbench.add_products.submit'))
             ->schema([
                 Select::make('product_ids')
                     ->label(__('product_channels.workbench.add_products.field_label'))
                     ->multiple()
                     ->searchable()
+                    ->noSearchResultsMessage(__('product_channels.workbench.add_products.no_search_results'))
                     ->getSearchResultsUsing(fn (string $search): array => $this->addProductsSearchOptions($search))
                     ->getOptionLabelsUsing(fn (array $values): array => $this->addProductsOptionLabels($values))
                     ->required()
