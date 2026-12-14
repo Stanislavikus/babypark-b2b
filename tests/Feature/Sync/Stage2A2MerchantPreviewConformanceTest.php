@@ -963,7 +963,7 @@ class Stage2A2MerchantPreviewConformanceTest extends TestCase
             ->set('worklistFilter', 'all');
 
         $component
-            ->assertSee(__('sync_preview.product_identity.multi_sku', ['count' => 2]))
+            ->assertSee(trans_choice('sync_preview.product_identity.multi_sku', 2, ['count' => 2]))
             ->assertSee('BALIOS-BLK')
             ->assertSee('BALIOS-BEI')
             ->assertSee('Cybex Balios S Lux')

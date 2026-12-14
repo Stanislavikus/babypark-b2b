@@ -254,8 +254,8 @@
         <div class="space-y-2 text-sm">
           <p>{{ __('magento_structure.refresh.last_started', ['time' => $refreshModel['latest_started_at'] ?? '—']) }}</p>
           <p>{{ __('magento_structure.refresh.last_finished', ['time' => $refreshModel['latest_finished_at'] ?? '—']) }}</p>
-          <p>{{ __('magento_structure.refresh.duration', ['ms' => $refreshModel['latest_duration_ms'] ?? '—']) }}</p>
-          <p>{{ __('magento_structure.refresh.status', ['status' => $refreshModel['latest_status'] ?? '—']) }}</p>
+          <p>{{ __('magento_structure.refresh.duration', ['duration' => $refreshModel['latest_duration_display'] ?? '—']) }}</p>
+          <p>{{ __('magento_structure.refresh.status', ['status' => $refreshModel['latest_status_label'] ?? '—']) }}</p>
           @if (! empty($refreshModel['latest_error']))
             <p class="text-danger-600">{{ $refreshModel['latest_error'] }}</p>
           @endif

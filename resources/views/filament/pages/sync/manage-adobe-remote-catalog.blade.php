@@ -16,19 +16,25 @@
         ? [
             [
               'icon' => 'heroicon-o-cube',
+              'label' => __('product_channels.workbench.header.in_magento'),
               'value' => (string) $remoteCatalogTotal,
               'tooltip' => __('product_channels.workbench.overview.catalog_tooltip', ['count' => $remoteCatalogTotal]),
             ],
             [
               'icon' => 'heroicon-o-link-slash',
+              'label' => __('product_channels.workbench.header.unlinked'),
               'value' => (string) $remoteOnlyCount,
               'tooltip' => __('product_channels.workbench.overview.unlinked_tooltip', ['count' => $remoteOnlyCount]),
               'tone' => $remoteOnlyCount > 0 ? 'warning' : null,
             ],
             [
               'icon' => 'heroicon-o-clock',
+              'label' => __('product_channels.workbench.header.read_at'),
               'value' => $capturedAt ?: '—',
-              'tooltip' => __('product_channels.workbench.overview.updated_tooltip', ['time' => $capturedAt ?: '—']),
+              'tooltip' => $capturedAtIsStale
+                ? __('product_channels.workbench.overview.captured_stale_tooltip', ['time' => $capturedAt ?: '—'])
+                : __('product_channels.workbench.overview.updated_tooltip', ['time' => $capturedAt ?: '—']),
+              'tone' => $capturedAtIsStale ? 'warning' : null,
             ],
           ]
         : [

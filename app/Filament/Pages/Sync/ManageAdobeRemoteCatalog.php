@@ -84,6 +84,8 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
 
     public ?string $capturedAt = null;
 
+    public bool $capturedAtIsStale = false;
+
     public bool $entityTrustSectionVisible = false;
 
     public bool $entityTrustCanReviewOrConfirm = false;
@@ -221,6 +223,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                     ->toggleable(),
                 TextColumn::make('remote_type')
                     ->label(__('product_channels.workbench.columns.type'))
+                    ->formatStateUsing(fn (mixed $state): string => $this->remoteTypeLabel($state))
                     ->badge()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -240,7 +243,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                     ->color(fn (mixed $state): string => $state ? 'success' : 'warning'),
                 TextColumn::make('remote_updated_at')
                     ->label(__('product_channels.workbench.columns.updated'))
-                    ->dateTime()
+                    ->dateTime('d.m.Y H:i')
                     ->sortable()
                     ->toggleable(),
             ])
@@ -344,6 +347,8 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                             ->searchable()
                             ->getSearchResultsUsing(fn (?string $search): array => $this->candidateProductOptions($record, $search))
                             ->getOptionLabelUsing(fn (?string $value): ?string => $this->candidateProductLabel($value))
+                            ->noOptionsMessage(fn (): string => $this->linkProductNoOptionsMessage($record))
+                            ->noSearchResultsMessage(fn (): string => $this->linkProductNoSearchResultsMessage($record))
                             ->required(),
                     ])
                     ->action(function (RemoteCatalogSnapshotItem $record, array $data): void {
@@ -632,6 +637,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                         ->placeholder('—'),
                     TextEntry::make('remote_type')
                         ->label(__('product_channels.workbench.columns.type'))
+                        ->formatStateUsing(fn (mixed $state): string => $this->remoteTypeLabel($state))
                         ->placeholder('—'),
                     TextEntry::make('remote_status')
                         ->label(__('product_channels.workbench.columns.magento_status'))
@@ -646,7 +652,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                         ->color(fn (mixed $state): string => $state ? 'success' : 'warning'),
                     TextEntry::make('remote_updated_at')
                         ->label(__('product_channels.workbench.columns.updated'))
-                        ->dateTime()
+                        ->dateTime('d.m.Y H:i')
                         ->placeholder('—'),
                 ])
                 ->columns(2),
@@ -760,15 +766,54 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
             return [];
         }
 
-        return RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+        $types = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
             ->where('workspace_id', $this->resolveSyncDataSetupLandingWorkspace()->id)
             ->where('snapshot_id', $this->snapshotId)
             ->whereNotNull('remote_type')
             ->where('remote_type', '!=', '')
             ->distinct()
             ->orderBy('remote_type')
-            ->pluck('remote_type', 'remote_type')
+            ->pluck('remote_type')
             ->all();
+
+        $options = [];
+        foreach ($types as $type) {
+            $options[(string) $type] = $this->remoteTypeLabel($type);
+        }
+
+        return $options;
+    }
+
+    private function remoteTypeLabel(mixed $state): string
+    {
+        $type = is_string($state) ? strtolower(trim($state)) : '';
+
+        if ($type === '') {
+            return '—';
+        }
+
+        $key = 'product_channels.remote_catalog.types.'.$type;
+        $label = __($key);
+
+        return $label !== $key ? $label : (string) $state;
+    }
+
+    private function linkProductNoOptionsMessage(RemoteCatalogSnapshotItem $record): string
+    {
+        if (strtolower((string) $record->remote_type) === 'simple') {
+            return __('product_channels.remote_catalog.link.no_candidates_simple');
+        }
+
+        return __('product_channels.remote_catalog.link.no_candidates_generic');
+    }
+
+    private function linkProductNoSearchResultsMessage(RemoteCatalogSnapshotItem $record): string
+    {
+        if (strtolower((string) $record->remote_type) === 'simple') {
+            return __('product_channels.remote_catalog.link.no_candidates_simple');
+        }
+
+        return __('product_channels.remote_catalog.link.no_candidates_search');
     }
 
     /** @return array<int|string, string> */
@@ -881,7 +926,9 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         $this->remoteCatalogTotal = $summary->totalCount;
         $this->linkedRemoteCount = $summary->linkedCount;
         $this->remoteOnlyCount = $summary->remoteOnlyCount;
-        $this->capturedAt = $summary->snapshot?->captured_at?->format('d.m.Y H:i');
+        $captured = $summary->snapshot?->captured_at;
+        $this->capturedAt = $captured?->format('d.m.Y H:i');
+        $this->capturedAtIsStale = $captured !== null && $captured->lt(now()->subDay());
         $this->remoteCatalogScanRunning = $summary->scanRunning;
         $user = Auth::user();
         $this->canRefreshRemoteCatalog = $user instanceof User

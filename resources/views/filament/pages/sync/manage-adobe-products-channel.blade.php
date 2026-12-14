@@ -15,7 +15,11 @@
       :status-items="[
         [
           'icon' => 'heroicon-o-check-badge',
-          'value' => $selectedProductCount.' / '.$masterProductCount,
+          'label' => __('product_channels.workbench.header.in_channel'),
+          'value' => __('product_channels.workbench.publication.selected_value', [
+            'selected' => $selectedProductCount,
+            'total' => $masterProductCount,
+          ]),
           'tooltip' => __('product_channels.workbench.publication.selected_tooltip', [
             'selected' => $selectedProductCount,
             'total' => $masterProductCount,

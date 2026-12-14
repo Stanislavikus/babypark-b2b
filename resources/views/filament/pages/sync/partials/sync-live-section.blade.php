@@ -132,7 +132,7 @@
         <x-filament::button
           wire:click="startLive"
           wire:confirm="{{ __('sync_live.confirmation.message') }}"
-          color="danger"
+          color="primary"
           data-testid="sync-live-start"
         >
           {{ __('sync_live.actions.start') }}

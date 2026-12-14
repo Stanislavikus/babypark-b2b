@@ -48,6 +48,9 @@
                     @if (! empty($item['icon']))
                         <x-filament::icon :icon="$item['icon']" class="h-4 w-4 shrink-0" />
                     @endif
+                    @if (! empty($item['label']))
+                        <span class="text-gray-500 dark:text-gray-400">{{ $item['label'] }}</span>
+                    @endif
                     <span class="whitespace-nowrap">{{ $item['value'] ?? '—' }}</span>
                 </span>
             @endforeach
