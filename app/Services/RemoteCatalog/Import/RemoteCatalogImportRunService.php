@@ -5,6 +5,7 @@ namespace App\Services\RemoteCatalog\Import;
 use App\Enums\RemoteCatalog\RemoteCatalogImportDisposition;
 use App\Jobs\RemoteCatalog\ApplyRemoteCatalogImportJob;
 use App\Models\ConnectorAccount;
+use App\Models\RemoteCatalogSnapshot;
 use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\User;
 use App\Models\Workspace;
@@ -12,6 +13,7 @@ use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Support\RemoteCatalog\Import\AdobeRemoteCatalogImportLineFactory;
 use App\Support\RemoteCatalog\Import\RemoteCatalogImportRowResult;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
@@ -119,31 +121,56 @@ final class RemoteCatalogImportRunService
             ]));
         }
 
-        $status = $this->reconcileInterruptedRun($workspace, $account);
-        if (($status['status'] ?? 'none') === 'running') {
-            throw new RuntimeException(__('product_channels.remote_catalog.import.errors.running'));
+        $dispatchLock = Cache::lock($this->dispatchLockKey($workspace, $account), 10);
+
+        try {
+            if (! $dispatchLock->block(3)) {
+                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.parallel'));
+            }
+        } catch (LockTimeoutException) {
+            throw new RuntimeException(__('product_channels.remote_catalog.import.errors.parallel'));
         }
 
-        $items = $this->loadItems($workspace, $account, $snapshotItemIds);
-        $this->assertAllCreatable($workspace, $items);
+        try {
+            $status = $this->reconcileInterruptedRun($workspace, $account);
+            if (($status['status'] ?? 'none') === 'running') {
+                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.running'));
+            }
 
-        $now = now()->toIso8601String();
-        Cache::put($this->stateKey($workspace, $account), [
-            'status' => 'running',
-            'interrupted' => false,
-            'started_at' => $now,
-            'finished_at' => null,
-            'progress_at' => $now,
-            'actor_id' => (string) $actor->getAuthIdentifier(),
-            'item_ids' => $snapshotItemIds,
-            'progress' => [
-                'processed' => 0,
-                'total' => count($snapshotItemIds),
-                'created' => 0,
-                'failed' => 0,
-            ],
-            'rows' => [],
-        ], now()->addDay());
+            $projection = app(AdobeRemoteCatalogProjectionService::class);
+            $snapshot = $projection->currentSnapshot($account);
+            if (! $snapshot instanceof RemoteCatalogSnapshot) {
+                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
+            }
+
+            $items = $this->loadItemsFromSnapshot($workspace, $account, $snapshot, $snapshotItemIds);
+            if ($items->count() !== count($snapshotItemIds)) {
+                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
+            }
+
+            $this->assertAllCreatable($workspace, $items);
+
+            $now = now()->toIso8601String();
+            Cache::put($this->stateKey($workspace, $account), [
+                'status' => 'running',
+                'interrupted' => false,
+                'started_at' => $now,
+                'finished_at' => null,
+                'progress_at' => $now,
+                'actor_id' => (string) $actor->getAuthIdentifier(),
+                'snapshot_id' => (string) $snapshot->id,
+                'item_ids' => $snapshotItemIds,
+                'progress' => [
+                    'processed' => 0,
+                    'total' => count($snapshotItemIds),
+                    'created' => 0,
+                    'failed' => 0,
+                ],
+                'rows' => [],
+            ], now()->addDay());
+        } finally {
+            $dispatchLock->release();
+        }
 
         ApplyRemoteCatalogImportJob::dispatch(
             (string) $workspace->id,
@@ -167,8 +194,7 @@ final class RemoteCatalogImportRunService
                 return;
             }
 
-            $itemIds = is_array($state['item_ids'] ?? null) ? $state['item_ids'] : [];
-            $items = $this->loadItems($workspace, $account, $itemIds);
+            $itemIds = is_array($state['item_ids'] ?? null) ? array_values($state['item_ids']) : [];
             $rows = is_array($state['rows'] ?? null) ? $state['rows'] : [];
             $progress = is_array($state['progress'] ?? null) ? $state['progress'] : [
                 'processed' => 0,
@@ -176,11 +202,31 @@ final class RemoteCatalogImportRunService
                 'created' => 0,
                 'failed' => 0,
             ];
+            $progress['total'] = count($itemIds);
+
+            $snapshot = $this->resolvePinnedSnapshot($workspace, $account, $state);
+            $itemsById = $snapshot instanceof RemoteCatalogSnapshot
+                ? $this->loadItemsFromSnapshot($workspace, $account, $snapshot, $itemIds)->keyBy(static fn (RemoteCatalogSnapshotItem $item): string => (string) $item->id)
+                : collect();
 
             $brandResolver = app()->makeWith(RemoteCatalogImportBrandResolver::class, ['workspace' => $workspace]);
 
-            foreach ($items as $item) {
-                $result = $this->rowExecutor->execute($actor, $workspace, $account, $item, $brandResolver);
+            foreach ($itemIds as $itemId) {
+                $itemId = (string) $itemId;
+                if (! $snapshot instanceof RemoteCatalogSnapshot) {
+                    $result = $this->snapshotUnavailableRowResult($itemId);
+                } elseif (! $itemsById->has($itemId)) {
+                    $result = $this->itemMissingRowResult($itemId);
+                } else {
+                    $result = $this->rowExecutor->execute(
+                        $actor,
+                        $workspace,
+                        $account,
+                        $itemsById->get($itemId),
+                        $brandResolver,
+                    );
+                }
+
                 $rows[] = $this->serializeRowResult($result);
                 $progress['processed'] = (int) ($progress['processed'] ?? 0) + 1;
 
@@ -235,21 +281,83 @@ final class RemoteCatalogImportRunService
 
     public function clearRun(Workspace $workspace, ConnectorAccount $account): void
     {
-        Cache::forget($this->stateKey($workspace, $account));
+        $key = $this->stateKey($workspace, $account);
+        $state = Cache::get($key);
+        if (is_array($state)
+            && ($state['status'] ?? '') === 'running'
+            && ! $this->isHeartbeatStale($state)) {
+            return;
+        }
+
+        Cache::forget($key);
     }
 
     /**
      * @param  list<string>  $snapshotItemIds
+     * @return Collection<int, RemoteCatalogSnapshotItem>
      */
-    private function loadItems(Workspace $workspace, ConnectorAccount $account, array $snapshotItemIds): Collection
-    {
-        $projection = app(AdobeRemoteCatalogProjectionService::class);
-        $snapshot = $projection->currentSnapshot($account);
+    private function loadItemsFromSnapshot(
+        Workspace $workspace,
+        ConnectorAccount $account,
+        RemoteCatalogSnapshot $snapshot,
+        array $snapshotItemIds,
+    ): Collection {
+        if ($snapshotItemIds === []) {
+            return collect();
+        }
 
-        return $projection->itemsQuery($account, $snapshot)
+        abort_unless((string) $snapshot->workspace_id === (string) $workspace->id, 422);
+        abort_unless((string) $snapshot->connector_account_id === (string) $account->id, 422);
+
+        return app(AdobeRemoteCatalogProjectionService::class)
+            ->itemsQuery($account, $snapshot)
             ->whereIn('remote_catalog_snapshot_items.id', $snapshotItemIds)
             ->orderBy('remote_catalog_snapshot_items.name')
             ->get();
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     */
+    private function resolvePinnedSnapshot(
+        Workspace $workspace,
+        ConnectorAccount $account,
+        array $state,
+    ): ?RemoteCatalogSnapshot {
+        $snapshotId = $state['snapshot_id'] ?? null;
+        if (! is_string($snapshotId) || $snapshotId === '') {
+            return null;
+        }
+
+        return RemoteCatalogSnapshot::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->whereKey($snapshotId)
+            ->first();
+    }
+
+    private function itemMissingRowResult(string $snapshotItemId): RemoteCatalogImportRowResult
+    {
+        return new RemoteCatalogImportRowResult(
+            snapshotItemId: $snapshotItemId,
+            sku: '—',
+            name: '—',
+            outcome: RemoteCatalogImportRowResult::OUTCOME_FAILED,
+            messageKey: 'product_channels.remote_catalog.import.result.failed_item_missing',
+            failureCode: 'item_missing',
+        );
+    }
+
+    private function snapshotUnavailableRowResult(string $snapshotItemId): RemoteCatalogImportRowResult
+    {
+        return new RemoteCatalogImportRowResult(
+            snapshotItemId: $snapshotItemId,
+            sku: '—',
+            name: '—',
+            outcome: RemoteCatalogImportRowResult::OUTCOME_FAILED,
+            messageKey: 'product_channels.remote_catalog.import.result.failed_snapshot_unavailable',
+            failureCode: 'snapshot_unavailable',
+        );
     }
 
     /**
@@ -354,6 +462,11 @@ final class RemoteCatalogImportRunService
     private function lockKey(Workspace $workspace, ConnectorAccount $account): string
     {
         return 'remote-catalog-import:lock:'.$workspace->id.':'.$account->id;
+    }
+
+    private function dispatchLockKey(Workspace $workspace, ConnectorAccount $account): string
+    {
+        return 'remote-catalog-import:dispatch-lock:'.$workspace->id.':'.$account->id;
     }
 
     /**

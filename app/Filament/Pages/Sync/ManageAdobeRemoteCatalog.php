@@ -329,6 +329,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
             ->searchPlaceholder(__('product_channels.workbench.search_placeholder'))
             ->recordUrl(null)
             ->recordAction('viewRemoteProduct')
+            ->selectable(fn (): bool => $this->canRemoteCatalogImport())
             ->checkIfRecordIsSelectableUsing(
                 fn (RemoteCatalogSnapshotItem $record): bool => $this->isImportSelectableRecord($record),
             )

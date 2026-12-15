@@ -53,12 +53,25 @@ class RemoteCatalogImportBrandResolverTest extends TestCase
         $actor = $this->createEntityTrustActor($account->workspace);
         $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
 
-        $ids = [];
+        $candidates = [];
         foreach ([['A-1', 901], ['B-1', 902], ['C-1', 903]] as [$sku, $remoteId]) {
             $this->responder->registerProduct($sku, $remoteId, 'simple', ['name' => 'Item '.$sku]);
-            $item = $this->publishRemoteItem($account, (string) $remoteId, $sku, 'Item '.$sku, 'simple');
-            $ids[] = (string) $item->id;
+            $candidates[] = new RemoteCatalogItemCandidate((string) $remoteId, $sku, 'Item '.$sku, 'simple');
         }
+        $scan = app(RemoteCatalogScanService::class)->begin(
+            $account,
+            SyncDataDomain::Products,
+            app(AdobeConnectorAccountTargetSnapshotResolver::class)->resolve($account)->toEnvelopeArray(),
+            count($candidates),
+        );
+        app(RemoteCatalogScanService::class)->append($scan, $candidates);
+        app(RemoteCatalogScanService::class)->publish($scan);
+        $ids = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->whereIn('remote_identifier', ['901', '902', '903'])
+            ->pluck('id')
+            ->map(static fn ($id): string => (string) $id)
+            ->all();
 
         $constructionCount = 0;
         $this->app->bind(RemoteCatalogImportBrandResolver::class, function ($app, array $parameters) use (&$constructionCount, $account): RemoteCatalogImportBrandResolver {
