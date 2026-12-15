@@ -872,6 +872,7 @@
     "product_channels.remote_catalog.link.heading": "Связать товар Magento",
     "product_channels.remote_catalog.link.description": "Выберите существующий товар вашего каталога, который соответствует «:name». Связь будет сохранена только после свежей проверки Magento и вашего подтверждения.",
     "product_channels.remote_catalog.link.product_label": "Товар вашего каталога",
+    "product_channels.remote_catalog.link.simple_intro": "Товар Magento: :name · :sku. Для простого товара ищем в платформе товар с таким же SKU.",
     "product_channels.remote_catalog.link.review": "Проверить соответствие",
     "product_channels.remote_catalog.import.actions.import": "Импортировать",
     "product_channels.remote_catalog.import.actions.more": "Ещё действия",
