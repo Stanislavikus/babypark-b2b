@@ -122,7 +122,7 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
     }
 
     #[Test]
-    public function linked_table_row_renders_disabled_record_checkbox_while_creatable_row_does_not(): void
+    public function linked_table_row_has_no_record_checkbox_while_creatable_row_has_one(): void
     {
         $account = $this->createConnectorAccount();
         $this->prepareEntityTrustConfiguration($account);

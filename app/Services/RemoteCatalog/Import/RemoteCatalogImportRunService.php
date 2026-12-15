@@ -112,11 +112,11 @@ final class RemoteCatalogImportRunService
         )));
 
         if ($snapshotItemIds === []) {
-            throw new RuntimeException(__('product_channels.remote_catalog.import.errors.empty_selection'));
+            throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.empty_selection'));
         }
 
         if (count($snapshotItemIds) > self::MAX_ITEMS_PER_RUN) {
-            throw new RuntimeException(__('product_channels.remote_catalog.import.errors.too_many_items', [
+            throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.too_many_items', [
                 'max' => self::MAX_ITEMS_PER_RUN,
             ]));
         }
@@ -125,27 +125,27 @@ final class RemoteCatalogImportRunService
 
         try {
             if (! $dispatchLock->block(3)) {
-                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.parallel'));
+                throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.parallel'));
             }
         } catch (LockTimeoutException) {
-            throw new RuntimeException(__('product_channels.remote_catalog.import.errors.parallel'));
+            throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.parallel'));
         }
 
         try {
             $status = $this->reconcileInterruptedRun($workspace, $account);
             if (($status['status'] ?? 'none') === 'running') {
-                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.running'));
+                throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.running'));
             }
 
             $projection = app(AdobeRemoteCatalogProjectionService::class);
             $snapshot = $projection->currentSnapshot($account);
             if (! $snapshot instanceof RemoteCatalogSnapshot) {
-                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
+                throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
             }
 
             $items = $this->loadItemsFromSnapshot($workspace, $account, $snapshot, $snapshotItemIds);
             if ($items->count() !== count($snapshotItemIds)) {
-                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
+                throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.snapshot_changed'));
             }
 
             $this->assertAllCreatable($workspace, $items);
@@ -425,7 +425,7 @@ final class RemoteCatalogImportRunService
             $line = $this->lineFactory->fromSnapshotItem($item);
             $disposition = $this->classifier->classify($line, (bool) $item->getAttribute('is_linked'), $skuIndex);
             if ($disposition !== RemoteCatalogImportDisposition::Creatable) {
-                throw new RuntimeException(__('product_channels.remote_catalog.import.errors.not_creatable'));
+                throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.not_creatable'));
             }
         }
     }

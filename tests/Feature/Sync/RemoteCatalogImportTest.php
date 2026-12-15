@@ -517,6 +517,53 @@ class RemoteCatalogImportTest extends TestCase
     }
 
     #[Test]
+    public function start_import_does_not_swallow_unexpected_runtime_exceptions_from_dispatch(): void
+    {
+        app()->setLocale('uk');
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('LW-BOOM', 861, 'simple', ['name' => 'Boom row']);
+        $item = $this->publishRemoteItem($account, '861', 'LW-BOOM', 'Boom row', 'simple');
+
+        Queue::fake();
+
+        $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->call('openRemoteCatalogImportDialog', (string) $item->id)
+            ->assertSet('remoteCatalogImportWizard', 'dialog');
+
+        $projection = \Mockery::mock(app(AdobeRemoteCatalogProjectionService::class))->makePartial();
+        $projection->shouldReceive('currentSnapshot')
+            ->andThrow(new RuntimeException('SQLSTATE[HY000] boom'));
+        $this->app->instance(AdobeRemoteCatalogProjectionService::class, $projection);
+
+        $propagatedBoom = false;
+        try {
+            $component->call('startRemoteCatalogImport');
+        } catch (RuntimeException $exception) {
+            if ($exception->getMessage() === 'SQLSTATE[HY000] boom') {
+                $propagatedBoom = true;
+            } else {
+                throw $exception;
+            }
+        }
+
+        $this->assertTrue($propagatedBoom, 'SQLSTATE[HY000] boom should propagate from startRemoteCatalogImport.');
+
+        Notification::assertNotNotified(
+            Notification::make()
+                ->danger()
+                ->title(__('product_channels.remote_catalog.import.errors.title'))
+                ->body('SQLSTATE[HY000] boom'),
+        );
+
+        $component->assertSet('remoteCatalogImportWizard', 'dialog');
+        $component->assertSet('remoteCatalogImportSelection', [(string) $item->id]);
+    }
+
+    #[Test]
     public function import_requires_manage_products_on_server_actions(): void
     {
         $account = $this->createConnectorAccount();

@@ -8,6 +8,7 @@ use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\User;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportAuthorization;
+use App\Services\RemoteCatalog\Import\RemoteCatalogImportDispatchException;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportDispositionCache;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportRunService;
 use Filament\Notifications\Notification;
@@ -113,7 +114,7 @@ trait ManagesAdobeRemoteCatalogImport
             );
         } catch (AuthorizationException) {
             abort(403);
-        } catch (\RuntimeException $exception) {
+        } catch (RemoteCatalogImportDispatchException $exception) {
             $runService = app(RemoteCatalogImportRunService::class);
             $isRunning = ($runService->runStatus($workspace, $account)['status'] ?? 'none') === 'running';
 
