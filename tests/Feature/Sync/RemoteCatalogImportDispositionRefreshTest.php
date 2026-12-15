@@ -18,6 +18,7 @@ use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -139,6 +140,35 @@ class RemoteCatalogImportDispositionRefreshTest extends TestCase
             RemoteCatalogImportDisposition::Linked,
             $after->instance()->importDispositionForRecord($itemB->fresh()),
         );
+    }
+
+    #[Test]
+    public function disposition_resolution_persists_in_database_cache_store_after_generation_bump(): void
+    {
+        config(['cache.default' => 'database']);
+        $this->app['cache']->forgetDriver('database');
+
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('DB-CACHE-1', 1401, 'simple', ['name' => 'Database cache row']);
+        $this->publishRemoteItem($account, '1401', 'DB-CACHE-1', 'Database cache row', 'simple');
+
+        $beforeCount = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->instance()
+            ->remoteCatalogCreatableCount();
+        $this->assertGreaterThan(0, $beforeCount);
+
+        app(RemoteCatalogImportRunService::class)->bumpDispositionGeneration($account->workspace, $account);
+
+        $afterCount = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->instance()
+            ->remoteCatalogCreatableCount();
+
+        $this->assertSame($beforeCount, $afterCount);
+        $this->assertGreaterThan(0, DB::table('cache')->count());
     }
 
     /**
