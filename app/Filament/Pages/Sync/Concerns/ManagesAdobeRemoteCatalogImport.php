@@ -113,6 +113,30 @@ trait ManagesAdobeRemoteCatalogImport
             );
         } catch (AuthorizationException) {
             abort(403);
+        } catch (\RuntimeException $exception) {
+            $runService = app(RemoteCatalogImportRunService::class);
+            $isRunning = ($runService->runStatus($workspace, $account)['status'] ?? 'none') === 'running';
+
+            $notification = Notification::make()
+                ->title(__('product_channels.remote_catalog.import.errors.title'))
+                ->body($exception->getMessage());
+
+            if ($isRunning) {
+                $notification->warning()->send();
+                $this->remoteCatalogImportWizard = 'running';
+                $this->refreshRemoteCatalogImportRunStatus();
+
+                return;
+            }
+
+            $notification->danger()->send();
+            $this->forgetImportDispositionCache();
+            $this->remoteCatalogImportWizard = 'closed';
+            $this->remoteCatalogImportSelection = [];
+            $this->remoteCatalogImportPreview = [];
+            $this->resetTable();
+
+            return;
         }
 
         $this->remoteCatalogImportWizard = 'running';

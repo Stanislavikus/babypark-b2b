@@ -8,6 +8,7 @@ use App\Enums\RemoteCatalog\RemoteCatalogImportDisposition;
 use App\Enums\SyncDataDomain;
 use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeRemoteCatalog;
+use App\Jobs\RemoteCatalog\ApplyRemoteCatalogImportJob;
 use App\Models\ConnectorAccount;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
@@ -35,8 +36,10 @@ use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -396,6 +399,121 @@ class RemoteCatalogImportTest extends TestCase
         Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
             ->call('setRemoteCatalogImportCardFilter', null)
             ->assertSet('remoteCatalogImportCardFilter', null);
+    }
+
+    #[Test]
+    public function start_import_surfaces_snapshot_changed_notification_and_clears_stale_selection(): void
+    {
+        app()->setLocale('uk');
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('LW-STALE-1', 831, 'simple', ['name' => 'Stale row']);
+        $staleItem = $this->publishRemoteItem($account, '831', 'LW-STALE-1', 'Stale row', 'simple');
+        $staleId = (string) $staleItem->id;
+
+        Queue::fake();
+
+        $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->call('openRemoteCatalogImportDialog', $staleId)
+            ->assertSet('remoteCatalogImportSelection', [$staleId]);
+
+        $this->responder->registerProduct('LW-STALE-NEW', 832, 'simple', ['name' => 'Fresh scan only']);
+        $this->publishRemoteItem($account, '832', 'LW-STALE-NEW', 'Fresh scan only', 'simple');
+
+        $component
+            ->call('startRemoteCatalogImport')
+            ->assertNotified(
+                Notification::make()
+                    ->danger()
+                    ->title(__('product_channels.remote_catalog.import.errors.title'))
+                    ->body(__('product_channels.remote_catalog.import.errors.snapshot_changed')),
+            )
+            ->assertSet('remoteCatalogImportWizard', 'closed')
+            ->assertSet('remoteCatalogImportSelection', []);
+
+        $this->assertSame('none', app(RemoteCatalogImportRunService::class)->runStatus($account->workspace, $account)['status']);
+    }
+
+    #[Test]
+    public function second_start_import_while_run_is_active_keeps_wizard_running_and_first_selection(): void
+    {
+        app()->setLocale('uk');
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('LW-RUN-A', 841, 'simple', ['name' => 'Run A']);
+        $this->responder->registerProduct('LW-RUN-B', 842, 'simple', ['name' => 'Run B']);
+        $scan = app(RemoteCatalogScanService::class)->begin(
+            $account,
+            SyncDataDomain::Products,
+            app(AdobeConnectorAccountTargetSnapshotResolver::class)->resolve($account)->toEnvelopeArray(),
+            2,
+        );
+        app(RemoteCatalogScanService::class)->append($scan, [
+            new RemoteCatalogItemCandidate('841', 'LW-RUN-A', 'Run A', 'simple'),
+            new RemoteCatalogItemCandidate('842', 'LW-RUN-B', 'Run B', 'simple'),
+        ]);
+        app(RemoteCatalogScanService::class)->publish($scan);
+        $itemA = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('remote_identifier', '841')
+            ->sole();
+        $itemB = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('remote_identifier', '842')
+            ->sole();
+
+        Queue::fake();
+
+        $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->call('openRemoteCatalogImportDialog', (string) $itemA->id)
+            ->call('openRemoteCatalogImportPreview')
+            ->call('startRemoteCatalogImport')
+            ->assertSet('remoteCatalogImportWizard', 'running');
+
+        $firstItemIds = Cache::get('remote-catalog-import:state:'.$account->workspace_id.':'.$account->id)['item_ids'] ?? null;
+        $this->assertSame([(string) $itemA->id], $firstItemIds);
+
+        $component
+            ->set('remoteCatalogImportSelection', [(string) $itemB->id])
+            ->call('startRemoteCatalogImport')
+            ->assertNotified(
+                Notification::make()
+                    ->warning()
+                    ->title(__('product_channels.remote_catalog.import.errors.title'))
+                    ->body(__('product_channels.remote_catalog.import.errors.running')),
+            )
+            ->assertSet('remoteCatalogImportWizard', 'running');
+
+        $afterItemIds = Cache::get('remote-catalog-import:state:'.$account->workspace_id.':'.$account->id)['item_ids'] ?? null;
+        $this->assertSame($firstItemIds, $afterItemIds);
+    }
+
+    #[Test]
+    public function start_import_from_livewire_queues_job_and_sets_running_status(): void
+    {
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('LW-START', 851, 'simple', ['name' => 'Start row']);
+        $item = $this->publishRemoteItem($account, '851', 'LW-START', 'Start row', 'simple');
+
+        Queue::fake();
+
+        Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->call('openRemoteCatalogImportDialog', (string) $item->id)
+            ->call('startRemoteCatalogImport')
+            ->assertSet('remoteCatalogImportWizard', 'running');
+
+        $this->assertSame('running', app(RemoteCatalogImportRunService::class)->runStatus($account->workspace, $account)['status']);
+        Queue::assertPushed(ApplyRemoteCatalogImportJob::class);
     }
 
     #[Test]

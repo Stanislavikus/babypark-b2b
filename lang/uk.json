@@ -962,6 +962,7 @@
     "product_channels.remote_catalog.import.result.remote_changed": "Не імпортовано: товар у Magento змінився, оновіть список",
     "product_channels.remote_catalog.import.result.already_in_platform": "Вже є в платформі",
     "product_channels.remote_catalog.import.result.failed": "Помилка імпорту",
+    "product_channels.remote_catalog.import.errors.title": "Імпорт не запущено",
     "product_channels.remote_catalog.import.errors.empty_selection": "Не вибрано жодного товару для імпорту.",
     "product_channels.remote_catalog.import.errors.too_many_items": "Оберіть не більше :max товарів за раз.",
     "product_channels.remote_catalog.import.errors.running": "Імпорт уже виконується.",

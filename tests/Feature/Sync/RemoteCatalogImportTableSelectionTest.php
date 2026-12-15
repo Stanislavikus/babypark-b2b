@@ -122,6 +122,76 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
     }
 
     #[Test]
+    public function linked_table_row_renders_disabled_record_checkbox_while_creatable_row_does_not(): void
+    {
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $scan = app(RemoteCatalogScanService::class)->begin(
+            $account,
+            SyncDataDomain::Products,
+            app(AdobeConnectorAccountTargetSnapshotResolver::class)->resolve($account)->toEnvelopeArray(),
+            2,
+        );
+        app(RemoteCatalogScanService::class)->append($scan, [
+            new RemoteCatalogItemCandidate('921', 'CHK-CREATABLE', 'Creatable checkbox row', 'simple'),
+            new RemoteCatalogItemCandidate('922', 'CHK-LINKED', 'Linked checkbox row', 'simple'),
+        ]);
+        app(RemoteCatalogScanService::class)->publish($scan);
+        [, $variant] = $this->createSimpleEntityTrustProduct($account->workspace, 'CHK-LINKED');
+        $membership = WorkspaceUser::query()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('user_id', $actor->id)
+            ->firstOrFail();
+        ExternalRecordLink::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'product_variant_id' => $variant->id,
+            'external_identifier' => 'CHK-LINKED',
+            'trust_origin' => ExternalRecordLinkTrustOrigin::MerchantConfirmed->value,
+            'external_record_discriminator' => '922',
+            'established_by_workspace_user_id' => $membership->id,
+            'established_at' => now(),
+        ]);
+        $creatableItem = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('remote_identifier', '921')
+            ->sole();
+        $linkedItem = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('remote_identifier', '922')
+            ->sole();
+
+        $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id]);
+        $this->assertTrue($component->instance()->isImportSelectableRecord($creatableItem));
+        $this->assertFalse($component->instance()->isImportSelectableRecord($linkedItem));
+
+        $component
+            ->assertSee('Creatable checkbox row')
+            ->assertSee('Linked checkbox row');
+
+        $html = $component->html();
+        preg_match_all('/<tbody\b[^>]*>.*?<\/tbody>/is', $html, $tbodyMatches);
+        $this->assertNotEmpty($tbodyMatches[0], 'Expected table tbody in rendered HTML.');
+        $tbody = $tbodyMatches[0][0];
+        preg_match_all('/<input\b[^>]*\bfi-ta-record-checkbox\b[^>]*>/i', $tbody, $checkboxMatches);
+
+        // Filament 5.7.6 omits the record checkbox entirely when checkIfRecordIsSelectableUsing is false
+        // (@if ($recordIsSelectable) in tables index.blade.php), rather than rendering it disabled.
+        $this->assertCount(1, $checkboxMatches[0], 'Only the creatable row should have a record checkbox.');
+        $this->assertStringNotContainsString(
+            'fi-ta-record-checkbox',
+            $this->tableRowHtmlContaining($tbody, 'CHK-LINKED'),
+        );
+        $this->assertStringContainsString(
+            'fi-ta-record-checkbox',
+            $this->tableRowHtmlContaining($tbody, 'CHK-CREATABLE'),
+        );
+    }
+
+    #[Test]
     public function bulk_import_bar_opens_dialog_for_two_selected_creatable_rows(): void
     {
         app()->setLocale('uk');
@@ -157,6 +227,18 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
             ->call('openRemoteCatalogImportFromTableSelection')
             ->assertSet('remoteCatalogImportWizard', 'dialog')
             ->assertSet('remoteCatalogImportSelection', [(string) $first->id, (string) $second->id]);
+    }
+
+    private function tableRowHtmlContaining(string $tbodyHtml, string $needle): string
+    {
+        preg_match_all('/<tr\b[^>]*>.*?<\/tr>/is', $tbodyHtml, $rowMatches);
+        foreach ($rowMatches[0] as $rowHtml) {
+            if (str_contains($rowHtml, $needle)) {
+                return $rowHtml;
+            }
+        }
+
+        $this->fail('Could not find table row containing '.$needle);
     }
 
     private function publishRemoteItem(ConnectorAccount $account, string $remoteIdentifier, string $sku, string $name, string $type): RemoteCatalogSnapshotItem

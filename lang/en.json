@@ -961,6 +961,7 @@
     "product_channels.remote_catalog.import.result.remote_changed": "Not imported: Magento product changed; refresh the list",
     "product_channels.remote_catalog.import.result.already_in_platform": "Already in platform",
     "product_channels.remote_catalog.import.result.failed": "Import error",
+    "product_channels.remote_catalog.import.errors.title": "Import was not started",
     "product_channels.remote_catalog.import.errors.empty_selection": "No products selected for import.",
     "product_channels.remote_catalog.import.errors.too_many_items": "Select no more than :max products at once.",
     "product_channels.remote_catalog.import.errors.running": "Import is already running.",
