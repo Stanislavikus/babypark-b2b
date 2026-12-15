@@ -8,6 +8,7 @@ use App\Models\Workspace;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportSkuIndex;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -84,5 +85,82 @@ class RemoteCatalogImportSkuIndexTest extends TestCase
                 $sku,
             );
         }
+    }
+
+    #[Test]
+    public function build_resolves_numeric_and_leading_zero_skus_distinctly(): void
+    {
+        $productHundred = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => '100200',
+            'name' => 'Numeric hundred',
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'product_id' => $productHundred->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => '100200',
+            'is_active' => true,
+            'base_price_cache' => 1,
+        ]);
+
+        Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => '00123',
+            'name' => 'Leading zero',
+            'is_active' => true,
+        ]);
+
+        $index = RemoteCatalogImportSkuIndex::build($this->workspace, ['100200', '00123', '123']);
+
+        $hundredMatches = $index->exactMatches('100200');
+        $this->assertNotEmpty($hundredMatches);
+        $this->assertTrue(
+            collect($hundredMatches)->contains(static fn ($match): bool => $match->matchedSku === '100200'),
+        );
+
+        $leadingZeroMatches = $index->exactMatches('00123');
+        $this->assertNotEmpty($leadingZeroMatches);
+        $this->assertSame('00123', $leadingZeroMatches[0]->matchedSku);
+
+        $this->assertSame([], $index->exactMatches('123'));
+    }
+
+    #[Test]
+    public function build_binds_numeric_skus_as_strings_in_where_in_queries(): void
+    {
+        $sqlite = DB::connection();
+        $connection = \Mockery::mock($sqlite)->makePartial();
+        $connection->shouldReceive('getDriverName')->andReturn('mysql');
+        DB::partialMock()->shouldReceive('connection')->andReturn($connection);
+
+        Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => '100200',
+            'name' => 'Numeric',
+            'is_active' => true,
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        RemoteCatalogImportSkuIndex::build($this->workspace, ['100200']);
+
+        $bindings = [];
+        foreach (DB::getQueryLog() as $query) {
+            foreach ($query['bindings'] as $binding) {
+                $bindings[] = $binding;
+            }
+        }
+
+        DB::disableQueryLog();
+
+        $this->assertContains('100200', $bindings, '', true);
+        $this->assertNotContains(100200, $bindings, '', true);
     }
 }

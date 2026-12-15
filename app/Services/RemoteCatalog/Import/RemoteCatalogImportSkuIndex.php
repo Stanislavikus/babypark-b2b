@@ -38,7 +38,7 @@ final class RemoteCatalogImportSkuIndex
         }
 
         $chunkSize = max(1, $whereInChunk ?? self::WHERE_IN_CHUNK);
-        $skuList = array_keys($trimmedSkus);
+        $skuList = array_map('strval', array_keys($trimmedSkus));
         $index = [];
 
         foreach (array_chunk($skuList, $chunkSize) as $chunk) {
