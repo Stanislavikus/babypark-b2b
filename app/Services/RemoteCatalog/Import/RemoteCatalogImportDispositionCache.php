@@ -48,9 +48,7 @@ final class RemoteCatalogImportDispositionCache
         return 'remote-catalog-import:dispositions:'
             .$workspace->id.':'
             .$account->id.':'
-            .self::dispositionGeneration($workspace, $account).':'
-            .($snapshotId ?? 'none').':'
-            .$fingerprint;
+            .hash('sha256', self::dispositionGeneration($workspace, $account).'|'.($snapshotId ?? 'none').'|'.$fingerprint);
     }
 
     /**
