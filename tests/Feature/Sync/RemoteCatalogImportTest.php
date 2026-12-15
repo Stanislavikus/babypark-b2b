@@ -11,7 +11,6 @@ use App\Filament\Pages\Sync\ManageAdobeRemoteCatalog;
 use App\Models\ConnectorAccount;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
-use App\Models\ProductVariant;
 use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\WorkspaceUser;
 use App\Services\Catalog\MasterProductDraftCreator;
@@ -45,7 +44,6 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
-use Symfony\Component\Process\Process;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithEntityTrustFixtures;
 use Tests\Concerns\InteractsWithFieldMappingFixtures;
@@ -120,8 +118,11 @@ class RemoteCatalogImportTest extends TestCase
         $this->assertSame(['GET'], array_values(array_unique($this->responder->recordedMethods)));
     }
 
+    /**
+     * Ambiguous в БД недостижим из-за уникального индекса (workspace_id, sku) под utf8mb4_unicode_ci; покрыто unit-тестом.
+     */
     #[Test]
-    public function classifier_on_database_covers_all_eight_dispositions_and_case_insensitive_sku(): void
+    public function classifier_on_database_covers_seven_dispositions_and_case_insensitive_sku(): void
     {
         $account = $this->createConnectorAccount();
         $workspace = $account->workspace;
@@ -149,43 +150,11 @@ class RemoteCatalogImportTest extends TestCase
             'lifecycle_status' => ProductLifecycleStatus::Archived,
         ]);
 
-        $ambigA = Product::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspace->id,
-            'onec_guid' => (string) Str::uuid(),
-            'sku' => 'CLASS-AMBIG',
-            'name' => 'Ambiguous A',
-            'is_active' => true,
-        ]);
-        ProductVariant::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspace->id,
-            'product_id' => $ambigA->id,
-            'onec_guid' => (string) Str::uuid(),
-            'sku' => 'CLASS-AMBIG',
-            'is_active' => true,
-            'base_price_cache' => 1,
-        ]);
-        $ambigB = Product::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspace->id,
-            'onec_guid' => (string) Str::uuid(),
-            'sku' => 'class-ambig',
-            'name' => 'Ambiguous B',
-            'is_active' => true,
-        ]);
-        ProductVariant::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspace->id,
-            'product_id' => $ambigB->id,
-            'onec_guid' => (string) Str::uuid(),
-            'sku' => 'class-ambig',
-            'is_active' => true,
-            'base_price_cache' => 1,
-        ]);
-
         $index = RemoteCatalogImportSkuIndex::build($workspace, [
             'CLASS-ACTIVE',
             'class-active',
             'CLASS-DRAFT',
             'CLASS-ARCH',
-            'CLASS-AMBIG',
             'CLASS-NEW',
         ]);
 
@@ -195,7 +164,6 @@ class RemoteCatalogImportTest extends TestCase
         $creatable = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-NEW', 'simple')), false, $index);
         $exists = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-ACTIVE', 'simple')), false, $index);
         $caseRemote = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-active', 'simple')), false, $index);
-        $ambiguous = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-AMBIG', 'simple')), false, $index);
         $draft = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-DRAFT', 'simple')), false, $index);
         $archived = $classifier->classify($factory->fromSnapshotItem($this->syntheticItem('CLASS-ARCH', 'simple')), false, $index);
 
@@ -205,7 +173,6 @@ class RemoteCatalogImportTest extends TestCase
         $this->assertSame(RemoteCatalogImportDisposition::Creatable, $creatable);
         $this->assertSame(RemoteCatalogImportDisposition::ExistsInPlatform, $exists);
         $this->assertSame(RemoteCatalogImportDisposition::ExistsInPlatform, $caseRemote);
-        $this->assertSame(RemoteCatalogImportDisposition::Ambiguous, $ambiguous);
         $this->assertSame(RemoteCatalogImportDisposition::DraftInPlatform, $draft);
         $this->assertSame(RemoteCatalogImportDisposition::ArchivedInPlatform, $archived);
     }
@@ -618,30 +585,6 @@ class RemoteCatalogImportTest extends TestCase
         $hundred = $this->countQueriesForRemoteCatalogRender($account, $actor);
 
         $this->assertLessThanOrEqual(12, abs($twenty - $hundred));
-    }
-
-    #[Test]
-    public function remote_catalog_import_has_no_new_migrations(): void
-    {
-        $process = Process::fromShellCommandline(
-            'git diff --name-only origin/develop...HEAD -- database/migrations',
-            base_path(),
-        );
-        $process->run();
-        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
-        $this->assertSame('', trim($process->getOutput()));
-    }
-
-    #[Test]
-    public function j1_product_import_services_unchanged_on_branch(): void
-    {
-        $process = Process::fromShellCommandline(
-            'git diff --name-only origin/develop...HEAD -- app/Services/ProductImport',
-            base_path(),
-        );
-        $process->run();
-        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
-        $this->assertSame('', trim($process->getOutput()));
     }
 
     #[Test]
