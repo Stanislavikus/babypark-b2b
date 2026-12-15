@@ -2,6 +2,8 @@
 
 namespace App\Filament\Pages\Sync;
 
+use App\Enums\RemoteCatalog\RemoteCatalogImportDisposition;
+use App\Filament\Pages\Sync\Concerns\ManagesAdobeRemoteCatalogImport;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
 use App\Models\AdobeProductAttributeSet;
@@ -13,6 +15,7 @@ use App\Models\RemoteCatalogSnapshotItemCategory;
 use App\Models\User;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Services\Connectors\AdobeRemoteCatalogScanDispatchService;
+use App\Services\RemoteCatalog\Import\RemoteCatalogImportRunService;
 use App\Services\Sync\EntityTrust\AdobeProductEntityTrustAuthorizationService;
 use App\Services\Sync\EntityTrust\AdobeRemoteCatalogEntityTrustService;
 use App\Services\Sync\EntityTrust\EntityTrustFailureReasonPresenter;
@@ -25,6 +28,7 @@ use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandi
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
@@ -48,6 +52,7 @@ use Livewire\Attributes\Locked;
 class ManageAdobeRemoteCatalog extends Page implements HasTable
 {
     use InteractsWithTable;
+    use ManagesAdobeRemoteCatalogImport;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
     use ResolvesMagentoWorkbenchTabAccess;
 
@@ -175,7 +180,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => $this->catalogItemsQuery())
+            ->query(fn (): Builder => $this->applyRemoteCatalogImportCardFilter($this->catalogItemsQuery()))
             ->columns([
                 ImageColumn::make('thumbnail_locator')
                     ->label(__('product_channels.workbench.columns.image'))
@@ -318,22 +323,31 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
             ->searchPlaceholder(__('product_channels.workbench.search_placeholder'))
             ->recordUrl(null)
             ->recordAction('viewRemoteProduct')
+            ->checkIfRecordIsSelectableUsing(
+                fn (RemoteCatalogSnapshotItem $record): bool => $this->isImportSelectableRecord($record),
+            )
             ->recordActions([
-                ViewAction::make('viewRemoteProduct')
-                    ->label(__('product_channels.workbench.actions.open'))
-                    ->icon('heroicon-o-arrow-top-right-on-square')
-                    ->iconButton()
-                    ->tooltip(__('product_channels.workbench.actions.open'))
-                    ->slideOver()
-                    ->modalHeading(fn (RemoteCatalogSnapshotItem $record): string => $record->name ?: $record->sku ?: $record->remote_identifier)
-                    ->schema(fn (): array => $this->remoteDetailSchema())
-                    ->extraModalFooterActions(fn (RemoteCatalogSnapshotItem $record): array => $this->remoteFullProductFooterActions($record)),
-                Action::make('linkMasterProduct')
+                Action::make('importRemoteProduct')
+                    ->label(__('product_channels.remote_catalog.import.actions.import'))
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->button()
+                    ->visible(fn (RemoteCatalogSnapshotItem $record): bool => $this->canRemoteCatalogImport()
+                        && $this->importDispositionForRecord($record) === RemoteCatalogImportDisposition::Creatable)
+                    ->action(function (RemoteCatalogSnapshotItem $record): void {
+                        $this->openRemoteCatalogImportDialog((string) $record->id);
+                    }),
+                Action::make('linkMasterProductPrimary')
                     ->label(__('product_channels.workbench.actions.link'))
                     ->icon('heroicon-o-link')
-                    ->iconButton()
-                    ->tooltip(__('product_channels.workbench.actions.link'))
-                    ->visible(fn (RemoteCatalogSnapshotItem $record): bool => $this->canReviewOrConfirm() && ! (bool) $record->getAttribute('is_linked'))
+                    ->button()
+                    ->visible(fn (RemoteCatalogSnapshotItem $record): bool => $this->canReviewOrConfirm()
+                        && ! (bool) $record->getAttribute('is_linked')
+                        && in_array($this->importDispositionForRecord($record), [
+                            RemoteCatalogImportDisposition::ExistsInPlatform,
+                            RemoteCatalogImportDisposition::Ambiguous,
+                            RemoteCatalogImportDisposition::DraftInPlatform,
+                            RemoteCatalogImportDisposition::ArchivedInPlatform,
+                        ], true))
                     ->modalHeading(__('product_channels.remote_catalog.link.heading'))
                     ->modalDescription(fn (RemoteCatalogSnapshotItem $record): string => __(
                         'product_channels.remote_catalog.link.description',
@@ -354,6 +368,47 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                     ->action(function (RemoteCatalogSnapshotItem $record, array $data): void {
                         $this->startEntityTrustReview($record, (string) ($data['product_id'] ?? ''));
                     }),
+                ViewAction::make('viewRemoteProduct')
+                    ->label(__('product_channels.workbench.actions.open'))
+                    ->icon('heroicon-o-arrow-top-right-on-square')
+                    ->iconButton()
+                    ->tooltip(__('product_channels.workbench.actions.open'))
+                    ->slideOver()
+                    ->modalHeading(fn (RemoteCatalogSnapshotItem $record): string => $record->name ?: $record->sku ?: $record->remote_identifier)
+                    ->schema(fn (): array => $this->remoteDetailSchema())
+                    ->extraModalFooterActions(fn (RemoteCatalogSnapshotItem $record): array => $this->remoteFullProductFooterActions($record)),
+                ActionGroup::make([
+                    Action::make('linkMasterProduct')
+                        ->label(__('product_channels.remote_catalog.link.action'))
+                        ->icon('heroicon-o-link')
+                        ->visible(fn (RemoteCatalogSnapshotItem $record): bool => $this->canReviewOrConfirm() && ! (bool) $record->getAttribute('is_linked'))
+                        ->modalHeading(__('product_channels.remote_catalog.link.heading'))
+                        ->modalDescription(fn (RemoteCatalogSnapshotItem $record): string => $this->linkProductModalDescription($record))
+                        ->modalSubmitActionLabel(__('product_channels.remote_catalog.link.review'))
+                        ->schema(fn (RemoteCatalogSnapshotItem $record): array => [
+                            Select::make('product_id')
+                                ->label(__('product_channels.remote_catalog.link.product_label'))
+                                ->options(fn (): array => $this->candidateProductOptions($record, null))
+                                ->searchable()
+                                ->getSearchResultsUsing(fn (?string $search): array => $this->candidateProductOptions($record, $search))
+                                ->getOptionLabelUsing(fn (?string $value): ?string => $this->candidateProductLabel($value))
+                                ->noOptionsMessage(fn (): string => $this->linkProductNoOptionsMessage($record))
+                                ->noSearchResultsMessage(fn (): string => $this->linkProductNoSearchResultsMessage($record))
+                                ->required(),
+                        ])
+                        ->action(function (RemoteCatalogSnapshotItem $record, array $data): void {
+                            $this->startEntityTrustReview($record, (string) ($data['product_id'] ?? ''));
+                        }),
+                    Action::make('openRemoteStorefront')
+                        ->label(__('product_channels.remote_catalog.import.actions.open_storefront'))
+                        ->icon('heroicon-o-globe-alt')
+                        ->url(fn (RemoteCatalogSnapshotItem $record): ?string => $this->storefrontUrlForRemoteItem($record))
+                        ->openUrlInNewTab()
+                        ->visible(fn (RemoteCatalogSnapshotItem $record): bool => $this->storefrontUrlForRemoteItem($record) !== null),
+                ])
+                    ->icon('heroicon-m-ellipsis-vertical')
+                    ->iconButton()
+                    ->tooltip(__('product_channels.remote_catalog.import.actions.more')),
             ])
             ->recordActionsColumnLabel(fn () => view('filament.pages.sync.partials.product-workbench-action-sort-header', [
                 'active' => $this->getTableSortColumn() === 'is_linked',
@@ -798,10 +853,26 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         return $label !== $key ? $label : (string) $state;
     }
 
+    private function linkProductModalDescription(RemoteCatalogSnapshotItem $record): string
+    {
+        $name = $record->name ?: $record->sku ?: $record->remote_identifier;
+
+        if (strtolower((string) $record->remote_type) === 'simple') {
+            return __('product_channels.remote_catalog.link.simple_intro', [
+                'name' => $name,
+                'sku' => $record->sku ?: '—',
+            ]);
+        }
+
+        return __('product_channels.remote_catalog.link.description', ['name' => $name]);
+    }
+
     private function linkProductNoOptionsMessage(RemoteCatalogSnapshotItem $record): string
     {
         if (strtolower((string) $record->remote_type) === 'simple') {
-            return __('product_channels.remote_catalog.link.no_candidates_simple');
+            return __('product_channels.remote_catalog.link.no_candidates_simple', [
+                'sku' => $record->sku ?: '—',
+            ]);
         }
 
         return __('product_channels.remote_catalog.link.no_candidates_generic');
@@ -916,6 +987,87 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         abort_unless($record->connectorDefinition?->code === 'adobe_commerce', 404);
 
         return $record;
+    }
+
+    protected function remoteCatalogTableQueryForImportCounts(): Builder
+    {
+        $query = $this->catalogItemsQuery();
+        $query = $this->applyRemoteCatalogImportCardFilter($query);
+        $query = $this->applyActiveRemoteCatalogTableFilters($query);
+
+        $search = trim((string) ($this->tableSearch ?? ''));
+        if ($search !== '') {
+            $query->where(function (Builder $candidate) use ($search): void {
+                $candidate
+                    ->where('remote_catalog_snapshot_items.sku', 'like', '%'.$search.'%')
+                    ->orWhere('remote_catalog_snapshot_items.name', 'like', '%'.$search.'%')
+                    ->orWhere('remote_catalog_snapshot_items.remote_identifier', 'like', '%'.$search.'%');
+            });
+        }
+
+        return $query;
+    }
+
+    protected function applyActiveRemoteCatalogTableFilters(Builder $query): Builder
+    {
+        $filters = is_array($this->tableFilters ?? null) ? $this->tableFilters : [];
+        $account = $this->resolveAccount($this->accountId);
+        $projection = app(AdobeRemoteCatalogProjectionService::class);
+
+        $linkStatus = $filters['link_status']['value'] ?? null;
+        $query = $projection->filterItemsByLinkStatus(
+            $query,
+            $account,
+            is_string($linkStatus) ? $linkStatus : null,
+        );
+
+        $brand = $filters['provider_brand_label']['value'] ?? null;
+        if (is_string($brand) && $brand !== '') {
+            $query->where('remote_catalog_snapshot_items.provider_brand_label', $brand);
+        }
+
+        $remoteType = $filters['remote_type']['value'] ?? null;
+        if (is_string($remoteType) && $remoteType !== '') {
+            $query->where('remote_catalog_snapshot_items.remote_type', $remoteType);
+        }
+
+        $remoteStatus = $filters['remote_status']['value'] ?? null;
+        if (is_string($remoteStatus) && $remoteStatus !== '') {
+            $query->where('remote_catalog_snapshot_items.remote_status', $remoteStatus);
+        }
+
+        $attributeSet = $filters['external_attribute_set_id']['value'] ?? null;
+        if (filled($attributeSet)) {
+            $query->where('remote_catalog_snapshot_items.external_attribute_set_id', (int) $attributeSet);
+        }
+
+        $categoryId = $filters['category']['value'] ?? null;
+        if (is_string($categoryId) && $categoryId !== '') {
+            $query->whereHas(
+                'categories',
+                fn (Builder $categories): Builder => $categories
+                    ->withoutGlobalScopes()
+                    ->where('external_category_id', $categoryId),
+            );
+        }
+
+        return $query;
+    }
+
+    public function openRemoteCatalogImportFromTableSelection(): void
+    {
+        $selected = collect($this->getSelectedTableRecords())
+            ->map(static fn (RemoteCatalogSnapshotItem $record): string => (string) $record->id)
+            ->values()
+            ->all();
+
+        if (count($selected) > RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN) {
+            $this->notifyRemoteCatalogImportLimit();
+            $selected = array_slice($selected, 0, RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN);
+        }
+
+        $this->remoteCatalogImportSelection = $selected;
+        $this->openRemoteCatalogImportDialog();
     }
 
     private function refreshProjectionState(ConnectorAccount $account): void

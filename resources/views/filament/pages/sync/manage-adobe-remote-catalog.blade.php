@@ -77,6 +77,14 @@
       'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
 
+    @include('filament.pages.sync.partials.remote-catalog-import-cards')
+
+    @include('filament.pages.sync.partials.remote-catalog-import-banner')
+
+    @include('filament.pages.sync.partials.remote-catalog-import-bulk-bar')
+
     {{ $this->table }}
+
+    @include('filament.pages.sync.partials.remote-catalog-import-modals')
   </div>
 </x-filament-panels::page>
