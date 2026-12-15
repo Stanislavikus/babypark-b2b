@@ -4602,6 +4602,9 @@ Revocation after successful admission does **not** cancel that already-admitted
 execution; this matches existing Live authority semantics.
 
 This clarification does **not** enable Adobe Products/Import support.
+The catalogue action *Import from Magento* (I-2b-1) is a merchant-initiated create+link
+from the remote catalogue snapshot; it does not use Receive Apply and does not change the
+status of public Adobe Products/Import support (remains false).
 
 ### 6. Ownership, Baselines, and Automated Bidirectional Sync (Cross-Reference)
 - Manual Receive requires **no** persistent field-level ownership.
@@ -4848,7 +4851,9 @@ The first manual Receive Apply contract remains:
 
 Adobe Products/Import support remains **false** until a separate public-support
 flip is justified; the existence of the internal name-only runtime does not
-advertise merchant Import capability.
+advertise merchant Import capability. The catalogue action *Import from Magento*
+(I-2b-1) is a merchant-initiated create+link from the remote catalogue snapshot; it
+does not use Receive Apply and does not change public Adobe Products/Import support.
 
 **Implementation/certification record — 2026-09-11.** The frozen R3 Product-name
 slice is now implemented internally by `ReceiveLiveImportAdmissionService` and
@@ -5071,6 +5076,14 @@ For Magento V1:
 - remote logical `entity_id` remains the identity authority required by the
   existing Entity Trust contract;
 - remote-only Magento Products never auto-create Master Products;
+  a remote-only Magento Product may become a Master Product **draft** only through an
+  explicit merchant action (Import from Magento) and is linked on creation; never
+  automatically, never added to a channel selection by it; remote media is not imported
+  by it (media import is a separate explicit step);
+- **Import from Magento (I-2b-1)** `[Resolved — 2026-12-14]`: explicit merchant action;
+  exact SKU match only; creates draft + default variant; link is established through the
+  dedicated path after a fresh Magento read; does not add to channel; does not mutate
+  Magento; photos, description, attributes, and storefront translations are out of scope.
 - credential rotation does not change target identity (`base_url + store_code`);
 - failed/incomplete catalogue scans never replace the latest successful remote
   projection;

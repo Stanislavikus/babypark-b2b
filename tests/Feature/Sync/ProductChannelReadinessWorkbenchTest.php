@@ -621,7 +621,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
 
         $countForHundred = $this->countQueriesForChannelRender($account);
 
-        $this->assertLessThanOrEqual(13, abs($countForTwenty - $countForHundred));
+        $this->assertLessThanOrEqual(12, abs($countForTwenty - $countForHundred));
     }
 
     #[Test]
