@@ -18,7 +18,7 @@
       @if ($wizard === 'dialog')
         <h2 class="text-lg font-semibold text-gray-950 dark:text-white">{{ __('product_channels.remote_catalog.import.dialog.heading') }}</h2>
         <p class="mt-2 text-sm text-gray-700 dark:text-gray-200">
-          {{ __('product_channels.remote_catalog.import.dialog.selected', ['count' => $selectionCount]) }}
+          {{ trans_choice('product_channels.remote_catalog.import.dialog.selected', $selectionCount, ['count' => $selectionCount]) }}
         </p>
         <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">
           {{ trans_choice('product_channels.remote_catalog.import.dialog.creatable', $creatableCount, ['count' => $creatableCount]) }}

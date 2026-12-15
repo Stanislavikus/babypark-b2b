@@ -21,6 +21,24 @@ final class RemoteCatalogImportDispositionCache
         private readonly AdobeRemoteCatalogImportLineFactory $lineFactory,
     ) {}
 
+    public static function generationCacheKey(Workspace $workspace, ConnectorAccount $account): string
+    {
+        return 'remote-catalog-import:generation:'.$workspace->id.':'.$account->id;
+    }
+
+    public static function dispositionGeneration(Workspace $workspace, ConnectorAccount $account): string
+    {
+        $generation = Cache::get(self::generationCacheKey($workspace, $account));
+
+        if (! is_string($generation) && ! is_numeric($generation)) {
+            return '0';
+        }
+
+        $stringGeneration = (string) $generation;
+
+        return $stringGeneration === '' ? '0' : $stringGeneration;
+    }
+
     public static function cacheKey(
         Workspace $workspace,
         ConnectorAccount $account,
@@ -30,6 +48,7 @@ final class RemoteCatalogImportDispositionCache
         return 'remote-catalog-import:dispositions:'
             .$workspace->id.':'
             .$account->id.':'
+            .self::dispositionGeneration($workspace, $account).':'
             .($snapshotId ?? 'none').':'
             .$fingerprint;
     }

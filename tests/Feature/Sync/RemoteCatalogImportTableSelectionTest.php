@@ -11,6 +11,7 @@ use App\Models\ExternalRecordLink;
 use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\WorkspaceUser;
 use App\Services\Connectors\RemoteCatalogScanService;
+use App\Services\RemoteCatalog\Import\RemoteCatalogImportRunService;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshotResolver;
 use App\Support\Connectors\RemoteCatalog\RemoteCatalogItemCandidate;
 use App\Support\Workspace\WorkspacePermissions;
@@ -84,7 +85,9 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
         $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id]);
 
         $this->assertFalse($component->instance()->getTable()->isSelectionEnabled());
-        $component->assertDontSee('fi-ta-record-checkbox');
+        $component
+            ->assertDontSee('fi-ta-record-checkbox')
+            ->assertTableBulkActionHidden('importSelectedRemoteProducts');
     }
 
     #[Test]
@@ -192,7 +195,7 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
     }
 
     #[Test]
-    public function bulk_import_bar_opens_dialog_for_two_selected_creatable_rows(): void
+    public function bulk_import_action_opens_dialog_for_two_selected_creatable_rows(): void
     {
         app()->setLocale('uk');
         $account = $this->createConnectorAccount();
@@ -221,12 +224,44 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
             ->sole();
 
         Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
-            ->selectTableRecords([(string) $first->id, (string) $second->id])
-            ->assertSet('selectedTableRecords', [(string) $first->id, (string) $second->id])
-            ->assertSeeHtml('data-testid="remote-catalog-import-bulk-bar"')
-            ->call('openRemoteCatalogImportFromTableSelection')
+            ->callTableBulkAction('importSelectedRemoteProducts', [$first, $second])
             ->assertSet('remoteCatalogImportWizard', 'dialog')
             ->assertSet('remoteCatalogImportSelection', [(string) $first->id, (string) $second->id]);
+    }
+
+    #[Test]
+    public function bulk_import_action_caps_selection_at_fifty_rows_and_notifies(): void
+    {
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+
+        $candidates = [];
+        for ($i = 1; $i <= 51; $i++) {
+            $candidates[] = new RemoteCatalogItemCandidate((string) (9000 + $i), 'BULK-'.$i, 'Bulk '.$i, 'simple');
+        }
+
+        $scan = app(RemoteCatalogScanService::class)->begin(
+            $account,
+            SyncDataDomain::Products,
+            app(AdobeConnectorAccountTargetSnapshotResolver::class)->resolve($account)->toEnvelopeArray(),
+            count($candidates),
+        );
+        app(RemoteCatalogScanService::class)->append($scan, $candidates);
+        app(RemoteCatalogScanService::class)->publish($scan);
+
+        $records = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->orderBy('id')
+            ->get();
+
+        $component = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->callTableBulkAction('importSelectedRemoteProducts', $records->all())
+            ->assertSet('remoteCatalogImportWizard', 'dialog');
+
+        $this->assertCount(RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN, $component->get('remoteCatalogImportSelection'));
     }
 
     private function tableRowHtmlContaining(string $tbodyHtml, string $needle): string

@@ -16,6 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 final class RemoteCatalogImportRunService
@@ -54,6 +55,8 @@ final class RemoteCatalogImportRunService
 
         $creatable = [];
         $skippedExists = [];
+
+        $snapshotItemIds = self::normalizeSnapshotItemIds($snapshotItemIds);
 
         foreach ($items as $item) {
             if (! in_array((string) $item->id, $snapshotItemIds, true)) {
@@ -106,10 +109,7 @@ final class RemoteCatalogImportRunService
         array $snapshotItemIds,
     ): void {
         $this->authorization->assertCanImport($actor, $workspace);
-        $snapshotItemIds = array_values(array_unique(array_filter(
-            $snapshotItemIds,
-            static fn (mixed $id): bool => is_string($id) && $id !== '',
-        )));
+        $snapshotItemIds = self::normalizeSnapshotItemIds($snapshotItemIds);
 
         if ($snapshotItemIds === []) {
             throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.empty_selection'));
@@ -253,8 +253,39 @@ final class RemoteCatalogImportRunService
                 'rows' => $rows,
             ], now()->addDay());
         } finally {
+            $this->bumpDispositionGeneration($workspace, $account);
             $lock->release();
         }
+    }
+
+    public function bumpDispositionGeneration(Workspace $workspace, ConnectorAccount $account): void
+    {
+        $key = RemoteCatalogImportDispositionCache::generationCacheKey($workspace, $account);
+
+        Cache::forever($key, (string) Str::uuid());
+    }
+
+    /**
+     * @param  list<mixed>  $snapshotItemIds
+     * @return list<string>
+     */
+    public static function normalizeSnapshotItemIds(array $snapshotItemIds): array
+    {
+        $normalized = [];
+
+        foreach ($snapshotItemIds as $id) {
+            if (is_int($id)) {
+                $stringId = (string) $id;
+            } elseif (is_string($id) && $id !== '') {
+                $stringId = $id;
+            } else {
+                continue;
+            }
+
+            $normalized[] = $stringId;
+        }
+
+        return array_values(array_unique($normalized));
     }
 
     /**
@@ -445,13 +476,6 @@ final class RemoteCatalogImportRunService
             'message_replace' => $result->messageReplace,
             'failure_code' => $result->failureCode,
         ];
-    }
-
-    public function invalidateDispositionCache(?string $cacheKey): void
-    {
-        if (is_string($cacheKey) && $cacheKey !== '') {
-            Cache::forget($cacheKey);
-        }
     }
 
     private function stateKey(Workspace $workspace, ConnectorAccount $account): string
