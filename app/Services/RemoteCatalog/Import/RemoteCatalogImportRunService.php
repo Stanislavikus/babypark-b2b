@@ -16,6 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 final class RemoteCatalogImportRunService
@@ -261,11 +262,7 @@ final class RemoteCatalogImportRunService
     {
         $key = RemoteCatalogImportDispositionCache::generationCacheKey($workspace, $account);
 
-        if (! Cache::has($key)) {
-            Cache::put($key, 1, now()->addSeconds(RemoteCatalogImportDispositionCache::TTL_SECONDS));
-        }
-
-        Cache::increment($key);
+        Cache::forever($key, (string) Str::uuid());
     }
 
     /**
@@ -479,13 +476,6 @@ final class RemoteCatalogImportRunService
             'message_replace' => $result->messageReplace,
             'failure_code' => $result->failureCode,
         ];
-    }
-
-    public function invalidateDispositionCache(?string $cacheKey): void
-    {
-        if (is_string($cacheKey) && $cacheKey !== '') {
-            Cache::forget($cacheKey);
-        }
     }
 
     private function stateKey(Workspace $workspace, ConnectorAccount $account): string

@@ -26,11 +26,17 @@ final class RemoteCatalogImportDispositionCache
         return 'remote-catalog-import:generation:'.$workspace->id.':'.$account->id;
     }
 
-    public static function dispositionGeneration(Workspace $workspace, ConnectorAccount $account): int
+    public static function dispositionGeneration(Workspace $workspace, ConnectorAccount $account): string
     {
         $generation = Cache::get(self::generationCacheKey($workspace, $account));
 
-        return is_int($generation) ? $generation : (is_numeric($generation) ? (int) $generation : 1);
+        if (! is_string($generation) && ! is_numeric($generation)) {
+            return '0';
+        }
+
+        $stringGeneration = (string) $generation;
+
+        return $stringGeneration === '' ? '0' : $stringGeneration;
     }
 
     public static function cacheKey(

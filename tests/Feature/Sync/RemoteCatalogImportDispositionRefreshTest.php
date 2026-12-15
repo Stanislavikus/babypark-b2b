@@ -17,6 +17,7 @@ use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -88,6 +89,86 @@ class RemoteCatalogImportDispositionRefreshTest extends TestCase
             RemoteCatalogImportDisposition::Linked,
             $after->instance()->importDispositionForRecord($item->fresh()),
         );
+    }
+
+    #[Test]
+    public function disposition_cache_stays_fresh_after_second_import_when_generation_key_expires(): void
+    {
+        $start = Carbon::parse('2026-06-01 10:00:00');
+        $this->travelTo($start);
+
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->responder->registerProduct('GEN-A', 1301, 'simple', ['name' => 'Generation A']);
+        $this->responder->registerProduct('GEN-B', 1302, 'simple', ['name' => 'Generation B']);
+        [$itemA, $itemB] = $this->publishRemotePair($account, [
+            ['1301', 'GEN-A', 'Generation A'],
+            ['1302', 'GEN-B', 'Generation B'],
+        ]);
+
+        $initialCount = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->instance()
+            ->remoteCatalogCreatableCount();
+        $this->assertGreaterThanOrEqual(2, $initialCount);
+
+        Queue::fake();
+        $run = app(RemoteCatalogImportRunService::class);
+
+        $run->dispatchRun($actor, $account->workspace, $account, [(string) $itemA->id]);
+        $run->run($actor, $account->workspace, $account);
+        $run->clearRun($account->workspace, $account);
+
+        $this->travel(50)->seconds();
+        Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id]);
+
+        $this->travel(15)->seconds();
+        $run->dispatchRun($actor, $account->workspace, $account, [(string) $itemB->id]);
+        $run->run($actor, $account->workspace, $account);
+
+        $after = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id]);
+
+        $this->assertSame($initialCount - 2, $after->instance()->remoteCatalogCreatableCount());
+        $this->assertSame(
+            RemoteCatalogImportDisposition::Linked,
+            $after->instance()->importDispositionForRecord($itemA->fresh()),
+        );
+        $this->assertSame(
+            RemoteCatalogImportDisposition::Linked,
+            $after->instance()->importDispositionForRecord($itemB->fresh()),
+        );
+    }
+
+    /**
+     * @param  list<array{0: string, 1: string, 2: string}>  $rows
+     * @return list<RemoteCatalogSnapshotItem>
+     */
+    private function publishRemotePair(ConnectorAccount $account, array $rows): array
+    {
+        $scan = app(RemoteCatalogScanService::class)->begin(
+            $account,
+            SyncDataDomain::Products,
+            app(AdobeConnectorAccountTargetSnapshotResolver::class)->resolve($account)->toEnvelopeArray(),
+            count($rows),
+        );
+        $candidates = [];
+        foreach ($rows as [$remoteId, $sku, $name]) {
+            $candidates[] = new RemoteCatalogItemCandidate($remoteId, $sku, $name, 'simple');
+        }
+        app(RemoteCatalogScanService::class)->append($scan, $candidates);
+        app(RemoteCatalogScanService::class)->publish($scan);
+
+        $items = [];
+        foreach ($rows as [$remoteId]) {
+            $items[] = RemoteCatalogSnapshotItem::withoutWorkspaceScope()
+                ->where('workspace_id', $account->workspace_id)
+                ->where('remote_identifier', $remoteId)
+                ->sole();
+        }
+
+        return $items;
     }
 
     private function publishRemoteItem(ConnectorAccount $account, string $remoteIdentifier, string $sku, string $name, string $type): RemoteCatalogSnapshotItem
