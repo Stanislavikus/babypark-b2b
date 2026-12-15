@@ -1,0 +1,10 @@
+﻿PHPUnit 12.5.33 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.32
+Configuration: C:\Users\Stanislav\b2b-i2b1\phpunit.xml
+
+.......................                                           23 / 23 (100%)
+
+Time: 00:40.546, Memory: 170.00 MB
+
+[30;42mOK (23 tests, 106 assertions)[0m

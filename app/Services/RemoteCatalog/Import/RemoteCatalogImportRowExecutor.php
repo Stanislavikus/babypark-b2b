@@ -10,7 +10,6 @@ use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\MasterProductDraftCreator;
-use App\Services\ProductImport\ProductImportApplyContext;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshot;
@@ -22,6 +21,7 @@ use App\Support\RemoteCatalog\Import\RemoteCatalogImportRowResult;
 use App\Support\Sync\EntityTrust\Exceptions\EntityTrustException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 final class RemoteCatalogImportRowExecutor
@@ -42,6 +42,7 @@ final class RemoteCatalogImportRowExecutor
         Workspace $workspace,
         ConnectorAccount $account,
         RemoteCatalogSnapshotItem $item,
+        RemoteCatalogImportBrandResolver $brandResolver,
     ): RemoteCatalogImportRowResult {
         $this->authorization->assertCanImport($actor, $workspace);
 
@@ -63,6 +64,7 @@ final class RemoteCatalogImportRowExecutor
                 name: $name,
                 outcome: RemoteCatalogImportRowResult::OUTCOME_SKIPPED_REMOTE_CHANGED,
                 messageKey: 'product_channels.remote_catalog.import.result.remote_changed',
+                failureCode: 'remote_changed',
             );
         }
 
@@ -73,22 +75,21 @@ final class RemoteCatalogImportRowExecutor
                 name: $name,
                 outcome: RemoteCatalogImportRowResult::OUTCOME_SKIPPED_REMOTE_CHANGED,
                 messageKey: 'product_channels.remote_catalog.import.result.remote_changed',
+                failureCode: 'remote_changed',
             );
         }
 
         $importName = trim($verified->name) !== '' ? trim($verified->name) : $name;
-        $brandContext = new ProductImportApplyContext($workspace, []);
-        [$brandId] = $brandContext->resolveBrandId($line->providerBrandLabel);
+        [$brandId] = $brandResolver->resolveBrandId($line->providerBrandLabel);
 
         try {
-            $productId = DB::transaction(function () use ($workspace, $line, $importName, $brandId, $verified, $account, $membership): string {
-                $index = RemoteCatalogImportSkuIndex::build($workspace, [$line->sku]);
-                $activeMatches = array_filter(
-                    $index->exactMatches($line->sku),
-                    static fn ($match): bool => $match->isActivePlatformMatch(),
-                );
+            $productId = DB::transaction(function () use ($workspace, $line, $importName, $brandId, $verified, $account, $membership, $brandResolver): string {
+                if ($brandResolver->skuExists($verified->sku)) {
+                    throw new RemoteCatalogImportRowSkippedException('exists');
+                }
 
-                if ($activeMatches !== []) {
+                $index = RemoteCatalogImportSkuIndex::build($workspace, [$line->sku, $verified->sku]);
+                if ($index->exactMatches($line->sku) !== []) {
                     throw new RemoteCatalogImportRowSkippedException('exists');
                 }
 
@@ -143,15 +144,59 @@ final class RemoteCatalogImportRowExecutor
                 outcome: RemoteCatalogImportRowResult::OUTCOME_SKIPPED_EXISTS,
                 messageKey: 'product_channels.remote_catalog.import.result.already_in_platform',
             );
-        } catch (EntityTrustException|Throwable) {
-            return new RemoteCatalogImportRowResult(
-                snapshotItemId: (string) $item->id,
-                sku: $line->sku,
-                name: $importName,
-                outcome: RemoteCatalogImportRowResult::OUTCOME_FAILED,
-                messageKey: 'product_channels.remote_catalog.import.result.failed',
-            );
+        } catch (EntityTrustException $exception) {
+            $code = $this->failureCodeFromEntityTrust($exception);
+
+            return $this->failedResult($account, $item, $line->sku, $importName, $exception, $code);
+        } catch (RemoteCatalogImportRowFailedException $exception) {
+            return $this->failedResult($account, $item, $line->sku, $importName, $exception, $exception->getMessage());
+        } catch (Throwable $exception) {
+            return $this->failedResult($account, $item, $line->sku, $importName, $exception, 'unexpected');
         }
+    }
+
+    private function failureCodeFromEntityTrust(EntityTrustException $exception): string
+    {
+        return match ($exception->reason->value) {
+            'link_collision',
+            'ambiguous_existing_link',
+            'different_entity_without_relink' => 'link_collision',
+            default => 'unexpected',
+        };
+    }
+
+    private function failedResult(
+        ConnectorAccount $account,
+        RemoteCatalogSnapshotItem $item,
+        string $sku,
+        string $name,
+        Throwable $exception,
+        string $code,
+    ): RemoteCatalogImportRowResult {
+        Log::warning('remote_catalog_import.row_failed', [
+            'workspace_id' => $account->workspace_id,
+            'account_id' => $account->id,
+            'snapshot_item_id' => $item->id,
+            'sku' => $sku,
+            'exception' => $exception::class,
+            'message' => $exception->getMessage(),
+            'failure_code' => $code,
+        ]);
+
+        $messageKey = match ($code) {
+            'variant_missing' => 'product_channels.remote_catalog.import.result.failed_variant_missing',
+            'link_collision' => 'product_channels.remote_catalog.import.result.failed_link_collision',
+            default => 'product_channels.remote_catalog.import.result.failed_unexpected',
+        };
+
+        return new RemoteCatalogImportRowResult(
+            snapshotItemId: (string) $item->id,
+            sku: $sku,
+            name: $name,
+            outcome: RemoteCatalogImportRowResult::OUTCOME_FAILED,
+            messageKey: $messageKey,
+            failureCode: $code,
+        );
     }
 
     private function snapshotStillMatchesFreshRead(
@@ -167,7 +212,7 @@ final class RemoteCatalogImportRowExecutor
             return false;
         }
 
-        if ($line->sku !== trim($verifiedSku)) {
+        if (mb_strtolower(trim($line->sku)) !== mb_strtolower(trim($verifiedSku))) {
             return false;
         }
 

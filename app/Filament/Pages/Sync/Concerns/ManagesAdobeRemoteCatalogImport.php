@@ -8,6 +8,7 @@ use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\User;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportAuthorization;
+use App\Services\RemoteCatalog\Import\RemoteCatalogImportDispositionCache;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportRunService;
 use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -40,6 +41,7 @@ trait ManagesAdobeRemoteCatalogImport
             $this->remoteCatalogImportCardFilter = $filter;
         }
 
+        $this->forgetImportDispositionCache();
         $this->resetTable();
     }
 
@@ -124,13 +126,12 @@ trait ManagesAdobeRemoteCatalogImport
         $status = app(RemoteCatalogImportRunService::class)->runStatus($workspace, $account);
         $this->remoteCatalogImportRunStatus = $status;
 
-        if (($status['status'] ?? 'none') === 'done') {
+        if (in_array($status['status'] ?? 'none', ['done', 'failed'], true)) {
             $this->remoteCatalogImportWizard = 'done';
-            $this->refreshProjectionState($account->fresh());
-        }
-
-        if (($status['status'] ?? 'none') === 'failed') {
-            $this->remoteCatalogImportWizard = 'done';
+            $this->forgetImportDispositionCache();
+            if (($status['status'] ?? 'none') === 'done') {
+                $this->refreshProjectionState($account->fresh());
+            }
         }
     }
 
@@ -139,6 +140,7 @@ trait ManagesAdobeRemoteCatalogImport
         $workspace = $this->resolveSyncDataSetupLandingWorkspace();
         $account = $this->resolveAccount($this->accountId);
         app(RemoteCatalogImportRunService::class)->clearRun($workspace, $account);
+        $this->forgetImportDispositionCache();
         $this->remoteCatalogImportWizard = 'closed';
         $this->remoteCatalogImportSelection = [];
         $this->remoteCatalogImportPreview = [];
@@ -156,18 +158,23 @@ trait ManagesAdobeRemoteCatalogImport
 
     public function canRemoteCatalogImport(): bool
     {
-        $user = Auth::user();
+        if ($this->remoteCatalogCanImportMemo !== null) {
+            return $this->remoteCatalogCanImportMemo;
+        }
 
-        return $user instanceof User
+        $user = Auth::user();
+        $this->remoteCatalogCanImportMemo = $user instanceof User
             && app(RemoteCatalogImportAuthorization::class)->canImport(
                 $user,
                 $this->resolveSyncDataSetupLandingWorkspace(),
             );
+
+        return $this->remoteCatalogCanImportMemo;
     }
 
     public function remoteCatalogCreatableCount(): int
     {
-        return count($this->creatableSnapshotItemIdsForCurrentTable());
+        return $this->resolvedImportDispositionBundle()['creatable_count'];
     }
 
     public function remoteCatalogImportPollActive(): bool
@@ -178,13 +185,40 @@ trait ManagesAdobeRemoteCatalogImport
 
     public function importDispositionForRecord(RemoteCatalogSnapshotItem $record): RemoteCatalogImportDisposition
     {
-        return $this->importDispositionMap()[(string) $record->id]
+        return $this->resolvedImportDispositionBundle()['map'][(string) $record->id]
             ?? RemoteCatalogImportDisposition::Unsupported;
     }
 
     public function isImportSelectableRecord(RemoteCatalogSnapshotItem $record): bool
     {
         return $this->importDispositionForRecord($record)->isImportable();
+    }
+
+    public function importDispositionBadgeLabel(RemoteCatalogImportDisposition $disposition): ?string
+    {
+        $key = match ($disposition) {
+            RemoteCatalogImportDisposition::ExistsInPlatform => 'product_channels.remote_catalog.import.disposition.exists_in_platform',
+            RemoteCatalogImportDisposition::Ambiguous => 'product_channels.remote_catalog.import.disposition.ambiguous',
+            RemoteCatalogImportDisposition::DraftInPlatform => 'product_channels.remote_catalog.import.disposition.draft_in_platform',
+            RemoteCatalogImportDisposition::ArchivedInPlatform => 'product_channels.remote_catalog.import.disposition.archived_in_platform',
+            RemoteCatalogImportDisposition::EmptySku => 'product_channels.remote_catalog.import.disposition.empty_sku',
+            default => null,
+        };
+
+        return $key === null ? null : __($key);
+    }
+
+    public function importDispositionTooltip(RemoteCatalogImportDisposition $disposition): ?string
+    {
+        $key = match ($disposition) {
+            RemoteCatalogImportDisposition::DraftInPlatform => 'product_channels.remote_catalog.import.disposition.draft_tooltip',
+            RemoteCatalogImportDisposition::ArchivedInPlatform => 'product_channels.remote_catalog.import.disposition.archived_tooltip',
+            RemoteCatalogImportDisposition::EmptySku => 'product_channels.remote_catalog.import.disposition.empty_sku_tooltip',
+            RemoteCatalogImportDisposition::Unsupported => 'product_channels.remote_catalog.import.disposition.unsupported_tooltip',
+            default => null,
+        };
+
+        return $key === null ? null : __($key);
     }
 
     protected function applyRemoteCatalogImportCardFilter(Builder $query): Builder
@@ -207,17 +241,66 @@ trait ManagesAdobeRemoteCatalogImport
     /** @return array<string, RemoteCatalogImportDisposition> */
     protected function importDispositionMap(): array
     {
-        if (! isset($this->importDispositionCache)) {
-            $workspace = $this->resolveSyncDataSetupLandingWorkspace();
-            $items = $this->remoteCatalogTableQueryForImportCounts()->limit(5000)->get();
-            $this->importDispositionCache = app(RemoteCatalogImportRunService::class)->classifyItems($workspace, $items);
-        }
-
-        return $this->importDispositionCache;
+        return $this->resolvedImportDispositionBundle()['map'];
     }
 
-    /** @var array<string, RemoteCatalogImportDisposition>|null */
-    private ?array $importDispositionCache = null;
+    /**
+     * @return array{map: array<string, RemoteCatalogImportDisposition>, creatable_count: int}
+     */
+    protected function resolvedImportDispositionBundle(): array
+    {
+        if ($this->importDispositionBundle !== null) {
+            return $this->importDispositionBundle;
+        }
+
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $account = $this->resolveAccount($this->accountId);
+        $query = $this->getFilteredTableQuery();
+
+        if ($query === null) {
+            $this->importDispositionBundle = ['map' => [], 'creatable_count' => 0];
+
+            return $this->importDispositionBundle;
+        }
+
+        $fingerprint = $this->importDispositionFingerprint();
+        $this->importDispositionCacheKey = RemoteCatalogImportDispositionCache::cacheKey(
+            $workspace,
+            $account,
+            $this->snapshotId,
+            $fingerprint,
+        );
+
+        $this->importDispositionBundle = app(RemoteCatalogImportDispositionCache::class)->resolve(
+            $workspace,
+            $this->snapshotId,
+            $this->importDispositionCacheKey,
+            $query,
+        );
+
+        return $this->importDispositionBundle;
+    }
+
+    protected function forgetImportDispositionCache(): void
+    {
+        if ($this->importDispositionCacheKey !== null) {
+            app(RemoteCatalogImportRunService::class)->invalidateDispositionCache($this->importDispositionCacheKey);
+        }
+
+        $this->importDispositionCacheKey = null;
+        $this->importDispositionBundle = null;
+        $this->remoteCatalogCanImportMemo = null;
+    }
+
+    protected function importDispositionFingerprint(): string
+    {
+        return hash('sha256', json_encode([
+            'card' => $this->remoteCatalogImportCardFilter,
+            'filters' => $this->tableFilters ?? [],
+            'search' => $this->tableSearch ?? '',
+            'snapshot' => $this->snapshotId,
+        ], JSON_THROW_ON_ERROR));
+    }
 
     /** @return list<string> */
     protected function creatableSnapshotItemIdsForCurrentTable(?int $limit = null): array
@@ -270,4 +353,11 @@ trait ManagesAdobeRemoteCatalogImport
             ]))
             ->send();
     }
+
+    /** @var array{map: array<string, RemoteCatalogImportDisposition>, creatable_count: int}|null */
+    private ?array $importDispositionBundle = null;
+
+    private ?string $importDispositionCacheKey = null;
+
+    private ?bool $remoteCatalogCanImportMemo = null;
 }

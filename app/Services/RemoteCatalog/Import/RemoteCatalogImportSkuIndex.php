@@ -18,33 +18,37 @@ final class RemoteCatalogImportSkuIndex
      */
     public static function build(Workspace $workspace, array $skus): self
     {
-        $trimmed = [];
+        $lookupKeys = [];
         foreach ($skus as $sku) {
-            $normalized = trim($sku);
+            $normalized = mb_strtolower(trim($sku));
             if ($normalized === '') {
                 continue;
             }
-            $trimmed[$normalized] = true;
+            $lookupKeys[$normalized] = true;
         }
 
-        if ($trimmed === []) {
+        if ($lookupKeys === []) {
             return new self([]);
         }
 
-        $lookupKeys = array_map(static fn (string $sku): string => mb_strtolower($sku), array_keys($trimmed));
-
+        $keys = array_keys($lookupKeys);
         $index = [];
 
         $variants = ProductVariant::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)
             ->whereNotNull('sku')
-            ->whereIn('sku', array_keys($trimmed))
+            ->where(function ($query) use ($keys): void {
+                foreach ($keys as $key) {
+                    $query->orWhereRaw('LOWER(TRIM(sku)) = ?', [$key]);
+                }
+            })
             ->with(['product' => static fn ($query) => $query->withoutGlobalScopes()])
             ->get(['id', 'product_id', 'sku', 'is_active']);
 
         foreach ($variants as $variant) {
             $sku = trim((string) $variant->sku);
-            if ($sku === '' || ! isset($trimmed[$sku])) {
+            $lookup = mb_strtolower($sku);
+            if ($sku === '' || ! isset($lookupKeys[$lookup])) {
                 continue;
             }
 
@@ -64,18 +68,23 @@ final class RemoteCatalogImportSkuIndex
                 matchedSku: $sku,
             );
 
-            $index[mb_strtolower($sku)][] = $match;
+            $index[$lookup][] = $match;
         }
 
         $products = Product::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)
             ->whereNotNull('sku')
-            ->whereIn('sku', array_keys($trimmed))
+            ->where(function ($query) use ($keys): void {
+                foreach ($keys as $key) {
+                    $query->orWhereRaw('LOWER(TRIM(sku)) = ?', [$key]);
+                }
+            })
             ->get(['id', 'sku', 'is_active', 'lifecycle_status']);
 
         foreach ($products as $product) {
             $sku = trim((string) $product->sku);
-            if ($sku === '' || ! isset($trimmed[$sku])) {
+            $lookup = mb_strtolower($sku);
+            if ($sku === '' || ! isset($lookupKeys[$lookup])) {
                 continue;
             }
 
@@ -90,7 +99,7 @@ final class RemoteCatalogImportSkuIndex
                 matchedSku: $sku,
             );
 
-            $index[mb_strtolower($sku)][] = $match;
+            $index[$lookup][] = $match;
         }
 
         return new self($index);
@@ -114,12 +123,7 @@ final class RemoteCatalogImportSkuIndex
             return [];
         }
 
-        $matches = $this->matchesByLookupKey[mb_strtolower($trimmed)] ?? [];
-
-        return array_values(array_filter(
-            $matches,
-            static fn (RemoteCatalogImportSkuMatch $match): bool => $match->matchedSku === $trimmed,
-        ));
+        return $this->matchesByLookupKey[mb_strtolower($trimmed)] ?? [];
     }
 
     private static function resolveLifecycleStatus(mixed $status): ProductLifecycleStatus

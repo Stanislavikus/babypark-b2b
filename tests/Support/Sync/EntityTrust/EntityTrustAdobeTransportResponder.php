@@ -58,6 +58,17 @@ final class EntityTrustAdobeTransportResponder
         $this->products[$sku]['id'] = $newLogicalEntityId;
     }
 
+    public function renameProductSku(string $fromSku, string $toSku): void
+    {
+        if (! isset($this->products[$fromSku])) {
+            return;
+        }
+
+        $this->products[$toSku] = $this->products[$fromSku];
+        $this->products[$toSku]['sku'] = $toSku;
+        unset($this->products[$fromSku]);
+    }
+
     public function __invoke(ConnectorOutboundRequest $request, int $count): ConnectorHttpResult
     {
         $uri = (string) $request->request->getUri();

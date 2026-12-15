@@ -9,7 +9,6 @@ use App\Models\RemoteCatalogSnapshotItem;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
-use App\Services\ProductImport\ProductImportApplyContext;
 use App\Support\RemoteCatalog\Import\AdobeRemoteCatalogImportLineFactory;
 use App\Support\RemoteCatalog\Import\RemoteCatalogImportRowResult;
 use Carbon\Carbon;
@@ -49,7 +48,7 @@ final class RemoteCatalogImportRunService
             ->all();
 
         $skuIndex = RemoteCatalogImportSkuIndex::build($workspace, $skus);
-        $brandContext = new ProductImportApplyContext($workspace, []);
+        $brandResolver = new RemoteCatalogImportBrandResolver($workspace);
 
         $creatable = [];
         $skippedExists = [];
@@ -64,7 +63,7 @@ final class RemoteCatalogImportRunService
             $displayName = $line->name !== '' ? $line->name : $line->sku;
 
             if ($disposition === RemoteCatalogImportDisposition::Creatable) {
-                [, $brandUnresolved] = $brandContext->resolveBrandId($line->providerBrandLabel);
+                [, $brandUnresolved] = $brandResolver->resolveBrandId($line->providerBrandLabel);
                 $creatable[] = [
                     'id' => (string) $item->id,
                     'sku' => $line->sku,
@@ -178,8 +177,10 @@ final class RemoteCatalogImportRunService
                 'failed' => 0,
             ];
 
+            $brandResolver = new RemoteCatalogImportBrandResolver($workspace);
+
             foreach ($items as $item) {
-                $result = $this->rowExecutor->execute($actor, $workspace, $account, $item);
+                $result = $this->rowExecutor->execute($actor, $workspace, $account, $item, $brandResolver);
                 $rows[] = $this->serializeRowResult($result);
                 $progress['processed'] = (int) ($progress['processed'] ?? 0) + 1;
 
@@ -334,7 +335,15 @@ final class RemoteCatalogImportRunService
             'product_id' => $result->productId,
             'message_key' => $result->messageKey,
             'message_replace' => $result->messageReplace,
+            'failure_code' => $result->failureCode,
         ];
+    }
+
+    public function invalidateDispositionCache(?string $cacheKey): void
+    {
+        if (is_string($cacheKey) && $cacheKey !== '') {
+            Cache::forget($cacheKey);
+        }
     }
 
     private function stateKey(Workspace $workspace, ConnectorAccount $account): string

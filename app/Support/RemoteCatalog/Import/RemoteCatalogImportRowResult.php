@@ -20,5 +20,6 @@ final readonly class RemoteCatalogImportRowResult
         public ?string $productId = null,
         public ?string $messageKey = null,
         public array $messageReplace = [],
+        public ?string $failureCode = null,
     ) {}
 }

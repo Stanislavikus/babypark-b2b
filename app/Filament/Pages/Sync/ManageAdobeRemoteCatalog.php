@@ -198,7 +198,13 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                     ->label(__('product_channels.workbench.columns.name'))
                     ->searchable(['name', 'remote_identifier'])
                     ->sortable()
-                    ->wrap(),
+                    ->wrap()
+                    ->description(fn (RemoteCatalogSnapshotItem $record): ?string => $this->importDispositionBadgeLabel(
+                        $this->importDispositionForRecord($record),
+                    ))
+                    ->tooltip(fn (RemoteCatalogSnapshotItem $record): ?string => $this->importDispositionTooltip(
+                        $this->importDispositionForRecord($record),
+                    )),
                 TextColumn::make('provider_brand_label')
                     ->label(__('product_channels.workbench.columns.provider_brand'))
                     ->searchable()
@@ -345,8 +351,6 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                         && in_array($this->importDispositionForRecord($record), [
                             RemoteCatalogImportDisposition::ExistsInPlatform,
                             RemoteCatalogImportDisposition::Ambiguous,
-                            RemoteCatalogImportDisposition::DraftInPlatform,
-                            RemoteCatalogImportDisposition::ArchivedInPlatform,
                         ], true))
                     ->modalHeading(__('product_channels.remote_catalog.link.heading'))
                     ->modalDescription(fn (RemoteCatalogSnapshotItem $record): string => __(
@@ -661,6 +665,7 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         );
 
         $this->remoteCatalogScanRunning = true;
+        $this->forgetImportDispositionCache();
 
         Notification::make()
             ->success()
@@ -987,71 +992,6 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
         abort_unless($record->connectorDefinition?->code === 'adobe_commerce', 404);
 
         return $record;
-    }
-
-    protected function remoteCatalogTableQueryForImportCounts(): Builder
-    {
-        $query = $this->catalogItemsQuery();
-        $query = $this->applyRemoteCatalogImportCardFilter($query);
-        $query = $this->applyActiveRemoteCatalogTableFilters($query);
-
-        $search = trim((string) ($this->tableSearch ?? ''));
-        if ($search !== '') {
-            $query->where(function (Builder $candidate) use ($search): void {
-                $candidate
-                    ->where('remote_catalog_snapshot_items.sku', 'like', '%'.$search.'%')
-                    ->orWhere('remote_catalog_snapshot_items.name', 'like', '%'.$search.'%')
-                    ->orWhere('remote_catalog_snapshot_items.remote_identifier', 'like', '%'.$search.'%');
-            });
-        }
-
-        return $query;
-    }
-
-    protected function applyActiveRemoteCatalogTableFilters(Builder $query): Builder
-    {
-        $filters = is_array($this->tableFilters ?? null) ? $this->tableFilters : [];
-        $account = $this->resolveAccount($this->accountId);
-        $projection = app(AdobeRemoteCatalogProjectionService::class);
-
-        $linkStatus = $filters['link_status']['value'] ?? null;
-        $query = $projection->filterItemsByLinkStatus(
-            $query,
-            $account,
-            is_string($linkStatus) ? $linkStatus : null,
-        );
-
-        $brand = $filters['provider_brand_label']['value'] ?? null;
-        if (is_string($brand) && $brand !== '') {
-            $query->where('remote_catalog_snapshot_items.provider_brand_label', $brand);
-        }
-
-        $remoteType = $filters['remote_type']['value'] ?? null;
-        if (is_string($remoteType) && $remoteType !== '') {
-            $query->where('remote_catalog_snapshot_items.remote_type', $remoteType);
-        }
-
-        $remoteStatus = $filters['remote_status']['value'] ?? null;
-        if (is_string($remoteStatus) && $remoteStatus !== '') {
-            $query->where('remote_catalog_snapshot_items.remote_status', $remoteStatus);
-        }
-
-        $attributeSet = $filters['external_attribute_set_id']['value'] ?? null;
-        if (filled($attributeSet)) {
-            $query->where('remote_catalog_snapshot_items.external_attribute_set_id', (int) $attributeSet);
-        }
-
-        $categoryId = $filters['category']['value'] ?? null;
-        if (is_string($categoryId) && $categoryId !== '') {
-            $query->whereHas(
-                'categories',
-                fn (Builder $categories): Builder => $categories
-                    ->withoutGlobalScopes()
-                    ->where('external_category_id', $categoryId),
-            );
-        }
-
-        return $query;
     }
 
     public function openRemoteCatalogImportFromTableSelection(): void
