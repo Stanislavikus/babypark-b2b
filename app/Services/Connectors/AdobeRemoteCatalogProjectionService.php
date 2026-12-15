@@ -15,6 +15,7 @@ use App\Support\Connectors\AdobePaaS\RemoteCatalog\AdobeRemoteCatalogSummary;
 use App\Support\Workspace\WorkspaceScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 final class AdobeRemoteCatalogProjectionService
 {
@@ -65,44 +66,58 @@ final class AdobeRemoteCatalogProjectionService
 
         $trustedLinkIds = $this->trustedLinks($account)->pluck('id')->all();
 
-        return $query
+        $query = $query
             ->select('remote_catalog_snapshot_items.*')
             ->where('snapshot_id', $snapshot->id)
             ->with(['categories' => static fn ($categories) => $categories
                 ->withoutGlobalScope(WorkspaceScope::class)
                 ->orderByRaw('position is null, position')
-                ->orderBy('external_category_id')])
+                ->orderBy('external_category_id')]);
+
+        $attributeSetNameSub = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->select('name')
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereNull('missing_since')
+            ->whereColumn(
+                'provider_attribute_set_id',
+                'remote_catalog_snapshot_items.external_attribute_set_id',
+            )
+            ->limit(1);
+
+        if ($trustedLinkIds === []) {
+            return $query->addSelect([
+                'attribute_set_name' => $attributeSetNameSub,
+                DB::raw('0 as is_linked'),
+                DB::raw('NULL as linked_product_id'),
+            ]);
+        }
+
+        $linkCorrelation = static fn (Builder $linkQuery): Builder => $linkQuery
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->whereIn('id', $trustedLinkIds)
+            ->whereColumn(
+                'external_record_discriminator',
+                'remote_catalog_snapshot_items.remote_identifier',
+            );
+
+        $isLinkedExistsSub = ExternalRecordLink::withoutWorkspaceScope()
+            ->selectRaw('1');
+        $linkCorrelation($isLinkedExistsSub);
+
+        $linkedProductIdSub = ExternalRecordLink::withoutWorkspaceScope()
+            ->selectRaw('MIN(product_id)');
+        $linkCorrelation($linkedProductIdSub);
+
+        return $query
+            ->selectRaw(
+                'exists ('.$isLinkedExistsSub->toSql().') as `is_linked`',
+                $isLinkedExistsSub->getBindings(),
+            )
             ->addSelect([
-                'attribute_set_name' => AdobeProductAttributeSet::withoutWorkspaceScope()
-                    ->select('name')
-                    ->where('workspace_id', $account->workspace_id)
-                    ->where('connector_account_id', $account->id)
-                    ->whereNull('missing_since')
-                    ->whereColumn(
-                        'provider_attribute_set_id',
-                        'remote_catalog_snapshot_items.external_attribute_set_id',
-                    )
-                    ->limit(1),
-                'is_linked' => ExternalRecordLink::withoutWorkspaceScope()
-                    ->selectRaw('COUNT(*) > 0')
-                    ->where('workspace_id', $account->workspace_id)
-                    ->where('connector_account_id', $account->id)
-                    ->whereIn('id', $trustedLinkIds)
-                    ->whereColumn(
-                        'external_record_discriminator',
-                        'remote_catalog_snapshot_items.remote_identifier',
-                    )
-                    ->limit(1),
-                'linked_product_id' => ExternalRecordLink::withoutWorkspaceScope()
-                    ->select('product_id')
-                    ->where('workspace_id', $account->workspace_id)
-                    ->where('connector_account_id', $account->id)
-                    ->whereIn('id', $trustedLinkIds)
-                    ->whereColumn(
-                        'external_record_discriminator',
-                        'remote_catalog_snapshot_items.remote_identifier',
-                    )
-                    ->limit(1),
+                'attribute_set_name' => $attributeSetNameSub,
+                'linked_product_id' => $linkedProductIdSub,
             ]);
     }
 
