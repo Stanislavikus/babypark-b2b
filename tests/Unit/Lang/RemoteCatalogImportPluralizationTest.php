@@ -86,6 +86,23 @@ class RemoteCatalogImportPluralizationTest extends TestCase
     }
 
     #[Test]
+    public function dialog_selected_trans_choice_matches_hand_written_uk_forms(): void
+    {
+        $key = 'product_channels.remote_catalog.import.dialog.selected';
+
+        $expectedUk = [
+            1 => 'Вибрано 1 товар',
+            2 => 'Вибрано 2 товари',
+            5 => 'Вибрано 5 товарів',
+            21 => 'Вибрано 21 товар',
+        ];
+
+        foreach ($expectedUk as $count => $expected) {
+            $this->assertSame($expected, trans_choice($key, $count, ['count' => $count], 'uk'));
+        }
+    }
+
+    #[Test]
     public function dialog_creatable_trans_choice_matches_hand_written_uk_and_ru(): void
     {
         $key = 'product_channels.remote_catalog.import.dialog.creatable';

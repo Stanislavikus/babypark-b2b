@@ -81,8 +81,6 @@
 
     @include('filament.pages.sync.partials.remote-catalog-import-banner')
 
-    @include('filament.pages.sync.partials.remote-catalog-import-bulk-bar')
-
     {{ $this->table }}
 
     @include('filament.pages.sync.partials.remote-catalog-import-modals')

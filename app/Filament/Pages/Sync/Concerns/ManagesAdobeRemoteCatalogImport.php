@@ -308,9 +308,9 @@ trait ManagesAdobeRemoteCatalogImport
 
     protected function forgetImportDispositionCache(): void
     {
-        if ($this->importDispositionCacheKey !== null) {
-            app(RemoteCatalogImportRunService::class)->invalidateDispositionCache($this->importDispositionCacheKey);
-        }
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $account = $this->resolveAccount($this->accountId);
+        app(RemoteCatalogImportRunService::class)->bumpDispositionGeneration($workspace, $account);
 
         $this->importDispositionCacheKey = null;
         $this->importDispositionBundle = null;
@@ -333,7 +333,7 @@ trait ManagesAdobeRemoteCatalogImport
         $ids = [];
         foreach ($this->importDispositionMap() as $id => $disposition) {
             if ($disposition === RemoteCatalogImportDisposition::Creatable) {
-                $ids[] = $id;
+                $ids[] = (string) $id;
             }
         }
 

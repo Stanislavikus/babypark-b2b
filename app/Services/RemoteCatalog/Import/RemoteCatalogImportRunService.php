@@ -55,6 +55,8 @@ final class RemoteCatalogImportRunService
         $creatable = [];
         $skippedExists = [];
 
+        $snapshotItemIds = self::normalizeSnapshotItemIds($snapshotItemIds);
+
         foreach ($items as $item) {
             if (! in_array((string) $item->id, $snapshotItemIds, true)) {
                 continue;
@@ -106,10 +108,7 @@ final class RemoteCatalogImportRunService
         array $snapshotItemIds,
     ): void {
         $this->authorization->assertCanImport($actor, $workspace);
-        $snapshotItemIds = array_values(array_unique(array_filter(
-            $snapshotItemIds,
-            static fn (mixed $id): bool => is_string($id) && $id !== '',
-        )));
+        $snapshotItemIds = self::normalizeSnapshotItemIds($snapshotItemIds);
 
         if ($snapshotItemIds === []) {
             throw new RemoteCatalogImportDispatchException(__('product_channels.remote_catalog.import.errors.empty_selection'));
@@ -253,8 +252,43 @@ final class RemoteCatalogImportRunService
                 'rows' => $rows,
             ], now()->addDay());
         } finally {
+            $this->bumpDispositionGeneration($workspace, $account);
             $lock->release();
         }
+    }
+
+    public function bumpDispositionGeneration(Workspace $workspace, ConnectorAccount $account): void
+    {
+        $key = RemoteCatalogImportDispositionCache::generationCacheKey($workspace, $account);
+
+        if (! Cache::has($key)) {
+            Cache::put($key, 1, now()->addSeconds(RemoteCatalogImportDispositionCache::TTL_SECONDS));
+        }
+
+        Cache::increment($key);
+    }
+
+    /**
+     * @param  list<mixed>  $snapshotItemIds
+     * @return list<string>
+     */
+    public static function normalizeSnapshotItemIds(array $snapshotItemIds): array
+    {
+        $normalized = [];
+
+        foreach ($snapshotItemIds as $id) {
+            if (is_int($id)) {
+                $stringId = (string) $id;
+            } elseif (is_string($id) && $id !== '') {
+                $stringId = $id;
+            } else {
+                continue;
+            }
+
+            $normalized[] = $stringId;
+        }
+
+        return array_values(array_unique($normalized));
     }
 
     /**
