@@ -558,6 +558,10 @@ The implementation derived from this contract is incomplete unless it can demons
 6. Live can execute only the Product IDs from its concrete current-revision source Preview;
 7. a Product added after that Preview cannot enter Live without a fresh Preview;
 8. remote-only Magento Products appear separately and never auto-create Master Products;
+   a remote-only Magento Product may become a Master Product **draft** only through an
+   explicit merchant action (Import from Magento) and is linked on creation; never
+   automatically, never added to a channel selection by it; remote media is not imported
+   by it (media import is a separate explicit step);
 9. one successful complete remote scan atomically supersedes the prior successful projection;
 10. failed/incomplete scan leaves the prior successful projection current;
 11. credential rotation on the same Magento target does not change remote target identity;
@@ -567,6 +571,7 @@ The implementation derived from this contract is incomplete unless it can demons
 14. a Magento catalogue above 10k is not silently truncated; the chosen enumeration method has
     real-target evidence before support is claimed;
 15. remote media/locator metadata remains observation evidence and does not mutate Product/Media;
+    (see point 8 clarification);
 16. remote-only SEO analysis cannot bypass Master Product / AIProposal governance into direct
     Product or Magento mutation.
 

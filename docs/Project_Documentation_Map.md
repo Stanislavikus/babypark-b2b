@@ -562,7 +562,10 @@ Key frozen boundaries: one Master Product catalogue; SyncConfiguration-owned
 Product-level `explicit_products` selection; concrete Preview→Live set binding;
 ConnectorAccount/target-owned immutable successful Remote Catalogue snapshots;
 `ExternalRecordLink` remains identity trust; remote-only records never auto-create
-Products; SEO evidence is provider-neutral; AI remains proposal/governed-writer
+Products (a remote-only Magento Product may become a Master Product **draft** only
+through explicit Import from Magento and is linked on creation; never automatically,
+never added to channel selection by it; remote media is not imported by it); SEO
+evidence is provider-neutral; AI remains proposal/governed-writer
 based; remote media remains evidence until explicit import/acceptance.
 
 ---
