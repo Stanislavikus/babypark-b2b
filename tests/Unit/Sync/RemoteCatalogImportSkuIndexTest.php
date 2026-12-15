@@ -51,4 +51,38 @@ class RemoteCatalogImportSkuIndexTest extends TestCase
         $this->assertNotEmpty($matches);
         $this->assertSame('platform-Mixed-Case', $matches[0]->matchedSku);
     }
+
+    #[Test]
+    public function build_resolves_all_skus_when_where_in_chunk_is_smaller_than_input_count(): void
+    {
+        foreach (['CHUNK-A', 'CHUNK-B', 'CHUNK-C'] as $index => $sku) {
+            $product = Product::withoutWorkspaceScope()->create([
+                'workspace_id' => $this->workspace->id,
+                'onec_guid' => (string) Str::uuid(),
+                'sku' => $sku,
+                'name' => 'Chunk '.$index,
+                'is_active' => true,
+            ]);
+
+            ProductVariant::withoutWorkspaceScope()->create([
+                'workspace_id' => $this->workspace->id,
+                'product_id' => $product->id,
+                'onec_guid' => (string) Str::uuid(),
+                'sku' => $sku,
+                'is_active' => true,
+                'base_price_cache' => 1,
+            ]);
+        }
+
+        $index = RemoteCatalogImportSkuIndex::build($this->workspace, ['CHUNK-A', 'CHUNK-B', 'CHUNK-C'], whereInChunk: 2);
+
+        foreach (['CHUNK-A', 'CHUNK-B', 'CHUNK-C'] as $sku) {
+            $matches = $index->exactMatches($sku);
+            $this->assertNotEmpty($matches, $sku);
+            $this->assertTrue(
+                collect($matches)->contains(static fn ($match): bool => $match->variantId !== null),
+                $sku,
+            );
+        }
+    }
 }

@@ -48,7 +48,7 @@ final class RemoteCatalogImportRunService
             ->all();
 
         $skuIndex = RemoteCatalogImportSkuIndex::build($workspace, $skus);
-        $brandResolver = new RemoteCatalogImportBrandResolver($workspace);
+        $brandResolver = app()->makeWith(RemoteCatalogImportBrandResolver::class, ['workspace' => $workspace]);
 
         $creatable = [];
         $skippedExists = [];
@@ -177,7 +177,7 @@ final class RemoteCatalogImportRunService
                 'failed' => 0,
             ];
 
-            $brandResolver = new RemoteCatalogImportBrandResolver($workspace);
+            $brandResolver = app()->makeWith(RemoteCatalogImportBrandResolver::class, ['workspace' => $workspace]);
 
             foreach ($items as $item) {
                 $result = $this->rowExecutor->execute($actor, $workspace, $account, $item, $brandResolver);

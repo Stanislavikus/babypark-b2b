@@ -9,22 +9,9 @@ final class RemoteCatalogImportBrandResolver
 {
     private readonly ProductImportApplyContext $context;
 
-    private static int $constructionCount = 0;
-
     public function __construct(Workspace $workspace)
     {
-        self::$constructionCount++;
         $this->context = new ProductImportApplyContext($workspace, []);
-    }
-
-    public static function resetConstructionCountForTesting(): void
-    {
-        self::$constructionCount = 0;
-    }
-
-    public static function constructionCount(): int
-    {
-        return self::$constructionCount;
     }
 
     /**

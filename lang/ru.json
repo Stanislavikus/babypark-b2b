@@ -883,7 +883,7 @@
     "product_channels.remote_catalog.import.cards.linked_caption": "уже в каталоге платформы",
     "product_channels.remote_catalog.import.cards.needs_action": "Требуют действия",
     "product_channels.remote_catalog.import.cards.needs_action_caption": "ещё нет в платформе",
-    "product_channels.remote_catalog.import.banner.line": ":count товаров из Magento ещё нет в платформе|:count товара из Magento ещё нет в платформе|:count товаров из Magento ещё нет в платформе",
+    "product_channels.remote_catalog.import.banner.line": "Ещё нет в платформе: :count товар из Magento|Ещё нет в платформе: :count товара из Magento|Ещё нет в платформе: :count товаров из Magento",
     "product_channels.remote_catalog.import.disposition.exists_in_platform": "Есть в платформе",
     "product_channels.remote_catalog.import.disposition.ambiguous": "Неоднозначно: несколько товаров с этим SKU",
     "product_channels.remote_catalog.import.disposition.draft_in_platform": "Есть в платформе (черновик)",

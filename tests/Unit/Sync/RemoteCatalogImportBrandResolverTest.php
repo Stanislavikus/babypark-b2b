@@ -60,13 +60,19 @@ class RemoteCatalogImportBrandResolverTest extends TestCase
             $ids[] = (string) $item->id;
         }
 
-        RemoteCatalogImportBrandResolver::resetConstructionCountForTesting();
+        $constructionCount = 0;
+        $this->app->bind(RemoteCatalogImportBrandResolver::class, function ($app, array $parameters) use (&$constructionCount, $account): RemoteCatalogImportBrandResolver {
+            $constructionCount++;
+            $workspace = $parameters['workspace'] ?? $account->workspace;
+
+            return new RemoteCatalogImportBrandResolver($workspace);
+        });
 
         Queue::fake();
         app(RemoteCatalogImportRunService::class)->dispatchRun($actor, $account->workspace, $account, $ids);
         app(RemoteCatalogImportRunService::class)->run($actor, $account->workspace, $account);
 
-        $this->assertSame(1, RemoteCatalogImportBrandResolver::constructionCount());
+        $this->assertSame(1, $constructionCount);
     }
 
     private function publishRemoteItem(ConnectorAccount $account, string $remoteIdentifier, string $sku, string $name, string $type): RemoteCatalogSnapshotItem

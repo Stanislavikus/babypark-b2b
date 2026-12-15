@@ -903,7 +903,7 @@
     "product_channels.remote_catalog.import.cards.linked_caption": "вже є в каталозі платформи",
     "product_channels.remote_catalog.import.cards.needs_action": "Потребують дії",
     "product_channels.remote_catalog.import.cards.needs_action_caption": "ще немає в платформі",
-    "product_channels.remote_catalog.import.banner.line": ":count товарів з Magento ще немає в платформі|:count товари з Magento ще немає в платформі|:count товарів з Magento ще немає в платформі",
+    "product_channels.remote_catalog.import.banner.line": "Ще немає в платформі: :count товар з Magento|Ще немає в платформі: :count товари з Magento|Ще немає в платформі: :count товарів з Magento",
     "product_channels.remote_catalog.import.disposition.exists_in_platform": "Є в платформі",
     "product_channels.remote_catalog.import.disposition.ambiguous": "Неоднозначно: кілька товарів із цим SKU",
     "product_channels.remote_catalog.import.disposition.draft_in_platform": "Є в платформі (чернетка)",
