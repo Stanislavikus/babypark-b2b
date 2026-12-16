@@ -6,6 +6,7 @@ use App\Enums\AdobeProductsExportRunStartResult;
 use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
+use App\Filament\Pages\Sync\Concerns\ManagesAdobeChannelProductClassificationWorkbench;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
 use App\Models\Brand;
@@ -33,6 +34,7 @@ use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandi
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Actions\ViewAction;
@@ -65,6 +67,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 {
     use InteractsWithActions;
     use InteractsWithTable;
+    use ManagesAdobeChannelProductClassificationWorkbench;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
     use ResolvesMagentoWorkbenchTabAccess;
 
@@ -353,6 +356,20 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->searchable()
                     ->sortable()
                     ->wrap(),
+                ViewColumn::make('magento_category_classification')
+                    ->label(__('product_channels.workbench.columns.magento_category'))
+                    ->view('filament.pages.sync.partials.product-channel-magento-category-cell')
+                    ->viewData(fn (Product $record): array => [
+                        'presentation' => $this->classificationPresentationForProduct((string) $record->id),
+                    ])
+                    ->toggleable(),
+                ViewColumn::make('magento_attribute_set_classification')
+                    ->label(__('product_channels.workbench.columns.magento_attribute_set'))
+                    ->view('filament.pages.sync.partials.product-channel-magento-attribute-set-cell')
+                    ->viewData(fn (Product $record): array => [
+                        'presentation' => $this->classificationPresentationForProduct((string) $record->id),
+                    ])
+                    ->toggleable(),
                 TextColumn::make('preview_outcome')
                     ->label(__('product_channels.workbench.readiness.columns.readiness'))
                     ->badge()
@@ -448,16 +465,79 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordUrl(null)
             ->recordAction('openProduct')
             ->bulkActions([
-                BulkAction::make('removeFromChannelBulk')
-                    ->label(__('product_channels.actions.remove'))
-                    ->modalDescription(__('product_channels.actions.remove_description'))
-                    ->icon('heroicon-o-trash')
-                    ->color('danger')
+                BulkAction::make('assignMagentoCategoryBulk')
+                    ->label(__('product_channels.workbench.bulk.assign_magento_category'))
+                    ->icon('heroicon-o-folder')
+                    ->color('primary')
                     ->visible(fn (): bool => $this->canManageSelection)
-                    ->requiresConfirmation()
-                    ->action(function (Collection $records): void {
-                        $this->removeProductsFromChannel($records);
+                    ->modalHeading(__('product_channels.workbench.bulk.assign_magento_category'))
+                    ->schema([
+                        Select::make('external_category_ids')
+                            ->label(__('product_channels.workbench.bulk.category_field'))
+                            ->multiple()
+                            ->searchable()
+                            ->preload()
+                            ->options(fn (): array => $this->channelMagentoCategoryOptions())
+                            ->required(),
+                    ])
+                    ->deselectRecordsAfterCompletion()
+                    ->action(function (Collection $records, array $data): void {
+                        $selected = $records->isNotEmpty()
+                            ? $records
+                            : $this->getSelectedTableRecords();
+
+                        $this->bulkAssignMagentoCategories($selected, $data);
                     }),
+                BulkActionGroup::make([
+                    BulkAction::make('assignMagentoAttributeSetBulk')
+                        ->label(__('product_channels.workbench.bulk.assign_attribute_set'))
+                        ->icon('heroicon-o-rectangle-stack')
+                        ->color('gray')
+                        ->visible(fn (): bool => $this->canManageSelection)
+                        ->modalHeading(__('product_channels.workbench.bulk.assign_attribute_set'))
+                        ->schema([
+                            Select::make('adobe_product_attribute_set_id')
+                                ->label(__('product_channels.workbench.bulk.attribute_set_field'))
+                                ->searchable()
+                                ->preload()
+                                ->options(fn (): array => $this->channelMagentoAttributeSetOptions())
+                                ->required(),
+                        ])
+                        ->deselectRecordsAfterCompletion()
+                        ->action(function (Collection $records, array $data): void {
+                            $selected = $records->isNotEmpty()
+                                ? $records
+                                : $this->getSelectedTableRecords();
+
+                            $this->bulkAssignMagentoAttributeSet($selected, $data);
+                        }),
+                    BulkAction::make('resetMagentoClassificationToRuleBulk')
+                        ->label(__('product_channels.workbench.bulk.reset_to_rule'))
+                        ->icon('heroicon-o-arrow-path')
+                        ->color('gray')
+                        ->visible(fn (): bool => $this->canManageSelection)
+                        ->requiresConfirmation()
+                        ->modalHeading(__('product_channels.workbench.bulk.reset_to_rule'))
+                        ->modalDescription(__('product_channels.workbench.bulk.reset_to_rule_description'))
+                        ->deselectRecordsAfterCompletion()
+                        ->action(function (Collection $records): void {
+                            $selected = $records->isNotEmpty()
+                                ? $records
+                                : $this->getSelectedTableRecords();
+
+                            $this->bulkResetMagentoClassificationToRule($selected);
+                        }),
+                    BulkAction::make('removeFromChannelBulk')
+                        ->label(__('product_channels.actions.remove'))
+                        ->modalDescription(__('product_channels.actions.remove_description'))
+                        ->icon('heroicon-o-trash')
+                        ->color('danger')
+                        ->visible(fn (): bool => $this->canManageSelection)
+                        ->requiresConfirmation()
+                        ->action(function (Collection $records): void {
+                            $this->removeProductsFromChannel($records);
+                        }),
+                ]),
             ])
             ->checkIfRecordIsSelectableUsing(fn (): bool => $this->canManageSelection)
             ->recordActions([
@@ -966,6 +1046,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = null;
         $this->pageWorklistRowsLoaded = false;
         $this->pageWorklistRowsLoading = false;
+        $this->resetPageClassificationPresentation();
     }
 
     /**
@@ -995,9 +1076,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = [];
 
         try {
-            $records = $this->getTableRecords();
+            $productIds = $this->resolveCurrentTablePageProductIds();
 
-            if ($records->isEmpty()) {
+            if ($productIds === []) {
                 return;
             }
 
@@ -1009,7 +1090,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 $this->accountId,
                 $this->readinessDisplayedRunId,
                 $this->configurationId,
-                $records->pluck('id')->all(),
+                $productIds,
             );
         } finally {
             $this->pageWorklistRowsLoading = false;
