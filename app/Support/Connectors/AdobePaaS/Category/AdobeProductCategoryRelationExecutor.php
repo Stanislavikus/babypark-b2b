@@ -22,6 +22,7 @@ use App\Support\Connectors\ConnectorAccountOperationLock;
 use App\Support\Sync\Live\SyncLiveConsequentialWriteGate;
 use App\Support\Sync\Live\SyncLiveFinding;
 use App\Support\Sync\Live\SyncLiveProductExecutionResult;
+use App\Support\Sync\Live\SyncLiveProductPrimaryStepReadiness;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -36,6 +37,7 @@ final class AdobeProductCategoryRelationExecutor
         private readonly AdobePaaSRequestContextFactory $contextFactory,
         private readonly AdobeProductDocumentReader $documentReader,
         private readonly AdobeProductRemoteStateClient $remoteStateClient,
+        private readonly SyncLiveProductPrimaryStepReadiness $primaryStepReadiness,
     ) {}
 
     /**
@@ -50,7 +52,7 @@ final class AdobeProductCategoryRelationExecutor
         SyncLiveConsequentialWriteGate $writeGate,
         bool $isConfigurablePath,
     ): SyncLiveProductExecutionResult {
-        if ($currentResult->outcome !== SyncLiveOutcome::Synchronized) {
+        if (! $this->primaryStepReadiness->isApplied($currentResult)) {
             return $currentResult;
         }
 
@@ -880,8 +882,23 @@ final class AdobeProductCategoryRelationExecutor
         }
 
         return new SyncLiveProductExecutionResult(
-            outcome: $outcome,
+            outcome: $this->combineOutcomes($currentResult->outcome, $outcome),
             findings: array_merge($currentResult->findings, $findings),
         );
+    }
+
+    private function combineOutcomes(SyncLiveOutcome $current, SyncLiveOutcome $step): SyncLiveOutcome
+    {
+        $rank = [
+            SyncLiveOutcome::Ambiguous->value => 4,
+            SyncLiveOutcome::Partial->value => 3,
+            SyncLiveOutcome::NotApplied->value => 2,
+            SyncLiveOutcome::Synchronized->value => 1,
+        ];
+
+        $currentRank = $rank[$current->value] ?? 0;
+        $stepRank = $rank[$step->value] ?? 0;
+
+        return $currentRank >= $stepRank ? $current : $step;
     }
 }

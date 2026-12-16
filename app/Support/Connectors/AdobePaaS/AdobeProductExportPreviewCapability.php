@@ -23,11 +23,15 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         string $workspaceId,
         string $connectorAccountId,
         array $snapshot,
-    ): AdobeProductExportExecutionMetadata {
-        return $this->metadataPreparer->prepareMetadata(
-            $workspaceId,
-            $connectorAccountId,
-            $snapshot,
+    ): AdobeProductExportPreviewRunContext {
+        return new AdobeProductExportPreviewRunContext(
+            metadata: $this->metadataPreparer->prepareMetadata(
+                $workspaceId,
+                $connectorAccountId,
+                $snapshot,
+            ),
+            workspaceId: $workspaceId,
+            connectorAccountId: $connectorAccountId,
         );
     }
 
@@ -39,8 +43,8 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         array $snapshot,
         object $runContext,
     ): SyncPreviewPlanResult {
-        if (! $runContext instanceof AdobeProductExportExecutionMetadata) {
-            throw new \InvalidArgumentException('Adobe product export preview requires AdobeProductExportExecutionMetadata run context.');
+        if (! $runContext instanceof AdobeProductExportPreviewRunContext) {
+            throw new \InvalidArgumentException('Adobe product export preview requires AdobeProductExportPreviewRunContext run context.');
         }
 
         return $this->planner->plan($aggregate, $snapshot, $runContext);

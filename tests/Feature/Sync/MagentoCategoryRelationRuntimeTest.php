@@ -14,6 +14,11 @@ use App\Models\ProductVariant;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveRunContext;
 use App\Support\Connectors\AdobePaaS\Category\AdobeProductCategoryRelationExecutor;
+use App\Support\Connectors\AdobePaaS\Command\AdobeProductAppliedStateKnowledge;
+use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaCommandEvidence;
+use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaOutcomeComposer;
+use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaRole;
+use App\Support\Sync\Live\SyncLiveFinding;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
@@ -396,6 +401,107 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
         $assignment = AdobeProductCategoryAssignment::withoutWorkspaceScope()->sole();
         $this->assertSame(AdobeProductCategoryAssignmentState::Managed, $assignment->state);
         $this->assertSame($link->id, $assignment->external_record_link_id);
+    }
+
+    #[Test]
+    public function category_step_runs_when_product_outcome_is_partial_only_because_of_photo(): void
+    {
+        [$account, $product, $variant] = $this->trustedSimple('501');
+        $remoteCategories = ['6'];
+        $transport = $this->bindCategoryTransport($variant->sku, 501, $remoteCategories);
+
+        $core = new SyncLiveProductExecutionResult(
+            outcome: SyncLiveOutcome::Synchronized,
+            findings: [
+                new SyncLiveFinding('command_evidence', $variant->sku, ['reason_code' => 'adobe_create_post_reconciled']),
+            ],
+        );
+
+        $afterMedia = app(AdobeProductMediaOutcomeComposer::class)->compose($core, [
+            new AdobeProductMediaCommandEvidence(
+                declarationIndex: 0,
+                role: AdobeProductMediaRole::Primary,
+                appliedStateKnowledge: AdobeProductAppliedStateKnowledge::KnownNotApplied,
+                reasonCode: 'malformed_image_collection',
+            ),
+        ]);
+
+        $this->assertSame(SyncLiveOutcome::Partial, $afterMedia->outcome);
+
+        $result = app(AdobeProductCategoryRelationExecutor::class)->executeAfterProduct(
+            aggregate: new ProductExecutionAggregate(
+                productId: (string) $product->id,
+                productValues: [],
+                variants: [],
+                sellableVariantCount: 1,
+                imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Malformed, []),
+                categoryId: 10,
+            ),
+            snapshot: ['category_mappings' => [[
+                'category_id' => 10,
+                'external_category_id' => '7',
+            ]]],
+            semanticResult: new AdobeProductExportSemanticResult(
+                findings: [],
+                operations: [
+                    new AdobeProductExportSemanticOperation('simple_product', [
+                        'variant_id' => (string) $variant->id,
+                    ]),
+                ],
+            ),
+            currentResult: $afterMedia,
+            runContext: new AdobeProductExportLiveRunContext(
+                workspaceId: $account->workspace_id,
+                connectorAccountId: $account->id,
+                metadata: new AdobeProductExportExecutionMetadata(4, []),
+                adobeBaseCurrency: 'UAH',
+            ),
+            writeGate: $this->gate(true),
+            isConfigurablePath: false,
+        );
+
+        $this->assertSame(SyncLiveOutcome::Partial, $result->outcome);
+        $this->assertSame(['POST'], $this->writeMethods($transport));
+        $this->assertNotContains('PUT', $this->writeMethods($transport));
+    }
+
+    #[Test]
+    public function category_step_skips_when_product_step_was_not_applied(): void
+    {
+        [$account, $product, $variant] = $this->trustedSimple('501');
+        $remoteCategories = ['6'];
+        $transport = $this->bindCategoryTransport($variant->sku, 501, $remoteCategories);
+
+        $result = app(AdobeProductCategoryRelationExecutor::class)->executeAfterProduct(
+            aggregate: new ProductExecutionAggregate(
+                productId: (string) $product->id,
+                productValues: [],
+                variants: [],
+                sellableVariantCount: 1,
+                imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Valid, []),
+                categoryId: 10,
+            ),
+            snapshot: ['category_mappings' => [[
+                'category_id' => 10,
+                'external_category_id' => '7',
+            ]]],
+            semanticResult: new AdobeProductExportSemanticResult(findings: [], operations: []),
+            currentResult: new SyncLiveProductExecutionResult(
+                SyncLiveOutcome::NotApplied,
+                [new SyncLiveFinding('command_evidence', $variant->sku, ['reason_code' => 'adobe_create_required_attributes_missing'])],
+            ),
+            runContext: new AdobeProductExportLiveRunContext(
+                workspaceId: $account->workspace_id,
+                connectorAccountId: $account->id,
+                metadata: new AdobeProductExportExecutionMetadata(4, []),
+                adobeBaseCurrency: 'UAH',
+            ),
+            writeGate: $this->gate(true),
+            isConfigurablePath: false,
+        );
+
+        $this->assertSame(SyncLiveOutcome::NotApplied, $result->outcome);
+        $this->assertSame([], $transport->recordedRequests);
     }
 
     #[Test]

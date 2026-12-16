@@ -196,7 +196,11 @@
                     </x-filament::badge>
                   </td>
                   <td class="px-3 py-3">
-                    @if (! empty($row['guidance']))
+                    @if (! empty($row['guidance_lines']))
+                      @foreach ($row['guidance_lines'] as $line)
+                        <p>{{ $line }}</p>
+                      @endforeach
+                    @elseif (! empty($row['guidance']))
                       <p>{{ $row['guidance'] }}</p>
                     @endif
                   </td>

@@ -16,6 +16,7 @@ final class AdobeProductExportPreviewPlanner
     public function __construct(
         private readonly AdobeProductExportSemanticPlanner $semanticPlanner = new AdobeProductExportSemanticPlanner,
         private readonly AdobeProductExportSemanticFindingTranslator $findingTranslator = new AdobeProductExportSemanticFindingTranslator,
+        private readonly ?AdobeProductExportPreviewCreateReadinessEvaluator $createReadinessEvaluator = null,
     ) {}
 
     /**
@@ -24,9 +25,13 @@ final class AdobeProductExportPreviewPlanner
     public function plan(
         ProductExecutionAggregate $aggregate,
         array $configurationSnapshot,
-        ?AdobeProductExportExecutionMetadata $metadata = null,
+        AdobeProductExportExecutionMetadata|AdobeProductExportPreviewRunContext|null $metadata = null,
     ): SyncPreviewPlanResult {
-        $semanticResult = $this->semanticPlanner->evaluate($aggregate, $configurationSnapshot, $metadata);
+        $metadataInstance = $metadata instanceof AdobeProductExportPreviewRunContext
+            ? $metadata->metadata
+            : $metadata;
+
+        $semanticResult = $this->semanticPlanner->evaluate($aggregate, $configurationSnapshot, $metadataInstance);
 
         /** @var list<SyncPreviewFinding> $findings */
         $findings = array_map(
@@ -34,12 +39,25 @@ final class AdobeProductExportPreviewPlanner
             $semanticResult->findings,
         );
 
+        if ($metadata instanceof AdobeProductExportPreviewRunContext) {
+            $evaluator = $this->createReadinessEvaluator ?? app(AdobeProductExportPreviewCreateReadinessEvaluator::class);
+            foreach ($evaluator->evaluate(
+                $metadata->workspaceId,
+                $metadata->connectorAccountId,
+                $aggregate,
+                $metadata->metadata,
+                $semanticResult,
+            ) as $readinessFinding) {
+                $findings[] = $readinessFinding;
+            }
+        }
+
         $connectorPlan = $semanticResult->operations !== []
             ? $this->mapToPreviewPlan($semanticResult)
             : null;
 
         return new SyncPreviewPlanResult(
-            outcome: $this->resolveOutcome($semanticResult->findings),
+            outcome: $this->resolveOutcome($semanticResult->findings, $findings),
             findings: $findings,
             connectorPlan: $connectorPlan,
         );
@@ -60,12 +78,25 @@ final class AdobeProductExportPreviewPlanner
 
     /**
      * @param  list<AdobeProductExportSemanticFinding>  $semanticFindings
+     * @param  list<SyncPreviewFinding>  $findings
      */
-    private function resolveOutcome(array $semanticFindings): SyncPreviewOutcome
+    private function resolveOutcome(array $semanticFindings, array $findings): SyncPreviewOutcome
     {
         foreach ($semanticFindings as $finding) {
             if ($finding->isBlocking) {
                 return SyncPreviewOutcome::Blocked;
+            }
+        }
+
+        foreach ($findings as $finding) {
+            if (AdobeProductExportPreviewCreateReadinessEvaluator::isBlockingCreateFinding($finding)) {
+                return SyncPreviewOutcome::Blocked;
+            }
+        }
+
+        foreach ($findings as $finding) {
+            if (AdobeProductExportPreviewCreateReadinessEvaluator::isWarningCreateFinding($finding)) {
+                return SyncPreviewOutcome::Warning;
             }
         }
 
