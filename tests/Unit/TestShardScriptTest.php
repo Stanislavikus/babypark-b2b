@@ -96,12 +96,6 @@ class TestShardScriptTest extends TestCase
     }
 
     #[Test]
-    public function intentional_ci_shard_failure_demo(): void
-    {
-        $this->fail('Intentional mysql-shards failure to verify aggregate mysql-tests is red (reverted next commit).');
-    }
-
-    #[Test]
     public function verify_fails_when_a_file_is_dropped_from_partitioning(): void
     {
         $brokenScript = base_path('scripts/ci/.test-shard-broken.php');
