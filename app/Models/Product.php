@@ -27,6 +27,7 @@ class Product extends Model
         'barcode_box',
         'name',
         'category_id',
+        'data_source_id',
         'brand_id',
         'merchant_type',
         'unit',
@@ -127,6 +128,24 @@ class Product extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
+    }
+
+    public function dataSource(): BelongsTo
+    {
+        return $this->belongsTo(DataSource::class);
+    }
+
+    public function sourceCategories(): BelongsToMany
+    {
+        return $this->belongsToMany(SourceCategory::class, 'product_source_categories')
+            ->using(ProductSourceCategory::class)
+            ->withPivot(['workspace_id', 'id'])
+            ->withTimestamps();
+    }
+
+    public function productSourceCategories(): HasMany
+    {
+        return $this->hasMany(ProductSourceCategory::class);
     }
 
     public function brand(): BelongsTo
