@@ -5,6 +5,9 @@ namespace Tests\Feature\Sync;
 use App\Enums\ConnectorAccountConnectionStatus;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
+use App\Enums\SyncPreviewOutcome;
+use App\Enums\SyncRunMode;
+use App\Enums\SyncRunStatus;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
@@ -18,6 +21,8 @@ use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SyncConfiguration;
+use App\Models\SyncRun;
+use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
@@ -26,6 +31,7 @@ use App\Services\Sync\AdobeProductClassificationMutationService;
 use App\Services\Sync\AdobeProductClassificationReadService;
 use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\ProductChannelSelectionService;
+use App\Services\Sync\ProductChannelWorklistPresentationService;
 use App\Services\Sync\SyncConfigurationService;
 use App\Support\Connectors\Transport\ConnectorTransportDeadline;
 use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
@@ -38,6 +44,7 @@ use Database\Seeders\WorkspaceSeeder;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
@@ -106,6 +113,91 @@ class ManageAdobeProductsChannelClassificationTest extends TestCase
         ]);
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    #[Test]
+    public function filtered_and_sorted_rows_keep_classification_and_worklist_aligned_with_table(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $brandAlpha, $brandBeta, $products] = $this->seedFilteredPresentationFixtures();
+        [$alphaMapped, $alphaOverride, $alphaMappedTwo, $alphaOverrideTwo, $betaMapped, $betaOverride] = $products;
+
+        foreach ($products as $product) {
+            app(ProductChannelSelectionService::class)->add(
+                $this->actor,
+                $this->workspace,
+                $configuration->id,
+                [$product->id],
+            );
+        }
+
+        $this->createCompletedPreviewRun($configuration, $products);
+
+        $worklistSpy = new class(app(ProductChannelWorklistPresentationService::class))
+        {
+            public ?array $receivedProductIds = null;
+
+            public function __construct(private readonly ProductChannelWorklistPresentationService $inner) {}
+
+            public function rowsByProductId(
+                User $user,
+                Workspace $workspace,
+                string $connectorAccountId,
+                ?string $displayedRunId,
+                ?string $configurationId,
+                iterable $productIds,
+            ): array {
+                $this->receivedProductIds = is_array($productIds)
+                    ? $productIds
+                    : iterator_to_array($productIds, false);
+
+                return $this->inner->rowsByProductId(
+                    $user,
+                    $workspace,
+                    $connectorAccountId,
+                    $displayedRunId,
+                    $configurationId,
+                    $productIds,
+                );
+            }
+        };
+
+        app()->instance(ProductChannelWorklistPresentationService::class, $worklistSpy);
+
+        session()->put('tables.'.md5(ManageAdobeProductsChannel::class).'_per_page', 4);
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->filterTable('brand_id', (string) $brandAlpha->id)
+            ->assertCanSeeTableRecords([$alphaMapped, $alphaOverride, $alphaMappedTwo, $alphaOverrideTwo]);
+
+        $this->assertTablePresentationAligned($component, $account, $worklistSpy);
+
+        $component
+            ->sortTable('name', 'desc');
+
+        $this->assertTablePresentationAligned($component, $account, $worklistSpy);
+    }
+
+    #[Test]
+    public function bulk_success_notification_includes_skipped_count_when_some_products_are_skipped(): void
+    {
+        [$account] = array_slice($this->seedClassificationColumnFixtures(), 0, 2);
+
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+
+        $method = new \ReflectionMethod(ManageAdobeProductsChannel::class, 'afterBulkClassificationMutation');
+        $method->setAccessible(true);
+        $method->invoke($component->instance(), $this->actor, 2, 1);
+
+        $component->assertNotified(
+            Notification::make()
+                ->success()
+                ->title(__('product_channels.workbench.bulk.updated_products', ['count' => 2]))
+                ->body(__('product_channels.workbench.bulk.skipped_products', ['count' => 1])),
+        );
     }
 
     #[Test]
@@ -499,6 +591,193 @@ class ManageAdobeProductsChannelClassificationTest extends TestCase
             ]);
 
         return $configuration->refresh();
+    }
+
+    /** @param  array<string, mixed>  $attributes */
+    /**
+     * @return array{
+     *   0: ConnectorAccount,
+     *   1: SyncConfiguration,
+     *   2: Brand,
+     *   3: Brand,
+     *   4: list<Product>
+     * }
+     */
+    private function seedFilteredPresentationFixtures(): array
+    {
+        [$account, $configuration, $mapped, $override] = array_slice($this->seedClassificationColumnFixtures(), 0, 4);
+
+        $brandAlpha = $this->brandFixture($this->workspace, 'Alpha Toys');
+        $brandBeta = $this->brandFixture($this->workspace, 'Beta Gear');
+
+        $alphaMapped = $this->createProductWithVariant('FLT-ALPHA-MAP', [
+            'brand_id' => $brandAlpha->id,
+            'name' => 'Alpha mapped product',
+            'category_id' => $mapped->category_id,
+        ]);
+        $alphaOverride = $this->createProductWithVariant('FLT-ALPHA-OVR', [
+            'brand_id' => $brandAlpha->id,
+            'name' => 'Zulu alpha override',
+            'category_id' => $override->category_id,
+        ]);
+        AdobeProductCategoryOverride::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $alphaOverride->id,
+            'external_category_id' => '22',
+        ]);
+
+        $betaMapped = $this->createProductWithVariant('FLT-BETA-MAP', [
+            'brand_id' => $brandBeta->id,
+            'name' => 'Beta mapped product',
+            'category_id' => $mapped->category_id,
+        ]);
+        $betaOverride = $this->createProductWithVariant('FLT-BETA-OVR', [
+            'brand_id' => $brandBeta->id,
+            'name' => 'Zulu beta override',
+            'category_id' => $override->category_id,
+        ]);
+        AdobeProductCategoryOverride::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $betaOverride->id,
+            'external_category_id' => '22',
+        ]);
+
+        $alphaMappedTwo = $this->createProductWithVariant('FLT-ALPHA-MAP-2', [
+            'brand_id' => $brandAlpha->id,
+            'name' => 'Mango alpha mapped',
+            'category_id' => $mapped->category_id,
+        ]);
+        $alphaOverrideTwo = $this->createProductWithVariant('FLT-ALPHA-OVR-2', [
+            'brand_id' => $brandAlpha->id,
+            'name' => 'Yankee alpha override',
+            'category_id' => $override->category_id,
+        ]);
+        AdobeProductCategoryOverride::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $alphaOverrideTwo->id,
+            'external_category_id' => '22',
+        ]);
+
+        $alphaMapped->pivot_outcome = 'blocked';
+        $alphaOverride->pivot_outcome = 'warning';
+        $alphaMappedTwo->pivot_outcome = 'ready';
+        $alphaOverrideTwo->pivot_outcome = 'ready';
+        $betaMapped->pivot_outcome = 'ready';
+        $betaOverride->pivot_outcome = 'ready';
+
+        return [
+            $account,
+            $configuration,
+            $brandAlpha,
+            $brandBeta,
+            [$alphaMapped, $alphaOverride, $alphaMappedTwo, $alphaOverrideTwo, $betaMapped, $betaOverride],
+        ];
+    }
+
+    private function assertTablePresentationAligned(
+        Testable $component,
+        ConnectorAccount $account,
+        object $worklistSpy,
+    ): void {
+        $page = $component->instance();
+        $this->resetTablePresentationCaches($page);
+        $worklistSpy->receivedProductIds = null;
+
+        $readService = app(AdobeProductClassificationReadService::class);
+        $presentationMethod = new \ReflectionMethod($page, 'classificationPresentationForProduct');
+        $presentationMethod->setAccessible(true);
+        $ensureWorklist = new \ReflectionMethod($page, 'ensurePageWorklistPresentationLoaded');
+        $ensureWorklist->setAccessible(true);
+
+        $records = $page->getTableRecords();
+        $this->assertGreaterThan(0, $records->count(), 'Expected visible table records on the current view.');
+
+        $expectedIds = $records->pluck('id')->map(static fn ($id): int => (int) $id)->values()->all();
+
+        $ensureWorklist->invoke($page);
+        $this->assertSame($expectedIds, array_map(
+            static fn ($id): int => (int) $id,
+            $worklistSpy->receivedProductIds ?? [],
+        ));
+
+        foreach ($records as $record) {
+            $expected = $readService->resolve($account, $record);
+            $presentation = $presentationMethod->invoke($page, (string) $record->id);
+            $this->assertNotNull($presentation, 'Expected classification presentation for visible product '.$record->sku);
+
+            $expectedChips = collect($expected->externalCategoryIds)
+                ->map(static fn (string $externalId): string => AdobeProductCategory::withoutWorkspaceScope()
+                    ->where('workspace_id', $record->workspace_id)
+                    ->where('connector_account_id', $account->id)
+                    ->where('external_category_id', $externalId)
+                    ->value('breadcrumb') ?? $externalId)
+                ->values()
+                ->all();
+
+            $this->assertSame($expectedChips, $presentation['category_chips'] ?? [], 'Category chips mismatch for '.$record->sku);
+
+            $worklistMethod = new \ReflectionMethod($page, 'worklistRowForProduct');
+            $worklistMethod->setAccessible(true);
+            $row = $worklistMethod->invoke($page, (string) $record->id);
+            $this->assertNotNull($row, 'Expected readiness worklist row for visible product '.$record->sku);
+            $this->assertArrayHasKey('attention_summary', $row);
+        }
+    }
+
+    private function resetTablePresentationCaches(ManageAdobeProductsChannel $page): void
+    {
+        $resetWorklist = new \ReflectionMethod($page, 'resetPageWorklistPresentation');
+        $resetWorklist->setAccessible(true);
+        $resetWorklist->invoke($page);
+    }
+
+    /**
+     * @param  list<Product>  $channelProducts
+     */
+    private function createCompletedPreviewRun(SyncConfiguration $configuration, array $channelProducts): SyncRun
+    {
+        $configuration->refresh();
+
+        $run = SyncRun::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $this->workspace->id,
+            'sync_configuration_id' => $configuration->id,
+            'configuration_revision' => $configuration->configuration_revision,
+            'mode' => SyncRunMode::Preview,
+            'semantic_operation' => SyncSemanticOperation::Export,
+            'status' => SyncRunStatus::Completed,
+            'initiated_by_user_id' => $this->actor->id,
+            'configuration_snapshot' => [],
+            'completed_at' => now(),
+            'finished_at' => now(),
+        ]);
+
+        foreach ($channelProducts as $product) {
+            $outcome = match ($product->pivot_outcome ?? null) {
+                'ready' => SyncPreviewOutcome::Ready,
+                'warning' => SyncPreviewOutcome::Warning,
+                'blocked' => SyncPreviewOutcome::Blocked,
+                default => null,
+            };
+
+            if ($outcome === null) {
+                continue;
+            }
+
+            SyncRunItem::withoutWorkspaceScope()->create([
+                'id' => (string) Str::uuid(),
+                'workspace_id' => $this->workspace->id,
+                'sync_run_id' => $run->id,
+                'product_id' => $product->id,
+                'outcome' => $outcome,
+                'findings' => [],
+            ]);
+        }
+
+        return $run;
     }
 
     /** @param  array<string, mixed>  $attributes */

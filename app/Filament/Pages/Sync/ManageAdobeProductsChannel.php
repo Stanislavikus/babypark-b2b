@@ -1076,9 +1076,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = [];
 
         try {
-            $productIds = $this->resolveCurrentTablePageProductIds();
+            $records = $this->getTableRecords();
 
-            if ($productIds === []) {
+            if ($records->isEmpty()) {
                 return;
             }
 
@@ -1090,7 +1090,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 $this->accountId,
                 $this->readinessDisplayedRunId,
                 $this->configurationId,
-                $productIds,
+                $records->pluck('id')->all(),
             );
         } finally {
             $this->pageWorklistRowsLoading = false;

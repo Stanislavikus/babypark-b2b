@@ -14,7 +14,6 @@ use App\Support\Sync\AdobeProductEffectiveClassification;
 use App\Support\Sync\Exceptions\AdobeProductClassificationException;
 use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -71,35 +70,6 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         ];
     }
 
-    /**
-     * @return list<int>
-     */
-    protected function resolveCurrentTablePageProductIds(): array
-    {
-        $query = $this->selectedProductsQuery();
-
-        $search = trim((string) $this->getTableSearch());
-
-        if ($search !== '') {
-            $like = '%'.addcslashes($search, '%_\\').'%';
-            $query->where(function (Builder $inner) use ($like): void {
-                $inner->where('products.name', 'like', $like)
-                    ->orWhere('products.sku', 'like', $like);
-            });
-        }
-
-        $perPage = max(1, (int) $this->getTableRecordsPerPage());
-        $page = max(1, (int) $this->getTablePage());
-
-        return (clone $query)
-            ->select('products.id')
-            ->forPage($page, $perPage)
-            ->pluck('products.id')
-            ->map(static fn ($id): int => (int) $id)
-            ->values()
-            ->all();
-    }
-
     private function ensurePageClassificationPresentationLoaded(): void
     {
         if ($this->pageClassificationsLoaded || $this->pageClassificationsLoading) {
@@ -111,9 +81,9 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         $this->pageCategoryBreadcrumbByExternalId = [];
 
         try {
-            $productIds = $this->resolveCurrentTablePageProductIds();
+            $records = $this->getTableRecords();
 
-            if ($productIds === []) {
+            if ($records->isEmpty()) {
                 return;
             }
 
@@ -126,6 +96,11 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             if (! $account instanceof ConnectorAccount) {
                 return;
             }
+
+            $productIds = $records->pluck('id')
+                ->map(static fn ($id): int => (int) $id)
+                ->values()
+                ->all();
 
             $this->pageClassificationsByProductId = app(AdobeProductClassificationReadService::class)
                 ->resolveForProductIds($account, $productIds);
@@ -270,6 +245,7 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         $products = $this->normalizeBulkClassificationProducts($records, $workspace);
         $mutation = app(AdobeProductClassificationMutationService::class);
         $updated = 0;
+        $skipped = 0;
 
         foreach ($products as $product) {
             try {
@@ -289,11 +265,13 @@ trait ManagesAdobeChannelProductClassificationWorkbench
 
                 return;
             } catch (AdobeProductClassificationException) {
+                $skipped++;
+
                 continue;
             }
         }
 
-        $this->afterBulkClassificationMutation($user, $updated);
+        $this->afterBulkClassificationMutation($user, $updated, $skipped);
     }
 
     /** @param  Collection<int, Product>  $records */
@@ -328,11 +306,14 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         $products = $this->normalizeBulkClassificationProducts($records, $workspace);
         $mutation = app(AdobeProductClassificationMutationService::class);
         $updated = 0;
+        $skipped = 0;
 
         foreach ($products as $product) {
             $classification = app(AdobeProductClassificationReadService::class)->resolve($account, $product);
 
             if ($classification->hasTrustedRemoteSubject) {
+                $skipped++;
+
                 continue;
             }
 
@@ -353,11 +334,13 @@ trait ManagesAdobeChannelProductClassificationWorkbench
 
                 return;
             } catch (AdobeProductClassificationException) {
+                $skipped++;
+
                 continue;
             }
         }
 
-        $this->afterBulkClassificationMutation($user, $updated);
+        $this->afterBulkClassificationMutation($user, $updated, $skipped);
     }
 
     /** @param  Collection<int, Product>  $records */
@@ -375,6 +358,7 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         $products = $this->normalizeBulkClassificationProducts($records, $workspace);
         $mutation = app(AdobeProductClassificationMutationService::class);
         $updated = 0;
+        $skipped = 0;
 
         foreach ($products as $product) {
             try {
@@ -395,11 +379,13 @@ trait ManagesAdobeChannelProductClassificationWorkbench
 
                 return;
             } catch (AdobeProductClassificationException) {
+                $skipped++;
+
                 continue;
             }
         }
 
-        $this->afterBulkClassificationMutation($user, $updated);
+        $this->afterBulkClassificationMutation($user, $updated, $skipped);
     }
 
     /**
@@ -461,21 +447,38 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             ->send();
     }
 
-    private function afterBulkClassificationMutation(User $user, int $updated): void
+    private function afterBulkClassificationMutation(User $user, int $updated, int $skipped = 0): void
     {
-        if ($updated === 0) {
+        if ($updated === 0 && $skipped === 0) {
             return;
         }
 
-        $this->resetPageClassificationPresentation();
-        $this->resetPageWorklistPresentation();
-        $this->refreshChannelState($user);
+        if ($updated > 0) {
+            $this->resetPageClassificationPresentation();
+            $this->resetPageWorklistPresentation();
+            $this->refreshChannelState($user);
+        }
 
-        Notification::make()
-            ->success()
-            ->title(__('product_channels.workbench.bulk.updated_products', ['count' => $updated]))
-            ->send();
+        $notification = Notification::make()->success();
 
-        $this->deselectAllTableRecords();
+        if ($updated > 0) {
+            $notification->title(__('product_channels.workbench.bulk.updated_products', ['count' => $updated]));
+        }
+
+        if ($skipped > 0) {
+            $skippedMessage = __('product_channels.workbench.bulk.skipped_products', ['count' => $skipped]);
+
+            if ($updated > 0) {
+                $notification->body($skippedMessage);
+            } else {
+                $notification->title($skippedMessage)->warning();
+            }
+        }
+
+        $notification->send();
+
+        if ($updated > 0) {
+            $this->deselectAllTableRecords();
+        }
     }
 }
