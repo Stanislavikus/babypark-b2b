@@ -1083,6 +1083,8 @@
     "product_channels.workbench.bulk.category_unavailable": "Magento categories are unavailable",
     "product_channels.workbench.bulk.attribute_set_unavailable": "Attribute set is unavailable",
     "product_channels.workbench.bulk.unauthorized": "Insufficient permissions to change classification",
+    "product_channels.workbench.bulk.submit_assign": "Assign",
+    "product_channels.workbench.bulk.no_eligible_products": "No products match this action",
     "product_channels.workbench.columns.provider_brand": "Brand",
     "product_channels.workbench.columns.category": "Category",
     "product_channels.workbench.columns.attribute_set": "Attribute set",

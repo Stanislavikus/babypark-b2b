@@ -16,7 +16,6 @@ use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
 
 trait ManagesAdobeChannelProductClassificationWorkbench
 {
@@ -219,15 +218,15 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             ->where('id', $this->accountId)
             ->firstOrFail();
 
-        $externalCategoryIds = array_values(array_filter(
-            $data['external_category_ids'] ?? [],
-            static fn (mixed $id): bool => is_string($id) && $id !== '',
-        ));
+        $externalCategoryIds = $this->normalizeExternalMagentoCategoryIds($data['external_category_ids'] ?? null);
 
         if ($externalCategoryIds === []) {
-            throw ValidationException::withMessages([
-                'external_category_ids' => __('product_channels.workbench.bulk.category_required'),
-            ]);
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.bulk.category_required'))
+                ->send();
+
+            return;
         }
 
         try {
@@ -447,9 +446,40 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             ->send();
     }
 
+    /**
+     * @return list<string>
+     */
+    private function normalizeExternalMagentoCategoryIds(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $normalized = [];
+
+        foreach ($raw as $id) {
+            if (! is_scalar($id)) {
+                continue;
+            }
+
+            $stringId = trim((string) $id);
+
+            if ($stringId !== '') {
+                $normalized[] = $stringId;
+            }
+        }
+
+        return array_values(array_unique($normalized));
+    }
+
     private function afterBulkClassificationMutation(User $user, int $updated, int $skipped = 0): void
     {
         if ($updated === 0 && $skipped === 0) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.bulk.no_eligible_products'))
+                ->send();
+
             return;
         }
 
