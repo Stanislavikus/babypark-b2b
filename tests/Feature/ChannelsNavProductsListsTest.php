@@ -145,6 +145,7 @@ class ChannelsNavProductsListsTest extends TestCase
             ->all();
 
         $this->assertContains('add_tags', $bulkActionNames);
+        $this->assertContains('assign_b2b_category', $bulkActionNames);
         $this->assertContains('remove_tags', $bulkActionNames);
         $this->assertNotContains('add_to_sync_channel', $bulkActionNames);
         $this->assertNotContains('remove_from_sync_channel', $bulkActionNames);

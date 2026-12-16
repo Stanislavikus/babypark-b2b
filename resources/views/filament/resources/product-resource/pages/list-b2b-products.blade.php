@@ -6,6 +6,7 @@
             'canAccessAttributes' => $this->b2bWorkbenchCanAccessAttributes(),
             'categoriesUrl' => $this->b2bWorkbenchCategoriesUrl(),
             'attributesUrl' => $this->b2bWorkbenchAttributesUrl(),
+            'productsUrl' => $this->b2bWorkbenchProductsUrl(),
         ])
 
         {{ $this->table }}

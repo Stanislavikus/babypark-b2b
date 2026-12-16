@@ -54,6 +54,7 @@ trait ConfiguresProductListTables
             ->filters(self::masterCatalogFilters())
             ->toolbarActions([
                 self::makeChannelBulkAction(adding: true),
+                self::makeCategoryBulkAction()->color('gray'),
                 BulkActionGroup::make([
                     self::makeChannelBulkAction(adding: false),
                     ...self::tagBulkActions(),
@@ -81,6 +82,7 @@ trait ConfiguresProductListTables
                     successTitle: 'Теги додано',
                     failureTitle: 'Не вдалося додати теги',
                 )->color('primary'),
+                self::makeCategoryBulkAction()->color('gray'),
                 BulkActionGroup::make([
                     self::makeTagBulkAction(
                         operation: TagBulkOperation::Remove,
@@ -259,7 +261,7 @@ trait ConfiguresProductListTables
                 ->toggleable(in_array('brand', $toggleable)),
 
             TextColumn::make('category.name')
-                ->label('Категорія')
+                ->label(__('products.fields.b2b_category'))
                 ->sortable()
                 ->placeholder('—')
                 ->formatStateUsing(fn (?string $state): string => filled($state) ? $state : '—')
@@ -412,7 +414,7 @@ trait ConfiguresProductListTables
     {
         return [
             SelectFilter::make('category_id')
-                ->label('Категорії')
+                ->label(__('products.filters.b2b_categories'))
                 ->relationship('category', 'name')
                 ->multiple()
                 ->preload(),
@@ -508,7 +510,7 @@ trait ConfiguresProductListTables
     {
         return [
             SelectFilter::make('category_id')
-                ->label('Категорії')
+                ->label(__('products.filters.b2b_categories'))
                 ->relationship('category', 'name')
                 ->multiple()
                 ->preload(),
@@ -601,7 +603,7 @@ trait ConfiguresProductListTables
                 ),
 
             TernaryFilter::make('missing_category')
-                ->label('Без категорії')
+                ->label(__('products.filters.missing_b2b_category'))
                 ->queries(
                     true: fn (Builder $query): Builder => $query->whereNull('products.category_id'),
                     false: fn (Builder $query): Builder => $query,

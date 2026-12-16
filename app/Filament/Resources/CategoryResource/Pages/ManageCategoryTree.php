@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CategoryResource\Pages;
 
 use App\Exceptions\Catalog\CategoryTreeMutationException;
+use App\Filament\Concerns\InteractsWithB2bWorkbenchShell;
 use App\Filament\Resources\CategoryResource;
 use App\Models\Category;
 use App\Models\User;
@@ -21,15 +22,16 @@ use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Validation\ValidationException;
 use SolutionForest\FilamentNestableTree\Filament\Resources\Pages\TreePage;
 use SolutionForest\FilamentNestableTree\Tree;
 
 class ManageCategoryTree extends TreePage
 {
-    public static string $resource = CategoryResource::class;
+    use InteractsWithB2bWorkbenchShell;
 
-    protected static ?string $title = 'Категорії';
+    public static string $resource = CategoryResource::class;
 
     public string $treeSortColumn = 'manual';
 
@@ -42,6 +44,11 @@ class ManageCategoryTree extends TreePage
         'stock_display_threshold',
         'is_active',
     ];
+
+    public function getTitle(): string|Htmlable
+    {
+        return __('products.pages.b2b_categories.title');
+    }
 
     protected function getHeaderActions(): array
     {
@@ -116,6 +123,15 @@ class ManageCategoryTree extends TreePage
         $tree = $this->getCachedTree();
 
         return $schema->components([
+            View::make('filament.resources.product-resource.partials.b2b-workbench-shell')
+                ->viewData(fn (): array => [
+                    'activeTab' => 'categories',
+                    'canAccessCategories' => $this->b2bWorkbenchCanAccessCategories(),
+                    'canAccessAttributes' => $this->b2bWorkbenchCanAccessAttributes(),
+                    'categoriesUrl' => $this->b2bWorkbenchCategoriesUrl(),
+                    'attributesUrl' => $this->b2bWorkbenchAttributesUrl(),
+                    'productsUrl' => $this->b2bWorkbenchProductsUrl(),
+                ]),
             View::make('filament.resources.category-resource.pages.category-tree-table')
                 ->viewData([
                     'treeConfig' => $tree,
