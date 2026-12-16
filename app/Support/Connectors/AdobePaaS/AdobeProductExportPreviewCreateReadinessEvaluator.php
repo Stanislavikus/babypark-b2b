@@ -66,8 +66,6 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
         AdobeProductExportExecutionMetadata $metadata,
         AdobeProductExportSemanticResult $semanticResult,
     ): array {
-        $metadata = $metadata->forSemanticResult($semanticResult);
-
         if ($this->isConfigurablePath($semanticResult)) {
             return $this->evaluateConfigurableCreateReadiness(
                 $workspaceId,
@@ -76,6 +74,8 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
                 $semanticResult,
             );
         }
+
+        $metadata = $metadata->forSemanticResult($semanticResult);
 
         if (! $this->isSimpleCreatePath($workspaceId, $connectorAccountId, $semanticResult)) {
             return [];
@@ -116,6 +116,17 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
         $productId = $this->configurableProductId($semanticResult);
         if ($productId === null) {
             return [];
+        }
+
+        $attributeSetId = $this->resolveAttributeSetIdFromSemanticResult($semanticResult);
+        if ($attributeSetId === null) {
+            return [];
+        }
+
+        $metadata = $metadata->forAttributeSetId($attributeSetId);
+
+        if (! $metadata->hasAttributeSet($attributeSetId)) {
+            return [$this->attributeSetInvalidFinding($attributeSetId)];
         }
 
         $parentLookup = $this->linkGuard->resolveTrustedParentLinkBySubject(
@@ -227,6 +238,36 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
             code: SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
             subject: $subject,
         );
+    }
+
+    private function attributeSetInvalidFinding(int $attributeSetId): SyncPreviewFinding
+    {
+        return new SyncPreviewFinding(
+            code: SyncPreviewFindingCode::AttributeSetInvalid,
+            subject: (string) $attributeSetId,
+        );
+    }
+
+    private function resolveAttributeSetIdFromSemanticResult(
+        AdobeProductExportSemanticResult $semanticResult,
+    ): ?int {
+        foreach ($semanticResult->operations as $operation) {
+            if (! in_array($operation->operation, ['configurable_parent', 'simple_product', 'simple_child'], true)) {
+                continue;
+            }
+
+            $attributeSetId = $operation->context['attribute_set_id'] ?? null;
+
+            if (is_int($attributeSetId) && $attributeSetId > 0) {
+                return $attributeSetId;
+            }
+
+            if (is_string($attributeSetId) && ctype_digit($attributeSetId) && (int) $attributeSetId > 0) {
+                return (int) $attributeSetId;
+            }
+        }
+
+        return null;
     }
 
     private function simpleCreateSubject(
@@ -407,7 +448,8 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
             SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
             SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
             SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
-            SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete => true,
+            SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
+            SyncPreviewFindingCode::AttributeSetInvalid => true,
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration => false,
             default => false,

@@ -71,6 +71,7 @@ final class AdobeProductExportPreviewCreateReadinessCompilationFeatureTest exten
                 new AdobeProductExportSemanticOperation('configurable_parent', [
                     'product_id' => '10',
                     'sku' => 'CFG-PARENT',
+                    'attribute_set_id' => 4,
                 ]),
             ],
         );
