@@ -52,7 +52,7 @@ final class SyncLiveWorklistBreakdownPresenter
         return $lines;
     }
 
-  /**
+    /**
      * @param  array<int, array<string, mixed>>  $findings
      * @return array{
      *     command_reason: ?string,

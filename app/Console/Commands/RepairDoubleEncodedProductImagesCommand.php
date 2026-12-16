@@ -48,7 +48,7 @@ class RepairDoubleEncodedProductImagesCommand extends Command
                     continue;
                 }
 
-                DB::transaction(function () use ($product, $decoded, &$repaired): void {
+                DB::transaction(function () use ($product, &$repaired): void {
                     $locked = Product::withoutWorkspaceScope()
                         ->whereKey($product->id)
                         ->lockForUpdate()

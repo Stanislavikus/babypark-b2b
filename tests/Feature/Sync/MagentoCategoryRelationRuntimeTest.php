@@ -18,7 +18,6 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeProductAppliedStateKnowledge;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaCommandEvidence;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaOutcomeComposer;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaRole;
-use App\Support\Sync\Live\SyncLiveFinding;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
@@ -27,6 +26,7 @@ use App\Support\Connectors\Transport\ConnectorOutboundRequest;
 use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\TransportFailureReason;
 use App\Support\Sync\Live\SyncLiveConsequentialWriteGate;
+use App\Support\Sync\Live\SyncLiveFinding;
 use App\Support\Sync\Live\SyncLiveProductExecutionResult;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use App\Support\Sync\Preview\ProductExecutionImageInput;
@@ -308,6 +308,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 ],
             ),
             currentResult: new SyncLiveProductExecutionResult(SyncLiveOutcome::Synchronized, []),
+            primaryStepApplied: true,
             runContext: new AdobeProductExportLiveRunContext(
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
@@ -450,6 +451,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 ],
             ),
             currentResult: $afterMedia,
+            primaryStepApplied: true,
             runContext: new AdobeProductExportLiveRunContext(
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
@@ -463,6 +465,71 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
         $this->assertSame(SyncLiveOutcome::Partial, $result->outcome);
         $this->assertSame(['POST'], $this->writeMethods($transport));
         $this->assertNotContains('PUT', $this->writeMethods($transport));
+    }
+
+    #[Test]
+    public function category_step_runs_for_configurable_core_synchronized_when_photo_not_applied(): void
+    {
+        [$account, $product, $link] = $this->trustedConfigurableParent('701');
+        $remoteCategories = ['6'];
+        $transport = $this->bindCategoryTransport($link->external_identifier, 701, $remoteCategories);
+
+        $core = new SyncLiveProductExecutionResult(
+            outcome: SyncLiveOutcome::Synchronized,
+            findings: [
+                new SyncLiveFinding('command_evidence', $link->external_identifier, ['reason_code' => 'configurable_option_post_reconciled_pre_link']),
+                new SyncLiveFinding('command_evidence', 'child-sku', ['reason_code' => 'configurable_child_link_reconciled']),
+            ],
+        );
+
+        $afterMedia = app(AdobeProductMediaOutcomeComposer::class)->compose($core, [
+            new AdobeProductMediaCommandEvidence(
+                declarationIndex: 0,
+                role: AdobeProductMediaRole::Primary,
+                appliedStateKnowledge: AdobeProductAppliedStateKnowledge::KnownNotApplied,
+                reasonCode: 'malformed_image_collection',
+            ),
+        ]);
+
+        $this->assertSame(SyncLiveOutcome::Partial, $afterMedia->outcome);
+
+        $result = app(AdobeProductCategoryRelationExecutor::class)->executeAfterProduct(
+            aggregate: new ProductExecutionAggregate(
+                productId: (string) $product->id,
+                productValues: [],
+                variants: [],
+                sellableVariantCount: 2,
+                imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Malformed, []),
+                categoryId: 20,
+            ),
+            snapshot: [
+                'category_mappings' => [[
+                    'category_id' => 20,
+                    'external_category_id' => '7',
+                ]],
+            ],
+            semanticResult: new AdobeProductExportSemanticResult(
+                findings: [],
+                operations: [
+                    new AdobeProductExportSemanticOperation('configurable_parent', [
+                        'product_id' => (string) $product->id,
+                    ]),
+                ],
+            ),
+            currentResult: $afterMedia,
+            primaryStepApplied: true,
+            runContext: new AdobeProductExportLiveRunContext(
+                workspaceId: $account->workspace_id,
+                connectorAccountId: $account->id,
+                metadata: new AdobeProductExportExecutionMetadata(4, []),
+                adobeBaseCurrency: 'UAH',
+            ),
+            writeGate: $this->gate(true),
+            isConfigurablePath: true,
+        );
+
+        $this->assertSame(SyncLiveOutcome::Partial, $result->outcome);
+        $this->assertSame(['POST'], $this->writeMethods($transport));
     }
 
     #[Test]
@@ -490,6 +557,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 SyncLiveOutcome::NotApplied,
                 [new SyncLiveFinding('command_evidence', $variant->sku, ['reason_code' => 'adobe_create_required_attributes_missing'])],
             ),
+            primaryStepApplied: false,
             runContext: new AdobeProductExportLiveRunContext(
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
@@ -501,6 +569,108 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
         );
 
         $this->assertSame(SyncLiveOutcome::NotApplied, $result->outcome);
+        $this->assertSame([], $transport->recordedRequests);
+    }
+
+    #[Test]
+    public function category_step_skips_when_product_step_outcome_is_ambiguous(): void
+    {
+        [$account, $product, $variant] = $this->trustedSimple('501');
+        $remoteCategories = ['6'];
+        $transport = $this->bindCategoryTransport($variant->sku, 501, $remoteCategories);
+
+        $result = app(AdobeProductCategoryRelationExecutor::class)->executeAfterProduct(
+            aggregate: new ProductExecutionAggregate(
+                productId: (string) $product->id,
+                productValues: [],
+                variants: [],
+                sellableVariantCount: 1,
+                imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Valid, []),
+                categoryId: 10,
+            ),
+            snapshot: ['category_mappings' => [[
+                'category_id' => 10,
+                'external_category_id' => '7',
+            ]]],
+            semanticResult: new AdobeProductExportSemanticResult(findings: [], operations: []),
+            currentResult: new SyncLiveProductExecutionResult(
+                SyncLiveOutcome::Ambiguous,
+                [new SyncLiveFinding('command_evidence', $variant->sku, ['reason_code' => 'adobe_create_post_reconciled_unverified'])],
+            ),
+            primaryStepApplied: false,
+            runContext: new AdobeProductExportLiveRunContext(
+                workspaceId: $account->workspace_id,
+                connectorAccountId: $account->id,
+                metadata: new AdobeProductExportExecutionMetadata(4, []),
+                adobeBaseCurrency: 'UAH',
+            ),
+            writeGate: $this->gate(true),
+            isConfigurablePath: false,
+        );
+
+        $this->assertSame(SyncLiveOutcome::Ambiguous, $result->outcome);
+        $this->assertSame([], $transport->recordedRequests);
+    }
+
+    #[Test]
+    public function category_step_skips_when_photo_step_outcome_is_ambiguous(): void
+    {
+        [$account, $product, $variant] = $this->trustedSimple('501');
+        $remoteCategories = ['6'];
+        $transport = $this->bindCategoryTransport($variant->sku, 501, $remoteCategories);
+
+        $core = new SyncLiveProductExecutionResult(
+            outcome: SyncLiveOutcome::Synchronized,
+            findings: [
+                new SyncLiveFinding('command_evidence', $variant->sku, ['reason_code' => 'adobe_create_post_reconciled']),
+            ],
+        );
+
+        $afterMedia = app(AdobeProductMediaOutcomeComposer::class)->compose($core, [
+            new AdobeProductMediaCommandEvidence(
+                declarationIndex: 0,
+                role: AdobeProductMediaRole::Primary,
+                appliedStateKnowledge: AdobeProductAppliedStateKnowledge::UnknownOrAmbiguous,
+                reasonCode: 'media_entry_id_unverified_after_post',
+            ),
+        ]);
+
+        $this->assertSame(SyncLiveOutcome::Ambiguous, $afterMedia->outcome);
+
+        $result = app(AdobeProductCategoryRelationExecutor::class)->executeAfterProduct(
+            aggregate: new ProductExecutionAggregate(
+                productId: (string) $product->id,
+                productValues: [],
+                variants: [],
+                sellableVariantCount: 1,
+                imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Valid, []),
+                categoryId: 10,
+            ),
+            snapshot: ['category_mappings' => [[
+                'category_id' => 10,
+                'external_category_id' => '7',
+            ]]],
+            semanticResult: new AdobeProductExportSemanticResult(
+                findings: [],
+                operations: [
+                    new AdobeProductExportSemanticOperation('simple_product', [
+                        'variant_id' => (string) $variant->id,
+                    ]),
+                ],
+            ),
+            currentResult: $afterMedia,
+            primaryStepApplied: true,
+            runContext: new AdobeProductExportLiveRunContext(
+                workspaceId: $account->workspace_id,
+                connectorAccountId: $account->id,
+                metadata: new AdobeProductExportExecutionMetadata(4, []),
+                adobeBaseCurrency: 'UAH',
+            ),
+            writeGate: $this->gate(true),
+            isConfigurablePath: false,
+        );
+
+        $this->assertSame(SyncLiveOutcome::Ambiguous, $result->outcome);
         $this->assertSame([], $transport->recordedRequests);
     }
 
@@ -650,6 +820,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 ],
             ),
             currentResult: new SyncLiveProductExecutionResult(SyncLiveOutcome::Synchronized, []),
+            primaryStepApplied: true,
             runContext: new AdobeProductExportLiveRunContext(
                 workspaceId: $workspaceId,
                 connectorAccountId: $accountId,
@@ -696,6 +867,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 ],
             ),
             currentResult: new SyncLiveProductExecutionResult(SyncLiveOutcome::Synchronized, []),
+            primaryStepApplied: true,
             runContext: new AdobeProductExportLiveRunContext(
                 workspaceId: $workspaceId,
                 connectorAccountId: $accountId,

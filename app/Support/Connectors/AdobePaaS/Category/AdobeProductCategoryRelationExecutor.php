@@ -22,7 +22,6 @@ use App\Support\Connectors\ConnectorAccountOperationLock;
 use App\Support\Sync\Live\SyncLiveConsequentialWriteGate;
 use App\Support\Sync\Live\SyncLiveFinding;
 use App\Support\Sync\Live\SyncLiveProductExecutionResult;
-use App\Support\Sync\Live\SyncLiveProductPrimaryStepReadiness;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -37,7 +36,6 @@ final class AdobeProductCategoryRelationExecutor
         private readonly AdobePaaSRequestContextFactory $contextFactory,
         private readonly AdobeProductDocumentReader $documentReader,
         private readonly AdobeProductRemoteStateClient $remoteStateClient,
-        private readonly SyncLiveProductPrimaryStepReadiness $primaryStepReadiness,
     ) {}
 
     /**
@@ -48,11 +46,12 @@ final class AdobeProductCategoryRelationExecutor
         array $snapshot,
         AdobeProductExportSemanticResult $semanticResult,
         SyncLiveProductExecutionResult $currentResult,
+        bool $primaryStepApplied,
         AdobeProductExportLiveRunContext $runContext,
         SyncLiveConsequentialWriteGate $writeGate,
         bool $isConfigurablePath,
     ): SyncLiveProductExecutionResult {
-        if (! $this->primaryStepReadiness->isApplied($currentResult)) {
+        if (! $primaryStepApplied || $currentResult->outcome === SyncLiveOutcome::Ambiguous) {
             return $currentResult;
         }
 

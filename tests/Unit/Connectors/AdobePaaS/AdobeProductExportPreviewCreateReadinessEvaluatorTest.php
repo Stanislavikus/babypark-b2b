@@ -3,11 +3,12 @@
 namespace Tests\Unit\Connectors\AdobePaaS;
 
 use App\Enums\SyncPreviewFindingCode;
+use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportPreviewCreateReadinessEvaluator;
+use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use App\Support\Sync\Preview\ProductExecutionAggregate;
 use App\Support\Sync\Preview\ProductExecutionImageInput;
 use App\Support\Sync\Preview\ProductExecutionImageStructuralState;
-use App\Support\Sync\Preview\ProductExecutionAggregate;
-use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -30,7 +31,7 @@ final class AdobeProductExportPreviewCreateReadinessEvaluatorTest extends TestCa
             workspaceId: 'ws',
             connectorAccountId: 'acc',
             aggregate: $aggregate,
-            metadata: new \App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata(4, []),
+            metadata: new AdobeProductExportExecutionMetadata(4, []),
             semanticResult: new AdobeProductExportSemanticResult(findings: [], operations: []),
         );
 

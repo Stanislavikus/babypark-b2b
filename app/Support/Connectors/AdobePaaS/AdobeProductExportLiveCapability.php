@@ -132,11 +132,14 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
                 isConfigurablePath: true,
             );
 
+            $primaryStepApplied = $coreResult->outcome === SyncLiveOutcome::Synchronized;
+
             return $this->categoryRelationExecutor->executeAfterProduct(
                 $aggregate,
                 $snapshot,
                 $semanticResult,
                 $productResult,
+                $primaryStepApplied,
                 $runContext,
                 $consequentialWriteGate,
                 isConfigurablePath: true,
@@ -186,11 +189,14 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
             isConfigurablePath: false,
         );
 
+        $primaryStepApplied = $coreResult->outcome === SyncLiveOutcome::Synchronized;
+
         return $this->categoryRelationExecutor->executeAfterProduct(
             $aggregate,
             $snapshot,
             $semanticResult,
             $productResult,
+            $primaryStepApplied,
             $runContext,
             $consequentialWriteGate,
             isConfigurablePath: false,
