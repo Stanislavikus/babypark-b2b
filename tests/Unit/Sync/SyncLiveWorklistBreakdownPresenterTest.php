@@ -71,4 +71,76 @@ final class SyncLiveWorklistBreakdownPresenterTest extends TestCase
         $this->assertNotEmpty($lines);
         $this->assertStringContainsString('Деталі у звіті', implode("\n", $lines));
     }
+
+    #[Test]
+    public function configurable_first_create_chain_shows_product_photo_and_stock_lines(): void
+    {
+        app()->setLocale('uk');
+
+        $lines = $this->presenter->presentGuidanceLines(SyncLiveOutcome::Partial, $this->bp00030FirstCreateFindings(
+            secondChildLinkApplied: AdobeProductAppliedStateKnowledge::KnownApplied->value,
+        ));
+
+        $joined = implode("\n", $lines);
+        $this->assertStringContainsString('Товар: створено або оновлено', $joined);
+        $this->assertStringContainsString('Фото:', $joined);
+        $this->assertStringNotContainsString('stock_write_verified', $joined);
+        $this->assertStringContainsString('Залишок:', $joined);
+    }
+
+    #[Test]
+    public function configurable_chain_with_failed_child_link_does_not_show_product_applied(): void
+    {
+        app()->setLocale('uk');
+
+        $lines = $this->presenter->presentGuidanceLines(SyncLiveOutcome::Partial, $this->bp00030FirstCreateFindings(
+            secondChildLinkApplied: AdobeProductAppliedStateKnowledge::KnownNotApplied->value,
+        ));
+
+        $joined = implode("\n", $lines);
+        $this->assertStringNotContainsString('Товар: створено або оновлено', $joined);
+        $this->assertStringContainsString('Товар: не передано', $joined);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function bp00030FirstCreateFindings(string $secondChildLinkApplied): array
+    {
+        $knownApplied = AdobeProductAppliedStateKnowledge::KnownApplied->value;
+
+        return [
+            $this->commandEvidence('adobe_create_post_reconciled', $knownApplied),
+            $this->commandEvidence('adobe_create_post_reconciled', $knownApplied),
+            $this->commandEvidence('configurable_parent_create_post_reconciled', $knownApplied),
+            $this->commandEvidence('configurable_option_post_reconciled_pre_link', $knownApplied),
+            $this->commandEvidence('configurable_child_link_reconciled', $knownApplied),
+            $this->commandEvidence('configurable_child_link_reconciled', $secondChildLinkApplied),
+            $this->commandEvidence('configurable_option_put_reconciled', $knownApplied),
+            $this->commandEvidence('configurable_parent_bootstrap_normalized', $knownApplied),
+            $this->commandEvidence('stock_write_verified', $knownApplied),
+            [
+                'code' => 'media_evidence',
+                'subject' => '0',
+                'context' => [
+                    'reason_code' => 'malformed_image_collection',
+                    'applied_state_knowledge' => AdobeProductAppliedStateKnowledge::KnownNotApplied->value,
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function commandEvidence(string $reason, string $applied): array
+    {
+        return [
+            'code' => 'command_evidence',
+            'context' => [
+                'reason_code' => $reason,
+                'applied_state_knowledge' => $applied,
+            ],
+        ];
+    }
 }

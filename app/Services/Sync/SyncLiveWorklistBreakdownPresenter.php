@@ -55,22 +55,18 @@ final class SyncLiveWorklistBreakdownPresenter
     /**
      * @param  array<int, array<string, mixed>>  $findings
      * @return array{
-     *     command_reason: ?string,
-     *     command_warning_codes: list<string>,
+     *     command_entries: list<array{reason: ?string, applied: string, warning_codes: list<string>}>,
      *     media_entries: list<array{reason: string, applied: string}>,
      *     category_reasons: list<string>,
-     *     stock_reason: ?string,
      *     direct_reasons: list<string>
      * }
      */
     private function parseFindings(array $findings): array
     {
         $parsed = [
-            'command_reason' => null,
-            'command_warning_codes' => [],
+            'command_entries' => [],
             'media_entries' => [],
             'category_reasons' => [],
-            'stock_reason' => null,
             'direct_reasons' => [],
         ];
 
@@ -84,15 +80,24 @@ final class SyncLiveWorklistBreakdownPresenter
 
             if ($code === 'command_evidence') {
                 $reason = is_string($context['reason_code'] ?? null) ? $context['reason_code'] : null;
-                $parsed['command_reason'] = $reason;
-                $warningCodes = $context['warning_codes'] ?? [];
-                if (is_array($warningCodes)) {
-                    foreach ($warningCodes as $warningCode) {
+                $applied = is_string($context['applied_state_knowledge'] ?? null)
+                    ? $context['applied_state_knowledge']
+                    : '';
+                $warningCodes = [];
+                $rawWarnings = $context['warning_codes'] ?? [];
+                if (is_array($rawWarnings)) {
+                    foreach ($rawWarnings as $warningCode) {
                         if (is_string($warningCode) && $warningCode !== '') {
-                            $parsed['command_warning_codes'][] = $warningCode;
+                            $warningCodes[] = $warningCode;
                         }
                     }
                 }
+
+                $parsed['command_entries'][] = [
+                    'reason' => $reason,
+                    'applied' => $applied,
+                    'warning_codes' => $warningCodes,
+                ];
 
                 continue;
             }
@@ -123,12 +128,6 @@ final class SyncLiveWorklistBreakdownPresenter
             }
         }
 
-        if (is_string($parsed['command_reason'])
-            && AdobeProductCommandEvidenceReasonClassification::isStockReason($parsed['command_reason'])
-        ) {
-            $parsed['stock_reason'] = $parsed['command_reason'];
-        }
-
         return $parsed;
     }
 
@@ -137,25 +136,22 @@ final class SyncLiveWorklistBreakdownPresenter
      */
     private function productLine(array $parsed, SyncLiveOutcome $outcome): ?string
     {
-        $reason = is_string($parsed['command_reason'] ?? null) ? $parsed['command_reason'] : null;
+        $productEntries = $this->nonStockCommandEntries($parsed['command_entries'] ?? []);
 
-        if ($reason !== null
-            && AdobeProductCommandEvidenceReasonClassification::isStockReason($reason)
-            && AdobeProductCommandEvidenceReasonClassification::isProductStepSuccessReason($reason)
-        ) {
-            return null;
-        }
+        if ($productEntries !== []) {
+            if ($this->allProductEntriesApplied($productEntries)) {
+                return __('sync_live.breakdown.product.applied');
+            }
 
-        if ($reason !== null && AdobeProductCommandEvidenceReasonClassification::isProductStepSuccessReason($reason)) {
-            return __('sync_live.breakdown.product.applied');
-        }
+            $failed = $this->firstFailedProductEntry($productEntries);
 
-        if ($reason !== null) {
-            $attributeDetail = $this->attributeDetailFromWarnings($parsed['command_warning_codes']);
+            if ($failed !== null) {
+                $reason = is_string($failed['reason'] ?? null) ? $failed['reason'] : null;
 
-            return __('sync_live.breakdown.product.not_applied', [
-                'reason' => $this->reasonText($reason, $attributeDetail),
-            ]);
+                return __('sync_live.breakdown.product.not_applied', [
+                    'reason' => $this->reasonText($reason, $this->attributeDetailFromWarnings($failed['warning_codes'] ?? [])),
+                ]);
+            }
         }
 
         foreach ($parsed['direct_reasons'] as $directReason) {
@@ -249,21 +245,103 @@ final class SyncLiveWorklistBreakdownPresenter
      */
     private function stockLine(array $parsed): ?string
     {
-        $reason = is_string($parsed['stock_reason'] ?? null) ? $parsed['stock_reason'] : null;
+        foreach ($parsed['command_entries'] ?? [] as $entry) {
+            $reason = is_string($entry['reason'] ?? null) ? $entry['reason'] : null;
 
-        if ($reason === null) {
-            return null;
-        }
+            if ($reason === null || ! AdobeProductCommandEvidenceReasonClassification::isStockReason($reason)) {
+                continue;
+            }
 
-        if (AdobeProductCommandEvidenceReasonClassification::isProductStepSuccessReason($reason)) {
-            return __('sync_live.breakdown.stock.applied', [
+            if ($this->commandEntryIsApplied($entry)) {
+                return __('sync_live.breakdown.stock.applied', [
+                    'reason' => $this->reasonText($reason),
+                ]);
+            }
+
+            return __('sync_live.breakdown.stock.not_applied', [
                 'reason' => $this->reasonText($reason),
             ]);
         }
 
-        return __('sync_live.breakdown.stock.not_applied', [
-            'reason' => $this->reasonText($reason),
-        ]);
+        return null;
+    }
+
+    /**
+     * @param  list<array{reason: ?string, applied: string, warning_codes: list<string>}>  $entries
+     * @return list<array{reason: ?string, applied: string, warning_codes: list<string>}>
+     */
+    private function nonStockCommandEntries(array $entries): array
+    {
+        $productEntries = [];
+
+        foreach ($entries as $entry) {
+            $reason = is_string($entry['reason'] ?? null) ? $entry['reason'] : null;
+
+            if ($reason !== null && AdobeProductCommandEvidenceReasonClassification::isStockReason($reason)) {
+                continue;
+            }
+
+            $productEntries[] = $entry;
+        }
+
+        return $productEntries;
+    }
+
+    /**
+     * @param  list<array{reason: ?string, applied: string, warning_codes: list<string>}>  $entries
+     */
+    private function allProductEntriesApplied(array $entries): bool
+    {
+        foreach ($entries as $entry) {
+            if (! $this->commandEntryIsApplied($entry)) {
+                return false;
+            }
+        }
+
+        return $entries !== [];
+    }
+
+    /**
+     * @param  list<array{reason: ?string, applied: string, warning_codes: list<string>}>  $entries
+     * @return array{reason: ?string, applied: string, warning_codes: list<string>}|null
+     */
+    private function firstFailedProductEntry(array $entries): ?array
+    {
+        $ambiguous = null;
+        $notApplied = null;
+
+        foreach ($entries as $entry) {
+            if ($this->commandEntryIsApplied($entry)) {
+                continue;
+            }
+
+            if (($entry['applied'] ?? '') === AdobeProductAppliedStateKnowledge::UnknownOrAmbiguous->value) {
+                $ambiguous ??= $entry;
+
+                continue;
+            }
+
+            $notApplied ??= $entry;
+        }
+
+        return $ambiguous ?? $notApplied;
+    }
+
+    /**
+     * @param  array{reason: ?string, applied: string, warning_codes?: list<string>}  $entry
+     */
+    private function commandEntryIsApplied(array $entry): bool
+    {
+        $applied = $entry['applied'] ?? '';
+
+        if ($applied !== '') {
+            return $applied === AdobeProductAppliedStateKnowledge::KnownApplied->value;
+        }
+
+        $reason = is_string($entry['reason'] ?? null) ? $entry['reason'] : null;
+
+        return $reason !== null
+            && AdobeProductCommandEvidenceReasonClassification::isProductStepSuccessReason($reason);
     }
 
     /**

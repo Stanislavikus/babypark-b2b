@@ -15,6 +15,7 @@ final class AdobeProductCommandEvidenceReasonClassification
         'configurable_child_link_reconciled',
         'configurable_option_no_op',
         'configurable_option_post_reconciled_pre_link',
+        'configurable_option_put_reconciled',
         'stock_state_already_matches',
         'stock_write_verified',
     ];

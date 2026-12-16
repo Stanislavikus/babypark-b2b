@@ -21,7 +21,7 @@ class RepairDoubleEncodedProductImagesCommand extends Command
         $workspaceId = $this->option('workspace');
         $sampleLimit = max(0, (int) $this->option('sample'));
 
-        $query = Product::withoutWorkspaceScope()
+        $query = DB::table('products')
             ->whereNotNull('images')
             ->when(is_string($workspaceId) && $workspaceId !== '', static fn ($builder) => $builder->where('workspace_id', $workspaceId));
 
@@ -30,9 +30,9 @@ class RepairDoubleEncodedProductImagesCommand extends Command
         $repaired = 0;
 
         $query->orderBy('id')->chunkById(200, function ($products) use ($apply, $sampleLimit, &$candidates, &$samples, &$repaired): void {
-            /** @var iterable<int, Product> $products */
+            /** @var iterable<int, object{id: int|string, sku: string|null, images: mixed}> $products */
             foreach ($products as $product) {
-                $decoded = $this->decodeRepairableArray($product->getRawOriginal('images'));
+                $decoded = $this->decodeRepairableArray($product->images);
 
                 if ($decoded === null) {
                     continue;
@@ -58,7 +58,8 @@ class RepairDoubleEncodedProductImagesCommand extends Command
                         return;
                     }
 
-                    $current = $this->decodeRepairableArray($locked->getRawOriginal('images'));
+                    $currentRaw = DB::table('products')->whereKey($product->id)->value('images');
+                    $current = $this->decodeRepairableArray($currentRaw);
 
                     if ($current === null) {
                         return;
@@ -91,19 +92,29 @@ class RepairDoubleEncodedProductImagesCommand extends Command
      */
     private function decodeRepairableArray(mixed $raw): ?array
     {
+        if (is_array($raw)) {
+            return null;
+        }
+
         if (! is_string($raw) || trim($raw) === '') {
             return null;
         }
 
-        $decoded = json_decode($raw, true);
+        $outer = json_decode($raw, true);
 
-        if (! is_array($decoded) || ! array_is_list($decoded)) {
+        if (json_last_error() !== JSON_ERROR_NONE || ! is_string($outer) || trim($outer) === '') {
+            return null;
+        }
+
+        $inner = json_decode($outer, true);
+
+        if (json_last_error() !== JSON_ERROR_NONE || ! is_array($inner) || ! array_is_list($inner)) {
             return null;
         }
 
         $urls = [];
 
-        foreach ($decoded as $item) {
+        foreach ($inner as $item) {
             if (! is_string($item) || trim($item) === '') {
                 return null;
             }

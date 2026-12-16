@@ -66,6 +66,8 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
         AdobeProductExportExecutionMetadata $metadata,
         AdobeProductExportSemanticResult $semanticResult,
     ): array {
+        $metadata = $metadata->forSemanticResult($semanticResult);
+
         if ($this->isConfigurablePath($semanticResult)) {
             return $this->evaluateConfigurableCreateReadiness(
                 $workspaceId,
@@ -82,7 +84,9 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
         try {
             $desired = $this->simpleCompiler->compileFromSemanticResult($semanticResult);
         } catch (AdobeProductCommandCompilationException) {
-            return [];
+            return [$this->compilationMetadataIncompleteFinding(
+                $this->simpleCreateSubject($semanticResult, $aggregate),
+            )];
         }
 
         $validation = $this->attributeValidator->validate(
@@ -129,7 +133,9 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
                 is_string($trustedParentSku) ? $trustedParentSku : null,
             );
         } catch (AdobeProductCommandCompilationException) {
-            return [];
+            return [$this->compilationMetadataIncompleteFinding(
+                $this->configurableParentSubject($semanticResult),
+            )];
         }
 
         $findings = [];
@@ -165,6 +171,10 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
                     $variantId,
                 );
             } catch (AdobeProductCommandCompilationException) {
+                $findings[] = $this->compilationMetadataIncompleteFinding(
+                    $this->configurableChildSubject($semanticResult, $variantId),
+                );
+
                 continue;
             }
 
@@ -209,6 +219,81 @@ final class AdobeProductExportPreviewCreateReadinessEvaluator
         }
 
         return [];
+    }
+
+    private function compilationMetadataIncompleteFinding(string $subject): SyncPreviewFinding
+    {
+        return new SyncPreviewFinding(
+            code: SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
+            subject: $subject,
+        );
+    }
+
+    private function simpleCreateSubject(
+        AdobeProductExportSemanticResult $semanticResult,
+        ProductExecutionAggregate $aggregate,
+    ): string {
+        foreach ($semanticResult->operations as $operation) {
+            if ($operation->operation !== 'simple_product') {
+                continue;
+            }
+
+            $sku = $operation->context['sku'] ?? null;
+
+            if (is_string($sku) && $sku !== '') {
+                return $sku;
+            }
+        }
+
+        return $aggregate->productId;
+    }
+
+    private function configurableParentSubject(AdobeProductExportSemanticResult $semanticResult): string
+    {
+        foreach ($semanticResult->operations as $operation) {
+            if ($operation->operation !== 'configurable_parent') {
+                continue;
+            }
+
+            $sku = $operation->context['sku'] ?? null;
+
+            if (is_string($sku) && $sku !== '') {
+                return $sku;
+            }
+
+            $productId = $operation->context['product_id'] ?? null;
+
+            if (is_int($productId) || (is_string($productId) && $productId !== '')) {
+                return (string) $productId;
+            }
+        }
+
+        return 'configurable_parent';
+    }
+
+    private function configurableChildSubject(
+        AdobeProductExportSemanticResult $semanticResult,
+        string $variantId,
+    ): string {
+        foreach ($semanticResult->operations as $operation) {
+            if (! in_array($operation->operation, ['simple_product', 'simple_child'], true)) {
+                continue;
+            }
+
+            $operationVariantId = $operation->context['variant_id'] ?? null;
+
+            if ((string) $operationVariantId !== $variantId) {
+                continue;
+            }
+
+            $sku = $operation->context['sku'] ?? null;
+
+            if (is_string($sku) && $sku !== '') {
+                return $sku;
+            }
+        }
+
+        return $variantId;
     }
 
     private function validationFinding(
