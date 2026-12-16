@@ -6,6 +6,7 @@ use App\Enums\MediaRole;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
 use App\Exceptions\Availability\InventoryMutationException;
+use App\Exceptions\Catalog\InvalidCategoryBulkSelectionException;
 use App\Exceptions\Catalog\InvalidTagBulkSelectionException;
 use App\Exceptions\Pricing\MasterOfferMutationException;
 use App\Filament\Concerns\HasProductLightbox;
@@ -18,6 +19,7 @@ use App\Filament\Resources\ProductResource\Pages\ListB2bProducts;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Filament\Resources\ProductResource\Pages\ProductImport;
 use App\Filament\Resources\ProductResource\Pages\ViewProduct;
+use App\Filament\Resources\ProductResource\Support\CategoryBulkUi;
 use App\Filament\Resources\ProductResource\Support\TagBulkUi;
 use App\Filament\Support\MediaSourceArea;
 use App\Filament\Support\MediaUrlSourceAction;
@@ -62,6 +64,7 @@ use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\RichEditor\ToolbarButtonGroup;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -632,7 +635,7 @@ class ProductResource extends Resource
                     Section::make('Організація')
                         ->schema([
                             Select::make('category_id')
-                                ->label('Категорія')
+                                ->label(__('products.fields.b2b_category'))
                                 ->extraAttributes(['id' => 'bp-product-field-category_id'], merge: true)
                                 ->options(fn (?Product $record): array => app(ProductCategoryTreeOptions::class)->selectableOptions(
                                     (string) app(WorkspaceContext::class)->current()->id,
@@ -771,7 +774,7 @@ class ProductResource extends Resource
                         ->placeholder('—'),
                     TextEntry::make('brand.name')->label('Бренд')->placeholder('—'),
                     TextEntry::make('name')->label('Назва'),
-                    TextEntry::make('category.name')->label('Категорія')->placeholder('—'),
+                    TextEntry::make('category.name')->label(__('products.fields.b2b_category'))->placeholder('—'),
                     TextEntry::make('admin_stock_status')
                         ->label('Наявність')
                         ->getStateUsing(fn (Product $record): string => AdminAvailabilityPresenter::adminLabel($record))
@@ -1032,6 +1035,120 @@ class ProductResource extends Resource
                 $livewire->deselectAllTableRecords();
             })
             ->deselectRecordsAfterCompletion(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // Bulk B2B category assignment
+    // -------------------------------------------------------------------------
+
+    private static function makeCategoryBulkAction(): BulkAction
+    {
+        return BulkAction::make('assign_b2b_category')
+            ->label(__('products.bulk.b2b_category.action'))
+            ->icon('heroicon-o-folder')
+            ->visible(fn (): bool => self::canManageCurrentWorkspaceProducts())
+            ->schema([
+                Toggle::make('clear_category')
+                    ->label(__('products.bulk.b2b_category.clear_toggle'))
+                    ->live(),
+                Select::make('category_id')
+                    ->label(__('products.fields.b2b_category'))
+                    ->options(fn (): array => app(ProductCategoryTreeOptions::class)->selectableOptions(
+                        (string) app(WorkspaceContext::class)->current()->id,
+                    ))
+                    ->searchable()
+                    ->preload()
+                    ->required(fn (Get $get): bool => ! (bool) $get('clear_category'))
+                    ->visible(fn (Get $get): bool => ! (bool) $get('clear_category'))
+                    ->live(),
+                Placeholder::make('bulk_category_preview')
+                    ->label(__('products.bulk.b2b_category.preview_label'))
+                    ->content(function (Get $get, ListRecords $livewire): string {
+                        $clear = (bool) $get('clear_category');
+                        $categoryId = $get('category_id');
+
+                        if (! $clear && blank($categoryId)) {
+                            return __('products.bulk.b2b_category.preview_select_category');
+                        }
+
+                        $productIds = self::normalizedBulkCategoryProductIds($livewire);
+
+                        if ($productIds === []) {
+                            return __('products.bulk.b2b_category.preview_select_products');
+                        }
+
+                        try {
+                            $metrics = CategoryBulkUi::assignmentService()->preview(
+                                app(WorkspaceContext::class)->id(),
+                                $productIds,
+                                $clear ? null : (int) $categoryId,
+                                $clear,
+                            );
+
+                            return CategoryBulkUi::formatPreviewText($metrics);
+                        } catch (InvalidCategoryBulkSelectionException $exception) {
+                            return $exception->getMessage();
+                        }
+                    })
+                    ->visible(fn (Get $get): bool => (bool) $get('clear_category') || filled($get('category_id'))),
+            ])
+            ->action(function (Collection $records, array $data, ListRecords $livewire): void {
+                abort_unless(self::canManageCurrentWorkspaceProducts(), 403);
+
+                $workspaceId = app(WorkspaceContext::class)->id();
+                $clear = (bool) ($data['clear_category'] ?? false);
+                $categoryId = $clear ? null : (isset($data['category_id']) ? (int) $data['category_id'] : null);
+                $productIds = self::normalizedBulkCategoryProductIds($livewire);
+
+                try {
+                    $metrics = CategoryBulkUi::assignmentService()->apply(
+                        $workspaceId,
+                        $productIds,
+                        $categoryId,
+                        $clear,
+                    );
+                } catch (InvalidCategoryBulkSelectionException $exception) {
+                    Notification::make()
+                        ->danger()
+                        ->title(__('products.bulk.b2b_category.failure_title'))
+                        ->body($exception->getMessage())
+                        ->send();
+
+                    throw new Halt;
+                }
+
+                Notification::make()
+                    ->success()
+                    ->title(__('products.bulk.b2b_category.success_title'))
+                    ->body(CategoryBulkUi::formatResultNotification($metrics))
+                    ->send();
+
+                $livewire->deselectAllTableRecords();
+            })
+            ->deselectRecordsAfterCompletion(false);
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function normalizedBulkCategoryProductIds(ListRecords $livewire): array
+    {
+        $ids = $livewire->getSelectedTableRecords()->modelKeys();
+        $ids = array_values(array_unique(array_map(static fn ($id): int => (int) $id, $ids)));
+        sort($ids);
+
+        $limit = CategoryBulkUi::BULK_ASSIGNMENT_PRODUCT_LIMIT;
+
+        if (count($ids) > $limit) {
+            Notification::make()
+                ->warning()
+                ->title(__('products.bulk.b2b_category.selection_limit', ['max' => $limit]))
+                ->send();
+
+            $ids = array_slice($ids, 0, $limit);
+        }
+
+        return $ids;
     }
 
     // -------------------------------------------------------------------------

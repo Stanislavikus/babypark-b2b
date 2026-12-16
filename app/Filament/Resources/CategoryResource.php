@@ -31,6 +31,19 @@ class CategoryResource extends Resource
 
     protected static ?int $navigationSort = 4;
 
+    public static function shouldRegisterNavigation(): bool
+    {
+        if (! static::canAccess()) {
+            return false;
+        }
+
+        if (ProductResource::getCreateAuthorizationResponse()->allowed()) {
+            return false;
+        }
+
+        return true;
+    }
+
     public static function form(Schema $schema): Schema
     {
         $adminLabels = config('content_locales.admin_labels', []);
