@@ -277,6 +277,211 @@ class ManageAdobeProductsChannelClassificationTest extends TestCase
     }
 
     #[Test]
+    public function filament_bulk_assign_magento_category_persists_overrides_when_option_ids_are_cast_to_integers(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $mapped, $override, $unresolved] = $this->seedClassificationColumnFixtures();
+
+        foreach ([$mapped, $unresolved] as $product) {
+            app(ProductChannelSelectionService::class)->add(
+                $this->actor,
+                $this->workspace,
+                $configuration->id,
+                [$product->id],
+            );
+        }
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callTableBulkAction(
+                'assignMagentoCategoryBulk',
+                [$mapped, $unresolved],
+                ['external_category_ids' => ['21']],
+            )
+            ->assertNotified(
+                Notification::make()
+                    ->success()
+                    ->title(__('product_channels.workbench.bulk.updated_products', ['count' => 2])),
+            )
+            ->assertHasNoTableBulkActionErrors();
+
+        $this->assertDatabaseHas('adobe_product_category_overrides', [
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $mapped->id,
+            'external_category_id' => '21',
+        ]);
+        $this->assertDatabaseHas('adobe_product_category_overrides', [
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $unresolved->id,
+            'external_category_id' => '21',
+        ]);
+        $this->assertDatabaseMissing('adobe_product_category_overrides', [
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $override->id,
+            'external_category_id' => '21',
+        ]);
+    }
+
+    #[Test]
+    public function filament_bulk_assign_magento_attribute_set_persists_override_through_table_bulk_action(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $mapped] = array_slice($this->seedClassificationColumnFixtures(), 0, 3);
+
+        app(ProductChannelSelectionService::class)->add(
+            $this->actor,
+            $this->workspace,
+            $configuration->id,
+            [$mapped->id],
+        );
+
+        $attributeSet = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $this->workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->firstOrFail();
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callTableBulkAction(
+                'assignMagentoAttributeSetBulk',
+                [$mapped],
+                ['adobe_product_attribute_set_id' => (string) $attributeSet->id],
+            )
+            ->assertNotified(
+                Notification::make()
+                    ->success()
+                    ->title(__('product_channels.workbench.bulk.updated_products', ['count' => 1])),
+            )
+            ->assertHasNoTableBulkActionErrors();
+
+        $this->assertDatabaseHas('adobe_product_attribute_set_overrides', [
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $mapped->id,
+            'adobe_product_attribute_set_id' => $attributeSet->id,
+        ]);
+    }
+
+    #[Test]
+    public function filament_bulk_reset_magento_classification_to_rule_through_table_bulk_action(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $mapped, $override] = array_slice($this->seedClassificationColumnFixtures(), 0, 4);
+
+        app(ProductChannelSelectionService::class)->add(
+            $this->actor,
+            $this->workspace,
+            $configuration->id,
+            [$override->id],
+        );
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callTableBulkAction('resetMagentoClassificationToRuleBulk', [$override])
+            ->assertNotified(
+                Notification::make()
+                    ->success()
+                    ->title(__('product_channels.workbench.bulk.updated_products', ['count' => 1])),
+            )
+            ->assertHasNoTableBulkActionErrors();
+
+        $this->assertFalse(AdobeProductCategoryOverride::withoutWorkspaceScope()
+            ->where('workspace_id', $this->workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->where('product_id', $override->id)
+            ->exists());
+
+        $classification = app(AdobeProductClassificationReadService::class)->resolve($account, $override->fresh());
+        $this->assertSame('category_mapping', $classification->categorySource);
+        $this->assertSame(['21'], $classification->externalCategoryIds);
+    }
+
+    #[Test]
+    public function filament_bulk_assign_magento_category_warns_when_category_list_is_empty_after_normalization(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $mapped] = array_slice($this->seedClassificationColumnFixtures(), 0, 3);
+
+        app(ProductChannelSelectionService::class)->add(
+            $this->actor,
+            $this->workspace,
+            $configuration->id,
+            [$mapped->id],
+        );
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->mountTableBulkAction('assignMagentoCategoryBulk', [$mapped])
+            ->setTableBulkActionData(['external_category_ids' => ['']])
+            ->callMountedTableBulkAction()
+            ->assertNotified(
+                Notification::make()
+                    ->warning()
+                    ->title(__('product_channels.workbench.bulk.category_required')),
+            );
+
+        $this->assertDatabaseMissing('adobe_product_category_overrides', [
+            'product_id' => $mapped->id,
+        ]);
+    }
+
+    #[Test]
+    public function filament_bulk_assign_magento_category_warns_when_no_eligible_products_selected(): void
+    {
+        app()->setLocale('uk');
+
+        [$account, $configuration, $mapped] = array_slice($this->seedClassificationColumnFixtures(), 0, 3);
+
+        app(ProductChannelSelectionService::class)->add(
+            $this->actor,
+            $this->workspace,
+            $configuration->id,
+            [$mapped->id],
+        );
+
+        $foreignWorkspace = Workspace::query()->create([
+            'name' => 'Foreign Filament CLS WS',
+            'slug' => 'foreign-fil-cls-'.Str::random(6),
+            'is_default' => false,
+        ]);
+        $foreignProduct = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $foreignWorkspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'FOREIGN-FIL-CLS',
+            'name' => 'Foreign',
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->callTableBulkAction(
+                'assignMagentoCategoryBulk',
+                [$foreignProduct],
+                ['external_category_ids' => ['21']],
+            )
+            ->assertNotified(
+                Notification::make()
+                    ->warning()
+                    ->title(__('product_channels.workbench.bulk.no_eligible_products')),
+            );
+
+        $this->assertDatabaseMissing('adobe_product_category_overrides', [
+            'product_id' => $foreignProduct->id,
+        ]);
+        $this->assertDatabaseMissing('adobe_product_category_overrides', [
+            'product_id' => $mapped->id,
+            'external_category_id' => '21',
+        ]);
+    }
+
+    #[Test]
     public function bulk_assign_category_writes_overrides_for_selected_products_only(): void
     {
         app()->setLocale('uk');

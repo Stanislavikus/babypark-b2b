@@ -1064,6 +1064,8 @@
     "product_channels.workbench.bulk.category_unavailable": "Категории Magento недоступны",
     "product_channels.workbench.bulk.attribute_set_unavailable": "Набор атрибутов недоступен",
     "product_channels.workbench.bulk.unauthorized": "Недостаточно прав для изменения классификации",
+    "product_channels.workbench.bulk.submit_assign": "Назначить",
+    "product_channels.workbench.bulk.no_eligible_products": "Нет товаров, к которым можно применить действие",
     "product_channels.workbench.columns.provider_brand": "Бренд",
     "product_channels.workbench.columns.category": "Категория",
     "product_channels.workbench.columns.attribute_set": "Набор характеристик",

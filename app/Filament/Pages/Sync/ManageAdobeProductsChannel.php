@@ -471,6 +471,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->color('primary')
                     ->visible(fn (): bool => $this->canManageSelection)
                     ->modalHeading(__('product_channels.workbench.bulk.assign_magento_category'))
+                    ->modalSubmitActionLabel(__('product_channels.workbench.bulk.submit_assign'))
                     ->schema([
                         Select::make('external_category_ids')
                             ->label(__('product_channels.workbench.bulk.category_field'))
@@ -495,6 +496,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                         ->color('gray')
                         ->visible(fn (): bool => $this->canManageSelection)
                         ->modalHeading(__('product_channels.workbench.bulk.assign_attribute_set'))
+                        ->modalSubmitActionLabel(__('product_channels.workbench.bulk.submit_assign'))
                         ->schema([
                             Select::make('adobe_product_attribute_set_id')
                                 ->label(__('product_channels.workbench.bulk.attribute_set_field'))
