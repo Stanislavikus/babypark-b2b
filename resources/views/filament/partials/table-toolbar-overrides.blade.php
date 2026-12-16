@@ -24,6 +24,10 @@
         box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.1);
     }
 
+    .fi-ta.bp-ta-sticky-chrome-table .bp-ta-sticky-chrome:has(.fi-modal.fi-modal-open) {
+        z-index: 50;
+    }
+
     .fi-ta {
         --table-cell-inset: 12px;
     }

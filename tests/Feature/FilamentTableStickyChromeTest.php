@@ -49,4 +49,13 @@ class FilamentTableStickyChromeTest extends TestCase
 
         $component->assertSeeHtml('bp-ta-sticky-chrome');
     }
+
+    public function test_table_toolbar_overrides_raise_sticky_chrome_z_index_when_modal_open(): void
+    {
+        $html = view('filament.partials.table-toolbar-overrides')->render();
+
+        $this->assertStringContainsString('.bp-ta-sticky-chrome', $html);
+        $this->assertStringContainsString(':has(.fi-modal.fi-modal-open)', $html);
+        $this->assertStringContainsString('z-index: 50', $html);
+    }
 }

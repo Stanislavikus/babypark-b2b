@@ -452,7 +452,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->label(__('product_channels.actions.remove'))
                     ->modalDescription(__('product_channels.actions.remove_description'))
                     ->icon('heroicon-o-trash')
-                    ->color('primary')
+                    ->color('danger')
                     ->visible(fn (): bool => $this->canManageSelection)
                     ->requiresConfirmation()
                     ->action(function (Collection $records): void {
