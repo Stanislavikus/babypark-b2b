@@ -49,6 +49,10 @@ final class SyncLiveWorklistBreakdownPresenter
             return [$this->fallbackGuidance($outcome)];
         }
 
+        if ($outcome === SyncLiveOutcome::Ambiguous) {
+            return array_merge([__('sync_live.guidance.ambiguous')], $lines);
+        }
+
         return $lines;
     }
 

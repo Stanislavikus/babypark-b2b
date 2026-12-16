@@ -44,7 +44,7 @@ final class RepairDoubleEncodedProductImagesMySqlTest extends TestCase
             json_encode(['https://a/1.jpg'], JSON_THROW_ON_ERROR),
             JSON_THROW_ON_ERROR,
         );
-        DB::table('products')->whereKey($product->id)->update(['images' => $doubleEncoded]);
+        DB::table('products')->where('id', $product->id)->update(['images' => $doubleEncoded]);
 
         $jsonType = DB::selectOne(
             'select JSON_TYPE(images) as images_type from products where id = ?',

@@ -42,7 +42,7 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
         $nullImages = $this->createProduct($workspace->id, 'BP-NULL', null);
         $garbage = $this->createProduct($workspace->id, 'BP-GARBAGE', null);
         $garbageRaw = json_encode(json_encode('broken', JSON_THROW_ON_ERROR), JSON_THROW_ON_ERROR);
-        DB::table('products')->whereKey($garbage->id)->update(['images' => $garbageRaw]);
+        DB::table('products')->where('id', $garbage->id)->update(['images' => $garbageRaw]);
 
         $foreignDouble = $this->createProduct($otherWorkspace->id, 'BP-OTHER');
         $this->storeDoubleEncodedImages($foreignDouble->id, ['https://a/3.jpg']);
@@ -52,14 +52,15 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
             '--sample' => 20,
         ]);
 
-        $this->assertStringContainsString('Repairable rows: 1', Artisan::output());
-        $this->assertStringContainsString('BP-DBL', Artisan::output());
-        $this->assertStringNotContainsString('BP-OK', Artisan::output());
+        $output = Artisan::output();
+        $this->assertStringContainsString('Repairable rows: 1', $output);
+        $this->assertStringContainsString('BP-DBL', $output);
+        $this->assertStringNotContainsString('BP-OK', $output);
         $this->assertStillDoubleEncoded($double->id);
         $this->assertSame(['https://cdn.test/b.jpg'], $valid->fresh()->images);
         $this->assertNull($nullImages->fresh()->images);
         if (DB::connection()->getDriverName() === 'mysql') {
-            $this->assertSame($garbageRaw, DB::table('products')->whereKey($garbage->id)->value('images'));
+            $this->assertSame($garbageRaw, DB::table('products')->where('id', $garbage->id)->value('images'));
         }
         $this->assertStillDoubleEncoded($foreignDouble->id);
     }
@@ -70,12 +71,11 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
         $workspace = $this->defaultWorkspace();
         $product = $this->createProduct($workspace->id, 'BP-FIX');
         $this->storeDoubleEncodedImages($product->id, ['https://cdn.test/c.jpg', 'https://cdn.test/d.jpg']);
-        $this->skipUnlessStoredValueIsRepairable($product->id);
 
         Artisan::call('products:repair-double-encoded-images', ['--apply' => true]);
         $this->assertStringContainsString('Repaired rows: 1', Artisan::output());
 
-        $decoded = json_decode((string) DB::table('products')->whereKey($product->id)->value('images'), true);
+        $decoded = json_decode((string) DB::table('products')->where('id', $product->id)->value('images'), true);
         $this->assertIsArray($decoded);
         $this->assertSame(['https://cdn.test/c.jpg', 'https://cdn.test/d.jpg'], $decoded);
 
@@ -91,13 +91,13 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
         $nullImages = $this->createProduct($workspace->id, 'BP-NULL2', null);
         $garbage = $this->createProduct($workspace->id, 'BP-BAD', null);
         $garbageRaw = json_encode(json_encode('broken', JSON_THROW_ON_ERROR), JSON_THROW_ON_ERROR);
-        DB::table('products')->whereKey($garbage->id)->update(['images' => $garbageRaw]);
+        DB::table('products')->where('id', $garbage->id)->update(['images' => $garbageRaw]);
 
         Artisan::call('products:repair-double-encoded-images', ['--apply' => true]);
         $this->assertStringContainsString('Repaired rows: 0', Artisan::output());
         $this->assertSame(['https://cdn.test/e.jpg'], $valid->fresh()->images);
         $this->assertNull($nullImages->fresh()->images);
-        $garbageAfter = DB::table('products')->whereKey($garbage->id)->value('images');
+        $garbageAfter = DB::table('products')->where('id', $garbage->id)->value('images');
         if (DB::connection()->getDriverName() === 'mysql') {
             $this->assertSame($garbageRaw, $garbageAfter);
         } else {
@@ -115,12 +115,12 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
             JSON_THROW_ON_ERROR,
         );
 
-        DB::table('products')->whereKey($productId)->update(['images' => $doubleEncoded]);
+        DB::table('products')->where('id', $productId)->update(['images' => $doubleEncoded]);
     }
 
     private function skipUnlessStoredValueIsRepairable(int $productId): void
     {
-        $raw = DB::table('products')->whereKey($productId)->value('images');
+        $raw = DB::table('products')->where('id', $productId)->value('images');
 
         if (! is_string($raw)) {
             $this->markTestSkipped('Driver does not preserve double-encoded JSON documents as strings.');
@@ -135,7 +135,7 @@ final class RepairDoubleEncodedProductImagesCommandTest extends TestCase
 
     private function assertStillDoubleEncoded(int $productId): void
     {
-        $raw = DB::table('products')->whereKey($productId)->value('images');
+        $raw = DB::table('products')->where('id', $productId)->value('images');
         $this->assertIsString($raw);
         $outer = json_decode($raw, true);
         $this->assertIsString($outer);

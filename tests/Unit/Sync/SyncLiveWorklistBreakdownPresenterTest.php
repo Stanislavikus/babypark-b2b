@@ -130,6 +130,29 @@ final class SyncLiveWorklistBreakdownPresenterTest extends TestCase
         ];
     }
 
+    #[Test]
+    public function ambiguous_outcome_with_findings_leads_with_do_not_retry_guidance(): void
+    {
+        app()->setLocale('uk');
+
+        $lines = $this->presenter->presentGuidanceLines(SyncLiveOutcome::Ambiguous, [
+            $this->commandEvidence('adobe_create_post_reconciled', AdobeProductAppliedStateKnowledge::UnknownOrAmbiguous->value),
+        ]);
+
+        $this->assertNotEmpty($lines);
+        $this->assertSame(__('sync_live.guidance.ambiguous'), $lines[0]);
+    }
+
+    #[Test]
+    public function ambiguous_outcome_without_findings_leads_with_do_not_retry_guidance(): void
+    {
+        app()->setLocale('uk');
+
+        $lines = $this->presenter->presentGuidanceLines(SyncLiveOutcome::Ambiguous, []);
+
+        $this->assertSame([__('sync_live.guidance.ambiguous')], $lines);
+    }
+
     /**
      * @return array<string, mixed>
      */

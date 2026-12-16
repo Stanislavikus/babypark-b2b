@@ -58,15 +58,17 @@ class RepairDoubleEncodedProductImagesCommand extends Command
                         return;
                     }
 
-                    $currentRaw = DB::table('products')->whereKey($product->id)->value('images');
+                    $currentRaw = DB::table('products')->where('id', $product->id)->value('images');
                     $current = $this->decodeRepairableArray($currentRaw);
 
                     if ($current === null) {
                         return;
                     }
 
-                    $locked->images = $current;
-                    $locked->save();
+                    DB::table('products')->where('id', $locked->id)->update([
+                        'images' => $current,
+                        'updated_at' => now(),
+                    ]);
                     $repaired++;
                 });
             }
