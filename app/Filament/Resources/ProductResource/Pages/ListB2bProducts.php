@@ -3,8 +3,7 @@
 namespace App\Filament\Resources\ProductResource\Pages;
 
 use App\Filament\Concerns\HasMarginFormatToggle;
-use App\Filament\Resources\CategoryResource;
-use App\Filament\Resources\FieldDefinitionResource;
+use App\Filament\Concerns\InteractsWithB2bWorkbenchShell;
 use App\Filament\Resources\ProductResource;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Tables\Table;
@@ -13,6 +12,7 @@ use Illuminate\Contracts\Support\Htmlable;
 class ListB2bProducts extends ListRecords
 {
     use HasMarginFormatToggle;
+    use InteractsWithB2bWorkbenchShell;
 
     protected static string $resource = ProductResource::class;
 
@@ -40,25 +40,5 @@ class ListB2bProducts extends ListRecords
     protected function getHeaderActions(): array
     {
         return [];
-    }
-
-    public function b2bWorkbenchCanAccessCategories(): bool
-    {
-        return CategoryResource::canAccess();
-    }
-
-    public function b2bWorkbenchCanAccessAttributes(): bool
-    {
-        return FieldDefinitionResource::canAccess();
-    }
-
-    public function b2bWorkbenchCategoriesUrl(): string
-    {
-        return CategoryResource::getUrl('index');
-    }
-
-    public function b2bWorkbenchAttributesUrl(): string
-    {
-        return FieldDefinitionResource::getUrl('index');
     }
 }
