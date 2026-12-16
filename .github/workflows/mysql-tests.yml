@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mysql-tests:
+  mysql-prechecks:
     runs-on: ubuntu-latest
 
     services:
@@ -135,9 +135,6 @@ jobs:
       - name: Pint
         run: vendor/bin/pint --test --verbose --format=json --output-to-file=test-results/product-import/pint-report.json --output-format=json
 
-      - name: Full test suite (MySQL)
-        run: php artisan test
-
       - name: Git diff check
         run: |
           base_sha="${{ github.event.pull_request.base.sha }}"
@@ -153,3 +150,135 @@ jobs:
           path: test-results/product-import/
           if-no-files-found: ignore
           retention-days: 7
+
+  mysql-shards:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootsecret
+          MYSQL_DATABASE: babypark_b2b_test
+          MYSQL_USER: babypark_test
+          MYSQL_PASSWORD: test-secret
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -prootsecret"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: babypark_b2b_test
+      DB_USERNAME: babypark_test
+      DB_PASSWORD: test-secret
+      DB_SOCKET: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_mysql, bcmath, intl
+          coverage: none
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: ${{ runner.os }}-composer-
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Prepare application
+        run: |
+          cp .env.example .env
+          sed -i '/^DB_SOCKET=/d' .env
+          sed -i 's/^DB_CONNECTION=.*/DB_CONNECTION=mysql/' .env
+          sed -i 's/^DB_HOST=.*/DB_HOST=127.0.0.1/' .env
+          sed -i 's/^DB_PORT=.*/DB_PORT=3306/' .env
+          sed -i 's/^DB_DATABASE=.*/DB_DATABASE=babypark_b2b_test/' .env
+          sed -i 's/^DB_USERNAME=.*/DB_USERNAME=babypark_test/' .env
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=test-secret/' .env
+          php artisan key:generate --no-interaction
+          php artisan config:clear
+        env:
+          DB_SOCKET: ''
+
+      - name: Show MySQL version
+        run: mysql --host=127.0.0.1 --port=3306 -ubabypark_test -ptest-secret -e "SELECT VERSION();"
+
+      - name: Verify test shard partition
+        run: php scripts/ci/test-shard.php --shards=4 --verify
+
+      - name: Full test suite (MySQL) — shard ${{ matrix.shard }}/4
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          mapfile -t shard_files < <(php scripts/ci/test-shard.php --shards=4 --index=${{ matrix.shard }} | tr ' ' '\n' | sed '/^$/d')
+          if [ "${#shard_files[@]}" -eq 0 ]; then
+            echo "No test files in shard ${{ matrix.shard }}"
+            exit 1
+          fi
+          php artisan test "${shard_files[@]}" --log-junit=test-results/junit-shard-${{ matrix.shard }}.xml
+
+      - name: Upload shard JUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-junit-shard-${{ matrix.shard }}
+          path: test-results/junit-shard-${{ matrix.shard }}.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  mysql-tests:
+    name: mysql-tests
+    runs-on: ubuntu-latest
+    needs: [mysql-prechecks, mysql-shards]
+    if: ${{ always() }}
+    steps:
+      - name: Require mysql-prechecks and mysql-shards success
+        run: |
+          echo "mysql-prechecks result: ${{ needs.mysql-prechecks.result }}"
+          echo "mysql-shards result: ${{ needs.mysql-shards.result }}"
+          if [ "${{ needs.mysql-prechecks.result }}" != "success" ]; then
+            echo "mysql-prechecks did not succeed."
+            exit 1
+          fi
+          if [ "${{ needs.mysql-shards.result }}" != "success" ]; then
+            echo "mysql-shards did not succeed."
+            exit 1
+          fi
+          echo "All mysql-tests jobs succeeded."
