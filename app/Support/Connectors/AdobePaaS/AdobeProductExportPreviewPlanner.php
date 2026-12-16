@@ -25,8 +25,14 @@ final class AdobeProductExportPreviewPlanner
         ProductExecutionAggregate $aggregate,
         array $configurationSnapshot,
         ?AdobeProductExportExecutionMetadata $metadata = null,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig = null,
     ): SyncPreviewPlanResult {
-        $semanticResult = $this->semanticPlanner->evaluate($aggregate, $configurationSnapshot, $metadata);
+        $semanticResult = $this->semanticPlanner->evaluate(
+            $aggregate,
+            $configurationSnapshot,
+            $metadata,
+            $storeCommerceConfig,
+        );
 
         /** @var list<SyncPreviewFinding> $findings */
         $findings = array_map(

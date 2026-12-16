@@ -410,6 +410,7 @@
     "sync.preview.findings.missing_name": "Відсутня назва товару",
     "sync.preview.findings.price_unavailable": "Ціна недоступна",
     "sync.preview.findings.price_configuration_error": "Помилка конфігурації ціни",
+    "sync.preview.findings.adobe_weight_unit_mismatch": "Вага в Magento налаштована не в кілограмах (у платформі вага зберігається в кг). Змініть одиницю ваги в Magento або виправте дані перед експортом.",
     "sync.preview.findings.attribute_set_unconfigured": "Не налаштовано набір атрибутів Adobe",
     "sync.preview.findings.attribute_set_invalid": "Набір атрибутів Adobe недійсний",
     "sync.preview.findings.mapped_field_absent_from_selected_set": "Зіставлене поле відсутнє у вибраному наборі атрибутів",

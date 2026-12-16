@@ -100,6 +100,7 @@ final class SyncPreviewFindingReferenceResolver
                 externalOptionValue: null,
                 showsVariantContext: true,
             ),
+            SyncPreviewFindingCode::AdobeWeightUnitMismatch,
             SyncPreviewFindingCode::MissingName,
             SyncPreviewFindingCode::NoConfigurableDimension,
             SyncPreviewFindingCode::NoSellableVariant,

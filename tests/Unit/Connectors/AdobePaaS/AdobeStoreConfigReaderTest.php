@@ -43,6 +43,7 @@ class AdobeStoreConfigReaderTest extends TestCase
                 [
                     'code' => 'default',
                     'base_currency_code' => 'UAH',
+                    'weight_unit' => 'kgs',
                 ],
             ], JSON_THROW_ON_ERROR));
         }));
@@ -84,6 +85,27 @@ class AdobeStoreConfigReaderTest extends TestCase
 
         $this->expectException(AdobeStoreConfigReadException::class);
         $reader->readBaseCurrency($account->workspace_id, $account->id);
+    }
+
+    #[Test]
+    public function it_reads_weight_unit_from_the_same_store_config_response(): void
+    {
+        $account = $this->createConnectorAccount(null, ['store_code' => 'default']);
+
+        $reader = $this->readerWithTransport(new RecordingConnectorHttpTransport(
+            fn (): ConnectorHttpResult => new ConnectorHttpResult(200, [], json_encode([
+                [
+                    'code' => 'default',
+                    'base_currency_code' => 'UAH',
+                    'weight_unit' => 'lbs',
+                ],
+            ], JSON_THROW_ON_ERROR)),
+        ));
+
+        $config = $reader->readStoreCommerceConfig($account->workspace_id, $account->id);
+
+        $this->assertSame('UAH', $config->baseCurrency);
+        $this->assertSame('lbs', $config->weightUnit);
     }
 
     #[Test]

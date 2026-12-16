@@ -149,6 +149,7 @@ final class AdobeProductStockSimpleWriteExecutor
                 visibility: $desiredState->visibility,
                 price: $desiredState->price,
                 priceCurrency: $desiredState->priceCurrency,
+                weight: $desiredState->weight,
                 customAttributes: $desiredState->customAttributes,
                 clearedCustomAttributeKeys: $desiredState->clearedCustomAttributeKeys,
                 customAttributeClearIntents: $desiredState->customAttributeClearIntents,
@@ -165,7 +166,7 @@ final class AdobeProductStockSimpleWriteExecutor
             );
         }
 
-        if ($this->comparator->controlledStateMatches($desiredState, $observed)
+        if ($this->comparator->controlledStateMatchesForProductUpdate($desiredState, $observed)
             && $this->clearPostconditionsSatisfied($desiredState, $observed)
         ) {
             return $this->knownApplied(
@@ -244,7 +245,7 @@ final class AdobeProductStockSimpleWriteExecutor
                 );
             }
 
-            if ($this->comparator->controlledStateMatches($desiredState, $observed)
+            if ($this->comparator->controlledStateMatchesForProductUpdate($desiredState, $observed)
                 && $this->clearPostconditionsSatisfied($desiredState, $observed)
             ) {
                 return $this->knownApplied(
@@ -337,6 +338,7 @@ final class AdobeProductStockSimpleWriteExecutor
             visibility: $desiredState->visibility,
             price: $desiredState->price,
             priceCurrency: $desiredState->priceCurrency,
+            weight: $desiredState->weight,
             customAttributes: array_merge($desiredState->customAttributes, $clearPayloads),
             clearedCustomAttributeKeys: $desiredState->clearedCustomAttributeKeys,
             customAttributeClearIntents: $desiredState->customAttributeClearIntents,

@@ -159,6 +159,7 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
                 'code' => $code->value,
                 'subject' => 'variant-1',
             ],
+            SyncPreviewFindingCode::AdobeWeightUnitMismatch,
             SyncPreviewFindingCode::MissingName,
             SyncPreviewFindingCode::NoConfigurableDimension,
             SyncPreviewFindingCode::NoSellableVariant,

@@ -13,6 +13,7 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
 {
     public function __construct(
         private readonly AdobeProductExportRunMetadataPreparer $metadataPreparer,
+        private readonly AdobeStoreConfigReader $storeConfigReader,
         private readonly AdobeProductExportPreviewPlanner $planner,
     ) {}
 
@@ -23,11 +24,17 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         string $workspaceId,
         string $connectorAccountId,
         array $snapshot,
-    ): AdobeProductExportExecutionMetadata {
-        return $this->metadataPreparer->prepareMetadata(
+    ): AdobeProductExportPreviewRunContext {
+        $metadata = $this->metadataPreparer->prepareMetadata(
             $workspaceId,
             $connectorAccountId,
             $snapshot,
+        );
+        $storeCommerceConfig = $this->storeConfigReader->readStoreCommerceConfig($workspaceId, $connectorAccountId);
+
+        return new AdobeProductExportPreviewRunContext(
+            metadata: $metadata,
+            storeCommerceConfig: $storeCommerceConfig,
         );
     }
 
@@ -39,11 +46,11 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         array $snapshot,
         object $runContext,
     ): SyncPreviewPlanResult {
-        if (! $runContext instanceof AdobeProductExportExecutionMetadata) {
-            throw new \InvalidArgumentException('Adobe product export preview requires AdobeProductExportExecutionMetadata run context.');
+        if (! $runContext instanceof AdobeProductExportPreviewRunContext) {
+            throw new \InvalidArgumentException('Adobe product export preview requires AdobeProductExportPreviewRunContext run context.');
         }
 
-        return $this->planner->plan($aggregate, $snapshot, $runContext);
+        return $this->planner->plan($aggregate, $snapshot, $runContext->metadata, $runContext->storeCommerceConfig);
     }
 
     public function isReady(SyncConfiguration $configuration): bool

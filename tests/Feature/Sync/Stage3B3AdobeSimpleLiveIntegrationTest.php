@@ -473,7 +473,7 @@ class Stage3B3AdobeSimpleLiveIntegrationTest extends TestCase
 
         if (str_contains($uri, '/store/storeConfigs')) {
             return new ConnectorHttpResult(200, [], json_encode([
-                ['code' => 'default', 'base_currency_code' => 'UAH'],
+                ['code' => 'default', 'base_currency_code' => 'UAH', 'weight_unit' => 'kgs'],
             ], JSON_THROW_ON_ERROR));
         }
 

@@ -19,6 +19,7 @@ use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveCapability;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveRunContext;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableAppliedStateAggregator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkCommandExecutor;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkDesiredState;
@@ -166,7 +167,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 workspaceId: (string) Str::uuid(),
                 connectorAccountId: (string) Str::uuid(),
                 semanticResult: $semantic,
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             '10',
         );
@@ -734,7 +735,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
             workspaceId: $workspace->id,
             connectorAccountId: $account->id,
             metadata: $this->metadataFixture(),
-            adobeBaseCurrency: 'UAH',
+            storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
         ));
 
         $result = $capability->executeProduct(
@@ -2778,7 +2779,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
             connectorAccountId: $account->id,
             semanticResult: $semantic,
             desiredState: $desired,
-            adobeBaseCurrency: 'UAH',
+            storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             metadata: $this->metadataFixture(),
         );
 
@@ -2891,7 +2892,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 workspaceId: $workspace->id,
                 connectorAccountId: $account->id,
                 metadata: $this->metadataFixture(),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             new SyncLiveConsequentialWriteGateStub(true),
         );
@@ -2941,7 +2942,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 workspaceId: $workspace->id,
                 connectorAccountId: $account->id,
                 metadata: $this->metadataFixture(),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             new SyncLiveConsequentialWriteGateStub(true),
         );
@@ -3142,7 +3143,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
             connectorAccountId: $account->id,
             semanticResult: $semantic,
             desiredState: $desired,
-            adobeBaseCurrency: 'UAH',
+            storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             metadata: $this->metadataFixture(),
             consequentialWriteGate: $consequentialWriteGate,
         );

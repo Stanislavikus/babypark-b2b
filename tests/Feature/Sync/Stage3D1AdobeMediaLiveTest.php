@@ -30,6 +30,7 @@ use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveCapability;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveRunContext;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableParentSkuGenerator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductAppliedStateKnowledge;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandRequestFactory;
@@ -1773,7 +1774,7 @@ class Stage3D1AdobeMediaLiveTest extends TestCase
             workspaceId: $workspace->id,
             connectorAccountId: $account->id,
             metadata: $this->metadataFixture(),
-            adobeBaseCurrency: 'UAH',
+            storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
         );
     }
 
