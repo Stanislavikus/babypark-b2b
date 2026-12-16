@@ -18,6 +18,8 @@ use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
+use Filament\Actions\BulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -192,6 +194,42 @@ class RemoteCatalogImportTableSelectionTest extends TestCase
             'fi-ta-record-checkbox',
             $this->tableRowHtmlContaining($tbody, 'CHK-CREATABLE'),
         );
+    }
+
+    #[Test]
+    public function import_selected_bulk_action_is_promoted_primary_toolbar_button(): void
+    {
+        $account = $this->createConnectorAccount();
+        $this->prepareEntityTrustConfiguration($account);
+        $actor = $this->createEntityTrustActor($account->workspace);
+        $this->grantExactWorkspacePermissions($account->workspace, $actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->actingAs($actor);
+        $this->publishRemoteItem($account, '910', 'SEL-PROMOTED', 'Promoted bulk', 'simple');
+
+        $table = Livewire::test(ManageAdobeRemoteCatalog::class, ['account' => $account->id])
+            ->instance()
+            ->getTable();
+
+        $importAction = $table->getBulkAction('importSelectedRemoteProducts');
+        $this->assertInstanceOf(BulkAction::class, $importAction);
+        $this->assertSame('primary', $importAction->getColor());
+
+        $hasTopLevelImport = false;
+        foreach ($table->getToolbarActions() as $toolbarAction) {
+            if ($toolbarAction instanceof BulkAction && $toolbarAction->getName() === 'importSelectedRemoteProducts') {
+                $hasTopLevelImport = true;
+            }
+
+            if ($toolbarAction instanceof BulkActionGroup) {
+                $this->assertArrayNotHasKey(
+                    'importSelectedRemoteProducts',
+                    $toolbarAction->getFlatActions(),
+                    'Primary import must not be nested inside BulkActionGroup.',
+                );
+            }
+        }
+
+        $this->assertTrue($hasTopLevelImport);
     }
 
     #[Test]

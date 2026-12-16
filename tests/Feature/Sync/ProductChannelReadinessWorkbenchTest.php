@@ -457,8 +457,15 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             'is_active' => true,
         ]);
 
-        Livewire::actingAs($this->actor)
-            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+        $channelPage = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+
+        $this->assertSame(
+            'danger',
+            $channelPage->instance()->getTable()->getBulkAction('removeFromChannelBulk')?->getColor(),
+        );
+
+        $channelPage
             ->callTableBulkAction('removeFromChannelBulk', [$products[0]])
             ->assertSet('selectedProductCount', 1);
 

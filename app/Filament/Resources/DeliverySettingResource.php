@@ -6,7 +6,6 @@ use App\Filament\Resources\DeliverySettingResource\Pages\CreateDeliverySetting;
 use App\Filament\Resources\DeliverySettingResource\Pages\EditDeliverySetting;
 use App\Filament\Resources\DeliverySettingResource\Pages\ListDeliverySettings;
 use App\Models\DeliverySetting;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -114,9 +113,7 @@ class DeliverySettingResource extends Resource
                 DeleteAction::make(),
             ])
             ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
+                DeleteBulkAction::make(),
             ]);
     }
 

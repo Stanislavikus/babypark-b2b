@@ -33,7 +33,6 @@ use App\Support\Workspace\Rbac\Concerns\RequiresFreshWorkspaceSyncDataSetupLandi
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Actions\ViewAction;
@@ -449,18 +448,16 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordUrl(null)
             ->recordAction('openProduct')
             ->bulkActions([
-                BulkActionGroup::make([
-                    BulkAction::make('removeFromChannelBulk')
-                        ->label(__('product_channels.actions.remove'))
-                        ->modalDescription(__('product_channels.actions.remove_description'))
-                        ->icon('heroicon-o-trash')
-                        ->color('gray')
-                        ->visible(fn (): bool => $this->canManageSelection)
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $this->removeProductsFromChannel($records);
-                        }),
-                ]),
+                BulkAction::make('removeFromChannelBulk')
+                    ->label(__('product_channels.actions.remove'))
+                    ->modalDescription(__('product_channels.actions.remove_description'))
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->visible(fn (): bool => $this->canManageSelection)
+                    ->requiresConfirmation()
+                    ->action(function (Collection $records): void {
+                        $this->removeProductsFromChannel($records);
+                    }),
             ])
             ->checkIfRecordIsSelectableUsing(fn (): bool => $this->canManageSelection)
             ->recordActions([

@@ -30,7 +30,6 @@ use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
@@ -337,27 +336,26 @@ class ManageAdobeRemoteCatalog extends Page implements HasTable
                 fn (RemoteCatalogSnapshotItem $record): bool => $this->isImportSelectableRecord($record),
             )
             ->bulkActions([
-                BulkActionGroup::make([
-                    BulkAction::make('importSelectedRemoteProducts')
-                        ->label(__('product_channels.remote_catalog.import.bulk.import_selected'))
-                        ->icon('heroicon-o-arrow-down-tray')
-                        ->visible(fn (): bool => $this->canRemoteCatalogImport())
-                        ->deselectRecordsAfterCompletion()
-                        ->action(function (Collection $records): void {
-                            $selected = $records
-                                ->map(static fn (RemoteCatalogSnapshotItem $record): string => (string) $record->id)
-                                ->values()
-                                ->all();
+                BulkAction::make('importSelectedRemoteProducts')
+                    ->label(__('product_channels.remote_catalog.import.bulk.import_selected'))
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->color('primary')
+                    ->visible(fn (): bool => $this->canRemoteCatalogImport())
+                    ->deselectRecordsAfterCompletion()
+                    ->action(function (Collection $records): void {
+                        $selected = $records
+                            ->map(static fn (RemoteCatalogSnapshotItem $record): string => (string) $record->id)
+                            ->values()
+                            ->all();
 
-                            if (count($selected) > RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN) {
-                                $this->notifyRemoteCatalogImportLimit();
-                                $selected = array_slice($selected, 0, RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN);
-                            }
+                        if (count($selected) > RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN) {
+                            $this->notifyRemoteCatalogImportLimit();
+                            $selected = array_slice($selected, 0, RemoteCatalogImportRunService::MAX_ITEMS_PER_RUN);
+                        }
 
-                            $this->remoteCatalogImportSelection = $selected;
-                            $this->openRemoteCatalogImportDialog();
-                        }),
-                ]),
+                        $this->remoteCatalogImportSelection = $selected;
+                        $this->openRemoteCatalogImportDialog();
+                    }),
             ])
             ->recordActions([
                 Action::make('importRemoteProduct')

@@ -262,6 +262,7 @@
         @endif
 
         <div class="fi-ta-main">
+            <div class="bp-ta-sticky-chrome">
             <div
                 @if (! $hasHeader) x-cloak @endif
                 x-show="@js($hasHeader) || @js($hasNonBulkToolbarAction) || (getSelectedRecordsCount() && @js(count($toolbarActions)))"
@@ -875,6 +876,7 @@
                     </div>
                 @endif
             @endif
+            </div>
 
             @if (((! $content) && (! $hasColumnsLayout)) || ($records === null) || count($records))
                 <div
