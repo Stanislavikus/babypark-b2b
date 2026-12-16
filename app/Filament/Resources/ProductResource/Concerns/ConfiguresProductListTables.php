@@ -53,8 +53,8 @@ trait ConfiguresProductListTables
             ])
             ->filters(self::masterCatalogFilters())
             ->toolbarActions([
+                self::makeChannelBulkAction(adding: true),
                 BulkActionGroup::make([
-                    self::makeChannelBulkAction(adding: true),
                     self::makeChannelBulkAction(adding: false),
                     ...self::tagBulkActions(),
                 ]),
@@ -73,7 +73,24 @@ trait ConfiguresProductListTables
             ])
             ->filters(self::b2bCatalogFilters())
             ->toolbarActions([
-                BulkActionGroup::make(self::tagBulkActions()),
+                self::makeTagBulkAction(
+                    operation: TagBulkOperation::Add,
+                    name: 'add_tags',
+                    label: 'Додати теги',
+                    icon: 'heroicon-o-plus-circle',
+                    successTitle: 'Теги додано',
+                    failureTitle: 'Не вдалося додати теги',
+                )->color('primary'),
+                BulkActionGroup::make([
+                    self::makeTagBulkAction(
+                        operation: TagBulkOperation::Remove,
+                        name: 'remove_tags',
+                        label: 'Видалити теги',
+                        icon: 'heroicon-o-minus-circle',
+                        successTitle: 'Теги видалено',
+                        failureTitle: 'Не вдалося видалити теги',
+                    ),
+                ]),
             ]);
     }
 

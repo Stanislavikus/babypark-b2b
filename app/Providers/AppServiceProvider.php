@@ -27,6 +27,7 @@ use App\Support\Connectors\AdobePaaS\RemoteCatalog\AdobeRemoteCatalogReadClient;
 use App\Support\Connectors\AdobePaaS\SafeSync\AdobeSafeSyncHandshakeProbe;
 use App\Support\Connectors\AdobePaaS\SafeSync\AdobeSafeSyncHandshakeProbeCapability;
 use App\Support\Connectors\ConnectorProfileRegistry;
+use App\Support\FilamentTableToolbar;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspaceMembership;
 use Filament\Actions\Action;
@@ -102,7 +103,12 @@ class AppServiceProvider extends ServiceProvider
     {
         // Preserve Filament 3 live filter behavior (Filament 4 defers filters by default).
         Table::configureUsing(
-            fn (Table $table): Table => $table->deferFilters(false),
+            fn (Table $table): Table => $table
+                ->deferFilters(false)
+                ->extraAttributes(
+                    ['class' => FilamentTableToolbar::STICKY_CHROME_TABLE_CLASS],
+                    merge: true,
+                ),
         );
 
         // Architecture mandate: disable native browser constraint validation on

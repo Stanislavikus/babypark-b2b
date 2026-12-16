@@ -6,6 +6,9 @@ use Filament\View\PanelsRenderHook;
 
 class FilamentTableToolbar
 {
+    /** Applied to every Filament table root via Table::configureUsing (UX-1 sticky chrome). */
+    public const STICKY_CHROME_TABLE_CLASS = 'bp-ta-sticky-chrome-table';
+
     public static function stylesRenderHook(): \Closure
     {
         return fn (): string => '<style>'

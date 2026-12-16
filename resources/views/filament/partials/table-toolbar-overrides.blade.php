@@ -3,6 +3,27 @@
      * First-column inset — literal values from getComputedStyle(th).paddingLeft
      * on the live products page: 12px below 640px, 24px at 640px+ (px-3 / ps-6).
      */
+    /*
+     * UX-1 (U1): sticky table chrome — search/toolbar, selection row, filter chips.
+     * Offset clears the Filament topbar (h-16). Scoped to tables marked in AppServiceProvider.
+     */
+    .fi-ta.bp-ta-sticky-chrome-table {
+        --bp-filament-sticky-top: 4rem;
+    }
+
+    .fi-ta.bp-ta-sticky-chrome-table .bp-ta-sticky-chrome {
+        position: sticky;
+        top: var(--bp-filament-sticky-top);
+        z-index: 20;
+        background-color: rgb(249 250 251);
+        box-shadow: 0 1px 0 0 rgb(229 231 235);
+    }
+
+    .dark .fi-ta.bp-ta-sticky-chrome-table .bp-ta-sticky-chrome {
+        background-color: rgb(3 7 18);
+        box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.1);
+    }
+
     .fi-ta {
         --table-cell-inset: 12px;
     }

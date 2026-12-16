@@ -19,7 +19,6 @@ use App\Support\Workspace\WorkspaceContext;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Placeholder;
@@ -327,75 +326,74 @@ class CustomerResource extends Resource
                     ->url(fn (Customer $record): string => static::getUrl('preview', ['record' => $record])),
             ])
             ->toolbarActions([
-                BulkActionGroup::make([
-                    BulkAction::make('assign_price_list')
-                        ->label('Призначити прайс-лист')
-                        ->icon('heroicon-o-currency-dollar')
-                        ->schema([
-                            Select::make('target_price_list_id')
-                                ->label('Прайс-лист')
-                                ->options(fn (): array => CustomerPriceListUi::assignmentService()
-                                    ->bulkSelectableOptions(app(WorkspaceContext::class)->id()))
-                                ->required()
-                                ->native(false)
-                                ->searchable()
-                                ->live(),
-                            Placeholder::make('assignment_preview')
-                                ->label('Попередній перегляд')
-                                ->content(function (Get $get, ListCustomers $livewire): string {
-                                    $sentinel = $get('target_price_list_id');
+                BulkAction::make('assign_price_list')
+                    ->label('Призначити прайс-лист')
+                    ->icon('heroicon-o-currency-dollar')
+                    ->color('primary')
+                    ->schema([
+                        Select::make('target_price_list_id')
+                            ->label('Прайс-лист')
+                            ->options(fn (): array => CustomerPriceListUi::assignmentService()
+                                ->bulkSelectableOptions(app(WorkspaceContext::class)->id()))
+                            ->required()
+                            ->native(false)
+                            ->searchable()
+                            ->live(),
+                        Placeholder::make('assignment_preview')
+                            ->label('Попередній перегляд')
+                            ->content(function (Get $get, ListCustomers $livewire): string {
+                                $sentinel = $get('target_price_list_id');
 
-                                    if (blank($sentinel)) {
-                                        return 'Оберіть прайс-лист для попереднього перегляду.';
-                                    }
+                                if (blank($sentinel)) {
+                                    return 'Оберіть прайс-лист для попереднього перегляду.';
+                                }
 
-                                    $workspaceId = app(WorkspaceContext::class)->id();
-                                    $service = CustomerPriceListUi::assignmentService();
-                                    $targetId = $service->resolveTargetFromSentinel($sentinel);
-                                    $customerIds = $livewire->selectedTableRecords;
+                                $workspaceId = app(WorkspaceContext::class)->id();
+                                $service = CustomerPriceListUi::assignmentService();
+                                $targetId = $service->resolveTargetFromSentinel($sentinel);
+                                $customerIds = $livewire->selectedTableRecords;
 
-                                    if ($customerIds === []) {
-                                        return '—';
-                                    }
+                                if ($customerIds === []) {
+                                    return '—';
+                                }
 
-                                    try {
-                                        $preview = $service->preview($workspaceId, $customerIds, $targetId);
+                                try {
+                                    $preview = $service->preview($workspaceId, $customerIds, $targetId);
 
-                                        return CustomerPriceListUi::formatPreviewText($preview, $targetId);
-                                    } catch (InvalidPriceListAssignmentException|InvalidCustomerBatchException $exception) {
-                                        return $exception->getMessage();
-                                    }
-                                })
-                                ->visible(fn (Get $get): bool => filled($get('target_price_list_id'))),
-                        ])
-                        ->action(function (Collection $records, array $data, ListCustomers $livewire): void {
-                            $workspaceId = app(WorkspaceContext::class)->id();
-                            $service = CustomerPriceListUi::assignmentService();
-                            $targetId = $service->resolveTargetFromSentinel($data['target_price_list_id'] ?? null);
-                            $customerIds = $records->pluck('id')->all();
+                                    return CustomerPriceListUi::formatPreviewText($preview, $targetId);
+                                } catch (InvalidPriceListAssignmentException|InvalidCustomerBatchException $exception) {
+                                    return $exception->getMessage();
+                                }
+                            })
+                            ->visible(fn (Get $get): bool => filled($get('target_price_list_id'))),
+                    ])
+                    ->action(function (Collection $records, array $data, ListCustomers $livewire): void {
+                        $workspaceId = app(WorkspaceContext::class)->id();
+                        $service = CustomerPriceListUi::assignmentService();
+                        $targetId = $service->resolveTargetFromSentinel($data['target_price_list_id'] ?? null);
+                        $customerIds = $records->pluck('id')->all();
 
-                            try {
-                                $result = $service->apply($workspaceId, $customerIds, $targetId);
-                            } catch (InvalidPriceListAssignmentException|InvalidCustomerBatchException $exception) {
-                                Notification::make()
-                                    ->danger()
-                                    ->title('Не вдалося призначити прайс-лист')
-                                    ->body($exception->getMessage())
-                                    ->send();
-
-                                throw new Halt;
-                            }
-
+                        try {
+                            $result = $service->apply($workspaceId, $customerIds, $targetId);
+                        } catch (InvalidPriceListAssignmentException|InvalidCustomerBatchException $exception) {
                             Notification::make()
-                                ->success()
-                                ->title('Прайс-лист призначено')
-                                ->body(CustomerPriceListUi::formatResultNotification($result, $targetId))
+                                ->danger()
+                                ->title('Не вдалося призначити прайс-лист')
+                                ->body($exception->getMessage())
                                 ->send();
 
-                            $livewire->deselectAllTableRecords();
-                        })
-                        ->deselectRecordsAfterCompletion(false),
-                ]),
+                            throw new Halt;
+                        }
+
+                        Notification::make()
+                            ->success()
+                            ->title('Прайс-лист призначено')
+                            ->body(CustomerPriceListUi::formatResultNotification($result, $targetId))
+                            ->send();
+
+                        $livewire->deselectAllTableRecords();
+                    })
+                    ->deselectRecordsAfterCompletion(false),
             ]);
     }
 
