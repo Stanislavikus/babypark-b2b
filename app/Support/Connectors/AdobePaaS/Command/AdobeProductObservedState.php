@@ -16,6 +16,7 @@ final readonly class AdobeProductObservedState
         public int $status,
         public int $visibility,
         public float $price,
+        public ?float $weight,
         public array $customAttributes,
     ) {}
 }

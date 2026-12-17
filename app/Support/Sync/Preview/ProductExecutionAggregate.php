@@ -15,6 +15,8 @@ final readonly class ProductExecutionAggregate
         public int $sellableVariantCount,
         public ProductExecutionImageInput $imageInput,
         public ?int $categoryId = null,
+        public ?float $grossWeightKg = null,
+        public ?float $netWeightKg = null,
     ) {}
 
     public function hasSellableVariants(): bool
@@ -55,6 +57,8 @@ final readonly class ProductExecutionAggregate
             sellableVariantCount: $this->sellableVariantCount,
             imageInput: $this->imageInput,
             categoryId: $this->categoryId,
+            grossWeightKg: $this->grossWeightKg,
+            netWeightKg: $this->netWeightKg,
         );
     }
 }

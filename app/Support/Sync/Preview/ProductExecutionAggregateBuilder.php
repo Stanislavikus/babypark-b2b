@@ -169,6 +169,8 @@ class ProductExecutionAggregateBuilder
                     sellableVariantCount: $sellableVariants->count(),
                     imageInput: $this->buildImageInput($product),
                     categoryId: $product->category_id !== null ? (int) $product->category_id : null,
+                    grossWeightKg: $product->gross_weight !== null ? (float) $product->gross_weight : null,
+                    netWeightKg: $product->net_weight !== null ? (float) $product->net_weight : null,
                 );
             })
             ->values()

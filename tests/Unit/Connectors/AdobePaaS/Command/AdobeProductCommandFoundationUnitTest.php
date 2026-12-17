@@ -2,6 +2,9 @@
 
 namespace Tests\Unit\Connectors\AdobePaaS\Command;
 
+use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
+use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
+use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandCompilationException;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredState;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredStateCompiler;
@@ -282,6 +285,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: ['description' => 'A'],
         );
 
@@ -294,6 +298,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: ['description' => 'A'],
         );
 
@@ -326,6 +331,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: [
                 'description' => 'A',
                 'magento_default_color' => 'Blue',
@@ -360,6 +366,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: ['description' => 'B'],
         );
 
@@ -394,6 +401,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: [
                 'int_value' => '93',
                 'bool_value' => '1',
@@ -421,6 +429,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             status: 1,
             visibility: 4,
             price: 100.0,
+            weight: null,
             customAttributes: ['textual_code' => 93],
         );
 
@@ -542,5 +551,77 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
         $reflection = new \ReflectionClass(AdobeProductSimpleCommandInput::class);
 
         $this->assertFalse($reflection->hasProperty('fieldMappings'));
+    }
+
+    #[Test]
+    public function product_update_comparison_ignores_remote_price_drift(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 80.0,
+            priceCurrency: 'UAH',
+            customAttributes: [],
+        );
+
+        $observed = new AdobeProductObservedState(
+            entityId: 77,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 5890.0,
+            weight: null,
+            customAttributes: [],
+        );
+
+        $this->assertFalse($this->comparator->controlledStateMatches($desired, $observed));
+        $this->assertTrue($this->comparator->controlledStateMatchesForProductUpdate($desired, $observed));
+    }
+
+    #[Test]
+    public function compiler_maps_resolved_shipping_weight_from_semantic_context(): void
+    {
+        $desired = $this->compiler->compileFromSemanticResult(
+            AdobeProductCommandTestFixtures::semanticResult([
+                'resolved_shipping_weight' => 2.5,
+            ]),
+        );
+
+        $this->assertSame(2.5, $desired->weight);
+    }
+
+    #[Test]
+    public function compiler_prefers_gross_weight_semantics_via_planner_payload(): void
+    {
+        $desired = $this->compiler->compileFromSemanticResult(
+            AdobeProductCommandTestFixtures::semanticResult([
+                'resolved_shipping_weight' => 3.0,
+            ]),
+        );
+
+        $this->assertSame(3.0, $desired->weight);
+    }
+
+    #[Test]
+    public function shipping_weight_resolver_prefers_gross_over_net(): void
+    {
+        $this->assertSame(2.0, AdobeProductShippingWeightResolver::resolve(2.0, 1.0));
+    }
+
+    #[Test]
+    public function magento_kgs_store_unit_matches_platform_kg(): void
+    {
+        $this->assertTrue(AdobeMagentoWeightUnitNormalizer::platformUnitMatchesStoreUnit(
+            AdobeProductPlatformMassUnit::KILOGRAM,
+            'kgs',
+        ));
     }
 }

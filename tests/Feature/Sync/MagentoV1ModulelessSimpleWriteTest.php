@@ -45,16 +45,18 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     #[Test]
     public function trusted_simple_product_uses_stock_get_put_get_and_verifies_identity(): void
     {
-        $remotePrice = 50.0;
-        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remotePrice): ConnectorHttpResult {
+        $remoteName = 'Stale Remote Name';
+        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remoteName): ConnectorHttpResult {
             $method = $request->request->getMethod();
 
             if ($method === 'GET') {
-                return $this->productResult(77, $remotePrice);
+                return $this->productResult(77, name: $remoteName);
             }
 
             $payload = json_decode((string) $request->request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-            $remotePrice = (float) ($payload['product']['price'] ?? -1);
+            $this->assertSame('Test Product', $payload['product']['name']);
+            $this->assertArrayNotHasKey('price', $payload['product']);
+            $remoteName = (string) ($payload['product']['name'] ?? '');
 
             return new ConnectorHttpResult(200, [], '{}');
         });
@@ -108,7 +110,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
 
                 return $this->productResult(
                     $getCount === 1 ? 77 : 999,
-                    $getCount === 1 ? 50.0 : 100.0,
+                    name: $getCount === 1 ? 'Stale Remote Name' : 'Test Product',
                 );
             }
 
@@ -148,7 +150,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     {
         $transport = $this->bindTransport(function (ConnectorOutboundRequest $request): ConnectorHttpResult {
             if ($request->request->getMethod() === 'GET') {
-                return $this->productResult(77, 50.0);
+                return $this->productResult(77, name: 'Stale Remote Name');
             }
 
             return new ConnectorHttpResult(403, [], json_encode([
@@ -173,7 +175,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     {
         $transport = $this->bindTransport(function (ConnectorOutboundRequest $request): ConnectorHttpResult {
             if ($request->request->getMethod() === 'GET') {
-                return $this->productResult(77, 50.0);
+                return $this->productResult(77, name: 'Stale Remote Name');
             }
 
             return new ConnectorHttpResult(401, [], '{"message":"Access rejected"}');
@@ -193,14 +195,14 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     #[Test]
     public function transport_loss_after_put_reconciles_to_known_applied_without_retry(): void
     {
-        $remotePrice = 50.0;
-        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remotePrice): ConnectorHttpResult {
+        $remoteName = 'Stale Remote Name';
+        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remoteName): ConnectorHttpResult {
             if ($request->request->getMethod() === 'GET') {
-                return $this->productResult(77, $remotePrice);
+                return $this->productResult(77, name: $remoteName);
             }
 
             $payload = json_decode((string) $request->request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-            $remotePrice = (float) ($payload['product']['price'] ?? -1);
+            $remoteName = (string) ($payload['product']['name'] ?? '');
             throw new ConnectorTransportException(TransportFailureReason::Timeout);
         });
         [$workspace, $account, $variant] = $this->trustedVariant('77');
@@ -221,7 +223,10 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
             if ($request->request->getMethod() === 'GET') {
                 $getCount++;
 
-                return $this->productResult(77, $getCount === 1 ? 50.0 : 75.0);
+                return $this->productResult(
+                    77,
+                    name: $getCount === 1 ? 'Stale Remote Name' : 'Still Stale Remote Name',
+                );
             }
 
             return new ConnectorHttpResult(200, [], '{}');
@@ -607,7 +612,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     {
         $transport = $this->bindTransport(function (ConnectorOutboundRequest $request): ConnectorHttpResult {
             if ($request->request->getMethod() === 'GET') {
-                return $this->productResult(77, 50.0);
+                return $this->productResult(77, name: 'Stale Remote Name');
             }
 
             return new ConnectorHttpResult(403, [], json_encode([
@@ -636,13 +641,15 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
 
     private function productResult(
         int $entityId,
-        float $price,
+        float $price = 100.0,
         array $customAttributes = [],
+        string $name = 'Test Product',
     ): ConnectorHttpResult {
         return new ConnectorHttpResult(200, [], json_encode(
             AdobeProductCommandTestFixtures::remoteProductPayload([
                 'id' => $entityId,
                 'price' => $price,
+                'name' => $name,
                 'custom_attributes' => $customAttributes,
             ]),
             JSON_THROW_ON_ERROR,

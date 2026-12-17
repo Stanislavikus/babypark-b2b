@@ -19,6 +19,7 @@ use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveCapability;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveRunContext;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableAppliedStateAggregator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkCommandExecutor;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkDesiredState;
@@ -734,7 +735,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
             workspaceId: $workspace->id,
             connectorAccountId: $account->id,
             metadata: $this->metadataFixture(),
-            adobeBaseCurrency: 'UAH',
+            storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
         ));
 
         $result = $capability->executeProduct(
@@ -1183,13 +1184,13 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
         $childState = [
             $variants[0]->sku => [
                 'id' => 101,
-                'color' => 93,
+                'color' => 92,
                 'name' => 'Merchant Blue Child',
                 'updated' => false,
             ],
             $variants[1]->sku => [
                 'id' => 102,
-                'color' => 94,
+                'color' => 93,
                 'name' => 'Merchant Red Child',
                 'updated' => false,
             ],
@@ -1214,6 +1215,11 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 if ($method === 'PUT') {
                     $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
                     $this->assertSame($state['name'], $payload['product']['name'] ?? null);
+                    foreach ($payload['product']['custom_attributes'] ?? [] as $attribute) {
+                        if (($attribute['attribute_code'] ?? null) === 'color') {
+                            $state['color'] = (int) $attribute['value'];
+                        }
+                    }
                     $state['updated'] = true;
 
                     return new ConnectorHttpResult(200, [], '{}');
@@ -1228,7 +1234,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                         'type_id' => 'simple',
                         'status' => 1,
                         'visibility' => 1,
-                        'price' => $state['updated'] ? 100.0 : 90.0,
+                        'price' => 100.0,
                         'custom_attributes' => [
                             ['attribute_code' => 'color', 'value' => $state['color']],
                         ],
@@ -2891,7 +2897,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 workspaceId: $workspace->id,
                 connectorAccountId: $account->id,
                 metadata: $this->metadataFixture(),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             new SyncLiveConsequentialWriteGateStub(true),
         );
@@ -2941,7 +2947,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
                 workspaceId: $workspace->id,
                 connectorAccountId: $account->id,
                 metadata: $this->metadataFixture(),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             new SyncLiveConsequentialWriteGateStub(true),
         );

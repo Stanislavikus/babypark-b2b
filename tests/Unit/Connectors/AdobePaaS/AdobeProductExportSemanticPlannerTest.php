@@ -8,6 +8,7 @@ use App\Services\Pricing\Resolution\PriceResolutionStatus;
 use App\Services\Pricing\ResolvedPrice;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
 use App\Support\Sync\Preview\MappedFieldValue;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
@@ -44,6 +45,32 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $this->assertSame(1, $result->operations[0]->context['status']);
         $this->assertNotNull($result->operations[0]->context['resolved_price']);
         $this->assertSame(100.0, $result->operations[0]->context['resolved_price']['effective_net_price']);
+    }
+
+    #[Test]
+    public function shipping_weight_is_attached_when_store_unit_matches_platform_kg(): void
+    {
+        $aggregate = $this->simpleAggregateWithWeights(grossWeightKg: 2.5, netWeightKg: 1.0);
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'kgs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertSame(2.5, $result->operations[0]->context['resolved_shipping_weight']);
+    }
+
+    #[Test]
+    public function adobe_weight_unit_mismatch_blocks_when_product_has_shipping_weight(): void
+    {
+        $aggregate = $this->simpleAggregateWithWeights(grossWeightKg: 2.5);
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'lbs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertTrue($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('adobe_weight_unit_mismatch'));
     }
 
     #[Test]
@@ -704,6 +731,31 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
             attributeSets: $fixture->attributeSets,
             attributes: array_merge($fixture->attributes, $extraAttributes),
             attributesByAttributeSetId: $fixture->attributesByAttributeSetId,
+        );
+    }
+
+    private function simpleAggregateWithWeights(?float $grossWeightKg = null, ?float $netWeightKg = null): ProductExecutionAggregate
+    {
+        return new ProductExecutionAggregate(
+            productId: 'product-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Simple Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
+                    ],
+                    resolvedPrice: $this->makeResolvedPrice(),
+                    priceResolutionStatus: PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+            grossWeightKg: $grossWeightKg,
+            netWeightKg: $netWeightKg,
         );
     }
 
