@@ -185,6 +185,15 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
                 'subject' => 'magento_key',
                 'context' => ['field_binding_id' => 'binding-1'],
             ],
+            SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
+            SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
+            SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
+            SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
+            SyncPreviewFindingCode::MalformedImageCollection,
+            SyncPreviewFindingCode::MalformedImageDeclaration => [
+                'code' => $code->value,
+                'subject' => 'product-1',
+            ],
         };
     }
 }

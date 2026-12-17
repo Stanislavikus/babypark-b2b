@@ -25,15 +25,16 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         string $connectorAccountId,
         array $snapshot,
     ): AdobeProductExportPreviewRunContext {
-        $metadata = $this->metadataPreparer->prepareMetadata(
-            $workspaceId,
-            $connectorAccountId,
-            $snapshot,
-        );
         $storeCommerceConfig = $this->storeConfigReader->readStoreCommerceConfig($workspaceId, $connectorAccountId);
 
         return new AdobeProductExportPreviewRunContext(
-            metadata: $metadata,
+            metadata: $this->metadataPreparer->prepareMetadata(
+                $workspaceId,
+                $connectorAccountId,
+                $snapshot,
+            ),
+            workspaceId: $workspaceId,
+            connectorAccountId: $connectorAccountId,
             storeCommerceConfig: $storeCommerceConfig,
         );
     }
@@ -50,7 +51,7 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
             throw new \InvalidArgumentException('Adobe product export preview requires AdobeProductExportPreviewRunContext run context.');
         }
 
-        return $this->planner->plan($aggregate, $snapshot, $runContext->metadata, $runContext->storeCommerceConfig);
+        return $this->planner->plan($aggregate, $snapshot, $runContext);
     }
 
     public function isReady(SyncConfiguration $configuration): bool

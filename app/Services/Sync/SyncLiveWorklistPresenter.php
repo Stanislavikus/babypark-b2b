@@ -13,6 +13,7 @@ final class SyncLiveWorklistPresenter
 {
     public function __construct(
         private readonly SyncPreviewProductIdentityPresenter $identityPresenter,
+        private readonly SyncLiveWorklistBreakdownPresenter $breakdownPresenter,
     ) {}
 
     /**
@@ -31,6 +32,10 @@ final class SyncLiveWorklistPresenter
             }
 
             $outcome = $item->liveOutcome();
+            $guidanceLines = $this->breakdownPresenter->presentGuidanceLines(
+                $outcome,
+                is_array($item->findings) ? $item->findings : null,
+            );
 
             $rows[] = [
                 'identity_html' => $this->identityPresenter->presentHtml(
@@ -39,7 +44,8 @@ final class SyncLiveWorklistPresenter
                 ),
                 'outcome_label' => $this->outcomeLabel($outcome),
                 'outcome_color' => $this->outcomeColor($outcome),
-                'guidance' => $this->guidanceForOutcome($outcome),
+                'guidance' => $guidanceLines[0] ?? null,
+                'guidance_lines' => $guidanceLines,
             ];
         }
 
@@ -63,16 +69,6 @@ final class SyncLiveWorklistPresenter
             SyncLiveOutcome::NotApplied => 'gray',
             SyncLiveOutcome::Partial => 'warning',
             SyncLiveOutcome::Ambiguous => 'danger',
-        };
-    }
-
-    private function guidanceForOutcome(SyncLiveOutcome $outcome): ?string
-    {
-        return match ($outcome) {
-            SyncLiveOutcome::NotApplied => __('sync_live.guidance.not_applied'),
-            SyncLiveOutcome::Partial => __('sync_live.guidance.partial'),
-            SyncLiveOutcome::Ambiguous => __('sync_live.guidance.ambiguous'),
-            SyncLiveOutcome::Synchronized => null,
         };
     }
 

@@ -148,6 +148,21 @@ final class SyncPreviewFindingReferenceResolver
                 externalOptionValue: null,
                 showsVariantContext: false,
             ),
+            SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
+            SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
+            SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
+            SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
+            SyncPreviewFindingCode::MalformedImageCollection,
+            SyncPreviewFindingCode::MalformedImageDeclaration => new SyncPreviewFindingReference(
+                code: $code,
+                fieldBindingId: null,
+                variantId: null,
+                productId: $subject,
+                internalOptionKey: null,
+                externalFieldKey: null,
+                externalOptionValue: null,
+                showsVariantContext: false,
+            ),
         };
     }
 
