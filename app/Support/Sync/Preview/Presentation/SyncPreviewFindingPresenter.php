@@ -105,7 +105,55 @@ final class SyncPreviewFindingPresenter
             ),
             SyncPreviewFindingCode::PriceUnavailable,
             SyncPreviewFindingCode::PriceConfigurationError => $this->presentPricingFinding($code, $fieldContext, $variantContext, $context, $productId),
+            SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
+            SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
+            SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
+            SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete => $this->presentAdobeCreateAttributeFinding(
+                $code,
+                $finding,
+                $context,
+                $productId,
+            ),
+            SyncPreviewFindingCode::MalformedImageCollection,
+            SyncPreviewFindingCode::MalformedImageDeclaration => $this->presentImageStructureFinding($code),
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $finding
+     */
+    private function presentAdobeCreateAttributeFinding(
+        SyncPreviewFindingCode $code,
+        array $finding,
+        SyncPreviewPresentationContext $context,
+        string $productId,
+    ): SyncPreviewFindingPresentation {
+        $labels = is_string($finding['context']['attribute_labels'] ?? null)
+            ? $finding['context']['attribute_labels']
+            : null;
+
+        $summary = $labels !== null && $labels !== ''
+            ? __('sync.preview.findings.'.$code->value.'_with_labels', ['labels' => $labels])
+            : __($code->messageKey());
+
+        return new SyncPreviewFindingPresentation(
+            summary: $summary,
+            fieldContext: null,
+            variantContext: null,
+            destinations: [
+                $this->productContextDestination($context, $productId),
+            ],
+        );
+    }
+
+    private function presentImageStructureFinding(SyncPreviewFindingCode $code): SyncPreviewFindingPresentation
+    {
+        return new SyncPreviewFindingPresentation(
+            summary: __($code->messageKey()),
+            fieldContext: null,
+            variantContext: null,
+            destinations: [],
+        );
     }
 
     private function presentMissingRequiredFieldMapping(

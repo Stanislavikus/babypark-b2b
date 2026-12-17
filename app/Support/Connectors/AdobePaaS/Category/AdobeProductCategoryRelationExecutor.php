@@ -46,11 +46,12 @@ final class AdobeProductCategoryRelationExecutor
         array $snapshot,
         AdobeProductExportSemanticResult $semanticResult,
         SyncLiveProductExecutionResult $currentResult,
+        bool $primaryStepApplied,
         AdobeProductExportLiveRunContext $runContext,
         SyncLiveConsequentialWriteGate $writeGate,
         bool $isConfigurablePath,
     ): SyncLiveProductExecutionResult {
-        if ($currentResult->outcome !== SyncLiveOutcome::Synchronized) {
+        if (! $primaryStepApplied || $currentResult->outcome === SyncLiveOutcome::Ambiguous) {
             return $currentResult;
         }
 
@@ -880,8 +881,23 @@ final class AdobeProductCategoryRelationExecutor
         }
 
         return new SyncLiveProductExecutionResult(
-            outcome: $outcome,
+            outcome: $this->combineOutcomes($currentResult->outcome, $outcome),
             findings: array_merge($currentResult->findings, $findings),
         );
+    }
+
+    private function combineOutcomes(SyncLiveOutcome $current, SyncLiveOutcome $step): SyncLiveOutcome
+    {
+        $rank = [
+            SyncLiveOutcome::Ambiguous->value => 4,
+            SyncLiveOutcome::Partial->value => 3,
+            SyncLiveOutcome::NotApplied->value => 2,
+            SyncLiveOutcome::Synchronized->value => 1,
+        ];
+
+        $currentRank = $rank[$current->value] ?? 0;
+        $stepRank = $rank[$step->value] ?? 0;
+
+        return $currentRank >= $stepRank ? $current : $step;
     }
 }

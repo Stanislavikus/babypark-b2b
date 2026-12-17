@@ -2,6 +2,8 @@
 
 namespace App\Support\Connectors\AdobePaaS;
 
+use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+
 final readonly class AdobeProductExportExecutionMetadata
 {
     /**
@@ -28,6 +30,27 @@ final readonly class AdobeProductExportExecutionMetadata
             attributes: $this->attributesByAttributeSetId[$attributeSetId] ?? [],
             attributesByAttributeSetId: $this->attributesByAttributeSetId,
         );
+    }
+
+    public function forSemanticResult(AdobeProductExportSemanticResult $semanticResult): self
+    {
+        foreach ($semanticResult->operations as $operation) {
+            if (! in_array($operation->operation, ['configurable_parent', 'simple_product'], true)) {
+                continue;
+            }
+
+            $attributeSetId = $operation->context['attribute_set_id'] ?? null;
+
+            if (is_int($attributeSetId) && $attributeSetId > 0) {
+                return $this->forAttributeSetId($attributeSetId);
+            }
+
+            if (is_string($attributeSetId) && ctype_digit($attributeSetId) && (int) $attributeSetId > 0) {
+                return $this->forAttributeSetId((int) $attributeSetId);
+            }
+        }
+
+        return $this;
     }
 
     public function hasAttributeSet(int $attributeSetId): bool
