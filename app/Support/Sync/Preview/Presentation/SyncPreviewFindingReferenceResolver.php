@@ -152,7 +152,8 @@ final class SyncPreviewFindingReferenceResolver
             SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
             SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
             SyncPreviewFindingCode::MalformedImageCollection,
-            SyncPreviewFindingCode::MalformedImageDeclaration => new SyncPreviewFindingReference(
+            SyncPreviewFindingCode::MalformedImageDeclaration,
+            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => new SyncPreviewFindingReference(
                 code: $code,
                 fieldBindingId: null,
                 variantId: null,

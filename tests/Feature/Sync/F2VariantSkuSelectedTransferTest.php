@@ -7,6 +7,7 @@ use App\Enums\ConnectorAccountConnectionStatus;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
+use App\Enums\SyncPreviewFindingCode;
 use App\Enums\SyncPreviewOutcome;
 use App\Enums\SyncRunMode;
 use App\Enums\SyncRunStatus;
@@ -43,6 +44,9 @@ use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
 use App\Support\Connectors\Transport\Dns\DnsResolver;
 use App\Support\Sync\ConnectorExecutionConfiguration;
 use App\Support\Sync\Preview\MappedFieldValue;
+use App\Support\Sync\Preview\Presentation\SyncPreviewFindingPresenter;
+use App\Support\Sync\Preview\Presentation\SyncPreviewFindingReferenceResolver;
+use App\Support\Sync\Preview\Presentation\SyncPreviewPresentationContext;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use App\Support\Sync\Preview\ProductExecutionImageInput;
 use App\Support\Sync\Preview\ProductExecutionImageStructuralState;
@@ -417,6 +421,49 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         $result = $planner->evaluate($aggregate, $snapshot, $metadata);
 
         $this->assertFalse($result->hasFindingCode('default_set_requires_stroller_color'));
+    }
+
+    #[Test]
+    public function default_set_requires_stroller_color_presentation_resolves_to_product_card(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = app(SyncConfigurationService::class)->create($account, new CreateSyncConfigurationInput(
+            SyncDataDomain::Products,
+            SyncExternalContext::default(),
+            [SyncSemanticOperation::Export],
+            SyncConfigurationOperationalState::Enabled,
+        ));
+        $product = $this->createProduct('F2-STROLLER-PRESENT');
+        $productId = (string) $product->id;
+
+        $context = new SyncPreviewPresentationContext(
+            actor: $this->actor,
+            workspace: $this->workspace,
+            accountId: $account->id,
+            configuration: $configuration,
+            configurationSnapshot: [],
+            bindingsById: [],
+            historicalMappingsByBindingId: [],
+            currentMappingsByBindingId: [],
+            variantsById: [],
+            canManageSetup: true,
+            canViewMappings: true,
+            canManageMappings: true,
+            historicalAttributeSetId: null,
+            currentAttributeSetId: null,
+        );
+
+        $finding = [
+            'code' => SyncPreviewFindingCode::DefaultSetRequiresStrollerColor->value,
+            'subject' => $productId,
+        ];
+
+        $reference = app(SyncPreviewFindingReferenceResolver::class)->resolve($finding);
+        $this->assertSame($productId, $reference->productId);
+
+        $presentation = app(SyncPreviewFindingPresenter::class)->present($finding, $context, $productId);
+        $this->assertNotEmpty($presentation->destinations);
+        $this->assertSame($context->productViewUrl($productId), $presentation->destinations[0]->actionUrl);
     }
 
     private function bindAdobeLiveTransport(): RecordingConnectorHttpTransport

@@ -110,6 +110,20 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
     }
 
     #[Test]
+    public function default_set_requires_stroller_color_uses_subject_as_product_id(): void
+    {
+        $reference = $this->resolver->resolve([
+            'code' => SyncPreviewFindingCode::DefaultSetRequiresStrollerColor->value,
+            'subject' => 'product-1',
+        ]);
+
+        $this->assertSame(SyncPreviewFindingCode::DefaultSetRequiresStrollerColor, $reference->code);
+        $this->assertSame('product-1', $reference->productId);
+        $this->assertNull($reference->variantId);
+        $this->assertFalse($reference->showsVariantContext);
+    }
+
+    #[Test]
     public function effective_mapping_external_key_conflict_uses_subject_and_context_binding(): void
     {
         $reference = $this->resolver->resolve([
@@ -189,7 +203,8 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
             SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
             SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
             SyncPreviewFindingCode::MalformedImageCollection,
-            SyncPreviewFindingCode::MalformedImageDeclaration => [
+            SyncPreviewFindingCode::MalformedImageDeclaration,
+            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => [
                 'code' => $code->value,
                 'subject' => 'product-1',
             ],
