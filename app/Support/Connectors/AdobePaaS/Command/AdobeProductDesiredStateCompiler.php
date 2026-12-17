@@ -123,6 +123,7 @@ final class AdobeProductDesiredStateCompiler
             visibility: $visibilityNumeric,
             price: (float) $effectiveNetPrice,
             priceCurrency: $currency,
+            weight: $this->resolveShippingWeightFromContext($context),
             customAttributes: $customAttributes,
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
@@ -211,10 +212,27 @@ final class AdobeProductDesiredStateCompiler
             visibility: $visibilityNumeric,
             price: (float) $effectiveNetPrice,
             priceCurrency: $currency,
+            weight: $this->resolveShippingWeightFromContext($context),
             customAttributes: $customAttributes,
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    private function resolveShippingWeightFromContext(array $context): ?float
+    {
+        $resolvedShippingWeight = $context['resolved_shipping_weight'] ?? null;
+
+        if (! is_numeric($resolvedShippingWeight)) {
+            return null;
+        }
+
+        $weight = (float) $resolvedShippingWeight;
+
+        return $weight > 0 ? $weight : null;
     }
 
     /**

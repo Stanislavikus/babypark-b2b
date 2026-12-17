@@ -25,4 +25,9 @@ final class AdobeStoreConfigReadException extends RuntimeException
     {
         return new self('Adobe store configuration did not include base_currency_code.');
     }
+
+    public static function missingWeightUnit(): self
+    {
+        return new self('Adobe store configuration did not include weight_unit.');
+    }
 }

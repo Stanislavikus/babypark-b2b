@@ -552,6 +552,82 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             });
     }
 
+    public function materializeSetFieldsAction(): Action
+    {
+        return Action::make('materializeSetFields')
+            ->label(__('sync_mappings.magento_sets.materialize_action'))
+            ->requiresConfirmation()
+            ->modalHeading(__('sync_mappings.magento_sets.materialize_heading'))
+            ->modalDescription(function (array $arguments): string {
+                $user = Auth::user();
+                abort_unless($user instanceof User, 403);
+
+                $preview = app(FieldMappingAuthorizationService::class)->materializeAdobeAttributeSetFields(
+                    $user,
+                    $this->resolveMappingWorkspace()->id,
+                    $this->accountId,
+                    $this->configurationId,
+                    (string) ($arguments['setId'] ?? ''),
+                    dryRun: true,
+                );
+
+                $created = $preview->definitionsCreated
+                    + $preview->bindingsCreated
+                    + $preview->mappingsCreated
+                    + $preview->optionMappingsCreated;
+
+                $existing = $preview->definitionsExisting
+                    + $preview->bindingsExisting
+                    + $preview->mappingsExisting;
+
+                return __('sync_mappings.magento_sets.materialize_confirm', [
+                    'created' => $created,
+                    'existing' => $existing,
+                    'skipped' => $preview->skipped,
+                ]);
+            })
+            ->action(function (array $arguments): void {
+                if (! $this->canMutate || ! $this->discoveryAvailable) {
+                    abort(403);
+                }
+
+                $user = Auth::user();
+                abort_unless($user instanceof User, 403);
+
+                try {
+                    $result = app(FieldMappingAuthorizationService::class)->materializeAdobeAttributeSetFields(
+                        $user,
+                        $this->resolveMappingWorkspace()->id,
+                        $this->accountId,
+                        $this->configurationId,
+                        (string) ($arguments['setId'] ?? ''),
+                        dryRun: false,
+                    );
+
+                    Notification::make()
+                        ->title(__('sync_mappings.magento_sets.materialize_done'))
+                        ->body(__('sync_mappings.magento_sets.materialize_summary', [
+                            'created' => $result->definitionsCreated + $result->bindingsCreated + $result->mappingsCreated,
+                            'existing' => $result->definitionsExisting + $result->bindingsExisting + $result->mappingsExisting,
+                            'skipped' => $result->skipped,
+                        ]))
+                        ->success()
+                        ->send();
+                } catch (AuthorizationException) {
+                    abort(403);
+                } catch (Throwable $exception) {
+                    report($exception);
+
+                    Notification::make()
+                        ->title(__('sync_mappings.notifications.failed'))
+                        ->danger()
+                        ->send();
+                }
+
+                $this->refreshReadModel();
+            });
+    }
+
     protected function performConfirmMapping(
         string $fieldBindingId,
         string $externalFieldKey,

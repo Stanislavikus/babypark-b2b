@@ -31,7 +31,16 @@ final class AdobeProductExportPreviewPlanner
             ? $metadata->metadata
             : $metadata;
 
-        $semanticResult = $this->semanticPlanner->evaluate($aggregate, $configurationSnapshot, $metadataInstance);
+        $storeCommerceConfig = $metadata instanceof AdobeProductExportPreviewRunContext
+            ? $metadata->storeCommerceConfig
+            : null;
+
+        $semanticResult = $this->semanticPlanner->evaluate(
+            $aggregate,
+            $configurationSnapshot,
+            $metadataInstance,
+            $storeCommerceConfig,
+        );
 
         /** @var list<SyncPreviewFinding> $findings */
         $findings = array_map(

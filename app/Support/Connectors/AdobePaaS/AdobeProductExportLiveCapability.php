@@ -57,13 +57,13 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
             $connectorAccountId,
             $snapshot,
         );
-        $baseCurrency = $this->storeConfigReader->readBaseCurrency($workspaceId, $connectorAccountId);
+        $storeCommerceConfig = $this->storeConfigReader->readStoreCommerceConfig($workspaceId, $connectorAccountId);
 
         return new AdobeProductExportLiveRunContext(
             workspaceId: $workspaceId,
             connectorAccountId: $connectorAccountId,
             metadata: $metadata,
-            adobeBaseCurrency: $baseCurrency,
+            storeCommerceConfig: $storeCommerceConfig,
         );
     }
 
@@ -84,6 +84,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
             $aggregate,
             $snapshot,
             $runContext->metadata,
+            $runContext->storeCommerceConfig,
         );
 
         $ambiguousParentResult = $this->resolveAmbiguousParentIdentityResult(
@@ -116,7 +117,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
                 workspaceId: $runContext->workspaceId,
                 connectorAccountId: $runContext->connectorAccountId,
                 semanticResult: $semanticResult,
-                adobeBaseCurrency: $runContext->adobeBaseCurrency,
+                adobeBaseCurrency: $runContext->adobeBaseCurrency(),
                 metadata: $runContext->metadata->forSemanticResult($semanticResult),
                 consequentialWriteGate: $consequentialWriteGate,
             );
@@ -162,7 +163,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
             workspaceId: $runContext->workspaceId,
             connectorAccountId: $runContext->connectorAccountId,
             semanticResult: $semanticResult,
-            adobeBaseCurrency: $runContext->adobeBaseCurrency,
+            adobeBaseCurrency: $runContext->adobeBaseCurrency(),
             consequentialWriteGate: $consequentialWriteGate,
         );
         $variantId = $this->simpleVariantId($semanticResult);

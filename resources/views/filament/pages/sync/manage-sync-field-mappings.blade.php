@@ -27,20 +27,34 @@
         <x-filament::section.heading>{{ __('sync_mappings.magento_sets.heading') }}</x-filament::section.heading>
         <div class="mt-3 flex flex-wrap gap-3">
           @foreach ($magentoAttributeSetCards as $card)
-            <button
-              type="button"
-              class="rounded-lg border border-gray-200 bg-white px-4 py-3 text-left text-sm shadow-sm transition hover:border-primary-500 dark:border-white/10 dark:bg-gray-900"
-              wire:click="applyAttributeSetCardFilter({{ \Illuminate\Support\Js::from($card['id']) }})"
+            <div
+              class="rounded-lg border border-gray-200 bg-white px-4 py-3 text-left text-sm shadow-sm dark:border-white/10 dark:bg-gray-900"
               data-testid="sync-mappings-magento-set-card"
             >
-              <div class="font-medium text-gray-950 dark:text-white">{{ $card['name'] }}</div>
-              <div class="mt-1 text-gray-600 dark:text-gray-300">
-                {{ __('sync_mappings.magento_sets.attributes_in_set', ['count' => $card['attribute_count']]) }}
-              </div>
-              <div class="text-gray-600 dark:text-gray-300">
-                {{ __('sync_mappings.magento_sets.mapped_in_set', ['count' => $card['mapped_count']]) }}
-              </div>
-            </button>
+              <button
+                type="button"
+                class="w-full text-left transition hover:text-primary-600"
+                wire:click="applyAttributeSetCardFilter({{ \Illuminate\Support\Js::from($card['id']) }})"
+              >
+                <div class="font-medium text-gray-950 dark:text-white">{{ $card['name'] }}</div>
+                <div class="mt-1 text-gray-600 dark:text-gray-300">
+                  {{ __('sync_mappings.magento_sets.attributes_in_set', ['count' => $card['attribute_count']]) }}
+                </div>
+                <div class="text-gray-600 dark:text-gray-300">
+                  {{ __('sync_mappings.magento_sets.mapped_in_set', ['count' => $card['mapped_count']]) }}
+                </div>
+              </button>
+              @if ($canMutate)
+                <button
+                  type="button"
+                  class="mt-3 text-sm font-medium text-primary-600 hover:underline dark:text-primary-400"
+                  wire:click="mountAction('materializeSetFields', {{ \Illuminate\Support\Js::from(['setId' => $card['id']]) }})"
+                  data-testid="sync-mappings-magento-set-materialize"
+                >
+                  {{ __('sync_mappings.magento_sets.materialize_action') }}
+                </button>
+              @endif
+            </div>
           @endforeach
         </div>
       </x-filament::section>

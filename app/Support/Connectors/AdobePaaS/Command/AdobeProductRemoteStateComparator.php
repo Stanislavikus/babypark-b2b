@@ -7,6 +7,7 @@ final class AdobeProductRemoteStateComparator
     public function controlledStateMatches(
         AdobeProductDesiredState $desired,
         AdobeProductObservedState $observed,
+        bool $comparePrice = true,
     ): bool {
         if ($desired->sku !== $observed->sku) {
             return false;
@@ -32,11 +33,22 @@ final class AdobeProductRemoteStateComparator
             return false;
         }
 
-        if (! $this->pricesMatch($desired->price, $observed->price)) {
+        if ($comparePrice && ! $this->pricesMatch($desired->price, $observed->price)) {
+            return false;
+        }
+
+        if ($desired->weight !== null && ! $this->weightsMatch($desired->weight, $observed->weight)) {
             return false;
         }
 
         return $this->controlledCustomAttributesMatch($desired->customAttributes, $observed->customAttributes);
+    }
+
+    public function controlledStateMatchesForProductUpdate(
+        AdobeProductDesiredState $desired,
+        AdobeProductObservedState $observed,
+    ): bool {
+        return $this->controlledStateMatches($desired, $observed, comparePrice: false);
     }
 
     public function parentControlledStateMatches(
@@ -147,5 +159,14 @@ final class AdobeProductRemoteStateComparator
     private function pricesMatch(float $desired, float $observed): bool
     {
         return abs($desired - $observed) < 0.00001;
+    }
+
+    private function weightsMatch(float $desired, ?float $observed): bool
+    {
+        if ($observed === null) {
+            return false;
+        }
+
+        return abs($desired - $observed) < 0.000000001;
     }
 }

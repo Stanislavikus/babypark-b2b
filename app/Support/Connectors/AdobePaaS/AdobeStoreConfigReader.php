@@ -25,6 +25,11 @@ final class AdobeStoreConfigReader
 
     public function readBaseCurrency(string $workspaceId, string $connectorAccountId): string
     {
+        return $this->readStoreCommerceConfig($workspaceId, $connectorAccountId)->baseCurrency;
+    }
+
+    public function readStoreCommerceConfig(string $workspaceId, string $connectorAccountId): AdobeStoreCommerceConfig
+    {
         $context = $this->contextFactory->create($workspaceId, $connectorAccountId);
         $request = $this->buildGetRequest($context, $context->storeCode);
 
@@ -75,7 +80,16 @@ final class AdobeStoreConfigReader
             throw AdobeStoreConfigReadException::missingBaseCurrency();
         }
 
-        return $baseCurrency;
+        $weightUnit = $storeRow['weight_unit'] ?? null;
+
+        if (! is_string($weightUnit) || $weightUnit === '') {
+            throw AdobeStoreConfigReadException::missingWeightUnit();
+        }
+
+        return new AdobeStoreCommerceConfig(
+            baseCurrency: $baseCurrency,
+            weightUnit: $weightUnit,
+        );
     }
 
     private function buildGetRequest(AdobePaaSRequestContext $context, string $storeCode): RequestInterface

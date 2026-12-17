@@ -8,5 +8,6 @@ final readonly class AdobeProductExportPreviewRunContext
         public AdobeProductExportExecutionMetadata $metadata,
         public string $workspaceId,
         public string $connectorAccountId,
+        public AdobeStoreCommerceConfig $storeCommerceConfig,
     ) {}
 }

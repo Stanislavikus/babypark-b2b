@@ -5,8 +5,12 @@ namespace App\Support\Connectors\AdobePaaS\Semantic;
 use App\Enums\AttributeDataType;
 use App\Enums\FieldObjectType;
 use App\Services\Pricing\ResolvedPrice;
+use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
+use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
+use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Preview\MappedFieldValue;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
@@ -29,6 +33,7 @@ final class AdobeProductExportSemanticPlanner
         ProductExecutionAggregate $aggregate,
         array $configurationSnapshot,
         ?AdobeProductExportExecutionMetadata $metadata = null,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig = null,
     ): AdobeProductExportSemanticResult {
         /** @var list<AdobeProductExportSemanticFinding> $findings */
         $findings = [];
@@ -140,6 +145,12 @@ final class AdobeProductExportSemanticPlanner
             return new AdobeProductExportSemanticResult(findings: $findings);
         }
 
+        $shippingWeightFindings = $this->evaluateShippingWeightUnitFindings($aggregate, $storeCommerceConfig);
+        $findings = array_merge($findings, $shippingWeightFindings);
+        $resolvedShippingWeight = $shippingWeightFindings === []
+            ? AdobeProductShippingWeightResolver::resolveFromAggregate($aggregate)
+            : null;
+
         $adobeStatus = $this->resolveAdobeStatus($aggregate, $statusBindingId);
 
         if ($aggregate->hasMultipleSellableVariants()) {
@@ -150,6 +161,7 @@ final class AdobeProductExportSemanticPlanner
                 $attributeSetId,
                 $adobeStatus,
                 $metadata,
+                $resolvedShippingWeight,
             );
 
             $findings = array_merge($findings, $configurableResult['findings']);
@@ -168,6 +180,7 @@ final class AdobeProductExportSemanticPlanner
             $nameBindingId,
             $adobeStatus,
             $metadata,
+            $resolvedShippingWeight,
         );
         $findings = array_merge($findings, $simpleResult['findings']);
 
@@ -252,6 +265,7 @@ final class AdobeProductExportSemanticPlanner
         ?string $nameBindingId,
         ?int $adobeStatus,
         ?AdobeProductExportExecutionMetadata $metadata,
+        ?float $resolvedShippingWeight,
     ): array {
         $findings = [];
         $operations = [];
@@ -295,7 +309,7 @@ final class AdobeProductExportSemanticPlanner
 
         $operations[] = new AdobeProductExportSemanticOperation(
             operation: 'simple_product',
-            context: [
+            context: array_merge([
                 'product_id' => $aggregate->productId,
                 'variant_id' => $variantSlice->variantId,
                 'sku' => is_string($sku) ? $sku : (is_scalar($sku) ? (string) $sku : null),
@@ -308,7 +322,7 @@ final class AdobeProductExportSemanticPlanner
                 'mapped_product_values' => $projectedProduct['projected'],
                 'mapped_variant_values' => $projectedVariant['projected'],
                 'resolved_price' => $this->serializeResolvedPrice($variantSlice->resolvedPrice),
-            ],
+            ], $this->shippingWeightContext($resolvedShippingWeight)),
         );
 
         return ['findings' => $findings, 'operations' => $operations];
@@ -325,6 +339,7 @@ final class AdobeProductExportSemanticPlanner
         ?int $attributeSetId,
         ?int $adobeStatus,
         ?AdobeProductExportExecutionMetadata $metadata,
+        ?float $resolvedShippingWeight,
     ): array {
         $findings = [];
         $operations = [];
@@ -565,7 +580,7 @@ final class AdobeProductExportSemanticPlanner
 
             $operations[] = new AdobeProductExportSemanticOperation(
                 operation: 'simple_child',
-                context: [
+                context: array_merge([
                     'product_id' => $aggregate->productId,
                     'variant_id' => $variantSlice->variantId,
                     'sku' => is_string($sku) ? $sku : (is_scalar($sku) ? (string) $sku : null),
@@ -579,7 +594,7 @@ final class AdobeProductExportSemanticPlanner
                     'mapped_variant_values' => $projectedVariant['projected'],
                     'resolved_configurable_values' => $resolvedConfigurableByVariant[$variantSlice->variantId] ?? [],
                     'resolved_price' => $this->serializeResolvedPrice($variantSlice->resolvedPrice),
-                ],
+                ], $this->shippingWeightContext($resolvedShippingWeight)),
             );
 
             $operations[] = new AdobeProductExportSemanticOperation(
@@ -1121,6 +1136,50 @@ final class AdobeProductExportSemanticPlanner
         }
 
         return $findings;
+    }
+
+    /**
+     * @return list<AdobeProductExportSemanticFinding>
+     */
+    private function evaluateShippingWeightUnitFindings(
+        ProductExecutionAggregate $aggregate,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig,
+    ): array {
+        $weight = AdobeProductShippingWeightResolver::resolveFromAggregate($aggregate);
+
+        if ($weight === null || $storeCommerceConfig === null) {
+            return [];
+        }
+
+        if (AdobeMagentoWeightUnitNormalizer::platformUnitMatchesStoreUnit(
+            AdobeProductPlatformMassUnit::KILOGRAM,
+            $storeCommerceConfig->weightUnit,
+        )) {
+            return [];
+        }
+
+        return [
+            $this->finding(
+                'adobe_weight_unit_mismatch',
+                subject: $aggregate->productId,
+                context: [
+                    'platform_unit' => AdobeProductPlatformMassUnit::KILOGRAM,
+                    'adobe_weight_unit' => $storeCommerceConfig->weightUnit,
+                ],
+            ),
+        ];
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function shippingWeightContext(?float $resolvedShippingWeight): array
+    {
+        if ($resolvedShippingWeight === null) {
+            return [];
+        }
+
+        return ['resolved_shipping_weight' => $resolvedShippingWeight];
     }
 
     /**

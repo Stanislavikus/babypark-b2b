@@ -8,6 +8,11 @@ final readonly class AdobeProductExportLiveRunContext
         public string $workspaceId,
         public string $connectorAccountId,
         public AdobeProductExportExecutionMetadata $metadata,
-        public string $adobeBaseCurrency,
+        public AdobeStoreCommerceConfig $storeCommerceConfig,
     ) {}
+
+    public function adobeBaseCurrency(): string
+    {
+        return $this->storeCommerceConfig->baseCurrency;
+    }
 }
