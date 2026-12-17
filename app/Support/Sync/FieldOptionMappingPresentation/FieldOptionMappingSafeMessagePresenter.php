@@ -20,6 +20,14 @@ final class FieldOptionMappingSafeMessagePresenter
         }
 
         if ($exception instanceof FieldMappingValidationException) {
+            if ($exception->hasInvalidExternalOptionContext()) {
+                return __('sync_option_mappings.errors.invalid_external_option_for_attribute_set', [
+                    'value' => $exception->invalidExternalOptionPresentation(),
+                    'field' => $exception->invalidExternalFieldKey(),
+                    'set' => $exception->invalidExternalAttributeSetName(),
+                ]);
+            }
+
             return __('sync_option_mappings.errors.invalid_action');
         }
 

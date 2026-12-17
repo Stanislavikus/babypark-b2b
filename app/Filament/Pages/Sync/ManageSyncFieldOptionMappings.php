@@ -234,13 +234,16 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
         return Action::make('changeMapping')
             ->modalHeading(__('sync_option_mappings.actions.change_heading'))
             ->fillForm(function (array $arguments): array {
+                $internalOptionKey = (string) ($arguments['internalOptionKey'] ?? '');
                 $currentExternalOptionValue = (string) ($arguments['externalOptionValue'] ?? '');
-                $suggestedExternalOptionValue = $this->suggestedExternalOptionValue(
-                    (string) ($arguments['internalOptionKey'] ?? ''),
-                );
+                $suggestedExternalOptionValue = $this->suggestedExternalOptionValue($internalOptionKey);
+                $labelMatchedExternalOptionValue = $suggestedExternalOptionValue === null
+                    ? $this->externalOptionValueMatchingInternalLabel($internalOptionKey)
+                    : null;
 
                 return [
                     'external_option_value' => $suggestedExternalOptionValue
+                        ?? $labelMatchedExternalOptionValue
                         ?? ($currentExternalOptionValue !== '' ? $currentExternalOptionValue : null),
                 ];
             })
@@ -248,6 +251,7 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
                 Select::make('external_option_value')
                     ->label($this->platformName)
                     ->searchable()
+                    ->options(fn (): array => $this->initialExternalOptionChoices())
                     ->getSearchResultsUsing(fn (?string $search): array => $this->searchExternalOptionChoices($search ?? ''))
                     ->getOptionLabelUsing(fn (?string $value): ?string => $value === null || $value === ''
                         ? null
@@ -442,6 +446,68 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
             ],
             $readModel->staleCorrespondenceRows,
         );
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function initialExternalOptionChoices(): array
+    {
+        $choices = $this->searchExternalOptionChoices('');
+
+        if ($choices === []) {
+            return [];
+        }
+
+        return array_slice($choices, 0, 50, true);
+    }
+
+    protected function externalOptionValueMatchingInternalLabel(string $internalOptionKey): ?string
+    {
+        if ($internalOptionKey === '') {
+            return null;
+        }
+
+        $user = Auth::user();
+
+        if (! $user instanceof User) {
+            return null;
+        }
+
+        try {
+            $readModel = app(FieldOptionMappingAuthorizationService::class)->projectReadModel(
+                $user,
+                $this->resolveMappingWorkspace()->id,
+                $this->accountId,
+                $this->configurationId,
+                $this->fieldMappingId,
+            );
+        } catch (SyncConfigurationNotFoundException) {
+            return null;
+        }
+
+        $internalLabel = null;
+
+        foreach ($readModel->normalRows as $row) {
+            if ($row->internalOptionKey === $internalOptionKey) {
+                $internalLabel = $row->internalLabel;
+                break;
+            }
+        }
+
+        if ($internalLabel === null || $internalLabel === '') {
+            return null;
+        }
+
+        $needle = mb_strtolower($internalLabel);
+
+        foreach ($this->searchExternalOptionChoices('') as $value => $label) {
+            if (mb_strtolower($label) === $needle) {
+                return $value;
+            }
+        }
+
+        return null;
     }
 
     /**

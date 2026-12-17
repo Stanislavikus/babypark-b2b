@@ -12,7 +12,7 @@ final class AdobeFieldOptionMappingOptionValidator implements FieldOptionMapping
 {
     public function __construct(
         private readonly FieldDefinitionInternalOptionValidator $internalOptionValidator,
-        private readonly AdobeProductExportMetadataReader $metadataReader,
+        private readonly AdobeFieldOptionMappingOptionContext $optionContext,
     ) {}
 
     public function validate(
@@ -25,40 +25,17 @@ final class AdobeFieldOptionMappingOptionValidator implements FieldOptionMapping
 
         $mapping->loadMissing('syncConfiguration');
 
-        $configuration = $mapping->syncConfiguration;
-
-        if ($configuration === null) {
+        if ($mapping->syncConfiguration === null) {
             throw FieldMappingValidationException::mappingNotFound('', $mapping->id);
         }
 
-        $exportConfiguration = AdobeProductExportExecutionConfiguration::fromPayload(
-            $configuration->connectorExecutionConfiguration()->payload(),
+        $metadata = $this->optionContext->metadataForMapping($account, $mapping);
+        $externalFieldKey = (string) $mapping->external_field_key;
+
+        $this->optionContext->assertExternalOptionAllowed(
+            $metadata,
+            $externalFieldKey,
+            $externalOptionValue,
         );
-
-        $metadata = $this->metadataReader->read(
-            $account->workspace_id,
-            $account->id,
-            $exportConfiguration->attributeSetId,
-        );
-
-        $externalFieldKey = $mapping->external_field_key;
-
-        if (! is_string($externalFieldKey) || $externalFieldKey === '') {
-            return;
-        }
-
-        if ($metadata->attributeByCode($externalFieldKey) === null) {
-            throw FieldMappingValidationException::invalidExternalOptionValue(
-                $externalOptionValue,
-                $externalFieldKey,
-            );
-        }
-
-        if (! $metadata->optionExists($externalFieldKey, $externalOptionValue)) {
-            throw FieldMappingValidationException::invalidExternalOptionValue(
-                $externalOptionValue,
-                $externalFieldKey,
-            );
-        }
     }
 }

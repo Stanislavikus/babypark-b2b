@@ -566,6 +566,7 @@
     "sync_option_mappings.errors.conflict": "This value is already mapped. Refresh and try again.",
     "sync_option_mappings.errors.invalid_choice": "The selected value is unavailable. Refresh and try again.",
     "sync_option_mappings.errors.invalid_action": "Could not complete this action. Refresh and try again.",
+    "sync_option_mappings.errors.invalid_external_option_for_attribute_set": "The value “:value” is not valid for Magento attribute “:field” in attribute set “:set”. Refresh data from Magento.",
     "sync_option_mappings.errors.verification_failed": "Could not verify the value. Try again later.",
     "sync_data_setup.actions.save": "Save",
     "sync_data_setup.notifications.saved": "Setup saved",

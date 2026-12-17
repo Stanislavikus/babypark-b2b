@@ -6,6 +6,12 @@ use RuntimeException;
 
 final class FieldMappingValidationException extends RuntimeException
 {
+    private ?string $invalidExternalOptionPresentation = null;
+
+    private ?string $invalidExternalFieldKey = null;
+
+    private ?string $invalidExternalAttributeSetName = null;
+
     public static function nonProductsConfiguration(string $syncConfigurationId): self
     {
         return new self(
@@ -62,11 +68,40 @@ final class FieldMappingValidationException extends RuntimeException
         );
     }
 
-    public static function invalidExternalOptionValue(string $externalOptionValue, string $externalFieldKey): self
-    {
-        return new self(
+    public static function invalidExternalOptionValue(
+        string $externalOptionValue,
+        string $externalFieldKey,
+        ?string $presentationValue = null,
+        ?string $attributeSetName = null,
+    ): self {
+        $exception = new self(
             "External option '{$externalOptionValue}' is not valid for external field '{$externalFieldKey}'.",
         );
+        $exception->invalidExternalOptionPresentation = $presentationValue ?? $externalOptionValue;
+        $exception->invalidExternalFieldKey = $externalFieldKey;
+        $exception->invalidExternalAttributeSetName = $attributeSetName;
+
+        return $exception;
+    }
+
+    public function hasInvalidExternalOptionContext(): bool
+    {
+        return $this->invalidExternalFieldKey !== null;
+    }
+
+    public function invalidExternalOptionPresentation(): string
+    {
+        return $this->invalidExternalOptionPresentation ?? '';
+    }
+
+    public function invalidExternalFieldKey(): string
+    {
+        return $this->invalidExternalFieldKey ?? '';
+    }
+
+    public function invalidExternalAttributeSetName(): string
+    {
+        return $this->invalidExternalAttributeSetName ?? '';
     }
 
     public static function globalScopeOnlyExternalKey(string $externalFieldKey): self
