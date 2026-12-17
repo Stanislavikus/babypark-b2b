@@ -7,8 +7,8 @@ use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorSchemaFieldClassification;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
-use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportPersistedMetadataReader;
+use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 
 final class AdobeProductCreateAttributeValidator
 {
