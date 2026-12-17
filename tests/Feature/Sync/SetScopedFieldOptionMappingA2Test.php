@@ -36,10 +36,11 @@ use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
-use ReflectionMethod;
 use Tests\Concerns\ConfiguresSyncSupportProfiles;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithFieldMappingFixtures;
@@ -112,11 +113,24 @@ final class SetScopedFieldOptionMappingA2Test extends TestCase
                 'externalOptionValue' => '',
             ]);
 
-        $method = new ReflectionMethod(ManageSyncFieldOptionMappings::class, 'initialExternalOptionChoices');
-        $method->setAccessible(true);
-        $initialChoices = $method->invoke($component->instance());
+        $options = $this->mountedActionSelectOptionKeys($component, 'external_option_value');
 
-        $this->assertNotEmpty($initialChoices);
+        $this->assertNotEmpty($options);
+    }
+
+    /**
+     * @return list<string|int>
+     */
+    private function mountedActionSelectOptionKeys(Testable $component, string $fieldName): array
+    {
+        $component->assertSchemaComponentExists($fieldName);
+
+        $schemaName = $component->instance()->getMountedActionSchemaName();
+        $select = $component->instance()->{$schemaName}->getFlatComponents(withHidden: true)[$fieldName] ?? null;
+
+        $this->assertInstanceOf(Select::class, $select);
+
+        return array_keys($select->getOptions());
     }
 
     #[Test]

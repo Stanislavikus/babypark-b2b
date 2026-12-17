@@ -37,6 +37,11 @@ final class FillTestAttributesCommand extends Command
             $this->line('products_skipped=0');
             $this->line('fields_filled=0');
             $this->line('fields_unfillable=0');
+            $this->line('variants_found=0');
+            $this->line('variant_fields_filled=0');
+            $this->line('variant_fields_unfillable=0');
+            $this->line('variant_skus_assigned=0');
+            $this->line('variant_skus_skipped=0');
 
             return self::SUCCESS;
         } catch (Throwable $exception) {
@@ -51,6 +56,11 @@ final class FillTestAttributesCommand extends Command
         $this->line('products_skipped='.$result['products_skipped']);
         $this->line('fields_filled='.$result['fields_filled']);
         $this->line('fields_unfillable='.$result['fields_unfillable']);
+        $this->line('variants_found='.$result['variants_found']);
+        $this->line('variant_fields_filled='.$result['variant_fields_filled']);
+        $this->line('variant_fields_unfillable='.$result['variant_fields_unfillable']);
+        $this->line('variant_skus_assigned='.$result['variant_skus_assigned']);
+        $this->line('variant_skus_skipped='.$result['variant_skus_skipped']);
 
         return self::SUCCESS;
     }
