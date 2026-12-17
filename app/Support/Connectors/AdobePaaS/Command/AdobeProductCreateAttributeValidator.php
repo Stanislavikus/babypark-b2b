@@ -20,6 +20,7 @@ final class AdobeProductCreateAttributeValidator
         'status',
         'type_id',
         'visibility',
+        'weight',
     ];
 
     /** Magento-managed output fields that are not merchant-supplied on Product CREATE. */
@@ -108,11 +109,11 @@ final class AdobeProductCreateAttributeValidator
                 continue;
             }
 
-            if ($this->hasValue($value)) {
+            if ($this->hasValue($value, $code)) {
                 continue;
             }
 
-            if ($this->hasValue($attribute->defaultValue)) {
+            if ($this->hasValue($attribute->defaultValue, $code)) {
                 if ($this->requiresOptions($attribute)
                     && ! $this->optionsContain($attribute, $attribute->defaultValue)
                 ) {
@@ -258,15 +259,20 @@ final class AdobeProductCreateAttributeValidator
                 'status' => $desiredState->status,
                 'visibility' => $desiredState->visibility,
                 'price' => $desiredState instanceof AdobeProductDesiredState ? $desiredState->price : null,
+                'weight' => $desiredState instanceof AdobeProductDesiredState ? $desiredState->weight : null,
             };
         }
 
         return $desiredState->customAttributes[$code] ?? null;
     }
 
-    private function hasValue(mixed $value): bool
+    private function hasValue(mixed $value, string $attributeCode): bool
     {
         if ($value === null || $value === '') {
+            return false;
+        }
+
+        if ($attributeCode === 'weight' && is_numeric($value) && abs((float) $value) < 0.000000001) {
             return false;
         }
 

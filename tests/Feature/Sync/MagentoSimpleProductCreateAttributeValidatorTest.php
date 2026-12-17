@@ -166,6 +166,154 @@ final class MagentoSimpleProductCreateAttributeValidatorTest extends TestCase
     }
 
     #[Test]
+    public function required_weight_without_default_passes_when_desired_state_carries_shipping_weight(): void
+    {
+        [$account, $source, $snapshot, $set] = $this->structure();
+        $this->attribute(
+            $account->workspace_id,
+            $account->id,
+            $source,
+            $snapshot,
+            $set,
+            507,
+            'weight',
+            required: true,
+            frontendInput: 'weight',
+            applyTo: ['simple'],
+        );
+
+        $result = app(AdobeProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(weight: 0.5),
+            'simple',
+        );
+
+        $this->assertTrue($result->ready);
+        $this->assertSame('adobe_create_preflight_ready', $result->reasonCode);
+    }
+
+    #[Test]
+    public function required_weight_without_default_blocks_when_shipping_weight_is_missing(): void
+    {
+        [$account, $source, $snapshot, $set] = $this->structure();
+        $this->attribute(
+            $account->workspace_id,
+            $account->id,
+            $source,
+            $snapshot,
+            $set,
+            508,
+            'weight',
+            required: true,
+            frontendInput: 'weight',
+            applyTo: ['simple'],
+        );
+
+        $result = app(AdobeProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(),
+            'simple',
+        );
+
+        $this->assertFalse($result->ready);
+        $this->assertSame('adobe_create_required_attributes_missing', $result->reasonCode);
+        $this->assertSame(['weight'], $result->attributeCodes);
+    }
+
+    #[Test]
+    public function configurable_child_create_uses_weight_from_desired_state_for_required_attribute_set(): void
+    {
+        [$account, $source, $snapshot, $set] = $this->structure();
+        $this->attribute(
+            $account->workspace_id,
+            $account->id,
+            $source,
+            $snapshot,
+            $set,
+            509,
+            'weight',
+            required: true,
+            frontendInput: 'weight',
+            applyTo: ['simple'],
+        );
+
+        $ready = app(AdobeProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(weight: 0.5),
+            'simple',
+        );
+
+        $this->assertTrue($ready->ready);
+
+        $blocked = app(AdobeProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(),
+            'simple',
+        );
+
+        $this->assertFalse($blocked->ready);
+        $this->assertSame(['weight'], $blocked->attributeCodes);
+    }
+
+    #[Test]
+    public function optional_weight_attribute_does_not_require_shipping_weight_on_desired_state(): void
+    {
+        [$account, $source, $snapshot, $set] = $this->structure();
+        $this->attribute(
+            $account->workspace_id,
+            $account->id,
+            $source,
+            $snapshot,
+            $set,
+            510,
+            'weight',
+            required: false,
+            frontendInput: 'weight',
+            applyTo: ['simple'],
+        );
+
+        $result = app(AdobeProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(),
+            'simple',
+        );
+
+        $this->assertTrue($result->ready);
+        $this->assertSame('adobe_create_preflight_ready', $result->reasonCode);
+    }
+
+    #[Test]
+    public function moduleless_simple_validator_sees_required_weight_from_desired_state(): void
+    {
+        [$account, $source, $snapshot, $set] = $this->structure();
+        $this->attribute(
+            $account->workspace_id,
+            $account->id,
+            $source,
+            $snapshot,
+            $set,
+            511,
+            'weight',
+            required: true,
+            frontendInput: 'weight',
+            applyTo: ['simple'],
+        );
+
+        $result = app(AdobeSimpleProductCreateAttributeValidator::class)->validate(
+            $account->workspace_id,
+            $account->id,
+            $this->desiredState(weight: 0.5),
+        );
+
+        $this->assertTrue($result->ready);
+    }
+
+    #[Test]
     public function configurable_parent_does_not_require_price_create_input(): void
     {
         [$account, $source, $snapshot, $set] = $this->structure();
@@ -335,7 +483,7 @@ final class MagentoSimpleProductCreateAttributeValidatorTest extends TestCase
         return $lineage;
     }
 
-    private function desiredState(array $customAttributes = []): AdobeProductDesiredState
+    private function desiredState(array $customAttributes = [], ?float $weight = null): AdobeProductDesiredState
     {
         return new AdobeProductDesiredState(
             productVariantId: '101',
@@ -347,6 +495,7 @@ final class MagentoSimpleProductCreateAttributeValidatorTest extends TestCase
             visibility: 4,
             price: 100.0,
             priceCurrency: 'UAH',
+            weight: $weight,
             customAttributes: $customAttributes,
         );
     }
