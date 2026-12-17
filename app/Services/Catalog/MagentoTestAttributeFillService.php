@@ -6,6 +6,7 @@ use App\Enums\AttributeDataType;
 use App\Enums\FieldObjectType;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
+use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductType;
@@ -24,7 +25,7 @@ final class MagentoTestAttributeFillService
     ) {}
 
     /**
-     * @return array{products_found:int,products_changed:int,products_skipped:int,fields_filled:int}
+     * @return array{products_found:int,products_changed:int,products_skipped:int,fields_filled:int,fields_unfillable:int}
      */
     public function run(string $setName, string $skuPrefix, bool $apply): array
     {
@@ -37,6 +38,7 @@ final class MagentoTestAttributeFillService
         $productsChanged = 0;
         $productsSkipped = 0;
         $fieldsFilled = 0;
+        $fieldsUnfillable = 0;
 
         foreach ($accounts as $account) {
             $attributeSet = AdobeProductAttributeSet::withoutWorkspaceScope()
@@ -102,6 +104,8 @@ final class MagentoTestAttributeFillService
                     ->filter(static fn (ProductTypeFieldPlacement $placement): bool => $placement->fieldBinding?->object_type === FieldObjectType::Product);
 
                 $fillable = 0;
+                $unfillableForProduct = 0;
+
                 foreach ($requiredPlacements as $placement) {
                     $binding = $placement->fieldBinding;
                     $definition = $binding?->fieldDefinition;
@@ -118,8 +122,16 @@ final class MagentoTestAttributeFillService
                         continue;
                     }
 
+                    if (! $this->canProvideTestValue($definition)) {
+                        $unfillableForProduct++;
+
+                        continue;
+                    }
+
                     $fillable++;
                 }
+
+                $fieldsUnfillable += $unfillableForProduct;
 
                 if ($fillable === 0) {
                     $productsSkipped++;
@@ -157,14 +169,19 @@ final class MagentoTestAttributeFillService
                             continue;
                         }
 
+                        if (! $this->canProvideTestValue($definition)) {
+                            continue;
+                        }
+
                         $value = $this->testValueFor($definition->data_type, $definition->validation_rules ?? null);
+                        $locale = $definition->is_localizable ? 'uk' : null;
                         $this->fieldValueWriter->set(
                             (string) $product->workspace_id,
                             FieldObjectType::Product,
                             $product->id,
                             (string) $binding->id,
                             $value,
-                            'uk',
+                            $locale,
                         );
                         $fieldsFilled++;
                     }
@@ -183,7 +200,17 @@ final class MagentoTestAttributeFillService
             'products_changed' => $productsChanged,
             'products_skipped' => $productsSkipped,
             'fields_filled' => $fieldsFilled,
+            'fields_unfillable' => $fieldsUnfillable,
         ];
+    }
+
+    private function canProvideTestValue(FieldDefinition $definition): bool
+    {
+        if (! in_array($definition->data_type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true)) {
+            return true;
+        }
+
+        return $this->firstOptionCode($definition->validation_rules ?? null) !== null;
     }
 
     /**
@@ -194,7 +221,7 @@ final class MagentoTestAttributeFillService
         return match ($dataType) {
             AttributeDataType::LongText => 'Тестове значення',
             AttributeDataType::Number => 1,
-            AttributeDataType::Decimal => 1.5,
+            AttributeDataType::Decimal => '1.5',
             AttributeDataType::Boolean => true,
             AttributeDataType::Date => now()->toDateString(),
             AttributeDataType::Select => $this->firstOptionCode($validationRules),
@@ -223,18 +250,18 @@ final class MagentoTestAttributeFillService
     /**
      * @param  array<string, mixed>|null  $validationRules
      */
-    private function firstOptionCode(?array $validationRules): string
+    private function firstOptionCode(?array $validationRules): ?string
     {
         $options = $validationRules['options'] ?? null;
         if (! is_array($options) || $options === []) {
-            return '1';
+            return null;
         }
 
         $first = $options[0] ?? null;
-        if (is_array($first) && isset($first['code']) && is_string($first['code'])) {
+        if (is_array($first) && isset($first['code']) && is_string($first['code']) && $first['code'] !== '') {
             return $first['code'];
         }
 
-        return '1';
+        return null;
     }
 }

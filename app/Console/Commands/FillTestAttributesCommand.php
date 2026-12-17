@@ -36,6 +36,7 @@ final class FillTestAttributesCommand extends Command
             $this->line('products_changed=0');
             $this->line('products_skipped=0');
             $this->line('fields_filled=0');
+            $this->line('fields_unfillable=0');
 
             return self::SUCCESS;
         } catch (Throwable $exception) {
@@ -49,6 +50,7 @@ final class FillTestAttributesCommand extends Command
         $this->line('products_changed='.$result['products_changed']);
         $this->line('products_skipped='.$result['products_skipped']);
         $this->line('fields_filled='.$result['fields_filled']);
+        $this->line('fields_unfillable='.$result['fields_unfillable']);
 
         return self::SUCCESS;
     }
