@@ -160,6 +160,22 @@ final class AdobeProductExternalRecordLinkGuard
     /**
      * @param  Collection<int, ExternalRecordLink>  $links
      */
+    public function resolveTrustedVariantLinkFromLinks(Collection $links): AdobeProductTrustedVariantLinkLookup
+    {
+        return $this->resolveTrustedLinkLookup($links);
+    }
+
+    /**
+     * @param  Collection<int, ExternalRecordLink>  $links
+     */
+    public function resolveTrustedParentLinkFromLinks(Collection $links): AdobeProductTrustedParentLinkLookup
+    {
+        return $this->resolveTrustedParentLinkLookup($links);
+    }
+
+    /**
+     * @param  Collection<int, ExternalRecordLink>  $links
+     */
     private function resolveTrustedLinkLookup($links): AdobeProductTrustedVariantLinkLookup
     {
         if ($links->isEmpty()) {

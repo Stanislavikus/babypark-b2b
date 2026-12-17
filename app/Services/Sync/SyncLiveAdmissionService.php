@@ -38,10 +38,14 @@ final class SyncLiveAdmissionService
         private readonly ConnectorLiveRuntimeReadinessResolver $liveRuntimeReadinessResolver,
     ) {}
 
+    /**
+     * @param  list<int|string>|null  $productIds
+     */
     public function admit(
         User $actor,
         ConnectorAccount $account,
         string $syncConfigurationId,
+        ?array $productIds = null,
     ): SyncRun {
         if (DB::transactionLevel() > 0 && ! app()->environment('testing')) {
             throw new \RuntimeException('Sync live admission must not run inside a nested transaction.');
@@ -52,10 +56,24 @@ final class SyncLiveAdmissionService
         $run = null;
         $admissionTiming = null;
 
+        $normalizedProductIds = null;
+
+        if ($productIds !== null) {
+            $normalizedProductIds = array_values(array_unique(array_filter(
+                array_map(static fn ($id): string => (string) $id, $productIds),
+                static fn (string $id): bool => $id !== '',
+            )));
+
+            if ($normalizedProductIds === []) {
+                throw SyncLiveAdmissionException::previewEvidenceMissing();
+            }
+        }
+
         DB::transaction(function () use (
             $actor,
             $account,
             $syncConfigurationId,
+            $normalizedProductIds,
             &$run,
             &$admissionTiming,
         ): void {
@@ -143,6 +161,13 @@ final class SyncLiveAdmissionService
             $snapshot = is_array($sourcePreview->configuration_snapshot)
                 ? $sourcePreview->configuration_snapshot
                 : [];
+
+            if ($normalizedProductIds !== null) {
+                $snapshot['execution_target'] = [
+                    'mode' => 'explicit_products',
+                    'product_ids' => $normalizedProductIds,
+                ];
+            }
 
             $snapshotCategoryMappingRevision = $snapshot['category_mapping_revision'] ?? null;
             $currentCategoryMappingRevision = $this->categoryMappingSnapshotService->revision(

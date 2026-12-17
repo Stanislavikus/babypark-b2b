@@ -22,6 +22,7 @@ use App\Services\Catalog\BrandManager;
 use App\Services\Catalog\MasterProductLifecycleMutationService;
 use App\Services\Catalog\ProductMediaMutationService;
 use App\Services\Catalog\ProductMediaReadService;
+use App\Services\Catalog\ProductVariantIdentityMutationService;
 use App\Services\Catalog\ProductVariantStructureService;
 use App\Services\Catalog\ProductWorkspaceSummaryService;
 use App\Services\Catalog\VariantMediaMutationService;
@@ -32,6 +33,7 @@ use App\Services\ProductStructure\ProductTypeChangeImpactService;
 use App\Services\ProductStructure\ProductTypeMutationService;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Catalog\Exceptions\ProductMediaException;
+use App\Support\Catalog\Exceptions\ProductVariantIdentityException;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Catalog\Exceptions\VariantMediaException;
 use App\Support\Media\Exceptions\MediaIngestException;
@@ -110,6 +112,7 @@ class EditProduct extends EditRecord
             'promote_variants' => $this->promoteVariantsAction(),
             'add_variant_axis' => $this->addVariantAxisAction(),
             'add_variant' => $this->addVariantAction(),
+            'edit_variant_identity' => $this->editVariantIdentityAction(),
             'edit_product_fields' => $this->editProductFieldsAction(),
             'change_product_type' => $this->changeProductTypeAction(),
             'optional_groups' => $this->optionalGroupsAction(),
@@ -128,6 +131,13 @@ class EditProduct extends EditRecord
                 ])),
             $this->closeProductPageAction(),
         ];
+    }
+
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $data['master_lifecycle_status'] = $this->currentLifecycle()->value;
+
+        return $data;
     }
 
     protected function handleRecordUpdate(Model $record, array $data): Model
@@ -928,7 +938,26 @@ class EditProduct extends EditRecord
                         ->searchable();
                 }
 
-                $components[] = TextInput::make('sku')->label('SKU')->maxLength(255);
+                $components[] = TextInput::make('sku')
+                    ->label('SKU')
+                    ->maxLength(255)
+                    ->suffixAction(
+                        Action::make('suggest_variant_sku')
+                            ->label('Підказати')
+                            ->icon('heroicon-o-light-bulb')
+                            ->action(function (Get $get, Set $set): void {
+                                $axisValues = $get('axis_values');
+
+                                if (! is_array($axisValues) || $axisValues === []) {
+                                    return;
+                                }
+
+                                $firstCode = (string) reset($axisValues);
+                                $suggested = app(ProductVariantIdentityMutationService::class)
+                                    ->suggestSkuFromParentAndOptionCode($this->record, $firstCode);
+                                $set('sku', $suggested);
+                            }),
+                    );
                 $components[] = TextInput::make('gtin')->label('GTIN / EAN')->maxLength(255);
 
                 return $components;
@@ -944,6 +973,81 @@ class EditProduct extends EditRecord
                         $data['gtin'] ?? null,
                     );
                 }, 'Варіант додано');
+            });
+    }
+
+    private function editVariantIdentityAction(): Action
+    {
+        return Action::make('edit_variant_identity')
+            ->label('Змінити')
+            ->icon('heroicon-o-pencil-square')
+            ->visible(fn (): bool => $this->canManageProducts() && $this->variantShapeIsManuallyEditable())
+            ->modalHeading('SKU та GTIN варіанта')
+            ->modalSubmitActionLabel('Зберегти')
+            ->fillForm(function (array $arguments): array {
+                $variantId = isset($arguments['variant_id']) ? (int) $arguments['variant_id'] : null;
+                $variant = $variantId === null
+                    ? null
+                    : ProductVariant::withoutWorkspaceScope()
+                        ->where('workspace_id', $this->record->workspace_id)
+                        ->where('product_id', $this->record->id)
+                        ->whereKey($variantId)
+                        ->first();
+
+                return [
+                    'variant_id' => $variant?->id,
+                    'sku' => $variant?->sku,
+                    'gtin' => $variant?->barcode_ean,
+                ];
+            })
+            ->schema([
+                Hidden::make('variant_id'),
+                TextInput::make('sku')->label('SKU')->maxLength(255),
+                TextInput::make('gtin')->label('GTIN / EAN')->maxLength(255),
+            ])
+            ->action(function (array $data): void {
+                $variantId = isset($data['variant_id']) ? (int) $data['variant_id'] : null;
+
+                if ($variantId === null) {
+                    return;
+                }
+
+                $variant = ProductVariant::withoutWorkspaceScope()
+                    ->where('workspace_id', $this->record->workspace_id)
+                    ->where('product_id', $this->record->id)
+                    ->whereKey($variantId)
+                    ->first();
+
+                if (! $variant instanceof ProductVariant) {
+                    return;
+                }
+
+                $actor = auth()->user();
+                abort_unless($actor instanceof User && $this->canManageProducts(), 403);
+                $workspace = Workspace::withoutGlobalScopes()->findOrFail($this->record->workspace_id);
+
+                try {
+                    app(ProductVariantIdentityMutationService::class)->update(
+                        $actor,
+                        $workspace,
+                        $this->record,
+                        $variant,
+                        $data['sku'] ?? null,
+                        $data['gtin'] ?? null,
+                    );
+                    $this->record->refresh();
+
+                    Notification::make()
+                        ->success()
+                        ->title('Ідентифікатори варіанта збережено')
+                        ->send();
+                } catch (ProductVariantIdentityException $exception) {
+                    Notification::make()
+                        ->danger()
+                        ->title('Не вдалося зберегти SKU або GTIN')
+                        ->body($exception->getMessage())
+                        ->send();
+                }
             });
     }
 

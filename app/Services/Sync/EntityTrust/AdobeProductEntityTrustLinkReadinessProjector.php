@@ -5,8 +5,10 @@ namespace App\Services\Sync\EntityTrust;
 use App\Enums\EntityTrust\EntityTrustReadinessStatus;
 use App\Enums\SyncSemanticOperation;
 use App\Models\ConnectorAccount;
+use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\ProductVariantAxis;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\SyncConfigurationLookupService;
@@ -17,6 +19,7 @@ use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
 use App\Support\Sync\EntityTrust\EntityTrustLinkReadinessItem;
 use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
 use App\Support\Sync\Preview\ProductVariantExecutionSlice;
+use Illuminate\Support\Collection;
 
 final class AdobeProductEntityTrustLinkReadinessProjector
 {
@@ -90,6 +93,116 @@ final class AdobeProductEntityTrustLinkReadinessProjector
         return $items;
     }
 
+    /**
+     * Lightweight trust projection for channel workbench counts (no live Adobe metadata fetch).
+     *
+     * @param  list<int|string>  $productIds
+     * @return list<EntityTrustLinkReadinessItem>
+     */
+    public function projectForTransferEligibility(
+        User $actor,
+        Workspace $workspace,
+        ConnectorAccount $account,
+        array $productIds,
+    ): array {
+        if (! $this->authorization->canReviewOrConfirm($actor, $workspace)) {
+            return [];
+        }
+
+        $normalizedIds = array_values(array_unique(array_filter(
+            array_map(static fn ($id): string => (string) $id, $productIds),
+            static fn (string $id): bool => $id !== '',
+        )));
+
+        if ($normalizedIds === []) {
+            return [];
+        }
+
+        $variantsByProductId = ProductVariant::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->whereIn('product_id', $normalizedIds)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get()
+            ->groupBy(static fn (ProductVariant $variant): string => (string) $variant->product_id);
+
+        $configurableProductIds = ProductVariantAxis::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->whereIn('product_id', $normalizedIds)
+            ->distinct()
+            ->pluck('product_id')
+            ->map(static fn ($id): string => (string) $id)
+            ->flip();
+
+        $variantIds = $variantsByProductId
+            ->flatten()
+            ->map(static fn (ProductVariant $variant): int => (int) $variant->id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $links = ExternalRecordLink::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->where(function ($query) use ($normalizedIds, $variantIds): void {
+                $query->whereIn('product_id', $normalizedIds);
+
+                if ($variantIds !== []) {
+                    $query->orWhereIn('product_variant_id', $variantIds);
+                }
+            })
+            ->get();
+
+        /** @var Collection<string, Collection<int, ExternalRecordLink>> $parentLinksByProductId */
+        $parentLinksByProductId = $links
+            ->whereNotNull('product_id')
+            ->groupBy(static fn (ExternalRecordLink $link): string => (string) $link->product_id);
+
+        /** @var Collection<string, Collection<int, ExternalRecordLink>> $variantLinksByVariantId */
+        $variantLinksByVariantId = $links
+            ->whereNotNull('product_variant_id')
+            ->groupBy(static fn (ExternalRecordLink $link): string => (string) $link->product_variant_id);
+
+        $products = Product::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->whereIn('id', $normalizedIds)
+            ->orderBy('id')
+            ->get();
+
+        $items = [];
+
+        foreach ($products as $product) {
+            $productId = (string) $product->id;
+            /** @var Collection<int, ProductVariant> $variants */
+            $variants = $variantsByProductId->get($productId, collect());
+
+            if ($variants->isEmpty()) {
+                $items[] = new EntityTrustLinkReadinessItem(
+                    productId: $productId,
+                    productName: $product->name,
+                    primarySku: null,
+                    status: EntityTrustReadinessStatus::NoAction,
+                    isConfigurableFamily: false,
+                );
+
+                continue;
+            }
+
+            $isConfigurable = $configurableProductIds->has($productId) || $variants->count() > 1;
+
+            $items[] = $this->projectLinkStatusesFromVariants(
+                $account,
+                $product,
+                $variants,
+                $isConfigurable,
+                $parentLinksByProductId->get($productId, collect()),
+                $variantLinksByVariantId,
+            );
+        }
+
+        return $items;
+    }
+
     private function projectProduct(
         ConnectorAccount $account,
         Product $product,
@@ -116,12 +229,68 @@ final class AdobeProductEntityTrustLinkReadinessProjector
         $semantic = $this->semanticPlanner->evaluate($aggregate, $snapshot, $metadata);
         $isConfigurable = $this->hasConfigurableParent($semantic);
 
+        return $this->projectLinkStatuses(
+            $account,
+            $product,
+            $aggregate,
+            $isConfigurable,
+            collect(),
+            collect(),
+        );
+    }
+
+    /**
+     * @param  Collection<int, ProductVariant>  $variants
+     * @param  Collection<int, ExternalRecordLink>  $parentLinks
+     * @param  Collection<string, Collection<int, ExternalRecordLink>>  $variantLinksByVariantId
+     */
+    private function projectLinkStatusesFromVariants(
+        ConnectorAccount $account,
+        Product $product,
+        Collection $variants,
+        bool $isConfigurable,
+        Collection $parentLinks,
+        Collection $variantLinksByVariantId,
+    ): EntityTrustLinkReadinessItem {
+        $aggregateLike = (object) [
+            'variants' => $variants->map(static fn (ProductVariant $variant): object => (object) [
+                'variantId' => $variant->id,
+                'sku' => $variant->sku,
+            ])->all(),
+        ];
+
+        return $this->projectLinkStatuses(
+            $account,
+            $product,
+            $aggregateLike,
+            $isConfigurable,
+            $parentLinks,
+            $variantLinksByVariantId,
+        );
+    }
+
+    /**
+     * @param  Collection<int, ExternalRecordLink>  $parentLinks
+     * @param  Collection<string, Collection<int, ExternalRecordLink>>  $variantLinksByVariantId
+     */
+    private function projectLinkStatuses(
+        ConnectorAccount $account,
+        Product $product,
+        $aggregate,
+        bool $isConfigurable,
+        ?Collection $parentLinks = null,
+        ?Collection $variantLinksByVariantId = null,
+    ): EntityTrustLinkReadinessItem {
+        $parentLinks ??= collect();
+        $variantLinksByVariantId ??= collect();
         if ($isConfigurable) {
-            $parentLookup = $this->linkGuard->resolveTrustedParentLinkBySubject(
-                $account->workspace_id,
-                $account->id,
-                $product->id,
-            );
+            $parentLookup = $parentLinks->isNotEmpty()
+                ? $this->linkGuard->resolveTrustedParentLinkFromLinks($parentLinks)
+                : $this->linkGuard->resolveTrustedParentLinkBySubject(
+                    $account->workspace_id,
+                    $account->id,
+                    $product->id,
+                );
 
             if ($parentLookup->isAmbiguous()) {
                 return new EntityTrustLinkReadinessItem(
@@ -136,11 +305,14 @@ final class AdobeProductEntityTrustLinkReadinessProjector
             $childStatuses = [];
 
             foreach ($aggregate->variants as $variantSlice) {
-                $variantLookup = $this->linkGuard->resolveTrustedVariantLinkBySubject(
-                    $account->workspace_id,
-                    $account->id,
-                    (string) $variantSlice->variantId,
-                );
+                $variantLinkCollection = $variantLinksByVariantId->get((string) $variantSlice->variantId, collect());
+                $variantLookup = $variantLinkCollection->isNotEmpty()
+                    ? $this->linkGuard->resolveTrustedVariantLinkFromLinks($variantLinkCollection)
+                    : $this->linkGuard->resolveTrustedVariantLinkBySubject(
+                        $account->workspace_id,
+                        $account->id,
+                        (string) $variantSlice->variantId,
+                    );
 
                 if ($variantLookup->isAmbiguous()) {
                     return new EntityTrustLinkReadinessItem(
@@ -186,11 +358,14 @@ final class AdobeProductEntityTrustLinkReadinessProjector
             );
         }
 
-        $lookup = $this->linkGuard->resolveTrustedVariantLinkBySubject(
-            $account->workspace_id,
-            $account->id,
-            (string) $variant->variantId,
-        );
+        $variantLinkCollection = $variantLinksByVariantId->get((string) $variant->variantId, collect());
+        $lookup = $variantLinkCollection->isNotEmpty()
+            ? $this->linkGuard->resolveTrustedVariantLinkFromLinks($variantLinkCollection)
+            : $this->linkGuard->resolveTrustedVariantLinkBySubject(
+                $account->workspace_id,
+                $account->id,
+                (string) $variant->variantId,
+            );
 
         if ($lookup->isAmbiguous()) {
             return new EntityTrustLinkReadinessItem(
@@ -221,9 +396,21 @@ final class AdobeProductEntityTrustLinkReadinessProjector
         );
     }
 
-    private function variantSku(ProductVariantExecutionSlice $slice): ?string
+    private function variantSku(object $slice): ?string
     {
-        return ProductVariant::withoutWorkspaceScope()->find($slice->variantId)?->sku;
+        if (isset($slice->sku) && is_string($slice->sku) && $slice->sku !== '') {
+            return $slice->sku;
+        }
+
+        if (! isset($slice->variantId)) {
+            return null;
+        }
+
+        if ($slice instanceof ProductVariantExecutionSlice) {
+            return ProductVariant::withoutWorkspaceScope()->find($slice->variantId)?->sku;
+        }
+
+        return ProductVariant::withoutWorkspaceScope()->find((int) $slice->variantId)?->sku;
     }
 
     private function hasConfigurableParent($semantic): bool

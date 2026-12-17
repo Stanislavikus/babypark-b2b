@@ -79,10 +79,14 @@ final class AdobeProductsExportRunStarter
         return AdobeProductsExportRunStartResult::Started;
     }
 
+    /**
+     * @param  list<int|string>|null  $productIds
+     */
     public function startLive(
         User $user,
         Workspace $workspace,
         string $connectorAccountId,
+        ?array $productIds = null,
     ): AdobeProductsExportRunStartResult {
         if (! $this->liveAuthorizationService->canAccessLive($user, $workspace)) {
             throw new AuthorizationException('This action is unauthorized.');
@@ -108,6 +112,7 @@ final class AdobeProductsExportRunStarter
                 $user,
                 $account,
                 $configuration->id,
+                $productIds,
             );
         } catch (AuthorizationException $authorizationException) {
             throw $authorizationException;
