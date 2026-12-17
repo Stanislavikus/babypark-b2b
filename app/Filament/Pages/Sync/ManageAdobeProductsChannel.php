@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Sync;
 
 use App\Enums\AdobeProductsExportRunStartResult;
+use App\Enums\EntityTrust\EntityTrustReadinessStatus;
 use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
@@ -24,6 +25,7 @@ use App\Services\Sync\AdobeProductRemoteDeletePreview;
 use App\Services\Sync\AdobeProductsExportLiveAuthorizationService;
 use App\Services\Sync\AdobeProductsExportPreviewAuthorizationService;
 use App\Services\Sync\AdobeProductsExportRunStarter;
+use App\Services\Sync\EntityTrust\AdobeProductEntityTrustLinkReadinessProjector;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductChannelTransferEligibilityService;
 use App\Services\Sync\ProductChannelWorkbenchReadService;
@@ -154,6 +156,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
     /** @var array<string, array<string, mixed>>|null */
     private ?array $pageWorklistRowsByProductId = null;
+
+    /** @var array<string, bool>|null */
+    private ?array $entityTrustPendingByProductId = null;
 
     private bool $pageWorklistRowsLoaded = false;
 
@@ -337,9 +342,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 ->title(__('product_channels.workbench.transfer.notifications.started'))
                 ->send();
         } elseif ($result === AdobeProductsExportRunStartResult::Blocked) {
+            $body = $this->transferDisabledTooltip();
+
             Notification::make()
                 ->warning()
                 ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->body($body !== null && $body !== '' ? $body : null)
                 ->send();
         }
 
@@ -674,7 +682,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->iconButton()
                     ->tooltip(__('product_channels.workbench.actions.confirm_entity_trust'))
                     ->color('warning')
-                    ->visible(fn (Product $record): bool => (bool) ($this->worklistRowForProduct((string) $record->id)['needs_entity_trust'] ?? false))
+                    ->visible(fn (Product $record): bool => $this->productRecordNeedsEntityTrust($record))
                     ->url(fn (): string => ManageAdobeProductsExportPreview::getUrl(['account' => $this->accountId])),
                 Action::make('readinessDetails')
                     ->label(__('product_channels.workbench.readiness.actions.details'))
@@ -1157,6 +1165,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsByProductId = null;
         $this->pageWorklistRowsLoaded = false;
         $this->pageWorklistRowsLoading = false;
+        $this->entityTrustPendingByProductId = null;
         $this->resetPageClassificationPresentation();
     }
 
@@ -1203,10 +1212,87 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 $this->configurationId,
                 $records->pluck('id')->all(),
             );
+
         } finally {
             $this->pageWorklistRowsLoading = false;
             $this->pageWorklistRowsLoaded = true;
         }
+    }
+
+    private function productRecordNeedsEntityTrust(Product $record): bool
+    {
+        if ($this->entityTrustPendingByProductId === null) {
+            $this->entityTrustPendingByProductId = $this->buildEntityTrustPendingFlagsForCurrentTablePage();
+        }
+
+        return (bool) ($this->entityTrustPendingByProductId[(string) $record->id] ?? false);
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function buildEntityTrustPendingFlagsForCurrentTablePage(): array
+    {
+        if ($this->readinessDisplayedRunId === null || $this->configurationId === null) {
+            return [];
+        }
+
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return [];
+        }
+
+        $records = $this->getTableRecords();
+        if ($records->isEmpty()) {
+            return [];
+        }
+
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->first();
+
+        if ($account === null) {
+            return [];
+        }
+
+        $productIds = $records->pluck('id')->map(static fn ($id): string => (string) $id)->all();
+        $previewItems = SyncRunItem::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('sync_run_id', $this->readinessDisplayedRunId)
+            ->whereIn('product_id', $productIds)
+            ->get()
+            ->keyBy(static fn (SyncRunItem $item): string => (string) $item->product_id);
+
+        $trustItems = app(AdobeProductEntityTrustLinkReadinessProjector::class)->projectForTransferEligibility(
+            $user,
+            $workspace,
+            $account,
+            $productIds,
+        );
+        $trustByProductId = collect($trustItems)->keyBy(static fn ($item): string => (string) $item->productId);
+
+        $flags = [];
+
+        foreach ($productIds as $productId) {
+            $item = $previewItems->get($productId);
+
+            if (! $item instanceof SyncRunItem
+                || ! in_array($item->previewOutcome(), [SyncPreviewOutcome::Ready, SyncPreviewOutcome::Warning], true)
+            ) {
+                continue;
+            }
+            $status = $trustByProductId->get($productId)?->status;
+            $flags[$productId] = $status instanceof EntityTrustReadinessStatus
+                && in_array($status, [
+                    EntityTrustReadinessStatus::InitialLinkRequired,
+                    EntityTrustReadinessStatus::ReconfirmationRequired,
+                    EntityTrustReadinessStatus::RelinkReviewRequired,
+                ], true);
+        }
+
+        return $flags;
     }
 
     private function readinessDetailsHtml(Product $record): HtmlString
