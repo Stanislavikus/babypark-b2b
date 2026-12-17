@@ -49,10 +49,13 @@
             update();
             if (this.mode === 'rich') {
                 const observer = new MutationObserver(() => update());
+                observer.observe(wrapper, { childList: true, subtree: true, characterData: true });
                 const editor = wrapper.querySelector('[contenteditable=\'true\']')
                     ?? wrapper.querySelector('.ProseMirror');
-                if (editor) {
-                    observer.observe(editor, { childList: true, subtree: true, characterData: true });
+                if (! editor) {
+                    [100, 300, 800].forEach((delay) => {
+                        setTimeout(() => update(), delay);
+                    });
                 }
             }
         },
