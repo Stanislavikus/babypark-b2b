@@ -36,7 +36,10 @@ use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use ReflectionMethod;
@@ -112,11 +115,80 @@ final class SetScopedFieldOptionMappingA2Test extends TestCase
                 'externalOptionValue' => '',
             ]);
 
-        $method = new ReflectionMethod(ManageSyncFieldOptionMappings::class, 'initialExternalOptionChoices');
-        $method->setAccessible(true);
-        $initialChoices = $method->invoke($component->instance());
+        $options = $this->mountedActionSelectOptionKeys($component, 'external_option_value');
 
-        $this->assertNotEmpty($initialChoices);
+        $this->assertNotEmpty($options);
+    }
+
+    #[Test]
+    public function change_mapping_action_refreshes_initial_options_after_cache_invalidation(): void
+    {
+        [$account, $configuration, $mapping] = $this->dualSetScopedFixture();
+
+        $firstComponent = Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldOptionMappings::class, $this->optionPageParameters($account, $configuration, $mapping))
+            ->mountAction('changeMapping', [
+                'internalOptionKey' => 'pink',
+                'externalOptionValue' => '',
+            ]);
+
+        $firstOptions = $this->mountedActionSelectOptionKeys($firstComponent, 'external_option_value');
+        $this->assertNotContains('199', $firstOptions);
+
+        app(AdobeFieldOptionMappingOptionContext::class)->invalidateCachedCatalogsForAccount(
+            $account->workspace_id,
+            $account->id,
+        );
+        Cache::flush();
+
+        $this->bindMetadataBySet([
+            20 => $this->metadataForSet(20, 'Carseats', [
+                'c_carseats_color' => new AdobeAttributeMetadata(
+                    attributeId: 100,
+                    code: 'c_carseats_color',
+                    frontendInput: 'select',
+                    scope: 'global',
+                    options: ['197' => 'Pink', '198' => 'Blue', '199' => 'Teal'],
+                ),
+            ]),
+        ]);
+        $this->app->forgetInstance(FieldOptionMappingAuthorizationService::class);
+
+        $directChoices = app(FieldOptionMappingAuthorizationService::class)->searchExternalOptionChoices(
+            $this->actor,
+            (string) $account->workspace_id,
+            (string) $account->id,
+            (string) $configuration->id,
+            (string) $mapping->id,
+        );
+        $this->assertArrayHasKey('199', $directChoices, (string) json_encode($directChoices));
+
+        $secondComponent = Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldOptionMappings::class, $this->optionPageParameters($account, $configuration, $mapping))
+            ->mountAction('changeMapping', [
+                'internalOptionKey' => 'pink',
+                'externalOptionValue' => '',
+            ]);
+
+        $initialChoicesMethod = new ReflectionMethod(ManageSyncFieldOptionMappings::class, 'initialExternalOptionChoices');
+        $initialChoicesMethod->setAccessible(true);
+        $secondChoices = $initialChoicesMethod->invoke($secondComponent->instance());
+        $this->assertArrayHasKey('199', $secondChoices);
+    }
+
+    /**
+     * @return list<string|int>
+     */
+    private function mountedActionSelectOptionKeys(Testable $component, string $fieldName): array
+    {
+        $component->assertSchemaComponentExists($fieldName);
+
+        $schemaName = $component->instance()->getMountedActionSchemaName();
+        $select = $component->instance()->{$schemaName}->getFlatComponents(withHidden: true)[$fieldName] ?? null;
+
+        $this->assertInstanceOf(Select::class, $select);
+
+        return array_keys($select->getOptions());
     }
 
     #[Test]
