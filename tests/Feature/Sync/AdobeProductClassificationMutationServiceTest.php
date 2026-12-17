@@ -5,12 +5,15 @@ namespace Tests\Feature\Sync;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductCategory;
 use App\Models\AdobeProductCategoryOverride;
+use App\Models\Category;
+use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\ProductType;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\AdobeProductClassificationMutationService;
+use App\Services\Sync\AdobeProductClassificationReadService;
 use App\Support\Sync\Exceptions\AdobeProductClassificationException;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
@@ -312,6 +315,138 @@ class AdobeProductClassificationMutationServiceTest extends TestCase
     }
 
     #[Test]
+    public function replace_product_categories_keeps_explicit_attribute_set_override(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $actor = User::factory()->create(['is_active' => true]);
+        $this->grantExactWorkspacePermissions(
+            $workspace,
+            $actor,
+            [WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS],
+        );
+
+        $internalCategory = Category::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'name' => 'Strollers',
+        ]);
+        $product = $this->product($workspace, $internalCategory);
+        $explicitSet = $this->attributeSet($account, 41, 'Explicit product set');
+        $categoryDefaultSet = $this->attributeSet($account, 42, 'Category mapping default');
+
+        ConnectorCategoryMapping::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'category_id' => $internalCategory->id,
+            'external_category_id' => '6',
+            'adobe_product_attribute_set_id' => $categoryDefaultSet->id,
+        ]);
+
+        $this->category($account, '6', 'Magento strollers');
+        $this->category($account, '8', 'Magento travel');
+
+        $this->service->setProductAttributeSetOverride(
+            $actor,
+            $workspace,
+            $account,
+            $product,
+            $explicitSet,
+        );
+
+        $this->service->replaceProductCategoryOverrides(
+            $actor,
+            $workspace,
+            $account,
+            $product,
+            ['8', '6'],
+        );
+
+        $this->assertDatabaseHas('adobe_product_attribute_set_overrides', [
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => $product->id,
+            'adobe_product_attribute_set_id' => $explicitSet->id,
+        ]);
+
+        $resolved = app(AdobeProductClassificationReadService::class)->resolve($account, $product->fresh());
+        $this->assertSame(41, $resolved->providerAttributeSetId);
+        $this->assertSame('product_override', $resolved->attributeSetSource);
+    }
+
+    #[Test]
+    public function replace_product_categories_without_explicit_set_uses_category_mapping_default(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $actor = User::factory()->create(['is_active' => true]);
+        $this->grantExactWorkspacePermissions(
+            $workspace,
+            $actor,
+            [WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS],
+        );
+
+        $internalCategory = Category::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'name' => 'Car seats',
+        ]);
+        $product = $this->product($workspace, $internalCategory);
+        $categoryDefaultSet = $this->attributeSet($account, 43, 'Mapped category set');
+
+        ConnectorCategoryMapping::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'category_id' => $internalCategory->id,
+            'external_category_id' => '6',
+            'adobe_product_attribute_set_id' => $categoryDefaultSet->id,
+        ]);
+
+        $this->category($account, '6', 'Magento strollers');
+
+        $this->service->replaceProductCategoryOverrides(
+            $actor,
+            $workspace,
+            $account,
+            $product,
+            ['6'],
+        );
+
+        $resolved = app(AdobeProductClassificationReadService::class)->resolve($account, $product->fresh());
+        $this->assertSame(43, $resolved->providerAttributeSetId);
+        $this->assertSame('category_mapping_default', $resolved->attributeSetSource);
+        $this->assertSame('product_override', $resolved->categorySource);
+    }
+
+    #[Test]
+    public function replace_product_categories_is_idempotent_for_same_selection(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $actor = User::factory()->create(['is_active' => true]);
+        $this->grantExactWorkspacePermissions(
+            $workspace,
+            $actor,
+            [WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS],
+        );
+
+        $product = $this->product($workspace);
+        $this->category($account, '6', 'Magento strollers');
+        $this->category($account, '8', 'Magento travel');
+
+        $this->service->replaceProductCategoryOverrides($actor, $workspace, $account, $product, ['8', '6']);
+        $this->service->replaceProductCategoryOverrides($actor, $workspace, $account, $product, ['6', '8']);
+
+        $this->assertDatabaseCount('adobe_product_category_overrides', 2);
+        $this->assertSame(
+            ['6', '8'],
+            AdobeProductCategoryOverride::withoutWorkspaceScope()
+                ->where('product_id', $product->id)
+                ->orderBy('external_category_id')
+                ->pluck('external_category_id')
+                ->all(),
+        );
+    }
+
+    #[Test]
     public function foreign_workspace_product_is_rejected_without_write(): void
     {
         $workspace = $this->defaultWorkspace();
@@ -348,13 +483,14 @@ class AdobeProductClassificationMutationServiceTest extends TestCase
             ->sole();
     }
 
-    private function product(Workspace $workspace): Product
+    private function product(Workspace $workspace, ?Category $category = null): Product
     {
         return Product::withoutWorkspaceScope()->create([
             'workspace_id' => $workspace->id,
             'onec_guid' => (string) Str::uuid(),
             'sku' => 'CLASSIFY-'.Str::random(8),
             'name' => 'Classification fixture',
+            'category_id' => $category?->id,
             'is_active' => true,
         ]);
     }

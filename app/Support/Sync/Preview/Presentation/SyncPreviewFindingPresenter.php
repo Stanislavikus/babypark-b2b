@@ -115,6 +115,14 @@ final class SyncPreviewFindingPresenter
                 $context,
                 $productId,
             ),
+            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => new SyncPreviewFindingPresentation(
+                summary: __($code->messageKey()),
+                fieldContext: null,
+                variantContext: null,
+                destinations: [
+                    $this->productContextDestination($context, $productId),
+                ],
+            ),
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration => $this->presentImageStructureFinding($code),
         };

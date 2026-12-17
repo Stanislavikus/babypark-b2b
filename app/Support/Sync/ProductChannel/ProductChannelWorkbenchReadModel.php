@@ -37,5 +37,8 @@ final readonly class ProductChannelWorkbenchReadModel
         public int $configurationAttentionAffectedProductCount,
         public bool $previewEligible,
         public bool $liveEligible,
+        public int $readyAwaitingTrustCount,
+        public int $transferableCount,
+        public int $transferInactiveCount,
     ) {}
 }

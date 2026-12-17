@@ -81,6 +81,9 @@
               color="primary"
               wire:click="mountAction('transferToMagento')"
               :disabled="! $readinessCanTransfer || $readinessPollActive"
+              @class([
+                'opacity-50 cursor-not-allowed' => ! $readinessCanTransfer || $readinessPollActive,
+              ])
               data-testid="product-channel-transfer-magento"
             >
               {{ __('product_channels.workbench.transfer.action') }}
@@ -113,6 +116,7 @@
       'readinessWarningCount' => $readinessWarningCount,
       'readinessBlockedCount' => $readinessBlockedCount,
       'readinessNotCheckedCount' => $readinessNotCheckedCount,
+      'readinessReadyAwaitingTrustCount' => $readinessReadyAwaitingTrustCount,
       'readinessFilter' => $readinessFilter,
       'configurationAttentionRows' => $configurationAttentionRows,
       'liveCompletedAtLabel' => $liveCompletedAtLabel,
