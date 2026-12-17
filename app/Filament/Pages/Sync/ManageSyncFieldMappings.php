@@ -16,6 +16,7 @@ use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
 use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Connectors\ConnectorAccountCapabilityPresentation;
 use App\Support\Connectors\ConnectorAccountUiState;
 use App\Support\Connectors\ConnectorAuthorization;
@@ -571,20 +572,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                     dryRun: true,
                 );
 
-                $created = $preview->definitionsCreated
-                    + $preview->bindingsCreated
-                    + $preview->mappingsCreated
-                    + $preview->optionMappingsCreated;
-
-                $existing = $preview->definitionsExisting
-                    + $preview->bindingsExisting
-                    + $preview->mappingsExisting;
-
-                return __('sync_mappings.magento_sets.materialize_confirm', [
-                    'created' => $created,
-                    'existing' => $existing,
-                    'skipped' => $preview->skipped,
-                ]);
+                return $this->materializeSetFieldsPreviewDescription($preview);
             })
             ->action(function (array $arguments): void {
                 if (! $this->canMutate || ! $this->discoveryAvailable) {
@@ -606,20 +594,19 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
                     Notification::make()
                         ->title(__('sync_mappings.magento_sets.materialize_done'))
-                        ->body(__('sync_mappings.magento_sets.materialize_summary', [
-                            'created' => $result->definitionsCreated + $result->bindingsCreated + $result->mappingsCreated,
-                            'existing' => $result->definitionsExisting + $result->bindingsExisting + $result->mappingsExisting,
-                            'skipped' => $result->skipped,
-                        ]))
+                        ->body($this->materializeSetFieldsPreviewDescription($result))
                         ->success()
                         ->send();
                 } catch (AuthorizationException) {
                     abort(403);
+                } catch (FieldMappingConflictException|FieldMappingValidationException $exception) {
+                    $this->notifyMappingFailure($exception);
                 } catch (Throwable $exception) {
                     report($exception);
 
                     Notification::make()
                         ->title(__('sync_mappings.notifications.failed'))
+                        ->body(__('sync_mappings.magento_sets.materialize_fields_failed_log_body'))
                         ->danger()
                         ->send();
                 }
@@ -1288,6 +1275,27 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             ->where('connector_account_id', $account->id)
             ->whereKey($configurationId)
             ->exists();
+    }
+
+    protected function materializeSetFieldsPreviewDescription(AdobeProductAttributeSetMaterializationResult $result): string
+    {
+        $lines = [
+            __('sync_mappings.magento_sets.materialize_preview_fields', [
+                'count' => $result->definitionsCreated,
+            ]),
+            __('sync_mappings.magento_sets.materialize_preview_mappings', ['count' => $result->mappingsCreated]),
+            __('sync_mappings.magento_sets.materialize_preview_options', ['count' => $result->optionMappingsCreated]),
+            __('sync_mappings.magento_sets.materialize_preview_existing', ['count' => $result->existingTotal()]),
+            __('sync_mappings.magento_sets.materialize_preview_skipped', ['count' => $result->skipped]),
+            __('sync_mappings.magento_sets.materialize_preview_skip_reasons', [
+                'system' => $result->systemSkipCount(),
+                'unsupported' => $result->unsupportedTypeSkipCount(),
+                'conflict' => $result->conflictSkipCount(),
+            ]),
+            __('sync_mappings.magento_sets.materialize_preview_footer'),
+        ];
+
+        return implode("\n", $lines);
     }
 
     protected function notifyMappingFailure(FieldMappingConflictException|FieldMappingValidationException $exception): void

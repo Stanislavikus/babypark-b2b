@@ -28,6 +28,7 @@ use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\FieldOptionMappingMutationService;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
+use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -75,45 +76,49 @@ final class AdobeProductAttributeSetFieldMaterializer
             $result = $this->toResult($context);
 
             foreach ($context['mapping_targets'] as $target) {
-                $existing = FieldMapping::withoutWorkspaceScope()
-                    ->where('sync_configuration_id', $configuration->id)
-                    ->where('field_binding_id', $target['field_binding_id'])
-                    ->where('adobe_product_attribute_set_id', $attributeSet->id)
-                    ->first();
-
-                if ($existing === null) {
-                    $this->fieldMappingMutationService->confirm(
-                        $account,
-                        $configuration->id,
-                        $target['field_binding_id'],
-                        $target['external_field_key'],
-                        $attributeSet->id,
-                    );
-                } elseif ((string) $existing->external_field_key !== $target['external_field_key']) {
-                    $this->fieldMappingMutationService->replace(
-                        $account,
-                        $configuration->id,
-                        $target['field_binding_id'],
-                        (string) $existing->external_field_key,
-                        newExternalFieldKey: $target['external_field_key'],
-                        adobeProductAttributeSetId: $attributeSet->id,
-                    );
-                }
-
-                if ($target['option_pairs'] !== []) {
-                    $mapping = FieldMapping::withoutWorkspaceScope()
+                try {
+                    $existing = FieldMapping::withoutWorkspaceScope()
                         ->where('sync_configuration_id', $configuration->id)
                         ->where('field_binding_id', $target['field_binding_id'])
                         ->where('adobe_product_attribute_set_id', $attributeSet->id)
-                        ->where('external_field_key', $target['external_field_key'])
-                        ->firstOrFail();
+                        ->first();
 
-                    $this->optionMappingMutationService->replaceAuthoritativeSet(
-                        $account,
-                        $configuration->id,
-                        $mapping->id,
-                        $target['option_pairs'],
-                    );
+                    if ($existing === null) {
+                        $this->fieldMappingMutationService->confirm(
+                            $account,
+                            $configuration->id,
+                            $target['field_binding_id'],
+                            $target['external_field_key'],
+                            $attributeSet->id,
+                        );
+                    } elseif ((string) $existing->external_field_key !== $target['external_field_key']) {
+                        $this->fieldMappingMutationService->replace(
+                            $account,
+                            $configuration->id,
+                            $target['field_binding_id'],
+                            (string) $existing->external_field_key,
+                            newExternalFieldKey: $target['external_field_key'],
+                            adobeProductAttributeSetId: $attributeSet->id,
+                        );
+                    }
+
+                    if ($target['option_pairs'] !== []) {
+                        $mapping = FieldMapping::withoutWorkspaceScope()
+                            ->where('sync_configuration_id', $configuration->id)
+                            ->where('field_binding_id', $target['field_binding_id'])
+                            ->where('adobe_product_attribute_set_id', $attributeSet->id)
+                            ->where('external_field_key', $target['external_field_key'])
+                            ->firstOrFail();
+
+                        $this->optionMappingMutationService->replaceAuthoritativeSet(
+                            $account,
+                            $configuration->id,
+                            $mapping->id,
+                            $target['option_pairs'],
+                        );
+                    }
+                } catch (FieldMappingConflictException) {
+                    continue;
                 }
             }
 
@@ -198,17 +203,45 @@ final class AdobeProductAttributeSetFieldMaterializer
             if ($canonicalCode !== null) {
                 $binding = $this->findCanonicalBinding($account->workspace_id, $canonicalCode);
                 if ($binding instanceof FieldBinding) {
+                    $bindingsForPlacement[$binding->id] = [
+                        'binding' => $binding,
+                        'required' => (bool) $field->is_required,
+                        'sort_order' => $field->sort_order ?? 1000,
+                    ];
+
                     $existingMapping = FieldMapping::withoutWorkspaceScope()
                         ->where('sync_configuration_id', $configuration->id)
                         ->where('field_binding_id', $binding->id)
                         ->where('adobe_product_attribute_set_id', $attributeSet->id)
                         ->first();
 
-                    if ($existingMapping === null) {
-                        $mappingsCreated++;
-                    } else {
+                    if ($existingMapping !== null) {
                         $mappingsExisting++;
+
+                        continue;
                     }
+
+                    $mappingSkipReason = $this->setScopedMappingSkipReason(
+                        $configuration,
+                        $attributeSet->id,
+                        $binding->id,
+                        $externalFieldKey,
+                    );
+
+                    if ($mappingSkipReason === 'global_mapping_exists') {
+                        $this->bump($skipReasonCounts, 'global_mapping_exists');
+                        $mappingsExisting++;
+
+                        continue;
+                    }
+
+                    if ($mappingSkipReason === 'mapping_conflict') {
+                        $this->bump($skipReasonCounts, 'mapping_conflict');
+
+                        continue;
+                    }
+
+                    $mappingsCreated++;
 
                     $mappingTargets[] = [
                         'field_binding_id' => $binding->id,
@@ -216,7 +249,6 @@ final class AdobeProductAttributeSetFieldMaterializer
                         'option_pairs' => [],
                         'required' => (bool) $field->is_required,
                     ];
-                    $bindingsForPlacement[$binding->id] = ['binding' => $binding, 'required' => (bool) $field->is_required, 'sort_order' => $field->sort_order ?? 1000];
 
                     continue;
                 }
@@ -324,21 +356,44 @@ final class AdobeProductAttributeSetFieldMaterializer
                 ->where('adobe_product_attribute_set_id', $attributeSet->id)
                 ->first();
 
-            if ($existingMapping === null) {
-                $mappingsCreated++;
-            } else {
+            if ($existingMapping !== null) {
                 $mappingsExisting++;
+                $optionPairs = $this->optionPairsForField($account, $source->id, $lineage, $field);
+                $optionMappingsCreated += count($optionPairs);
+
+                $mappingTargets[] = [
+                    'field_binding_id' => $binding->id,
+                    'external_field_key' => $externalFieldKey,
+                    'option_pairs' => $optionPairs,
+                    'required' => (bool) $field->is_required,
+                ];
+            } else {
+                $mappingSkipReason = $this->setScopedMappingSkipReason(
+                    $configuration,
+                    $attributeSet->id,
+                    $binding->id,
+                    $externalFieldKey,
+                );
+
+                if ($mappingSkipReason === 'global_mapping_exists') {
+                    $this->bump($skipReasonCounts, 'global_mapping_exists');
+                    $mappingsExisting++;
+                } elseif ($mappingSkipReason === 'mapping_conflict') {
+                    $this->bump($skipReasonCounts, 'mapping_conflict');
+                } else {
+                    $mappingsCreated++;
+
+                    $optionPairs = $this->optionPairsForField($account, $source->id, $lineage, $field);
+                    $optionMappingsCreated += count($optionPairs);
+
+                    $mappingTargets[] = [
+                        'field_binding_id' => $binding->id,
+                        'external_field_key' => $externalFieldKey,
+                        'option_pairs' => $optionPairs,
+                        'required' => (bool) $field->is_required,
+                    ];
+                }
             }
-
-            $optionPairs = $this->optionPairsForField($account, $source->id, $lineage, $field);
-            $optionMappingsCreated += count($optionPairs);
-
-            $mappingTargets[] = [
-                'field_binding_id' => $binding->id,
-                'external_field_key' => $externalFieldKey,
-                'option_pairs' => $optionPairs,
-                'required' => (bool) $field->is_required,
-            ];
 
             $bindingsForPlacement[$binding->id] = [
                 'binding' => $binding,
@@ -627,6 +682,51 @@ final class AdobeProductAttributeSetFieldMaterializer
             $definition->validation_rules = $rules;
             $definition->save();
         }
+    }
+
+    /**
+     * @return 'global_mapping_exists'|'mapping_conflict'|null
+     */
+    private function setScopedMappingSkipReason(
+        SyncConfiguration $configuration,
+        string $adobeProductAttributeSetId,
+        string $fieldBindingId,
+        string $externalFieldKey,
+    ): ?string {
+        $globalDuplicate = FieldMapping::withoutWorkspaceScope()
+            ->where('sync_configuration_id', $configuration->id)
+            ->whereNull('adobe_product_attribute_set_id')
+            ->where('field_binding_id', $fieldBindingId)
+            ->where('external_field_key', $externalFieldKey)
+            ->exists();
+
+        if ($globalDuplicate) {
+            return 'global_mapping_exists';
+        }
+
+        $scoped = FieldMapping::withoutWorkspaceScope()
+            ->where('sync_configuration_id', $configuration->id)
+            ->where('adobe_product_attribute_set_id', $adobeProductAttributeSetId);
+
+        $bindingConflict = (clone $scoped)
+            ->where('field_binding_id', $fieldBindingId)
+            ->where('external_field_key', '!=', $externalFieldKey)
+            ->exists();
+
+        if ($bindingConflict) {
+            return 'mapping_conflict';
+        }
+
+        $externalConflict = (clone $scoped)
+            ->where('external_field_key', $externalFieldKey)
+            ->where('field_binding_id', '!=', $fieldBindingId)
+            ->exists();
+
+        if ($externalConflict) {
+            return 'mapping_conflict';
+        }
+
+        return null;
     }
 
     /** @param  array<string, int>  $bucket */
