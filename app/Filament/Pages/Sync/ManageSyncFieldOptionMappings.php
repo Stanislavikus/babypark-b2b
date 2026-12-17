@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\FieldOptionMappingAuthorizationService;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
 use App\Support\Connectors\ConnectorAccountCapabilityPresentation;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
@@ -76,6 +77,9 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
 
     #[Url(as: 'status')]
     public ?string $statusFilter = 'all';
+
+    /** @var array<string, string>|null */
+    public ?array $changeMappingDialogOptionChoices = null;
 
     /** @var list<array<string, mixed>> */
     public array $displayRows = [];
@@ -233,27 +237,42 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
     {
         return Action::make('changeMapping')
             ->modalHeading(__('sync_option_mappings.actions.change_heading'))
+            ->mountUsing(function (): void {
+                $this->changeMappingDialogOptionChoices = $this->initialExternalOptionChoices();
+            })
             ->fillForm(function (array $arguments): array {
+                $internalOptionKey = (string) ($arguments['internalOptionKey'] ?? '');
                 $currentExternalOptionValue = (string) ($arguments['externalOptionValue'] ?? '');
-                $suggestedExternalOptionValue = $this->suggestedExternalOptionValue(
-                    (string) ($arguments['internalOptionKey'] ?? ''),
-                );
+
+                if ($currentExternalOptionValue !== '') {
+                    $prefill = $currentExternalOptionValue;
+                } else {
+                    $suggestedExternalOptionValue = $this->suggestedExternalOptionValue($internalOptionKey);
+                    $labelMatchedExternalOptionValue = $suggestedExternalOptionValue === null
+                        ? $this->externalOptionValueMatchingInternalLabel($internalOptionKey)
+                        : null;
+                    $prefill = $suggestedExternalOptionValue
+                        ?? $labelMatchedExternalOptionValue;
+                }
 
                 return [
-                    'external_option_value' => $suggestedExternalOptionValue
-                        ?? ($currentExternalOptionValue !== '' ? $currentExternalOptionValue : null),
+                    'external_option_value' => $prefill !== '' ? $prefill : null,
                 ];
             })
             ->schema([
                 Select::make('external_option_value')
                     ->label($this->platformName)
                     ->searchable()
+                    ->options(fn (): array => $this->changeMappingDialogOptionChoices ?? [])
                     ->getSearchResultsUsing(fn (?string $search): array => $this->searchExternalOptionChoices($search ?? ''))
                     ->getOptionLabelUsing(fn (?string $value): ?string => $value === null || $value === ''
                         ? null
                         : $this->externalOptionLabel($value))
                     ->required(),
             ])
+            ->after(function (): void {
+                $this->changeMappingDialogOptionChoices = null;
+            })
             ->action(function (array $data, array $arguments): void {
                 if (! $this->canMutate || ! $this->externalChoicesResolvable) {
                     abort(403);
@@ -447,6 +466,68 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
     /**
      * @return array<string, string>
      */
+    protected function initialExternalOptionChoices(): array
+    {
+        $choices = $this->searchExternalOptionChoices('');
+
+        if ($choices === []) {
+            return [];
+        }
+
+        return array_slice($choices, 0, 50, true);
+    }
+
+    protected function externalOptionValueMatchingInternalLabel(string $internalOptionKey): ?string
+    {
+        if ($internalOptionKey === '') {
+            return null;
+        }
+
+        $user = Auth::user();
+
+        if (! $user instanceof User) {
+            return null;
+        }
+
+        try {
+            $readModel = app(FieldOptionMappingAuthorizationService::class)->projectReadModel(
+                $user,
+                $this->resolveMappingWorkspace()->id,
+                $this->accountId,
+                $this->configurationId,
+                $this->fieldMappingId,
+            );
+        } catch (SyncConfigurationNotFoundException) {
+            return null;
+        }
+
+        $internalLabel = null;
+
+        foreach ($readModel->normalRows as $row) {
+            if ($row->internalOptionKey === $internalOptionKey) {
+                $internalLabel = $row->internalLabel;
+                break;
+            }
+        }
+
+        if ($internalLabel === null || $internalLabel === '') {
+            return null;
+        }
+
+        $needle = mb_strtolower($internalLabel);
+
+        foreach ($this->searchExternalOptionChoices('') as $value => $label) {
+            if (mb_strtolower($label) === $needle) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
     protected function searchExternalOptionChoices(string $search): array
     {
         $user = Auth::user();
@@ -505,6 +586,7 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
             'status_icon' => match ($row->semanticState) {
                 FieldOptionMappingRowState::MAPPED => 'check',
                 FieldOptionMappingRowState::EXTERNAL_VALUE_UNAVAILABLE => 'warning',
+                FieldOptionMappingRowState::EXTERNAL_VALUE_VERIFICATION_FAILED => 'warning',
                 default => null,
             },
         ];
@@ -516,6 +598,7 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
             'needs_attention' => in_array($row->semanticState, [
                 FieldOptionMappingRowState::UNMAPPED,
                 FieldOptionMappingRowState::EXTERNAL_VALUE_UNAVAILABLE,
+                FieldOptionMappingRowState::EXTERNAL_VALUE_VERIFICATION_FAILED,
             ], true),
             'mapped' => $row->semanticState === FieldOptionMappingRowState::MAPPED,
             'unmapped' => $row->semanticState === FieldOptionMappingRowState::UNMAPPED,
@@ -611,6 +694,13 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
     protected function notifyFailure(
         FieldOptionMappingConflictException|FieldMappingValidationException|FieldOptionMappingStaleMutationException $exception,
     ): void {
+        if ($exception instanceof FieldMappingValidationException && $exception->hasInvalidExternalOptionContext()) {
+            app(AdobeFieldOptionMappingOptionContext::class)->invalidateCachedCatalogsForAccount(
+                $this->resolveMappingWorkspace()->id,
+                $this->accountId,
+            );
+        }
+
         $presenter = app(FieldOptionMappingSafeMessagePresenter::class);
         $presenter->report($exception);
 

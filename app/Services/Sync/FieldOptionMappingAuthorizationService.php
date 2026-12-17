@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AuthoritativeExternalOptionChoiceResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionValidator;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
 use App\Support\Sync\FieldOptionMappingReadModel\FieldOptionMappingReadModel;
 use App\Support\Workspace\WorkspacePermissions;
@@ -21,6 +23,8 @@ final class FieldOptionMappingAuthorizationService
         private readonly FieldOptionMappingMutationService $mutationService,
         private readonly FieldOptionMappingReadModelProjector $projector,
         private readonly AuthoritativeExternalOptionChoiceResolver $externalOptionChoiceResolver,
+        private readonly FieldOptionMappingOptionValidatorResolver $optionValidatorResolver,
+        private readonly AdobeFieldOptionMappingOptionContext $adobeOptionContext,
     ) {}
 
     public function projectReadModel(
@@ -141,6 +145,16 @@ final class FieldOptionMappingAuthorizationService
         $this->resolveSyncConfiguration($account, $syncConfigurationId);
         $mapping = $this->resolveOwnedFieldMapping($account, $syncConfigurationId, $fieldMappingId);
 
+        if ($this->usesAdobeMetadataOptionCatalog($account)) {
+            $metadata = $this->adobeOptionContext->metadataForMapping($account, $mapping);
+
+            return $this->adobeOptionContext->searchChoices(
+                $metadata,
+                (string) $mapping->external_field_key,
+                $search,
+            );
+        }
+
         return $this->externalOptionChoiceResolver->searchChoices(
             $account,
             (string) $mapping->external_field_key,
@@ -164,6 +178,16 @@ final class FieldOptionMappingAuthorizationService
 
         $this->resolveSyncConfiguration($account, $syncConfigurationId);
         $mapping = $this->resolveOwnedFieldMapping($account, $syncConfigurationId, $fieldMappingId);
+
+        if ($this->usesAdobeMetadataOptionCatalog($account)) {
+            $metadata = $this->adobeOptionContext->metadataForMapping($account, $mapping);
+
+            return $this->adobeOptionContext->labelForValue(
+                $metadata,
+                (string) $mapping->external_field_key,
+                $externalOptionValue,
+            );
+        }
 
         return $this->externalOptionChoiceResolver->labelForValue(
             $account,
@@ -261,5 +285,10 @@ final class FieldOptionMappingAuthorizationService
     private function canMutate(User $actor, Workspace $workspace): bool
     {
         return $this->workspaceAuthorization->allows($actor, $workspace, WorkspacePermissions::MANAGE_SYNC_MAPPINGS);
+    }
+
+    private function usesAdobeMetadataOptionCatalog(ConnectorAccount $account): bool
+    {
+        return $this->optionValidatorResolver->resolve($account) instanceof AdobeFieldOptionMappingOptionValidator;
     }
 }

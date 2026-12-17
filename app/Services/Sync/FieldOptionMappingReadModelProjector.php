@@ -8,6 +8,8 @@ use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
 use App\Services\Connectors\AuthoritativeExternalOptionChoiceResolver;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionValidator;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
 use App\Support\Sync\FieldOptionMappingReadModel\FieldOptionMappingNormalRow;
 use App\Support\Sync\FieldOptionMappingReadModel\FieldOptionMappingReadModel;
@@ -22,6 +24,8 @@ final class FieldOptionMappingReadModelProjector
         private readonly AuthoritativeExternalOptionChoiceResolver $externalOptionChoiceResolver,
         private readonly AuthoritativeConnectorSchemaSnapshotResolver $snapshotResolver,
         private readonly CanonicalFieldOptionMappingSuggestionProvider $suggestionProvider,
+        private readonly FieldOptionMappingOptionValidatorResolver $optionValidatorResolver,
+        private readonly AdobeFieldOptionMappingOptionContext $adobeOptionContext,
     ) {}
 
     public function project(
@@ -55,11 +59,28 @@ final class FieldOptionMappingReadModelProjector
         $definition = $binding?->fieldDefinition;
         $eligible = $this->eligibilityResolver->isEligibleMapping($mapping);
         $externalFieldKey = (string) $mapping->external_field_key;
-        $externalChoices = $eligible
-            ? $this->externalOptionChoiceResolver->resolveChoices($account, $externalFieldKey)
-            : [];
-        $externalFieldPresent = $this->externalOptionChoiceResolver->externalFieldPresent($account, $externalFieldKey);
-        $externalChoicesResolvable = $externalFieldPresent && $externalChoices !== [];
+        $adobeCatalogVerificationFailed = false;
+
+        if ($eligible && $this->usesAdobeMetadataOptionCatalog($account)) {
+            $catalog = $this->adobeOptionContext->catalogForMapping($account, $mapping);
+
+            if ($catalog === null) {
+                $adobeCatalogVerificationFailed = true;
+                $externalChoices = [];
+                $externalFieldPresent = false;
+                $externalChoicesResolvable = false;
+            } else {
+                $externalChoices = $catalog->choices;
+                $externalFieldPresent = $catalog->fieldPresent;
+                $externalChoicesResolvable = $catalog->fieldPresent && $catalog->choices !== [];
+            }
+        } else {
+            $externalChoices = $eligible
+                ? $this->externalOptionChoiceResolver->resolveChoices($account, $externalFieldKey)
+                : [];
+            $externalFieldPresent = $this->externalOptionChoiceResolver->externalFieldPresent($account, $externalFieldKey);
+            $externalChoicesResolvable = $externalFieldPresent && $externalChoices !== [];
+        }
 
         $externalLabelsByValue = [];
 
@@ -122,9 +143,11 @@ final class FieldOptionMappingReadModelProjector
 
             $externalValue = $persisted->external_option_value;
             $externalLabel = $externalLabelsByValue[$externalValue] ?? null;
-            $semanticState = isset($externalLabelsByValue[$externalValue])
-                ? FieldOptionMappingRowState::MAPPED
-                : FieldOptionMappingRowState::EXTERNAL_VALUE_UNAVAILABLE;
+            $semanticState = match (true) {
+                $adobeCatalogVerificationFailed => FieldOptionMappingRowState::EXTERNAL_VALUE_VERIFICATION_FAILED,
+                isset($externalLabelsByValue[$externalValue]) => FieldOptionMappingRowState::MAPPED,
+                default => FieldOptionMappingRowState::EXTERNAL_VALUE_UNAVAILABLE,
+            };
 
             $normalRows[] = new FieldOptionMappingNormalRow(
                 internalOptionKey: $internalOptionKey,
@@ -188,5 +211,10 @@ final class FieldOptionMappingReadModelProjector
         }
 
         return $field->external_label !== '' ? $field->external_label : $externalFieldKey;
+    }
+
+    private function usesAdobeMetadataOptionCatalog(ConnectorAccount $account): bool
+    {
+        return $this->optionValidatorResolver->resolve($account) instanceof AdobeFieldOptionMappingOptionValidator;
     }
 }

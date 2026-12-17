@@ -241,6 +241,29 @@ final class AdobeProductAttributeSetFieldMaterializerGlobalMappingTest extends T
     }
 
     #[Test]
+    public function materialize_modal_preview_description_uses_line_breaks_between_rows(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        app()->setLocale('uk');
+
+        $preview = app(AdobeProductAttributeSetFieldMaterializer::class)->materialize(
+            $account,
+            $configuration,
+            $set->id,
+            dryRun: true,
+        );
+
+        $page = app(ManageSyncFieldMappings::class);
+        $method = new \ReflectionMethod(ManageSyncFieldMappings::class, 'materializeSetFieldsPreviewDescription');
+        $method->setAccessible(true);
+        $description = (string) $method->invoke($page, $preview);
+
+        $this->assertSame(6, substr_count($description, '<br>'));
+        $this->assertStringContainsString('Полів платформи: 3', $description);
+        $this->assertStringContainsString('Зіставлень: 3', $description);
+    }
+
+    #[Test]
     public function materialize_modal_preview_shows_expected_breakdown_in_ukrainian(): void
     {
         [$account, $configuration, $set] = $this->standLikeFixture();

@@ -16,6 +16,7 @@ use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
 use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Connectors\ConnectorAccountCapabilityPresentation;
 use App\Support\Connectors\ConnectorAccountUiState;
@@ -51,6 +52,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Throwable;
@@ -255,6 +257,11 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             $run = ConnectorDiscoveryRun::query()->findOrFail($decision->discoveryRunId);
 
             $this->refreshDiscoveryState();
+
+            app(AdobeFieldOptionMappingOptionContext::class)->invalidateCachedCatalogsForAccount(
+                $workspace->id,
+                $account->getKey(),
+            );
 
             $presenter = app(ConnectorSafeMessagePresenter::class);
 
@@ -559,7 +566,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             ->label(__('sync_mappings.magento_sets.materialize_action'))
             ->requiresConfirmation()
             ->modalHeading(__('sync_mappings.magento_sets.materialize_heading'))
-            ->modalDescription(function (array $arguments): string {
+            ->modalDescription(function (array $arguments): Htmlable {
                 $user = Auth::user();
                 abort_unless($user instanceof User, 403);
 
@@ -1277,7 +1284,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             ->exists();
     }
 
-    protected function materializeSetFieldsPreviewDescription(AdobeProductAttributeSetMaterializationResult $result): string
+    protected function materializeSetFieldsPreviewDescription(AdobeProductAttributeSetMaterializationResult $result): Htmlable
     {
         $lines = [
             __('sync_mappings.magento_sets.materialize_preview_fields', [
@@ -1295,7 +1302,9 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             __('sync_mappings.magento_sets.materialize_preview_footer'),
         ];
 
-        return implode("\n", $lines);
+        return new HtmlString(
+            implode('<br>', array_map(static fn (string $line): string => e($line), $lines)),
+        );
     }
 
     protected function notifyMappingFailure(FieldMappingConflictException|FieldMappingValidationException $exception): void
