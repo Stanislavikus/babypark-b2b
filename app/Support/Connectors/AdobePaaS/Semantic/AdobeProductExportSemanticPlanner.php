@@ -1218,7 +1218,20 @@ final class AdobeProductExportSemanticPlanner
             return [];
         }
 
-        return [$this->finding('default_set_requires_stroller_color', subject: $aggregate->productId)];
+        $attributeSetName = '';
+
+        foreach ($scopedMetadata->attributeSets as $attributeSet) {
+            if (($attributeSet['attribute_set_id'] ?? null) === $attributeSetId) {
+                $attributeSetName = (string) ($attributeSet['attribute_set_name'] ?? '');
+
+                break;
+            }
+        }
+
+        return [$this->finding('default_set_requires_stroller_color', subject: $aggregate->productId, context: [
+            'attribute_set_name' => $attributeSetName,
+            'attribute_set_id' => $attributeSetId,
+        ])];
     }
 
     /**

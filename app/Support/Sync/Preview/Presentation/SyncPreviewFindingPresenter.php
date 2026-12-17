@@ -115,13 +115,10 @@ final class SyncPreviewFindingPresenter
                 $context,
                 $productId,
             ),
-            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => new SyncPreviewFindingPresentation(
-                summary: __($code->messageKey()),
-                fieldContext: null,
-                variantContext: null,
-                destinations: [
-                    $this->productContextDestination($context, $productId),
-                ],
+            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => $this->presentDefaultSetRequiresStrollerColor(
+                $finding,
+                $context,
+                $productId,
             ),
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration => $this->presentImageStructureFinding($code),
@@ -131,6 +128,36 @@ final class SyncPreviewFindingPresenter
     /**
      * @param  array<string, mixed>  $finding
      */
+    private function presentDefaultSetRequiresStrollerColor(
+        array $finding,
+        SyncPreviewPresentationContext $context,
+        string $productId,
+    ): SyncPreviewFindingPresentation {
+        $setName = is_string($finding['context']['attribute_set_name'] ?? null)
+            ? trim($finding['context']['attribute_set_name'])
+            : '';
+
+        $summary = $this->isDefaultMagentoAttributeSetName($setName)
+            ? __('sync.preview.findings.default_set_requires_stroller_color_change_set')
+            : __('sync.preview.findings.default_set_requires_stroller_color', [
+                'set' => $setName !== '' ? $setName : __('sync.preview.findings.unknown_attribute_set'),
+            ]);
+
+        return new SyncPreviewFindingPresentation(
+            summary: $summary,
+            fieldContext: null,
+            variantContext: null,
+            destinations: [
+                $this->productContextDestination($context, $productId),
+            ],
+        );
+    }
+
+    private function isDefaultMagentoAttributeSetName(string $attributeSetName): bool
+    {
+        return mb_strtolower(trim($attributeSetName)) === 'default';
+    }
+
     private function presentAdobeCreateAttributeFinding(
         SyncPreviewFindingCode $code,
         array $finding,

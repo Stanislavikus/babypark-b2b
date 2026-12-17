@@ -238,7 +238,7 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
         return Action::make('changeMapping')
             ->modalHeading(__('sync_option_mappings.actions.change_heading'))
             ->mountUsing(function (): void {
-                $this->changeMappingDialogOptionChoices = $this->initialExternalOptionChoices();
+                $this->changeMappingDialogOptionChoices = null;
             })
             ->fillForm(function (array $arguments): array {
                 $internalOptionKey = (string) ($arguments['internalOptionKey'] ?? '');
@@ -263,7 +263,13 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
                 Select::make('external_option_value')
                     ->label($this->platformName)
                     ->searchable()
-                    ->options(fn (): array => $this->changeMappingDialogOptionChoices ?? [])
+                    ->options(function (): array {
+                        if ($this->changeMappingDialogOptionChoices === null) {
+                            $this->changeMappingDialogOptionChoices = $this->initialExternalOptionChoices();
+                        }
+
+                        return $this->changeMappingDialogOptionChoices;
+                    })
                     ->getSearchResultsUsing(fn (?string $search): array => $this->searchExternalOptionChoices($search ?? ''))
                     ->getOptionLabelUsing(fn (?string $value): ?string => $value === null || $value === ''
                         ? null
