@@ -551,7 +551,7 @@ class ProductResource extends Resource
                             ]))->key('product_variant_actions')->columnSpanFull(),
                             SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, [
                                 'edit_variant_identity',
-                            ]))->key('product_variant_row_actions')->columnSpanFull()->hidden(),
+                            ]))->key('product_variant_row_actions')->columnSpanFull()->extraAttributes(['class' => 'hidden']),
                         ]),
 
                     Section::make('Характеристики')
