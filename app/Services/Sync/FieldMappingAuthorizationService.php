@@ -6,7 +6,9 @@ use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Connectors\AdobeProductAttributeSetFieldMaterializer;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
 use App\Support\Sync\FieldMappingReadModel\FieldMappingReadModel;
 use App\Support\Workspace\WorkspacePermissions;
@@ -23,6 +25,30 @@ final class FieldMappingAuthorizationService
         private readonly FieldMappingMutationService $mutationService,
         private readonly FieldMappingReadModelProjector $projector,
     ) {}
+
+    public function materializeAdobeAttributeSetFields(
+        User $actor,
+        string $workspaceId,
+        string $connectorAccountId,
+        string $syncConfigurationId,
+        string $adobeProductAttributeSetId,
+        bool $dryRun = false,
+    ): AdobeProductAttributeSetMaterializationResult {
+        [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
+
+        if (! $this->canMutate($actor, $workspace)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $configuration = $this->resolveSyncConfiguration($account, $syncConfigurationId);
+
+        return app(AdobeProductAttributeSetFieldMaterializer::class)->materialize(
+            $account,
+            $configuration,
+            $adobeProductAttributeSetId,
+            $dryRun,
+        );
+    }
 
     public function projectReadModel(
         User $actor,
