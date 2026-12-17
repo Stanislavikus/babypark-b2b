@@ -4,6 +4,7 @@ namespace App\Support\Connectors\AdobePaaS\Command;
 
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
+use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
@@ -337,6 +338,10 @@ final class AdobeConfigurableDesiredStateCompiler
             }
 
             if (in_array($externalFieldKey, self::CONNECTOR_OWNED_EXTERNAL_KEYS, true)) {
+                continue;
+            }
+
+            if (AdobeProductProviderManagedAttributes::isProviderManaged($externalFieldKey)) {
                 continue;
             }
 

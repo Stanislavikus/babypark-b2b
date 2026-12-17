@@ -8,6 +8,7 @@ use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\ConnectorSchemaFieldClassification;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportPersistedMetadataReader;
+use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 
 final class AdobeSimpleProductCreateAttributeValidator
 {
@@ -21,12 +22,6 @@ final class AdobeSimpleProductCreateAttributeValidator
         'type_id',
         'visibility',
         'weight',
-    ];
-
-    /** Magento-managed output fields that are not merchant-supplied on Product CREATE. */
-    private const PROVIDER_MANAGED_FIELDS = [
-        'created_at',
-        'updated_at',
     ];
 
     public function __construct(
@@ -86,7 +81,7 @@ final class AdobeSimpleProductCreateAttributeValidator
             if (
                 ! $attribute instanceof AdobeAttributeMetadata
                 || ! $this->appliesToSimple($attribute)
-                || in_array($code, self::PROVIDER_MANAGED_FIELDS, true)
+                || AdobeProductProviderManagedAttributes::isProviderManaged($code)
             ) {
                 continue;
             }

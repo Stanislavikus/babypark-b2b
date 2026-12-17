@@ -25,7 +25,10 @@ final class AdobeMagentoAttributeSetMaterializationPolicy
     /** @var list<string> */
     private const SYSTEM_ATTRIBUTE_EXACT = [
         'category_ids',
+        'created_at',
+        'entity_id',
         'gift_message_available',
+        'has_options',
         'image',
         'is_system',
         'media_gallery',
@@ -36,12 +39,16 @@ final class AdobeMagentoAttributeSetMaterializationPolicy
         'price_type',
         'price_view',
         'quantity_and_stock_status',
+        'required_options',
+        'row_id',
         'shipment_type',
         'sku_type',
         'small_image',
         'swatch_image',
         'tax_class_id',
         'thumbnail',
+        'updated_at',
+        'url_path',
         'visibility',
         'weight_type',
     ];

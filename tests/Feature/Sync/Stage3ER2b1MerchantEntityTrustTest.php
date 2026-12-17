@@ -378,10 +378,36 @@ class Stage3ER2b1MerchantEntityTrustTest extends TestCase
     }
 
     #[Test]
-    public function link_readiness_projection_reports_initial_link_required(): void
+    public function link_readiness_projection_reports_no_action_when_product_has_no_links(): void
     {
         [$account, $product] = $this->seedSimpleReadyFixture('READINESS-SKU', 1301);
         $actor = $this->createEntityTrustActor($account->workspace);
+
+        $items = app(AdobeProductEntityTrustLinkReadinessProjector::class)->projectForAccount(
+            $actor,
+            $account->workspace,
+            $account->id,
+        );
+
+        $item = collect($items)->firstWhere('productId', (string) $product->id);
+        $this->assertNotNull($item);
+        $this->assertSame(EntityTrustReadinessStatus::NoAction, $item->status);
+    }
+
+    #[Test]
+    public function link_readiness_projection_reports_initial_link_required_when_untrusted_link_exists(): void
+    {
+        [$account, $product, $variant] = $this->seedSimpleReadyFixture('READINESS-UNTRUSTED-SKU', 1302);
+        $actor = $this->createEntityTrustActor($account->workspace);
+
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedVariantLinkAttributes(
+                $account->workspace,
+                $account->id,
+                $variant,
+                'READINESS-UNTRUSTED-SKU',
+            ),
+        );
 
         $items = app(AdobeProductEntityTrustLinkReadinessProjector::class)->projectForAccount(
             $actor,

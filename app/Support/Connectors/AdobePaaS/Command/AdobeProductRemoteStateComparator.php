@@ -2,6 +2,8 @@
 
 namespace App\Support\Connectors\AdobePaaS\Command;
 
+use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
+
 final class AdobeProductRemoteStateComparator
 {
     public function controlledStateMatches(
@@ -94,6 +96,10 @@ final class AdobeProductRemoteStateComparator
     private function controlledCustomAttributesMatch(array $desired, array $observed): bool
     {
         foreach ($desired as $key => $value) {
+            if (AdobeProductProviderManagedAttributes::isProviderManaged($key)) {
+                continue;
+            }
+
             if (! array_key_exists($key, $observed)) {
                 return false;
             }

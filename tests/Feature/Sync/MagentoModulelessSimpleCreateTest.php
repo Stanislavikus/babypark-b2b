@@ -217,6 +217,68 @@ final class MagentoModulelessSimpleCreateTest extends TestCase
     }
 
     #[Test]
+    public function moduleless_create_reconciles_when_timestamp_mappings_exist_in_desired_state(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        [, $variant] = $this->createProductVariant($workspace, 'MODULELESS-TS-ATTRS');
+        $this->createAttributeSet($account->workspace_id, $account->id, $account->connector_definition_id, 4);
+
+        $transport = new RecordingConnectorHttpTransport(function ($request, int $count) use ($variant): ConnectorHttpResult {
+            return match ($count) {
+                1 => new ConnectorHttpResult(
+                    404,
+                    [],
+                    AdobeProductCommandTestFixtures::trustedMissing404Body($variant->sku),
+                ),
+                2, 3, 4 => new ConnectorHttpResult(
+                    200,
+                    [],
+                    json_encode(
+                        AdobeProductCommandTestFixtures::remoteProductPayload([
+                            'id' => 8801,
+                            'sku' => $variant->sku,
+                        ]),
+                        JSON_THROW_ON_ERROR,
+                    ),
+                ),
+                default => throw new \RuntimeException('Unexpected request.'),
+            };
+        });
+        $this->app->instance(ConnectorHttpTransport::class, $transport);
+
+        $result = app(AdobeProductModulelessSimpleCreateExecutor::class)->execute(
+            new AdobeProductSimpleCommandInput(
+                workspaceId: (string) $workspace->id,
+                connectorAccountId: $account->id,
+                semanticResult: AdobeProductCommandTestFixtures::semanticResult([
+                    'product_id' => (string) $variant->product_id,
+                    'variant_id' => (string) $variant->id,
+                    'sku' => $variant->sku,
+                    'attribute_set_id' => 4,
+                    'mapped_product_values' => [
+                        'binding-created' => [
+                            'external_field_key' => 'created_at',
+                            'external_value' => '2026-12-17',
+                        ],
+                        'binding-updated' => [
+                            'external_field_key' => 'updated_at',
+                            'external_value' => '2026-12-17',
+                        ],
+                    ],
+                ]),
+                adobeBaseCurrency: 'UAH',
+                consequentialWriteGate: new SyncLiveConsequentialWriteGateStub(true),
+            ),
+        );
+
+        $this->assertSame(AdobeProductAppliedStateKnowledge::KnownApplied, $result->appliedStateKnowledge);
+        $this->assertSame('adobe_create_post_reconciled', $result->evidence->reasonCode);
+        $this->assertTrue($result->evidence->externalRecordLinkPersisted);
+        $this->assertTrue($result->evidence->ownershipTrustSatisfied);
+    }
+
+    #[Test]
     public function existing_remote_sku_without_trusted_link_performs_zero_post(): void
     {
         $workspace = $this->defaultWorkspace();
