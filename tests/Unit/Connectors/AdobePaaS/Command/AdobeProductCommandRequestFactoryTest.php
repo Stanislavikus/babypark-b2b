@@ -78,6 +78,52 @@ class AdobeProductCommandRequestFactoryTest extends TestCase
     }
 
     #[Test]
+    public function put_request_omits_price_but_keeps_weight_when_present(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-TEST-1',
+            name: 'Test Product',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 100.0,
+            priceCurrency: 'UAH',
+            weight: 1.25,
+            customAttributes: [],
+        );
+        $request = $this->factory->buildPut($this->context, $desired, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('price', $payload['product']);
+        $this->assertSame(1.25, $payload['product']['weight']);
+    }
+
+    #[Test]
+    public function post_request_includes_weight_when_present(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-TEST-1',
+            name: 'Test Product',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 100.0,
+            priceCurrency: 'UAH',
+            weight: 2.0,
+            customAttributes: [],
+        );
+        $request = $this->factory->buildPost($this->context, $desired, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(100, $payload['product']['price']);
+        $this->assertEqualsWithDelta(2.0, (float) $payload['product']['weight'], 0.00001);
+    }
+
+    #[Test]
     public function delete_request_uses_store_scoped_product_path_and_oauth_signature(): void
     {
         $request = $this->factory->buildDelete($this->context, 'SKU-TEST-1', $this->signingContext);

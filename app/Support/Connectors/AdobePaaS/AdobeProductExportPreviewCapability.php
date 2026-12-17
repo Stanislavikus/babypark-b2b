@@ -13,6 +13,7 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
 {
     public function __construct(
         private readonly AdobeProductExportRunMetadataPreparer $metadataPreparer,
+        private readonly AdobeStoreConfigReader $storeConfigReader,
         private readonly AdobeProductExportPreviewPlanner $planner,
     ) {}
 
@@ -24,6 +25,8 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
         string $connectorAccountId,
         array $snapshot,
     ): AdobeProductExportPreviewRunContext {
+        $storeCommerceConfig = $this->storeConfigReader->readStoreCommerceConfig($workspaceId, $connectorAccountId);
+
         return new AdobeProductExportPreviewRunContext(
             metadata: $this->metadataPreparer->prepareMetadata(
                 $workspaceId,
@@ -32,6 +35,7 @@ final class AdobeProductExportPreviewCapability implements SyncPreviewConfigurat
             ),
             workspaceId: $workspaceId,
             connectorAccountId: $connectorAccountId,
+            storeCommerceConfig: $storeCommerceConfig,
         );
     }
 

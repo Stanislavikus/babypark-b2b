@@ -410,6 +410,7 @@
     "sync.preview.findings.missing_name": "Product name is missing",
     "sync.preview.findings.price_unavailable": "Price is unavailable",
     "sync.preview.findings.price_configuration_error": "Price configuration error",
+    "sync.preview.findings.adobe_weight_unit_mismatch": "Magento store weight is not in kilograms (platform weights are stored in kg). Update the store weight unit in Magento or fix weights before export.",
     "sync.preview.findings.attribute_set_unconfigured": "Adobe attribute set is not configured",
     "sync.preview.findings.attribute_set_invalid": "Adobe attribute set is invalid",
     "sync.preview.findings.mapped_field_absent_from_selected_set": "Mapped field is absent from the selected attribute set",

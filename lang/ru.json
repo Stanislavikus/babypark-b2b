@@ -1161,6 +1161,7 @@
     "product_channels.workbench.remote_delete.warnings.already_absent": "Товар уже отсутствует в Magento; DELETE не будет отправлен.",
     "product_channels.workbench.remote_delete.warnings.configurable_children_remain": "Внимание: дочерние simple останутся отдельными товарами в Magento.",
     "product_channels.workbench.remote_delete.warnings.child_removed_from_family": "Внимание: дочерний товар будет убран из семейства configurable.",
+    "sync.preview.findings.adobe_weight_unit_mismatch": "Вес в Magento настроен не в килограммах (в платформе вес хранится в кг). Измените единицу веса в Magento или исправьте данные перед экспортом.",
     "sync.preview.findings.missing_category_mapping": "Отсутствует сопоставление категории",
     "sync.preview.findings.invalid_category_mapping": "В сопоставлении категории указан некорректный ID категории Adobe Commerce",
     "sync.preview.findings.adobe_create_required_attributes_missing": "Для создания в Magento не заполнены обязательные атрибуты",

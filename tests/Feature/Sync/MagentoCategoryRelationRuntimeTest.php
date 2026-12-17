@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveRunContext;
+use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Category\AdobeProductCategoryRelationExecutor;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductAppliedStateKnowledge;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaCommandEvidence;
@@ -313,7 +314,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: true,
@@ -456,7 +457,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
@@ -522,7 +523,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: true,
@@ -562,7 +563,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
@@ -602,7 +603,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
@@ -664,7 +665,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $account->workspace_id,
                 connectorAccountId: $account->id,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
@@ -825,7 +826,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $workspaceId,
                 connectorAccountId: $accountId,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
@@ -872,7 +873,7 @@ final class MagentoCategoryRelationRuntimeTest extends TestCase
                 workspaceId: $workspaceId,
                 connectorAccountId: $accountId,
                 metadata: new AdobeProductExportExecutionMetadata(4, []),
-                adobeBaseCurrency: 'UAH',
+                storeCommerceConfig: new AdobeStoreCommerceConfig('UAH', 'kgs'),
             ),
             writeGate: $this->gate(true),
             isConfigurablePath: false,
