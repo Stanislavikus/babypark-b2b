@@ -132,18 +132,14 @@ final class MagentoTestAttributeFillService
                 $productFillPlan = $this->buildProductFillPlan($product, $requiredProductPlacements);
                 $fieldsUnfillable += $productFillPlan['unfillable'];
 
-                $variantFillPlans = [];
-                foreach ($activeVariants as $variantIndex => $variant) {
-                    $variantFillPlans[$variant->id] = $this->buildVariantFillPlan(
-                        $account,
-                        $attributeSet,
-                        $syncConfiguration,
-                        $variant,
-                        $requiredVariantPlacements,
-                        $variantIndex,
-                    );
-                    $variantFieldsUnfillable += $variantFillPlans[$variant->id]['unfillable'];
-                }
+                $variantFillPlans = $this->buildVariantFillPlansForProduct(
+                    $account,
+                    $attributeSet,
+                    $syncConfiguration,
+                    $activeVariants,
+                    $requiredVariantPlacements,
+                );
+                $variantFieldsUnfillable += collect($variantFillPlans)->sum('unfillable');
 
                 $skuPlans = $this->buildVariantSkuPlans($product, $activeVariants, $account->workspace_id);
 
@@ -365,20 +361,26 @@ final class MagentoTestAttributeFillService
     }
 
     /**
+     * @param  Collection<int, ProductVariant>  $activeVariants
      * @param  Collection<int, ProductTypeFieldPlacement>  $placements
-     * @return array{fillable: int, unfillable: int, values: array<string, mixed>}
+     * @return array<int, array{fillable: int, unfillable: int, values: array<string, mixed>}>
      */
-    private function buildVariantFillPlan(
+    private function buildVariantFillPlansForProduct(
         ConnectorAccount $account,
         AdobeProductAttributeSet $attributeSet,
         ?SyncConfiguration $syncConfiguration,
-        ProductVariant $variant,
+        Collection $activeVariants,
         Collection $placements,
-        int $variantIndex,
     ): array {
-        $fillable = 0;
-        $unfillable = 0;
-        $values = [];
+        /** @var array<int, array{fillable: int, unfillable: int, values: array<string, mixed>}> $plans */
+        $plans = [];
+
+        foreach ($activeVariants as $variant) {
+            $plans[$variant->id] = ['fillable' => 0, 'unfillable' => 0, 'values' => []];
+        }
+
+        $selectFieldSpecs = [];
+        $nonSelectPlacements = [];
 
         foreach ($placements as $placement) {
             $binding = $placement->fieldBinding;
@@ -387,61 +389,314 @@ final class MagentoTestAttributeFillService
                 continue;
             }
 
-            $existing = VariantFieldValue::withoutWorkspaceScope()
-                ->where('variant_id', $variant->id)
-                ->where('field_binding_id', $binding->id)
-                ->first();
+            if (in_array($definition->data_type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true)) {
+                $selectCodes = $this->selectOptionCodesForVariantFill(
+                    $account,
+                    $attributeSet,
+                    $syncConfiguration,
+                    $binding,
+                    $definition,
+                );
 
-            if ($this->hasStoredValue($existing)) {
-                continue;
-            }
-
-            $selectCodes = $this->selectOptionCodesForVariantFill(
-                $account,
-                $attributeSet,
-                $syncConfiguration,
-                $binding,
-                $definition,
-            );
-
-            if (
-                in_array($definition->data_type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true)
-                && $selectCodes === []
-            ) {
-                $unfillable++;
+                $selectFieldSpecs[] = [
+                    'binding_id' => (string) $binding->id,
+                    'definition' => $definition,
+                    'codes' => $selectCodes,
+                ];
 
                 continue;
             }
 
-            if (! $this->canProvideTestValue($definition, $selectCodes)) {
-                $unfillable++;
-
-                continue;
-            }
-
-            if (
-                in_array($definition->data_type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true)
-                && $variantIndex >= count($selectCodes)
-            ) {
-                $unfillable++;
-
-                continue;
-            }
-
-            $values[(string) $binding->id] = $this->testValueFor(
-                $definition->data_type,
-                $definition->validation_rules ?? null,
-                $variantIndex,
-                $selectCodes,
-            );
-            $fillable++;
+            $nonSelectPlacements[] = $placement;
         }
 
-        return [
-            'fillable' => $fillable,
-            'unfillable' => $unfillable,
-            'values' => $values,
-        ];
+        usort(
+            $selectFieldSpecs,
+            static fn (array $left, array $right): int => strcmp($left['binding_id'], $right['binding_id']),
+        );
+
+        foreach ($selectFieldSpecs as $spec) {
+            if ($spec['codes'] !== []) {
+                continue;
+            }
+
+            foreach ($activeVariants as $variant) {
+                if ($this->hasStoredValue($this->variantFieldValue($variant, $spec['binding_id']))) {
+                    continue;
+                }
+
+                $plans[$variant->id]['unfillable']++;
+            }
+        }
+
+        $selectFieldSpecs = array_values(array_filter(
+            $selectFieldSpecs,
+            static fn (array $spec): bool => $spec['codes'] !== [],
+        ));
+
+        /** @var list<array<string, string>> $reservedSelectTuples */
+        $reservedSelectTuples = [];
+
+        if ($selectFieldSpecs !== []) {
+            foreach ($activeVariants as $variant) {
+                $existingTuple = $this->existingVariantSelectTuple($variant, $selectFieldSpecs);
+
+                if ($existingTuple !== null && count($existingTuple) === count($selectFieldSpecs)) {
+                    $reservedSelectTuples[] = $existingTuple;
+                }
+            }
+        }
+
+        foreach ($activeVariants as $variant) {
+            $plan = &$plans[$variant->id];
+
+            foreach ($nonSelectPlacements as $placement) {
+                $binding = $placement->fieldBinding;
+                $definition = $binding?->fieldDefinition;
+                if ($binding === null || $definition === null) {
+                    continue;
+                }
+
+                if ($this->hasStoredValue($this->variantFieldValue($variant, (string) $binding->id))) {
+                    continue;
+                }
+
+                if (! $this->canProvideTestValue($definition, null)) {
+                    $plan['unfillable']++;
+
+                    continue;
+                }
+
+                $plan['values'][(string) $binding->id] = $this->testValueFor(
+                    $definition->data_type,
+                    $definition->validation_rules ?? null,
+                    0,
+                );
+                $plan['fillable']++;
+            }
+
+            if ($selectFieldSpecs === []) {
+                continue;
+            }
+
+            $existingTuple = $this->existingVariantSelectTuple($variant, $selectFieldSpecs);
+            $missingBindingIds = [];
+
+            foreach ($selectFieldSpecs as $spec) {
+                if ($this->hasStoredValue($this->variantFieldValue($variant, $spec['binding_id']))) {
+                    continue;
+                }
+
+                $missingBindingIds[] = $spec['binding_id'];
+            }
+
+            if ($missingBindingIds === []) {
+                continue;
+            }
+
+            $chosenTuple = $this->firstAvailableVariantSelectTuple(
+                $selectFieldSpecs,
+                $existingTuple ?? [],
+                $reservedSelectTuples,
+            );
+
+            if ($chosenTuple === null) {
+                $plan['unfillable'] += count($missingBindingIds);
+
+                continue;
+            }
+
+            foreach ($missingBindingIds as $bindingId) {
+                $definition = $this->selectFieldDefinitionByBindingId($selectFieldSpecs, $bindingId);
+                if ($definition === null) {
+                    continue;
+                }
+
+                $plan['values'][$bindingId] = $this->selectTupleValueForDefinition(
+                    $definition,
+                    $chosenTuple[$bindingId],
+                );
+                $plan['fillable']++;
+            }
+
+            $reservedSelectTuples[] = $chosenTuple;
+        }
+
+        return $plans;
+    }
+
+    /**
+     * @param  list<array{binding_id: string, definition: FieldDefinition, codes: list<string>}>  $selectFieldSpecs
+     * @return array<string, string>|null
+     */
+    private function existingVariantSelectTuple(ProductVariant $variant, array $selectFieldSpecs): ?array
+    {
+        $tuple = [];
+
+        foreach ($selectFieldSpecs as $spec) {
+            $stored = $this->readVariantSelectStoredCode($variant, $spec['binding_id'], $spec['definition']);
+
+            if ($stored === null) {
+                return $tuple === [] ? null : $tuple;
+            }
+
+            $tuple[$spec['binding_id']] = $stored;
+        }
+
+        return $tuple;
+    }
+
+    /**
+     * @param  list<array{binding_id: string, definition: FieldDefinition, codes: list<string>}>  $selectFieldSpecs
+     * @param  array<string, string>  $partialTuple
+     * @param  list<array<string, string>>  $reservedSelectTuples
+     * @return array<string, string>|null
+     */
+    private function firstAvailableVariantSelectTuple(
+        array $selectFieldSpecs,
+        array $partialTuple,
+        array $reservedSelectTuples,
+    ): ?array {
+        foreach ($this->cartesianSelectTuples($selectFieldSpecs) as $candidate) {
+            if (! $this->selectTupleMatchesPartial($candidate, $partialTuple)) {
+                continue;
+            }
+
+            if ($this->selectTupleIsReserved($candidate, $reservedSelectTuples)) {
+                continue;
+            }
+
+            return $candidate;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<array{binding_id: string, definition: FieldDefinition, codes: list<string>}>  $selectFieldSpecs
+     * @return \Generator<int, array<string, string>>
+     */
+    private function cartesianSelectTuples(array $selectFieldSpecs): \Generator
+    {
+        if ($selectFieldSpecs === []) {
+            return;
+        }
+
+        yield from $this->cartesianSelectTuplesFromIndex($selectFieldSpecs, 0, []);
+    }
+
+    /**
+     * @param  list<array{binding_id: string, definition: FieldDefinition, codes: list<string>}>  $selectFieldSpecs
+     * @param  array<string, string>  $prefix
+     * @return \Generator<int, array<string, string>>
+     */
+    private function cartesianSelectTuplesFromIndex(array $selectFieldSpecs, int $index, array $prefix): \Generator
+    {
+        if (! isset($selectFieldSpecs[$index])) {
+            yield $prefix;
+
+            return;
+        }
+
+        $spec = $selectFieldSpecs[$index];
+
+        foreach ($spec['codes'] as $code) {
+            $next = $prefix;
+            $next[$spec['binding_id']] = $code;
+
+            yield from $this->cartesianSelectTuplesFromIndex($selectFieldSpecs, $index + 1, $next);
+        }
+    }
+
+    /**
+     * @param  array<string, string>  $candidate
+     * @param  array<string, string>  $partialTuple
+     */
+    private function selectTupleMatchesPartial(array $candidate, array $partialTuple): bool
+    {
+        foreach ($partialTuple as $bindingId => $value) {
+            if (($candidate[$bindingId] ?? null) !== $value) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, string>  $candidate
+     * @param  list<array<string, string>>  $reservedSelectTuples
+     */
+    private function selectTupleIsReserved(array $candidate, array $reservedSelectTuples): bool
+    {
+        foreach ($reservedSelectTuples as $reserved) {
+            if ($reserved === $candidate) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<array{binding_id: string, definition: FieldDefinition, codes: list<string>}>  $selectFieldSpecs
+     */
+    private function selectFieldDefinitionByBindingId(array $selectFieldSpecs, string $bindingId): ?FieldDefinition
+    {
+        foreach ($selectFieldSpecs as $spec) {
+            if ($spec['binding_id'] === $bindingId) {
+                return $spec['definition'];
+            }
+        }
+
+        return null;
+    }
+
+    private function selectTupleValueForDefinition(FieldDefinition $definition, string $code): mixed
+    {
+        if ($definition->data_type === AttributeDataType::MultiSelect) {
+            return [$code];
+        }
+
+        return $code;
+    }
+
+    private function variantFieldValue(ProductVariant $variant, string $bindingId): ?VariantFieldValue
+    {
+        return VariantFieldValue::withoutWorkspaceScope()
+            ->where('variant_id', $variant->id)
+            ->where('field_binding_id', $bindingId)
+            ->first();
+    }
+
+    private function readVariantSelectStoredCode(
+        ProductVariant $variant,
+        string $bindingId,
+        FieldDefinition $definition,
+    ): ?string {
+        $existing = $this->variantFieldValue($variant, $bindingId);
+
+        if (! $this->hasStoredValue($existing)) {
+            return null;
+        }
+
+        if ($definition->data_type === AttributeDataType::MultiSelect) {
+            $raw = $existing->value_jsonb;
+
+            if (! is_array($raw) || $raw === []) {
+                return null;
+            }
+
+            $first = $raw[0] ?? null;
+
+            return is_string($first) && $first !== '' ? $first : null;
+        }
+
+        if (is_string($existing->value_text) && $existing->value_text !== '') {
+            return $existing->value_text;
+        }
+
+        return null;
     }
 
     /**

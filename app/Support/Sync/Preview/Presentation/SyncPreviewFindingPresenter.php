@@ -128,9 +128,6 @@ final class SyncPreviewFindingPresenter
     /**
      * @param  array<string, mixed>  $finding
      */
-    /**
-     * @param  array<string, mixed>  $finding
-     */
     private function presentDefaultSetRequiresStrollerColor(
         array $finding,
         SyncPreviewPresentationContext $context,

@@ -237,10 +237,10 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
     {
         return Action::make('changeMapping')
             ->modalHeading(__('sync_option_mappings.actions.change_heading'))
+            ->mountUsing(function (): void {
+                $this->changeMappingDialogOptionChoices = null;
+            })
             ->fillForm(function (array $arguments): array {
-                if ($this->changeMappingDialogOptionChoices === null) {
-                    $this->changeMappingDialogOptionChoices = $this->initialExternalOptionChoices();
-                }
                 $internalOptionKey = (string) ($arguments['internalOptionKey'] ?? '');
                 $currentExternalOptionValue = (string) ($arguments['externalOptionValue'] ?? '');
 

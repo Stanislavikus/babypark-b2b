@@ -12,6 +12,7 @@ use App\Models\AttributeGroup;
 use App\Models\Category;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\FieldOptionMapping;
 use App\Models\Product;
@@ -38,6 +39,8 @@ use Tests\TestCase;
 
 final class FillTestAttributesVariantCommandTest extends TestCase
 {
+    private const ATTRIBUTE_SET_NAME = 'A3CarseatsFillBench';
+
     use ConfiguresSyncSupportProfiles;
     use CreatesConnectorAccountFixtures;
     use InteractsWithFieldMappingFixtures;
@@ -57,7 +60,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $fixture = $this->carseatsColorFixture(variantCount: 1);
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--apply' => true,
         ])
@@ -69,7 +72,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $this->assertContains($colorValue, ['blue', 'pink']);
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--apply' => true,
         ])
@@ -83,7 +86,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $fixture = $this->carseatsColorFixture(variantCount: 2);
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--apply' => true,
         ])->assertSuccessful();
@@ -101,7 +104,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $fixture = $this->carseatsColorFixture(variantCount: 1);
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--dry-run' => true,
         ])
@@ -122,7 +125,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         );
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--apply' => true,
         ])
@@ -153,7 +156,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         ]);
 
         $this->artisan(FillTestAttributesCommand::class, [
-            '--set' => 'Carseats',
+            '--set' => self::ATTRIBUTE_SET_NAME,
             '--sku-prefix' => 'BP-A3-',
             '--apply' => true,
         ])
@@ -164,10 +167,113 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $this->assertSame('', (string) $fixture['variant']->sku);
     }
 
+    #[Test]
+    public function apply_fills_first_variant_with_blue_when_second_variant_already_pink_with_pink_first_option_order(): void
+    {
+        $this->setColorCatalogOptionOrder(['pink', 'blue']);
+
+        $fixture = $this->carseatsColorFixture(
+            variantCount: 2,
+            prefillColors: [null, 'pink'],
+        );
+
+        $this->artisan(FillTestAttributesCommand::class, [
+            '--set' => self::ATTRIBUTE_SET_NAME,
+            '--sku-prefix' => 'BP-A3-',
+            '--apply' => true,
+        ])->assertSuccessful();
+
+        $this->assertSame('blue', $this->variantColorValue($fixture['variants'][0], $fixture['colorBinding']));
+        $this->assertSame('pink', $this->variantColorValue($fixture['variants'][1], $fixture['colorBinding']));
+    }
+
+    #[Test]
+    public function apply_fills_first_variant_with_blue_when_second_variant_already_pink_with_blue_first_option_order(): void
+    {
+        $this->setColorCatalogOptionOrder(['blue', 'pink']);
+
+        $fixture = $this->carseatsColorFixture(
+            variantCount: 2,
+            prefillColors: [null, 'pink'],
+        );
+
+        $this->artisan(FillTestAttributesCommand::class, [
+            '--set' => self::ATTRIBUTE_SET_NAME,
+            '--sku-prefix' => 'BP-A3-',
+            '--apply' => true,
+        ])->assertSuccessful();
+
+        $this->assertSame('blue', $this->variantColorValue($fixture['variants'][0], $fixture['colorBinding']));
+        $this->assertSame('pink', $this->variantColorValue($fixture['variants'][1], $fixture['colorBinding']));
+    }
+
+    #[Test]
+    public function apply_fills_second_variant_with_pink_when_first_variant_already_blue(): void
+    {
+        $fixture = $this->carseatsColorFixture(
+            variantCount: 2,
+            prefillColors: ['blue', null],
+        );
+
+        $this->artisan(FillTestAttributesCommand::class, [
+            '--set' => self::ATTRIBUTE_SET_NAME,
+            '--sku-prefix' => 'BP-A3-',
+            '--apply' => true,
+        ])->assertSuccessful();
+
+        $this->assertSame('blue', $this->variantColorValue($fixture['variants'][0], $fixture['colorBinding']));
+        $this->assertSame('pink', $this->variantColorValue($fixture['variants'][1], $fixture['colorBinding']));
+    }
+
+    #[Test]
+    public function apply_fills_distinct_colors_and_shared_size_for_two_empty_variants(): void
+    {
+        $fixture = $this->carseatsColorAndSizeFixture(variantCount: 2);
+
+        $this->artisan(FillTestAttributesCommand::class, [
+            '--set' => self::ATTRIBUTE_SET_NAME,
+            '--sku-prefix' => 'BP-A3-',
+            '--apply' => true,
+        ])
+            ->expectsOutputToContain('variant_fields_unfillable=0')
+            ->assertSuccessful();
+
+        $firstColor = $this->variantColorValue($fixture['variants'][0], $fixture['colorBinding']);
+        $secondColor = $this->variantColorValue($fixture['variants'][1], $fixture['colorBinding']);
+
+        $this->assertNotSame($firstColor, $secondColor);
+        $this->assertSame('m', $this->variantSelectValue($fixture['variants'][0], $fixture['sizeBinding']));
+        $this->assertSame('m', $this->variantSelectValue($fixture['variants'][1], $fixture['sizeBinding']));
+    }
+
+    #[Test]
+    public function apply_does_not_fill_third_variant_color_when_only_two_mapped_options_exist(): void
+    {
+        $fixture = $this->carseatsColorFixture(
+            variantCount: 3,
+            productSku: 'PS-SMOKE-260913-1',
+            prefillColors: ['blue', 'pink', null],
+        );
+
+        $this->artisan(FillTestAttributesCommand::class, [
+            '--set' => self::ATTRIBUTE_SET_NAME,
+            '--sku-prefix' => 'BP-A3-',
+            '--apply' => true,
+        ])
+            ->expectsOutputToContain('variant_fields_unfillable=1')
+            ->assertSuccessful();
+
+        $this->assertSame('blue', $this->variantColorValue($fixture['variants'][0], $fixture['colorBinding']));
+        $this->assertSame('pink', $this->variantColorValue($fixture['variants'][1], $fixture['colorBinding']));
+        $this->assertNull($this->variantColorValue($fixture['variants'][2], $fixture['colorBinding']));
+    }
+
     /**
-     * @param  int<1, 2>  $variantCount
+     * @param  int<1, 3>  $variantCount
+     * @param  list<?string>  $prefillColors
      * @return array{
      *     product: Product,
+     *     productType: ProductType,
      *     variant: ProductVariant,
      *     variants: list<ProductVariant>,
      *     colorBinding: FieldBinding,
@@ -179,6 +285,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         string $firstVariantSku = 'BP-A3-001',
         ?string $secondVariantSku = null,
         string $productSku = 'BP-A3-001',
+        array $prefillColors = [],
     ): array {
         $account = $this->createConnectorAccount();
         $workspaceId = $account->workspace_id;
@@ -196,7 +303,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
             'connector_account_id' => $account->id,
             'connector_schema_source_id' => $source->id,
             'provider_attribute_set_id' => 20,
-            'name' => 'Carseats',
+            'name' => self::ATTRIBUTE_SET_NAME,
             'first_seen_at' => now(),
             'last_seen_at' => now(),
         ]);
@@ -204,7 +311,7 @@ final class FillTestAttributesVariantCommandTest extends TestCase
         $productType = ProductType::withoutWorkspaceScope()->create([
             'workspace_id' => $workspaceId,
             'code' => 'mg_type_carseats_a3',
-            'localized_labels' => ['uk' => 'Carseats'],
+            'localized_labels' => ['uk' => self::ATTRIBUTE_SET_NAME],
             'status' => 'active',
             'is_default' => false,
             'structure_revision' => 1,
@@ -274,13 +381,30 @@ final class FillTestAttributesVariantCommandTest extends TestCase
             $variants[] = ProductVariant::withoutWorkspaceScope()->create([
                 'workspace_id' => $workspaceId,
                 'product_id' => $product->id,
-                'sku' => $secondVariantSku ?? '',
+                'sku' => $secondVariantSku ?? 'BP-A3-002',
                 'is_active' => true,
             ]);
         }
 
+        if ($variantCount > 2) {
+            $variants[] = ProductVariant::withoutWorkspaceScope()->create([
+                'workspace_id' => $workspaceId,
+                'product_id' => $product->id,
+                'sku' => 'BP-A3-003',
+                'is_active' => true,
+            ]);
+        }
+
+        foreach ($variants as $index => $variant) {
+            $color = $prefillColors[$index] ?? null;
+            if (is_string($color) && $color !== '') {
+                $this->seedVariantSelectValue($variant, $colorBinding, $color);
+            }
+        }
+
         return [
             'product' => $product,
+            'productType' => $productType,
             'variant' => $variants[0],
             'variants' => $variants,
             'colorBinding' => $colorBinding,
@@ -311,21 +435,88 @@ final class FillTestAttributesVariantCommandTest extends TestCase
             ],
         );
 
-        ProductTypeFieldPlacement::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspaceId,
-            'product_type_id' => $productType->id,
-            'product_type_group_placement_id' => $groupPlacement->id,
+        ProductTypeFieldPlacement::withoutWorkspaceScope()->updateOrCreate(
+            [
+                'workspace_id' => $workspaceId,
+                'product_type_id' => $productType->id,
+                'field_binding_id' => $binding->id,
+            ],
+            [
+                'product_type_group_placement_id' => $groupPlacement->id,
+                'sort_order' => 100,
+                'required_for_completeness' => true,
+            ],
+        );
+    }
+
+    /**
+     * @return array{
+     *     product: Product,
+     *     productType: ProductType,
+     *     variant: ProductVariant,
+     *     variants: list<ProductVariant>,
+     *     colorBinding: FieldBinding,
+     *     sizeBinding: FieldBinding,
+     *     configuration: SyncConfiguration,
+     * }
+     */
+    private function carseatsColorAndSizeFixture(int $variantCount): array
+    {
+        $fixture = $this->carseatsColorFixture(variantCount: $variantCount);
+        $sizeBinding = $this->productVariantBinding('size');
+
+        $this->attachRequiredVariantField(
+            $fixture['product']->workspace_id,
+            $fixture['productType'],
+            $sizeBinding,
+        );
+
+        $fixture['sizeBinding'] = $sizeBinding;
+
+        return $fixture;
+    }
+
+    /**
+     * @param  list<string>  $codes
+     */
+    private function setColorCatalogOptionOrder(array $codes): void
+    {
+        $definition = FieldDefinition::withoutWorkspaceScope()->where('code', 'color')->firstOrFail();
+        $labels = [
+            'blue' => ['uk' => 'Синій'],
+            'pink' => ['uk' => 'Рожевий'],
+        ];
+        $options = [];
+
+        foreach ($codes as $code) {
+            $options[] = ['code' => $code, 'labels' => $labels[$code] ?? ['uk' => $code]];
+        }
+
+        $definition->forceFill([
+            'validation_rules' => ['options' => $options],
+        ])->save();
+    }
+
+    private function seedVariantSelectValue(ProductVariant $variant, FieldBinding $binding, string $code): void
+    {
+        VariantFieldValue::withoutWorkspaceScope()->create([
+            'workspace_id' => $variant->workspace_id,
+            'variant_id' => $variant->id,
             'field_binding_id' => $binding->id,
-            'sort_order' => 100,
-            'required_for_completeness' => true,
+            'value_text' => $code,
         ]);
     }
 
     private function variantColorValue(ProductVariant $variant, FieldBinding $colorBinding): ?string
     {
+        return $this->variantSelectValue($variant, $colorBinding);
+    }
+
+    private function variantSelectValue(ProductVariant $variant, FieldBinding $binding): ?string
+    {
         $row = VariantFieldValue::withoutWorkspaceScope()
             ->where('variant_id', $variant->id)
-            ->where('field_binding_id', $colorBinding->id)
+            ->where('field_binding_id', $binding->id)
             ->first();
 
         if ($row === null) {
