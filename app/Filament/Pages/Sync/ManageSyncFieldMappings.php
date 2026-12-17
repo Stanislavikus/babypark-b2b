@@ -16,6 +16,7 @@ use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
 use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Connectors\ConnectorAccountCapabilityPresentation;
 use App\Support\Connectors\ConnectorAccountUiState;
@@ -256,6 +257,11 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             $run = ConnectorDiscoveryRun::query()->findOrFail($decision->discoveryRunId);
 
             $this->refreshDiscoveryState();
+
+            app(AdobeFieldOptionMappingOptionContext::class)->invalidateCachedCatalogsForAccount(
+                $workspace->id,
+                $account->getKey(),
+            );
 
             $presenter = app(ConnectorSafeMessagePresenter::class);
 
