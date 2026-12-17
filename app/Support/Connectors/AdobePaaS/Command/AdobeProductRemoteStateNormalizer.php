@@ -62,6 +62,9 @@ final class AdobeProductRemoteStateNormalizer
             return null;
         }
 
+        $weight = $productPayload['weight'] ?? null;
+        $normalizedWeight = is_numeric($weight) ? (float) $weight : null;
+
         return new AdobeProductObservedState(
             entityId: $entityId,
             sku: $sku,
@@ -71,6 +74,7 @@ final class AdobeProductRemoteStateNormalizer
             status: (int) $status,
             visibility: (int) $visibility,
             price: (float) $price,
+            weight: $normalizedWeight,
             customAttributes: $this->normalizeCustomAttributes($productPayload['custom_attributes'] ?? null),
         );
     }

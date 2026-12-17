@@ -45,7 +45,7 @@ final class AdobeProductCommandRequestFactory
             'POST',
             $context,
             '/V1/products',
-            $this->encodeProductEnvelope($desiredState),
+            $this->encodeProductEnvelope($desiredState, includePrice: true),
             $signingContext,
         );
     }
@@ -59,7 +59,7 @@ final class AdobeProductCommandRequestFactory
             'PUT',
             $context,
             '/V1/products/'.rawurlencode($desiredState->sku),
-            $this->encodeProductEnvelope($desiredState),
+            $this->encodeProductEnvelope($desiredState, includePrice: false),
             $signingContext,
         );
     }
@@ -389,7 +389,7 @@ final class AdobeProductCommandRequestFactory
         return $parsed['scheme'].'://'.$parsed['host'].$port.$path;
     }
 
-    private function encodeProductEnvelope(AdobeProductDesiredState $desiredState): string
+    private function encodeProductEnvelope(AdobeProductDesiredState $desiredState, bool $includePrice): string
     {
         $product = [
             'sku' => $desiredState->sku,
@@ -398,9 +398,16 @@ final class AdobeProductCommandRequestFactory
             'type_id' => $desiredState->typeId,
             'status' => $desiredState->status,
             'visibility' => $desiredState->visibility,
-            'price' => $desiredState->price,
             'custom_attributes' => $this->encodeCustomAttributes($desiredState->customAttributes),
         ];
+
+        if ($includePrice) {
+            $product['price'] = $desiredState->price;
+        }
+
+        if ($desiredState->weight !== null) {
+            $product['weight'] = $desiredState->weight;
+        }
 
         return json_encode(['product' => $product], JSON_THROW_ON_ERROR);
     }

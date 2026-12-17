@@ -6,6 +6,7 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
+use App\Filament\Support\FieldCharacterCounter;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
@@ -19,6 +20,7 @@ use App\Models\VariantFieldValue;
 use App\Services\Fields\FieldValueWriteResult;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Services\ProductStructure\ProductOptionalGroupStateResolver;
+use App\Support\Fields\FieldLimits;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -414,9 +416,24 @@ final class ProductWorkspaceFieldEditor
             ? 'Обов’язкове для повноти даних'
             : $definition->description;
 
+        $definitionMaxLength = is_array($definition->validation_rules)
+            ? ($definition->validation_rules['max_length'] ?? null)
+            : null;
+        $definitionMaxLength = is_numeric($definitionMaxLength) ? (int) $definitionMaxLength : null;
+
         $component = match ($definition->data_type) {
-            AttributeDataType::Text => TextInput::make($statePath),
-            AttributeDataType::LongText => Textarea::make($statePath)->rows(4),
+            AttributeDataType::Text => FieldCharacterCounter::applyTextInput(
+                TextInput::make($statePath),
+                FieldLimits::CODE_LIBRARY_TEXT,
+                helperText: filled($helper) ? $helper : null,
+                hardOverride: FieldLimits::libraryTextHard($definitionMaxLength),
+            ),
+            AttributeDataType::LongText => FieldCharacterCounter::applyTextarea(
+                Textarea::make($statePath)->rows(4),
+                FieldLimits::CODE_LIBRARY_LONG_TEXT,
+                helperText: filled($helper) ? $helper : null,
+                hardOverride: FieldLimits::libraryLongTextHard($definitionMaxLength),
+            ),
             AttributeDataType::Number => TextInput::make($statePath)
                 ->inputMode('numeric')
                 ->rule('regex:/^(?:0|-?[1-9]\d*)$/'),
@@ -437,7 +454,8 @@ final class ProductWorkspaceFieldEditor
         };
 
         $component->label($label);
-        if (filled($helper)) {
+
+        if (filled($helper) && ! in_array($definition->data_type, [AttributeDataType::Text, AttributeDataType::LongText], true)) {
             $component->helperText($helper);
         }
 

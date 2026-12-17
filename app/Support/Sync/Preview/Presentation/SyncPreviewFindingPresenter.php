@@ -105,6 +105,7 @@ final class SyncPreviewFindingPresenter
             ),
             SyncPreviewFindingCode::PriceUnavailable,
             SyncPreviewFindingCode::PriceConfigurationError => $this->presentPricingFinding($code, $fieldContext, $variantContext, $context, $productId),
+            SyncPreviewFindingCode::AdobeWeightUnitMismatch => $this->presentConnectorSetupFinding($code, $fieldContext, $variantContext, $context),
             SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
             SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
             SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable,
