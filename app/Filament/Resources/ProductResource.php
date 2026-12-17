@@ -21,6 +21,7 @@ use App\Filament\Resources\ProductResource\Pages\ProductImport;
 use App\Filament\Resources\ProductResource\Pages\ViewProduct;
 use App\Filament\Resources\ProductResource\Support\CategoryBulkUi;
 use App\Filament\Resources\ProductResource\Support\TagBulkUi;
+use App\Filament\Support\FieldCharacterCounter;
 use App\Filament\Support\MediaSourceArea;
 use App\Filament\Support\MediaUrlSourceAction;
 use App\Filament\Support\OriginalImageAssetPicker;
@@ -48,6 +49,7 @@ use App\Services\Sync\ProductMagentoClassificationEditor;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\AdminAvailabilityPresenter;
 use App\Support\Catalog\ProductListDataStateSummary;
+use App\Support\Fields\FieldLimits;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\ProductFields\AdminProductMargin;
 use App\Support\ProductFields\MarginToggle;
@@ -199,14 +201,16 @@ class ProductResource extends Resource
                             ? 'Основні ідентифікаційні дані надходять з 1С. Контент і внутрішня організація редагуються окремо.'
                             : 'Для чернетки достатньо заповнити лише «Назва». Решту даних можна додати пізніше.')
                         ->schema([
-                            TextInput::make('name')
-                                ->label('Назва')
-                                ->required()
-                                ->maxLength(255)
-                                ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
-                                ->extraAttributes(['id' => 'bp-product-field-name'], merge: true)
-                                ->columnSpanFull(),
-                            RichEditor::make('description')
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('name')
+                                    ->label('Назва')
+                                    ->required()
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
+                                    ->extraAttributes(['id' => 'bp-product-field-name'], merge: true)
+                                    ->columnSpanFull(),
+                                FieldLimits::CODE_NAME,
+                            ),
+                            FieldCharacterCounter::applyRichEditor(RichEditor::make('description')
                                 ->label('Опис')
                                 ->toolbarButtons([
                                     [
@@ -244,18 +248,22 @@ class ProductResource extends Resource
                                     'class' => 'bp-product-description-editor',
                                     'id' => 'bp-product-field-description',
                                 ], merge: true)
-                                ->columnSpanFull(),
-                            TextInput::make('sku')
-                                ->label('Артикул / SKU')
-                                ->maxLength(255)
-                                ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
-                                ->helperText(fn (?Product $record): ?string => $record === null
+                                ->columnSpanFull()),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('sku')
+                                    ->label('Артикул / SKU')
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                                FieldLimits::CODE_SKU,
+                                helperText: fn (?Product $record): ?string => $record === null
                                     ? 'Необов’язково. Внутрішня ідентичність товару не залежить від SKU.'
-                                    : null),
-                            TextInput::make('barcode_ean')
-                                ->label('EAN / GTIN')
-                                ->maxLength(255)
-                                ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                                    : null,
+                            ),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('barcode_ean')
+                                    ->label('EAN / GTIN')
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                                FieldLimits::CODE_BARCODE_EAN,
+                            ),
                             SchemaActions::make([
                                 self::pendingCapabilityAction(
                                     'create_with_ai',
@@ -493,10 +501,12 @@ class ProductResource extends Resource
                                 ->integer()
                                 ->minValue(0)
                                 ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
-                            TextInput::make('package_type')
-                                ->label('Тип упаковки')
-                                ->maxLength(255)
-                                ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('package_type')
+                                    ->label('Тип упаковки')
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                                FieldLimits::CODE_PACKAGE_TYPE,
+                            ),
                             TextInput::make('units_per_box')
                                 ->label('Одиниць у коробці')
                                 ->numeric()
@@ -533,6 +543,7 @@ class ProductResource extends Resource
                                 'promote_variants',
                                 'add_variant_axis',
                                 'add_variant',
+                                'edit_variant_identity',
                             ]))->key('product_variant_actions')->columnSpanFull(),
                         ]),
 
@@ -560,28 +571,31 @@ class ProductResource extends Resource
                         ]),
 
                     Section::make('SEO та пошук')
-                        ->description('Розділ показано для візуальної обкатки. Пошук ключових слів, AI-опис і аналіз пошуку підключимо на фінальному етапі.')
+                        ->description('SEO-поля заповнюються вручну. Підбір ключових слів і AI-опис підключимо пізніше.')
                         ->schema([
                             Placeholder::make('seo_connection_state')
                                 ->hiddenLabel()
                                 ->content(new HtmlString(
                                     '<div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;">'.
-                                    '<strong>Чекає на підключення</strong>'.
-                                    '<div style="margin-top:3px;font-size:12px;">Поточні значення показані лише для орієнтації та не редагуються в цій кампанії.</div>'.
+                                    '<div style="font-size:12px;">SEO-поля заповнюються вручну. Підбір ключових слів і AI-опис підключимо пізніше.</div>'.
                                     '</div>'
                                 )),
-                            TextInput::make('meta_title')
-                                ->label('SEO title')
-                                ->maxLength(255)
-                                ->disabled()
-                                ->dehydrated(false)
-                                ->columnSpanFull(),
-                            TextInput::make('meta_description')
-                                ->label('Meta description')
-                                ->maxLength(500)
-                                ->disabled()
-                                ->dehydrated(false)
-                                ->columnSpanFull(),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('meta_title')
+                                    ->label('SEO title')
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
+                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? $state : null)
+                                    ->columnSpanFull(),
+                                FieldLimits::CODE_META_TITLE,
+                            ),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('meta_description')
+                                    ->label('Meta description')
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
+                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? $state : null)
+                                    ->columnSpanFull(),
+                                FieldLimits::CODE_META_DESCRIPTION,
+                            ),
                             SchemaActions::make([
                                 self::pendingCapabilityAction(
                                     'seo_keywords',
@@ -679,18 +693,20 @@ class ProductResource extends Resource
                                     ? app(ProductWorkspaceSummaryService::class)->productTypeLabel($record)
                                     : 'Базовий товар буде призначено автоматично')
                                 ->suffixAction(fn ($livewire): ?Action => self::productPageActions($livewire, ['change_product_type'])[0] ?? null),
-                            TextInput::make('merchant_type')
-                                ->label('Внутрішня класифікація')
-                                ->helperText('Вільна внутрішня мітка. Не визначає характеристики, варіанти або сімейство товару.')
-                                ->maxLength(255)
-                                ->datalist(fn (): array => Product::query()
-                                    ->distinct()
-                                    ->orderBy('merchant_type')
-                                    ->whereNotNull('merchant_type')
-                                    ->where('merchant_type', '!=', '')
-                                    ->pluck('merchant_type')
-                                    ->all())
-                                ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? trim($state) : null),
+                            FieldCharacterCounter::applyTextInput(
+                                TextInput::make('merchant_type')
+                                    ->label('Внутрішня класифікація')
+                                    ->datalist(fn (): array => Product::query()
+                                        ->distinct()
+                                        ->orderBy('merchant_type')
+                                        ->whereNotNull('merchant_type')
+                                        ->where('merchant_type', '!=', '')
+                                        ->pluck('merchant_type')
+                                        ->all())
+                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? trim($state) : null),
+                                FieldLimits::CODE_MERCHANT_TYPE,
+                                helperText: 'Вільна внутрішня мітка. Не визначає характеристики, варіанти або сімейство товару.',
+                            ),
                             Select::make('tags')
                                 ->label('Теги')
                                 ->multiple()
@@ -1220,6 +1236,19 @@ class ProductResource extends Resource
                         $get('variant_id'),
                     )['editable']),
                 TextInput::make('compare_at_net')
+                    ->rules([
+                        fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                            $sell = $get('sell_net');
+
+                            if ($value === null || $value === '' || ! is_numeric($sell)) {
+                                return;
+                            }
+
+                            if (is_numeric($value) && (float) $value < (float) $sell) {
+                                $fail('Ціна до знижки має бути не меншою за ціну');
+                            }
+                        },
+                    ])
                     ->label('Ціна до знижки')
                     ->numeric()
                     ->nullable()
@@ -2148,6 +2177,7 @@ class ProductResource extends Resource
         $summary = app(ProductWorkspaceSummaryService::class)->variants($record);
         $label = e($summary['label']);
         $variantMediaAction = $page?->getSchema('form')?->getAction('assign_variant_media', 'product_media_manage_actions');
+        $variantIdentityAction = $page?->getSchema('form')?->getAction('edit_variant_identity', 'product_variant_actions');
 
         if ($summary['axes'] === [] && $summary['count'] <= 1) {
             $sku = $summary['skus'][0] ?? null;
@@ -2196,7 +2226,7 @@ class ProductResource extends Resource
             ->map(fn (array $axis): string => '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;font-weight:600;">'.e($axis['label']).'</th>')
             ->implode('');
         $rows = collect($summary['rows'])
-            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction): string {
+            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction, $variantIdentityAction): string {
                 $optionCells = collect($row['options'])
                     ->map(fn (string $value): string => '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($value).'</td>')
                     ->implode('');
@@ -2233,6 +2263,18 @@ class ProductResource extends Resource
                     }
                 }
 
+                $editIdentity = '';
+
+                if ($variantIdentityAction) {
+                    $handler = $variantIdentityAction(['variant_id' => (int) $row['id']])->getLivewireClickHandler();
+
+                    if (filled($handler)) {
+                        $editIdentity = '<button type="button" wire:click="'.e($handler).'" '.
+                            'style="font-size:11px;color:#2563eb;background:transparent;border:0;padding:0;cursor:pointer;">'.
+                            e(__('sync_mappings.actions.change')).'</button>';
+                    }
+                }
+
                 return '<tr>'.
                     $optionCells.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.$photoState.'</td>'.
@@ -2240,6 +2282,7 @@ class ProductResource extends Resource
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($row['gtin'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">'.e($row['price'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.e((string) $row['stock']).'</td>'.
+                    '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.$editIdentity.'</td>'.
                     '</tr>';
             })
             ->implode('');
@@ -2257,6 +2300,7 @@ class ProductResource extends Resource
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">GTIN</th>'.
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Ціна</th>'.
                         '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Залишок</th>'.
+                        '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;"></th>'.
                     '</tr></thead>'.
                     '<tbody>'.$rows.'</tbody>'.
                 '</table>'.
