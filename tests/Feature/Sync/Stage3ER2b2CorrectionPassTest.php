@@ -147,7 +147,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
             ->assertSet('entityTrustOutcomeCategory', 'security')
             ->assertSet('entityTrustActiveReviewFlowId', null);
 
-        $this->assertSame(0, ExternalRecordLink::withoutWorkspaceScope()->where('product_variant_id', $product->variants[0]->id)->count());
+        $this->assertSame(1, ExternalRecordLink::withoutWorkspaceScope()->where('product_variant_id', $product->variants[0]->id)->count());
         $this->assertFalse($this->responder->hasConsequentialWrite());
     }
 
@@ -333,6 +333,13 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
             ['sku' => $variantsB[1]->sku, 'id' => 9721, 'type_id' => 'simple'],
         ]);
 
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedParentLinkAttributes($account->workspace, $account->id, $productA, 'CORR-PARENT-A'),
+        );
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedParentLinkAttributes($account->workspace, $account->id, $productB, 'CORR-PARENT-B'),
+        );
+
         $actor = $this->createEntityTrustActor($account->workspace);
 
         $component = Livewire::actingAs($actor)
@@ -369,7 +376,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
             ->assertSet('entityTrustOutcomeCategory', null)
             ->assertSet('entityTrustOutcomeReadyForConfirmation', false);
 
-        $this->assertSame(0, ExternalRecordLink::withoutWorkspaceScope()->where('product_variant_id', $variant->id)->count());
+        $this->assertSame(1, ExternalRecordLink::withoutWorkspaceScope()->where('product_variant_id', $variant->id)->count());
         $this->assertFalse($this->responder->hasConsequentialWrite());
     }
 
@@ -378,7 +385,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
     {
         $this->enableAdobeProductsExportLiveSupport();
 
-        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-ACTION-NONE-SKU', 7012);
+        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-ACTION-NONE-SKU', 7012, withUntrustedVariantLink: false);
         $actor = $this->createEntityTrustActor($account->workspace);
 
         $existingLink = $this->createMerchantConfirmedLinkForProduct($product, $variant, '7012', 'CORR-ACTION-NONE-SKU');
@@ -405,7 +412,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
     {
         $this->enableAdobeProductsExportLiveSupport();
 
-        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-ACTION-RELINK-SKU', 7013);
+        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-ACTION-RELINK-SKU', 7013, withUntrustedVariantLink: false);
         $actor = $this->createEntityTrustActor($account->workspace);
 
         $this->createMerchantConfirmedLinkForProduct($product, $variant, '7013', 'CORR-ACTION-RELINK-SKU');
@@ -750,7 +757,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
     #[Test]
     public function ambiguous_existing_link_rejects_confirm_with_identity_conflict_category(): void
     {
-        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-AMBI-SKU', 7032);
+        [$account, $product, $variant] = $this->seedSimpleReadyFixture('CORR-AMBI-SKU', 7032, withUntrustedVariantLink: false);
         $actor = $this->createEntityTrustActor($account->workspace);
 
         // Mirror the canonical R2b-1 setup: same local variant, same
@@ -1065,7 +1072,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
     /**
      * @return array{0: ConnectorAccount, 1: Product, 2: ProductVariant}
      */
-    private function seedSimpleReadyFixture(string $sku, int $logicalEntityId): array
+    private function seedSimpleReadyFixture(string $sku, int $logicalEntityId, bool $withUntrustedVariantLink = true): array
     {
         $account = $this->createConnectorAccount();
         $this->prepareEntityTrustConfiguration($account);
@@ -1076,13 +1083,19 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
             'name' => 'Entity Trust '.$sku,
         ]);
 
+        if ($withUntrustedVariantLink) {
+            ExternalRecordLink::withoutWorkspaceScope()->create(
+                $this->untrustedVariantLinkAttributes($account->workspace, $account->id, $variant, $sku),
+            );
+        }
+
         return [$account, $product, $variant];
     }
 
     /**
      * @return array{0: ConnectorAccount, 1: Product, 2: list<ProductVariant>, 3: string}
      */
-    private function seedConfigurableReadyFixture(): array
+    private function seedConfigurableReadyFixture(bool $withUntrustedFamilyLinks = true): array
     {
         $account = $this->createConnectorAccount();
         $this->prepareConfigurableEntityTrustConfiguration($account);
@@ -1098,6 +1111,12 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
             ['sku' => 'CORR-EXTRA-CHILD', 'id' => 9002, 'type_id' => 'simple'],
         ]);
 
+        if ($withUntrustedFamilyLinks) {
+            ExternalRecordLink::withoutWorkspaceScope()->create(
+                $this->untrustedParentLinkAttributes($account->workspace, $account->id, $product, 'CORR-MERCHANT-PARENT'),
+            );
+        }
+
         return [$account, $product, $variants, 'CORR-MERCHANT-PARENT'];
     }
 
@@ -1106,7 +1125,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
      */
     private function seedSimpleRelinkRequiredFixture(string $sku, int $logicalEntityId): array
     {
-        [$account, $product, $variant] = $this->seedSimpleReadyFixture($sku, $logicalEntityId);
+        [$account, $product, $variant] = $this->seedSimpleReadyFixture($sku, $logicalEntityId, withUntrustedVariantLink: false);
 
         $this->createMerchantConfirmedLinkForProduct($product, $variant, (string) $logicalEntityId, $sku);
         $this->createMerchantConfirmedLinkForProduct($product, $variant, (string) ($logicalEntityId + 5000), $sku.'-ALT');
@@ -1119,7 +1138,7 @@ class Stage3ER2b2CorrectionPassTest extends TestCase
      */
     private function seedConfigurableRelinkRequiredFixture(): array
     {
-        [$account, $product, $variants, $parentSku] = $this->seedConfigurableReadyFixture();
+        [$account, $product, $variants, $parentSku] = $this->seedConfigurableReadyFixture(withUntrustedFamilyLinks: false);
 
         ExternalRecordLink::withoutWorkspaceScope()->create(
             $this->merchantConfirmedParentLinkAttributes(

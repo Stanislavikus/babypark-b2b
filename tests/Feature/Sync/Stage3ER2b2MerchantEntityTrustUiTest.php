@@ -474,7 +474,7 @@ class Stage3ER2b2MerchantEntityTrustUiTest extends TestCase
     /**
      * @return array{0: ConnectorAccount, 1: Product, 2: list<ProductVariant>, 3: string}
      */
-    private function seedConfigurableReadyFixture(): array
+    private function seedConfigurableReadyFixture(bool $withUntrustedFamilyLinks = true): array
     {
         $account = $this->createConnectorAccount();
         $this->prepareConfigurableEntityTrustConfiguration($account);
@@ -490,6 +490,12 @@ class Stage3ER2b2MerchantEntityTrustUiTest extends TestCase
             ['sku' => 'EXTRA-CHILD-SKU', 'id' => 8002, 'type_id' => 'simple'],
         ]);
 
+        if ($withUntrustedFamilyLinks) {
+            ExternalRecordLink::withoutWorkspaceScope()->create(
+                $this->untrustedParentLinkAttributes($account->workspace, $account->id, $product, 'MERCHANT-PARENT-SKU'),
+            );
+        }
+
         return [$account, $product, $variants, 'MERCHANT-PARENT-SKU'];
     }
 
@@ -498,7 +504,7 @@ class Stage3ER2b2MerchantEntityTrustUiTest extends TestCase
      */
     private function seedConfigurableRelinkRequiredFixture(): array
     {
-        [$account, $product, $variants, $parentSku] = $this->seedConfigurableReadyFixture();
+        [$account, $product, $variants, $parentSku] = $this->seedConfigurableReadyFixture(withUntrustedFamilyLinks: false);
 
         ExternalRecordLink::withoutWorkspaceScope()->create(
             $this->merchantConfirmedParentLinkAttributes(
@@ -535,7 +541,7 @@ class Stage3ER2b2MerchantEntityTrustUiTest extends TestCase
     /**
      * @return array{0: ConnectorAccount, 1: Product, 2: ProductVariant}
      */
-    private function seedSimpleReadyFixture(string $sku, int $logicalEntityId): array
+    private function seedSimpleReadyFixture(string $sku, int $logicalEntityId, bool $withUntrustedVariantLink = true): array
     {
         $account = $this->createConnectorAccount();
         $this->prepareEntityTrustConfiguration($account);
@@ -545,6 +551,12 @@ class Stage3ER2b2MerchantEntityTrustUiTest extends TestCase
             'price' => 199.0,
             'name' => 'Entity Trust '.$sku,
         ]);
+
+        if ($withUntrustedVariantLink) {
+            ExternalRecordLink::withoutWorkspaceScope()->create(
+                $this->untrustedVariantLinkAttributes($account->workspace, $account->id, $variant, $sku),
+            );
+        }
 
         return [$account, $product, $variant];
     }

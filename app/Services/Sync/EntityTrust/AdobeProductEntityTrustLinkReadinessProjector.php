@@ -328,6 +328,22 @@ final class AdobeProductEntityTrustLinkReadinessProjector
             }
 
             if (! $parentLookup->isTrusted() || in_array(false, $childStatuses, true)) {
+                if (! $this->configurableFamilyHasAnyLinkRecord(
+                    $account,
+                    $product,
+                    $aggregate,
+                    $parentLinks,
+                    $variantLinksByVariantId,
+                )) {
+                    return new EntityTrustLinkReadinessItem(
+                        productId: (string) $product->id,
+                        productName: $product->name,
+                        primarySku: $this->variantSku($aggregate->variants[0]),
+                        status: EntityTrustReadinessStatus::NoAction,
+                        isConfigurableFamily: true,
+                    );
+                }
+
                 return new EntityTrustLinkReadinessItem(
                     productId: (string) $product->id,
                     productName: $product->name,
@@ -378,6 +394,23 @@ final class AdobeProductEntityTrustLinkReadinessProjector
         }
 
         if (! $lookup->isTrusted()) {
+            $hasAnyLink = $variantLinkCollection->isNotEmpty()
+                || $this->linkGuard->hasAnyVariantLinkBySubject(
+                    $account->workspace_id,
+                    $account->id,
+                    (string) $variant->variantId,
+                );
+
+            if (! $hasAnyLink) {
+                return new EntityTrustLinkReadinessItem(
+                    productId: (string) $product->id,
+                    productName: $product->name,
+                    primarySku: $this->variantSku($variant),
+                    status: EntityTrustReadinessStatus::NoAction,
+                    isConfigurableFamily: false,
+                );
+            }
+
             return new EntityTrustLinkReadinessItem(
                 productId: (string) $product->id,
                 productName: $product->name,
@@ -394,6 +427,49 @@ final class AdobeProductEntityTrustLinkReadinessProjector
             status: EntityTrustReadinessStatus::AlreadyConfirmed,
             isConfigurableFamily: false,
         );
+    }
+
+    /**
+     * @param  Collection<int, ExternalRecordLink>  $parentLinks
+     * @param  Collection<string, Collection<int, ExternalRecordLink>>  $variantLinksByVariantId
+     */
+    private function configurableFamilyHasAnyLinkRecord(
+        ConnectorAccount $account,
+        Product $product,
+        object $aggregate,
+        Collection $parentLinks,
+        Collection $variantLinksByVariantId,
+    ): bool {
+        if ($parentLinks->isNotEmpty()) {
+            return true;
+        }
+
+        if ($this->linkGuard->hasAnyParentLinkBySubject(
+            $account->workspace_id,
+            $account->id,
+            $product->id,
+        )) {
+            return true;
+        }
+
+        foreach ($aggregate->variants as $variantSlice) {
+            $variantId = (string) $variantSlice->variantId;
+            $variantLinkCollection = $variantLinksByVariantId->get($variantId, collect());
+
+            if ($variantLinkCollection->isNotEmpty()) {
+                return true;
+            }
+
+            if ($this->linkGuard->hasAnyVariantLinkBySubject(
+                $account->workspace_id,
+                $account->id,
+                $variantId,
+            )) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function variantSku(object $slice): ?string

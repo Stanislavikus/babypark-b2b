@@ -239,6 +239,17 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         $account = $this->channelAccount();
         $configuration = $this->createProductsExportConfiguration($account);
         $needsTrust = $this->createProductWithVariant('F2-NONE-XFER');
+        $needsTrustVariant = ProductVariant::withoutWorkspaceScope()
+            ->where('product_id', $needsTrust->id)
+            ->firstOrFail();
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedVariantLinkAttributes(
+                $this->workspace,
+                $account->id,
+                $needsTrustVariant,
+                (string) $needsTrustVariant->sku,
+            ),
+        );
         app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$needsTrust->id]);
         $needsTrust->pivot_outcome = 'ready';
         $this->createCompletedPreviewRun($configuration, [$needsTrust]);
@@ -310,6 +321,17 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         $trustedReady = $this->createProductWithVariant('F2-TRUST-READY');
         $this->trustVariantLink($account, $trustedReady);
         $needsTrust = $this->createProductWithVariant('F2-NEEDS-TRUST');
+        $needsTrustVariant = ProductVariant::withoutWorkspaceScope()
+            ->where('product_id', $needsTrust->id)
+            ->firstOrFail();
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedVariantLinkAttributes(
+                $this->workspace,
+                $account->id,
+                $needsTrustVariant,
+                (string) $needsTrustVariant->sku,
+            ),
+        );
 
         foreach ([$trustedReady, $needsTrust] as $product) {
             app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
@@ -348,11 +370,87 @@ class F2VariantSkuSelectedTransferTest extends TestCase
     }
 
     #[Test]
+    public function b1_new_product_without_links_is_transferable_in_preview(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $product = $this->createProductWithVariant('B1-NEW-NO-LINK');
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
+        $product->pivot_outcome = 'ready';
+        $preview = $this->createCompletedPreviewRun($configuration, [$product]);
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $this->actor,
+            $this->workspace,
+            $account,
+            $configuration->id,
+            $preview->id,
+            [(string) $product->id],
+        );
+
+        $this->assertSame(1, $summary->transferable);
+        $this->assertSame(0, $summary->skippedNeedsTrust);
+    }
+
+    #[Test]
+    public function b1_inactive_new_product_counts_as_skipped_inactive_not_trust(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $product = $this->createProductWithVariant('B1-NEW-INACTIVE');
+        Product::withoutWorkspaceScope()->whereKey($product->id)->update(['is_active' => false]);
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
+        $product->pivot_outcome = 'ready';
+        $preview = $this->createCompletedPreviewRun($configuration, [$product]);
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $this->actor,
+            $this->workspace,
+            $account,
+            $configuration->id,
+            $preview->id,
+            [(string) $product->id],
+        );
+
+        $this->assertSame(1, $summary->transferable);
+        $this->assertSame(1, $summary->skippedInactive);
+        $this->assertSame(0, $summary->skippedNeedsTrust);
+    }
+
+    #[Test]
+    public function b1_channel_selected_transfer_starts_live_for_new_product_without_link(): void
+    {
+        Bus::fake();
+
+        $account = $this->channelAccount();
+        $configuration = $this->prepareMappedLiveConfiguration($account);
+        $product = $this->createProductWithVariant('B1-CHANNEL-SEL');
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
+
+        $preview = $this->createPreviewRunWithSnapshot($configuration, [
+            [$product, SyncPreviewOutcome::Ready],
+        ]);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
+            ->set('configurationId', $configuration->id)
+            ->set('readinessDisplayedRunId', $preview->id)
+            ->set('selectedTableRecords', [(string) $product->id])
+            ->call('startSelectedMagentoTransfer');
+
+        Bus::assertDispatched(SyncLiveRunJob::class);
+    }
+
+    #[Test]
     public function channel_row_shows_confirm_entity_trust_action_when_link_is_pending(): void
     {
         $account = $this->channelAccount();
         $configuration = $this->createProductsExportConfiguration($account);
         $product = $this->createProductWithVariant('F2-CONFIRM-LINK');
+        $variant = ProductVariant::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedVariantLinkAttributes($this->workspace, $account->id, $variant, (string) $variant->sku),
+        );
         app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
         $product->pivot_outcome = 'ready';
         $this->createCompletedPreviewRun($configuration, [$product]);
@@ -596,6 +694,17 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         }
 
         $trustBlocked = $this->createProductWithVariant('F2-TRUST-BLOCK');
+        $trustBlockedVariant = ProductVariant::withoutWorkspaceScope()
+            ->where('product_id', $trustBlocked->id)
+            ->firstOrFail();
+        ExternalRecordLink::withoutWorkspaceScope()->create(
+            $this->untrustedVariantLinkAttributes(
+                $this->workspace,
+                $configuration->connector_account_id,
+                $trustBlockedVariant,
+                (string) $trustBlockedVariant->sku,
+            ),
+        );
         app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$trustBlocked->id]);
 
         $notReady = $this->createProductWithVariant('F2-NOT-READY');

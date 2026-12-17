@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Connectors\AdobePaaS\Command;
 
+use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
 use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
 use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
@@ -91,6 +92,108 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
 
         $this->assertSame('SKU-TEST-1', $desired->sku);
         $this->assertSame(['description' => 'Custom text'], $desired->customAttributes);
+    }
+
+    #[Test]
+    public function compiler_skips_provider_managed_timestamp_mappings_in_custom_attributes(): void
+    {
+        $result = AdobeProductCommandTestFixtures::semanticResult([
+            'mapped_product_values' => [
+                'binding-created' => [
+                    'external_field_key' => 'created_at',
+                    'external_value' => '2026-12-17',
+                ],
+                'binding-updated' => [
+                    'external_field_key' => 'updated_at',
+                    'external_value' => '2026-12-17',
+                ],
+                'binding-desc' => [
+                    'external_field_key' => 'description',
+                    'external_value' => 'Visible text',
+                ],
+            ],
+        ]);
+
+        $desired = $this->compiler->compileFromSemanticResult($result);
+
+        $this->assertSame(['description' => 'Visible text'], $desired->customAttributes);
+        $this->assertSame([], $desired->clearedCustomAttributeKeys);
+        $this->assertSame([], $desired->customAttributeClearIntents);
+    }
+
+    #[Test]
+    public function comparator_ignores_provider_managed_custom_attribute_keys(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 10.0,
+            priceCurrency: 'UAH',
+            customAttributes: [
+                'description' => 'x',
+                'created_at' => '2026-12-17',
+                'updated_at' => '2026-12-17',
+            ],
+        );
+
+        $observed = new AdobeProductObservedState(
+            entityId: 1,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 10.0,
+            weight: null,
+            customAttributes: ['description' => 'x'],
+        );
+
+        $this->assertTrue($this->comparator->controlledStateMatches($desired, $observed));
+
+        $priceMismatch = new AdobeProductObservedState(
+            entityId: 1,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 99.0,
+            weight: null,
+            customAttributes: ['description' => 'x'],
+        );
+
+        $this->assertFalse($this->comparator->controlledStateMatches(
+            new AdobeProductDesiredState(
+                productVariantId: 'variant-1',
+                sku: 'SKU-1',
+                name: 'Name',
+                attributeSetId: 4,
+                typeId: 'simple',
+                status: 1,
+                visibility: 4,
+                price: 10.0,
+                priceCurrency: 'UAH',
+                customAttributes: ['description' => 'x'],
+            ),
+            $priceMismatch,
+        ));
+    }
+
+    #[Test]
+    public function materialization_policy_excludes_provider_system_product_columns(): void
+    {
+        $policy = new AdobeMagentoAttributeSetMaterializationPolicy;
+
+        foreach (['created_at', 'updated_at', 'has_options', 'required_options'] as $key) {
+            $this->assertTrue($policy->isSystemOrExcludedAttribute($key), $key);
+        }
     }
 
     #[Test]

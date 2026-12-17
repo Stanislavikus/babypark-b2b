@@ -71,4 +71,38 @@ trait CreatesMerchantConfirmedExternalRecordLinks
             'established_at' => now(),
         ];
     }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function untrustedVariantLinkAttributes(
+        Workspace $workspace,
+        string $connectorAccountId,
+        ProductVariant $variant,
+        string $externalIdentifier,
+    ): array {
+        return [
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $connectorAccountId,
+            'product_variant_id' => $variant->id,
+            'external_identifier' => $externalIdentifier,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function untrustedParentLinkAttributes(
+        Workspace $workspace,
+        string $connectorAccountId,
+        Product $product,
+        string $externalIdentifier,
+    ): array {
+        return [
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $connectorAccountId,
+            'product_id' => $product->id,
+            'external_identifier' => $externalIdentifier,
+        ];
+    }
 }
