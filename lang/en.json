@@ -519,6 +519,7 @@
     "sync_mappings.magento_sets.materialize_preview_skipped": "Skipped: :count",
     "sync_mappings.magento_sets.materialize_preview_skip_reasons": "Skip reasons: system — :system, unsupported type — :unsupported, existing match — :conflict",
     "sync_mappings.magento_sets.materialize_preview_footer": "Nothing will be changed in Magento.",
+    "sync_mappings.magento_sets.materialize_fields_failed_log_body": "Could not create the fields. Details were saved to the error log.",
     "sync_mappings.actions.option_values_count": "Values (:count)",
     "sync_mappings.actions.view_option_values_count": "Values (:count)",
     "sync_mappings.actions.change_attribute": "Change attribute",

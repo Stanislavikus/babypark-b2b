@@ -203,6 +203,12 @@ final class AdobeProductAttributeSetFieldMaterializer
             if ($canonicalCode !== null) {
                 $binding = $this->findCanonicalBinding($account->workspace_id, $canonicalCode);
                 if ($binding instanceof FieldBinding) {
+                    $bindingsForPlacement[$binding->id] = [
+                        'binding' => $binding,
+                        'required' => (bool) $field->is_required,
+                        'sort_order' => $field->sort_order ?? 1000,
+                    ];
+
                     $existingMapping = FieldMapping::withoutWorkspaceScope()
                         ->where('sync_configuration_id', $configuration->id)
                         ->where('field_binding_id', $binding->id)
@@ -243,7 +249,6 @@ final class AdobeProductAttributeSetFieldMaterializer
                         'option_pairs' => [],
                         'required' => (bool) $field->is_required,
                     ];
-                    $bindingsForPlacement[$binding->id] = ['binding' => $binding, 'required' => (bool) $field->is_required, 'sort_order' => $field->sort_order ?? 1000];
 
                     continue;
                 }
@@ -353,6 +358,15 @@ final class AdobeProductAttributeSetFieldMaterializer
 
             if ($existingMapping !== null) {
                 $mappingsExisting++;
+                $optionPairs = $this->optionPairsForField($account, $source->id, $lineage, $field);
+                $optionMappingsCreated += count($optionPairs);
+
+                $mappingTargets[] = [
+                    'field_binding_id' => $binding->id,
+                    'external_field_key' => $externalFieldKey,
+                    'option_pairs' => $optionPairs,
+                    'required' => (bool) $field->is_required,
+                ];
             } else {
                 $mappingSkipReason = $this->setScopedMappingSkipReason(
                     $configuration,

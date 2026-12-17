@@ -40,22 +40,21 @@ final readonly class AdobeProductAttributeSetMaterializationResult
 
     public function systemSkipCount(): int
     {
-        return ($this->skipReasonCounts['system_or_reserved'] ?? 0)
-            + ($this->skipReasonCounts['canonical_binding_missing'] ?? 0)
-            + ($this->skipReasonCounts['missing_snapshot_metadata'] ?? 0)
-            + ($this->skipReasonCounts['lineage_missing'] ?? 0);
+        return $this->skipped
+            - $this->unsupportedTypeSkipCount()
+            - $this->conflictSkipCount();
     }
 
     public function unsupportedTypeSkipCount(): int
     {
-        $fromReasons = 0;
-        foreach ($this->skipReasonCounts as $reason => $count) {
-            if (str_starts_with($reason, 'unsupported_frontend_input:')) {
-                $fromReasons += $count;
+        $count = 0;
+        foreach ($this->skipReasonCounts as $reason => $skippedCount) {
+            if ($reason === 'unsupported_type' || str_starts_with($reason, 'unsupported_frontend_input:')) {
+                $count += $skippedCount;
             }
         }
 
-        return $fromReasons + array_sum($this->unsupportedFrontendInputCounts);
+        return $count;
     }
 
     public function conflictSkipCount(): int

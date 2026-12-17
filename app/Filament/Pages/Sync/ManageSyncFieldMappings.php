@@ -606,9 +606,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
                     Notification::make()
                         ->title(__('sync_mappings.notifications.failed'))
-                        ->body($exception->getMessage() !== ''
-                            ? $exception->getMessage()
-                            : __('sync_mappings.errors.invalid_action'))
+                        ->body(__('sync_mappings.magento_sets.materialize_fields_failed_log_body'))
                         ->danger()
                         ->send();
                 }
@@ -1283,7 +1281,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     {
         $lines = [
             __('sync_mappings.magento_sets.materialize_preview_fields', [
-                'count' => $result->definitionsCreated + $result->bindingsCreated,
+                'count' => $result->definitionsCreated,
             ]),
             __('sync_mappings.magento_sets.materialize_preview_mappings', ['count' => $result->mappingsCreated]),
             __('sync_mappings.magento_sets.materialize_preview_options', ['count' => $result->optionMappingsCreated]),

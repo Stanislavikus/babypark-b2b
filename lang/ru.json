@@ -491,6 +491,7 @@
     "sync_mappings.magento_sets.materialize_preview_skipped": "Пропущено: :count",
     "sync_mappings.magento_sets.materialize_preview_skip_reasons": "Причины пропусков: системные — :system, неподдерживаемый тип — :unsupported, совпадение с имеющимся — :conflict",
     "sync_mappings.magento_sets.materialize_preview_footer": "В Magento ничего не изменяется.",
+    "sync_mappings.magento_sets.materialize_fields_failed_log_body": "Не удалось создать поля. Подробности сохранены в журнале ошибок.",
     "sync_mappings.actions.option_values_count": "Значения (:count)",
     "sync_mappings.actions.view_option_values_count": "Значения (:count)",
     "sync_mappings.actions.change_attribute": "Изменить атрибут",

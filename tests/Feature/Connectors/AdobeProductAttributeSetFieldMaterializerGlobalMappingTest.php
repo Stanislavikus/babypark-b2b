@@ -24,21 +24,27 @@ use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
+use App\Models\ProductType;
+use App\Models\ProductTypeFieldPlacement;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AdobeProductAttributeSetFieldMaterializer;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\FieldMappingMutationService;
+use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Mockery;
 use PHPUnit\Framework\Attributes\Test;
+use RuntimeException;
 use Tests\Concerns\ConfiguresSyncSupportProfiles;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithFieldMappingFixtures;
@@ -117,12 +123,155 @@ final class AdobeProductAttributeSetFieldMaterializerGlobalMappingTest extends T
         $dry = $materializer->materialize($account, $configuration, $set->id, dryRun: true);
         $persisted = $materializer->materialize($account, $configuration, $set->id, dryRun: false);
 
-        $this->assertSame($dry->definitionsCreated, $persisted->definitionsCreated);
-        $this->assertSame($dry->bindingsCreated, $persisted->bindingsCreated);
-        $this->assertSame($dry->mappingsCreated, $persisted->mappingsCreated);
-        $this->assertSame($dry->optionMappingsCreated, $persisted->optionMappingsCreated);
-        $this->assertSame($dry->skipped, $persisted->skipped);
-        $this->assertSame($dry->skipReasonCounts, $persisted->skipReasonCounts);
+        $this->assertMaterializationCountersMatch($dry, $persisted);
+
+        $this->addSelectOptionLineage($account, $set, '20', 'Нова опція');
+        $dryAfterOption = $materializer->materialize($account, $configuration, $set->id, dryRun: true);
+        $persistedAfterOption = $materializer->materialize($account, $configuration, $set->id, dryRun: false);
+
+        $this->assertMaterializationCountersMatch($dryAfterOption, $persistedAfterOption);
+        $this->assertGreaterThanOrEqual(2, $persistedAfterOption->optionMappingsCreated);
+    }
+
+    #[Test]
+    public function rematerialization_syncs_new_select_option_for_existing_set_scoped_mapping(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        $materializer = app(AdobeProductAttributeSetFieldMaterializer::class);
+
+        $materializer->materialize($account, $configuration, $set->id);
+        $this->addSelectOptionLineage($account, $set, '20', 'Нова опція');
+
+        $materializer->materialize($account, $configuration, $set->id);
+
+        $mapping = FieldMapping::withoutWorkspaceScope()
+            ->where('sync_configuration_id', $configuration->id)
+            ->where('external_field_key', 'c_custom_select')
+            ->where('adobe_product_attribute_set_id', $set->id)
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('field_option_mappings', [
+            'field_mapping_id' => $mapping->id,
+            'external_option_value' => '10',
+        ]);
+        $this->assertDatabaseHas('field_option_mappings', [
+            'field_mapping_id' => $mapping->id,
+            'external_option_value' => '20',
+        ]);
+    }
+
+    #[Test]
+    public function rematerialization_updates_canonical_placement_required_flag_and_recreates_missing_placement(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        $materializer = app(AdobeProductAttributeSetFieldMaterializer::class);
+        $descriptionBinding = $this->productBinding('description');
+
+        $materializer->materialize($account, $configuration, $set->id);
+
+        $productType = ProductType::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('code', 'mg_type_attribute_set_strollers')
+            ->firstOrFail();
+
+        $placement = ProductTypeFieldPlacement::withoutWorkspaceScope()
+            ->where('product_type_id', $productType->id)
+            ->where('field_binding_id', $descriptionBinding->id)
+            ->firstOrFail();
+        $this->assertFalse($placement->required_for_completeness);
+
+        $this->setSnapshotFieldRequired($account, 'description', true);
+        $materializer->materialize($account, $configuration, $set->id);
+
+        $placement->refresh();
+        $this->assertTrue($placement->required_for_completeness);
+
+        $placement->delete();
+        $materializer->materialize($account, $configuration, $set->id);
+
+        $this->assertDatabaseHas('product_type_field_placements', [
+            'product_type_id' => $productType->id,
+            'field_binding_id' => $descriptionBinding->id,
+            'required_for_completeness' => true,
+        ]);
+    }
+
+    #[Test]
+    public function skip_reason_breakdown_counts_match_skipped_total_without_duplicated_unsupported(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        $preview = app(AdobeProductAttributeSetFieldMaterializer::class)
+            ->materialize($account, $configuration, $set->id, dryRun: true);
+
+        $this->assertSame(5, $preview->skipped);
+        $this->assertSame(3, $preview->systemSkipCount());
+        $this->assertSame(1, $preview->unsupportedTypeSkipCount());
+        $this->assertSame(1, $preview->conflictSkipCount());
+        $this->assertSame(
+            $preview->skipped,
+            $preview->systemSkipCount() + $preview->unsupportedTypeSkipCount() + $preview->conflictSkipCount(),
+        );
+    }
+
+    #[Test]
+    public function materialize_action_shows_safe_body_when_materializer_throws_unexpected_exception(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+
+        $materializer = app(AdobeProductAttributeSetFieldMaterializer::class);
+        $mock = Mockery::mock($materializer)->makePartial();
+        $mock->shouldReceive('materialize')
+            ->withArgs(fn ($account, $configuration, $setId, bool $dryRun = false): bool => $dryRun === false)
+            ->once()
+            ->andThrow(new RuntimeException('SQLSTATE secret'));
+        $this->instance(AdobeProductAttributeSetFieldMaterializer::class, $mock);
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ])
+            ->callAction('materializeSetFields', arguments: ['setId' => $set->id])
+            ->assertNotified(
+                Notification::make()
+                    ->danger()
+                    ->title(__('sync_mappings.notifications.failed'))
+                    ->body(__('sync_mappings.magento_sets.materialize_fields_failed_log_body')),
+            );
+    }
+
+    #[Test]
+    public function materialize_modal_preview_shows_expected_breakdown_in_ukrainian(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        app()->setLocale('uk');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ])
+            ->mountAction('materializeSetFields', ['setId' => $set->id])
+            ->assertMountedActionModalSee('Полів платформи: 3')
+            ->assertMountedActionModalSee('Пропущено: 5')
+            ->assertMountedActionModalSee('системні — 3, не підтримується тип — 1, збіг із наявним — 1');
+    }
+
+    #[Test]
+    public function materialize_modal_preview_shows_expected_breakdown_in_russian(): void
+    {
+        [$account, $configuration, $set] = $this->standLikeFixture();
+        app()->setLocale('ru');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldMappings::class, [
+                'account' => $account->id,
+                'configuration' => $configuration->id,
+            ])
+            ->mountAction('materializeSetFields', ['setId' => $set->id])
+            ->assertMountedActionModalSee('Полей платформы: 3')
+            ->assertMountedActionModalSee('Пропущено: 5')
+            ->assertMountedActionModalSee('системные — 3, неподдерживаемый тип — 1, совпадение с имеющимся — 1');
     }
 
     #[Test]
@@ -263,6 +412,66 @@ final class AdobeProductAttributeSetFieldMaterializerGlobalMappingTest extends T
         $mapper->confirm($account, $configuration->id, $this->productVariantBinding('sku')->id, 'sku');
 
         return [$account, $configuration, $set];
+    }
+
+    private function assertMaterializationCountersMatch(
+        AdobeProductAttributeSetMaterializationResult $dry,
+        AdobeProductAttributeSetMaterializationResult $persisted,
+    ): void {
+        $this->assertSame($dry->definitionsCreated, $persisted->definitionsCreated);
+        $this->assertSame($dry->definitionsExisting, $persisted->definitionsExisting);
+        $this->assertSame($dry->bindingsCreated, $persisted->bindingsCreated);
+        $this->assertSame($dry->bindingsExisting, $persisted->bindingsExisting);
+        $this->assertSame($dry->mappingsCreated, $persisted->mappingsCreated);
+        $this->assertSame($dry->mappingsExisting, $persisted->mappingsExisting);
+        $this->assertSame($dry->optionMappingsCreated, $persisted->optionMappingsCreated);
+        $this->assertSame($dry->placementsCreated, $persisted->placementsCreated);
+        $this->assertSame($dry->skipped, $persisted->skipped);
+        $this->assertSame($dry->skipReasonCounts, $persisted->skipReasonCounts);
+        $this->assertSame($dry->systemSkipCount(), $persisted->systemSkipCount());
+        $this->assertSame($dry->unsupportedTypeSkipCount(), $persisted->unsupportedTypeSkipCount());
+        $this->assertSame($dry->conflictSkipCount(), $persisted->conflictSkipCount());
+    }
+
+    private function addSelectOptionLineage(
+        ConnectorAccount $account,
+        AdobeProductAttributeSet $set,
+        string $providerOptionId,
+        string $label,
+    ): void {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()
+            ->where('last_external_field_key', 'c_custom_select')
+            ->firstOrFail();
+
+        AdobeProductAttributeOptionLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'adobe_product_attribute_lineage_id' => $lineage->id,
+            'provider_option_id' => $providerOptionId,
+            'default_label' => $label,
+            'labels_by_store' => [],
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    private function setSnapshotFieldRequired(
+        ConnectorAccount $account,
+        string $externalKey,
+        bool $required,
+    ): void {
+        $classification = ConnectorSchemaFieldClassification::withoutWorkspaceScope()
+            ->where('connector_account_id', $account->id)
+            ->where('external_field_key', $externalKey)
+            ->firstOrFail();
+
+        ConnectorSchemaSnapshotField::withoutWorkspaceScope()
+            ->whereKey($classification->latest_snapshot_field_id)
+            ->firstOrFail()
+            ->forceFill(['is_required' => $required])
+            ->save();
     }
 
     private function createStealerBinding(ConnectorAccount $account): FieldBinding
