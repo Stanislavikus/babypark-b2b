@@ -233,7 +233,7 @@ class MasterProductWorkspaceShellTest extends TestCase
             ->assertDontSee('Медіа варіантів')
             ->assertDontSee('Призначити варіантам')
             ->assertSee('Заповнити характеристики з файлу')
-            ->assertSee('Чекає на підключення')
+            ->assertSee('SEO-поля заповнюються вручну')
             ->assertSee('Отримати ключові слова')
             ->assertSee('Створити опис з AI')
             ->assertSee('Аналіз пошуку')
@@ -289,7 +289,10 @@ class MasterProductWorkspaceShellTest extends TestCase
                 TestAction::make('create_with_ai')
                     ->schemaComponent('basic_capability_actions'),
             )
-            ->assertSee('Чекає на підключення')
+            ->assertMountedActionModalSee('Чекає на підключення')
+            ->assertMountedActionModalSee(
+                'AI підготує керовані пропозиції для Master-даних. Фактичні значення не будуть записані без звичайного підтвердження.',
+            )
             ->unmountAction();
 
         $this->assertSame($before, $product->fresh()->only(array_keys($before)));
@@ -316,16 +319,46 @@ class MasterProductWorkspaceShellTest extends TestCase
         ]);
 
         $pendingActions = [
-            ['create_with_ai', 'basic_capability_actions'],
-            ['fill_from_supplier_document', 'basic_capability_actions'],
-            ['media_enhance', 'media_pending_actions'],
-            ['media_remove_background', 'media_pending_actions'],
-            ['media_prepare_channel', 'media_pending_actions'],
-            ['enrich_characteristics_from_file', 'characteristics_pending_actions'],
-            ['seo_keywords', 'seo_pending_actions'],
-            ['seo_ai_description', 'seo_pending_actions'],
-            ['seo_performance', 'seo_pending_actions'],
-            ['product_associations', 'channel_capability_actions'],
+            'create_with_ai' => [
+                'basic_capability_actions',
+                'AI підготує керовані пропозиції для Master-даних. Фактичні значення не будуть записані без звичайного підтвердження.',
+            ],
+            'fill_from_supplier_document' => [
+                'basic_capability_actions',
+                'Заповнення даних цього товару із PDF, документа або зображення постачальника буде доступне разом із AI-помічником.',
+            ],
+            'media_enhance' => [
+                'media_pending_actions',
+                'Покращення буде доступне для слабких вихідних зображень або коли потрібна свідома творча обробка.',
+            ],
+            'media_remove_background' => [
+                'media_pending_actions',
+                'Автоматичне видалення або заміна фону буде підключено окремо.',
+            ],
+            'media_prepare_channel' => [
+                'media_pending_actions',
+                'Підготовка формату, розміру, фону та супровідних даних під вимоги конкретного каналу буде підключена окремо.',
+            ],
+            'enrich_characteristics_from_file' => [
+                'characteristics_pending_actions',
+                'Автоматичне перенесення характеристик із PDF, документа або зображення постачальника буде підключено разом із AI-помічником.',
+            ],
+            'seo_keywords' => [
+                'seo_pending_actions',
+                'Пошук і підбір ключових слів буде доступний після підключення фінального SEO-модуля.',
+            ],
+            'seo_ai_description' => [
+                'seo_pending_actions',
+                'AI зможе підготувати опис для перевірки перед збереженням після підключення фінального модуля.',
+            ],
+            'seo_performance' => [
+                'seo_pending_actions',
+                'Аналіз даних Google Search Console, Merchant Center і маркетплейсів буде підключено окремим фінальним етапом.',
+            ],
+            'product_associations' => [
+                'channel_capability_actions',
+                'Редагування пов’язаних, рекомендованих і супутніх товарів для Magento буде підключено окремо.',
+            ],
         ];
 
         $forbidden = [
@@ -346,12 +379,13 @@ class MasterProductWorkspaceShellTest extends TestCase
             'AI enrichment',
         ];
 
-        foreach ($pendingActions as [$name, $component]) {
+        foreach ($pendingActions as $name => [$component, $modalDescription]) {
             $livewire = Livewire::actingAs($this->admin)
                 ->test(EditProduct::class, ['record' => $product->getRouteKey()])
                 ->mountAction(TestAction::make($name)->schemaComponent($component))
                 ->assertActionMounted(TestAction::make($name)->schemaComponent($component))
-                ->assertSee('Чекає на підключення');
+                ->assertMountedActionModalSee('Чекає на підключення')
+                ->assertMountedActionModalSee($modalDescription);
 
             foreach ($forbidden as $term) {
                 $livewire->assertDontSee($term, false);
@@ -360,13 +394,13 @@ class MasterProductWorkspaceShellTest extends TestCase
     }
 
     #[Test]
-    public function deferred_seo_fields_are_not_saved_from_master_workspace(): void
+    public function seo_fields_are_saved_for_master_owned_product_and_ignored_for_source_owned_product(): void
     {
-        $product = Product::withoutWorkspaceScope()->create([
+        $masterOwned = Product::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
             'onec_guid' => null,
-            'sku' => 'SEO-DEFERRED-001',
-            'name' => 'SEO deferred product',
+            'sku' => 'SEO-SAVE-MASTER-001',
+            'name' => 'SEO save master product',
             'description' => '<p>Description</p>',
             'meta_title' => 'Keep title',
             'meta_description' => 'Keep description',
@@ -376,29 +410,61 @@ class MasterProductWorkspaceShellTest extends TestCase
 
         ProductVariant::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
-            'product_id' => $product->id,
+            'product_id' => $masterOwned->id,
             'onec_guid' => null,
-            'sku' => 'SEO-DEFERRED-001',
+            'sku' => 'SEO-SAVE-MASTER-001',
             'attributes' => [],
             'is_active' => true,
         ]);
 
         Livewire::actingAs($this->admin)
-            ->test(EditProduct::class, ['record' => $product->getRouteKey()])
+            ->test(EditProduct::class, ['record' => $masterOwned->getRouteKey()])
             ->fillForm([
-                'name' => 'SEO deferred product updated',
-                'meta_title' => 'Must not save',
-                'meta_description' => 'Must not save',
+                'name' => 'SEO save master product updated',
+                'meta_title' => 'New title',
+                'meta_description' => 'New description',
             ])
             ->call('save')
             ->assertHasNoFormErrors();
 
-        $fresh = $product->fresh();
+        $masterFresh = $masterOwned->fresh();
+        $this->assertSame('SEO save master product updated', $masterFresh->name);
+        $this->assertSame('New title', $masterFresh->meta_title);
+        $this->assertSame('New description', $masterFresh->meta_description);
+        $this->assertSame('https://example.test/keep', $masterFresh->url);
 
-        $this->assertSame('SEO deferred product updated', $fresh->name);
-        $this->assertSame('Keep title', $fresh->meta_title);
-        $this->assertSame('Keep description', $fresh->meta_description);
-        $this->assertSame('https://example.test/keep', $fresh->url);
+        $sourceOwned = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'SEO-SAVE-1C-001',
+            'name' => 'SEO source owned product',
+            'meta_title' => '1C SEO title',
+            'meta_description' => '1C SEO description',
+            'url' => 'https://example.test/1c',
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'product_id' => $sourceOwned->id,
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'SEO-SAVE-1C-001',
+            'attributes' => [],
+            'is_active' => true,
+        ]);
+
+        $beforeSourceSeo = $sourceOwned->fresh()->only(['meta_title', 'meta_description']);
+
+        Livewire::actingAs($this->admin)
+            ->test(EditProduct::class, ['record' => $sourceOwned->getRouteKey()])
+            ->assertFormFieldIsDisabled('meta_title')
+            ->assertFormFieldIsDisabled('meta_description')
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $sourceFresh = $sourceOwned->fresh();
+        $this->assertSame($beforeSourceSeo['meta_title'], $sourceFresh->meta_title);
+        $this->assertSame($beforeSourceSeo['meta_description'], $sourceFresh->meta_description);
     }
 
     #[Test]
