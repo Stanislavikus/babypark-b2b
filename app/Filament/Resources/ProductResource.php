@@ -534,6 +534,9 @@ class ProductResource extends Resource
                                 'add_variant_axis',
                                 'add_variant',
                             ]))->key('product_variant_actions')->columnSpanFull(),
+                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, [
+                                'edit_variant_identity',
+                            ]))->key('product_variant_row_actions')->columnSpanFull()->hidden(),
                         ]),
 
                     Section::make('Характеристики')
@@ -1224,6 +1227,9 @@ class ProductResource extends Resource
                     ->numeric()
                     ->nullable()
                     ->gt('sell_net')
+                    ->validationMessages([
+                        'gt' => 'Ціна до знижки має бути не меншою за ціну',
+                    ])
                     ->prefix(fn (Get $get, ?Product $record): string => self::offerVariantState(
                         $record,
                         $get('variant_id'),
@@ -2148,6 +2154,10 @@ class ProductResource extends Resource
         $summary = app(ProductWorkspaceSummaryService::class)->variants($record);
         $label = e($summary['label']);
         $variantMediaAction = $page?->getSchema('form')?->getAction('assign_variant_media', 'product_media_manage_actions');
+        $variantIdentityAction = $page?->getSchema('form')?->getAction('edit_variant_identity', 'product_variant_row_actions');
+        $canEditVariantIdentity = $page !== null
+            && self::canManageVariantMedia($record)
+            && ! filled($record->onec_guid);
 
         if ($summary['axes'] === [] && $summary['count'] <= 1) {
             $sku = $summary['skus'][0] ?? null;
@@ -2196,7 +2206,7 @@ class ProductResource extends Resource
             ->map(fn (array $axis): string => '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;font-weight:600;">'.e($axis['label']).'</th>')
             ->implode('');
         $rows = collect($summary['rows'])
-            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction): string {
+            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction, $variantIdentityAction, $canEditVariantIdentity): string {
                 $optionCells = collect($row['options'])
                     ->map(fn (string $value): string => '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($value).'</td>')
                     ->implode('');
@@ -2233,6 +2243,18 @@ class ProductResource extends Resource
                     }
                 }
 
+                $identityCell = '—';
+
+                if ($canEditVariantIdentity && $variantIdentityAction instanceof Action) {
+                    $handler = $variantIdentityAction(['variant_id' => (int) $row['id']])->getLivewireClickHandler();
+
+                    if (filled($handler)) {
+                        $identityCell = '<button type="button" wire:click="'.e($handler).'" '.
+                            'style="border:0;background:transparent;padding:0;color:#2563eb;cursor:pointer;font-size:12px;text-decoration:underline;">'.
+                            'Змінити</button>';
+                    }
+                }
+
                 return '<tr>'.
                     $optionCells.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.$photoState.'</td>'.
@@ -2240,6 +2262,7 @@ class ProductResource extends Resource
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($row['gtin'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">'.e($row['price'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.e((string) $row['stock']).'</td>'.
+                    '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.$identityCell.'</td>'.
                     '</tr>';
             })
             ->implode('');
@@ -2257,6 +2280,7 @@ class ProductResource extends Resource
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">GTIN</th>'.
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Ціна</th>'.
                         '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Залишок</th>'.
+                        '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;"></th>'.
                     '</tr></thead>'.
                     '<tbody>'.$rows.'</tbody>'.
                 '</table>'.

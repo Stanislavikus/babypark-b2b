@@ -31,6 +31,7 @@ enum SyncPreviewFindingCode: string
     case AdobeCreateAttributeMetadataIncomplete = 'adobe_create_attribute_metadata_incomplete';
     case MalformedImageCollection = 'malformed_image_collection';
     case MalformedImageDeclaration = 'malformed_image_declaration';
+    case DefaultSetRequiresStrollerColor = 'default_set_requires_stroller_color';
 
     public function messageKey(): string
     {

@@ -180,6 +180,19 @@ class SyncLiveRunJob implements Interruptible, ShouldQueue
             ->map(static fn ($id): string => (string) $id)
             ->all();
 
+        $executionTarget = $snapshot['execution_target'] ?? null;
+
+        if (is_array($executionTarget)
+            && ($executionTarget['mode'] ?? null) === 'explicit_products'
+            && is_array($executionTarget['product_ids'] ?? null)
+        ) {
+            $allowedIds = array_map(
+                static fn ($id): string => (string) $id,
+                $executionTarget['product_ids'],
+            );
+            $productIds = array_values(array_intersect($productIds, $allowedIds));
+        }
+
         $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot);
         $returnedProductIds = array_map(
             static fn ($aggregate): string => $aggregate->productId,

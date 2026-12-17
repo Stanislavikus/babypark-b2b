@@ -15,6 +15,7 @@ use App\Models\ConnectorAccount;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
+use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteAuthorizationService;
@@ -24,6 +25,7 @@ use App\Services\Sync\AdobeProductsExportLiveAuthorizationService;
 use App\Services\Sync\AdobeProductsExportPreviewAuthorizationService;
 use App\Services\Sync\AdobeProductsExportRunStarter;
 use App\Services\Sync\ProductChannelSelectionService;
+use App\Services\Sync\ProductChannelTransferEligibilityService;
 use App\Services\Sync\ProductChannelWorkbenchReadService;
 use App\Services\Sync\ProductChannelWorklistPresentationService;
 use App\Services\Sync\SyncConfigurationLookupService;
@@ -119,6 +121,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     public int $readinessBlockedCount = 0;
 
     public int $readinessNotCheckedCount = 0;
+
+    public int $readinessReadyAwaitingTrustCount = 0;
+
+    public int $readinessTransferableCount = 0;
+
+    public int $readinessTransferInactiveCount = 0;
 
     public bool $readinessCanStartPreview = false;
 
@@ -308,9 +316,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $workbench = $this->currentWorkbenchReadModel($user);
 
         if (! $workbench->canTransfer) {
+            $reason = ProductChannelTransferDisabledReason::tryFrom((string) $workbench->transferDisabledReason?->value);
+            $body = $this->transferDisabledTooltip();
+
             Notification::make()
                 ->warning()
                 ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->body($body !== null && $body !== '' ? $body : null)
                 ->send();
             $this->refreshChannelState($user);
 
@@ -332,6 +344,80 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         }
 
         $this->refreshChannelState($user);
+    }
+
+    public function startSelectedMagentoTransfer(): void
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $selectedIds = $this->getSelectedTableRecords()->modelKeys();
+
+        if ($selectedIds === []) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.transfer.selected.none'))
+                ->send();
+
+            return;
+        }
+
+        if ($this->configurationId === null || $this->readinessDisplayedRunId === null) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->send();
+
+            return;
+        }
+
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->firstOrFail();
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $user,
+            $workspace,
+            $account,
+            $this->configurationId,
+            $this->readinessDisplayedRunId,
+            $selectedIds,
+        );
+
+        if ($summary->transferableProductIds === []) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->body(__('product_channels.workbench.transfer.selected.none_transferable'))
+                ->send();
+
+            return;
+        }
+
+        $result = app(AdobeProductsExportRunStarter::class)->startLive(
+            $user,
+            $workspace,
+            $this->accountId,
+            $summary->transferableProductIds,
+        );
+
+        if ($result === AdobeProductsExportRunStartResult::Started) {
+            Notification::make()
+                ->success()
+                ->title(__('product_channels.workbench.transfer.notifications.started'))
+                ->send();
+        } elseif ($result === AdobeProductsExportRunStartResult::Blocked) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->body($this->transferDisabledTooltip())
+                ->send();
+        }
+
+        $this->refreshChannelState($user);
+        $this->deselectAllTableRecords();
     }
 
     public function table(Table $table): Table
@@ -465,6 +551,18 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordUrl(null)
             ->recordAction('openProduct')
             ->bulkActions([
+                BulkAction::make('transferSelectedToMagentoBulk')
+                    ->label(__('product_channels.workbench.transfer.selected.action'))
+                    ->icon('heroicon-o-paper-airplane')
+                    ->color('primary')
+                    ->visible(fn (): bool => $this->canAccessLiveTransfer)
+                    ->requiresConfirmation()
+                    ->modalHeading(__('product_channels.workbench.transfer.selected.confirm_title'))
+                    ->modalDescription(fn (): string => $this->selectedTransferConfirmationDescription())
+                    ->modalSubmitActionLabel(__('product_channels.workbench.transfer.confirm_submit'))
+                    ->disabled(fn (): bool => ! $this->readinessCanTransfer || $this->readinessPollActive)
+                    ->deselectRecordsAfterCompletion()
+                    ->action(fn () => $this->startSelectedMagentoTransfer()),
                 BulkAction::make('assignMagentoCategoryBulk')
                     ->label(__('product_channels.workbench.bulk.assign_magento_category'))
                     ->icon('heroicon-o-folder')
@@ -570,6 +668,14 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->requiresConfirmation()
                     ->modalDescription(__('product_channels.actions.remove_description'))
                     ->action(fn (Product $record) => $this->removeProduct($record)),
+                Action::make('confirmEntityTrustLink')
+                    ->label(__('product_channels.workbench.actions.confirm_entity_trust'))
+                    ->icon('heroicon-o-link')
+                    ->iconButton()
+                    ->tooltip(__('product_channels.workbench.actions.confirm_entity_trust'))
+                    ->color('warning')
+                    ->visible(fn (Product $record): bool => (bool) ($this->worklistRowForProduct((string) $record->id)['needs_entity_trust'] ?? false))
+                    ->url(fn (): string => ManageAdobeProductsExportPreview::getUrl(['account' => $this->accountId])),
                 Action::make('readinessDetails')
                     ->label(__('product_channels.workbench.readiness.actions.details'))
                     ->icon('heroicon-o-clipboard-document-check')
@@ -936,6 +1042,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->readinessWarningCount = $workbench->warningCount;
         $this->readinessBlockedCount = $workbench->blockedCount;
         $this->readinessNotCheckedCount = $workbench->notCheckedCount;
+        $this->readinessReadyAwaitingTrustCount = $workbench->readyAwaitingTrustCount;
+        $this->readinessTransferableCount = $workbench->transferableCount;
+        $this->readinessTransferInactiveCount = $workbench->transferInactiveCount;
         $this->readinessCanStartPreview = $workbench->canStartPreview
             && $workbench->previewEligible;
         $this->readinessCanTransfer = $workbench->canTransfer;
@@ -1291,6 +1400,51 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->all();
     }
 
+    /**
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function transferEligibilityCountsForChannel(User $user): array
+    {
+        if ($this->configurationId === null || $this->readinessDisplayedRunId === null) {
+            return [0, 0, 0];
+        }
+
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->first();
+
+        if ($account === null) {
+            return [0, 0, 0];
+        }
+
+        $productIds = SyncRunItem::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('sync_run_id', $this->readinessDisplayedRunId)
+            ->whereIn('outcome', [
+                SyncPreviewOutcome::Ready->value,
+                SyncPreviewOutcome::Warning->value,
+            ])
+            ->pluck('product_id')
+            ->all();
+
+        if ($productIds === []) {
+            return [0, 0, 0];
+        }
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $user,
+            $workspace,
+            $account,
+            $this->configurationId,
+            $this->readinessDisplayedRunId,
+            $productIds,
+        );
+
+        return [$summary->transferable, $summary->skippedNeedsTrust, $summary->skippedInactive];
+    }
+
     private function transferConfirmationDescription(): string
     {
         $user = Auth::user();
@@ -1304,10 +1458,53 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ) ?? $this->accountName)
             : $this->accountName;
 
+        [$transferable, $trustPending, $inactive] = $this->transferEligibilityCountsForChannel($user);
+
         return __('product_channels.workbench.transfer.confirm_body', [
-            'ready' => $workbench->readyCount + $workbench->warningCount,
-            'blocked' => $workbench->blockedCount + $workbench->notCheckedCount,
+            'ready' => $transferable,
+            'trust' => $trustPending,
+            'inactive' => $inactive,
+            'blocked' => $workbench->blockedCount + $workbench->notCheckedCount + $trustPending,
             'channel' => $channelLabel,
+        ]);
+    }
+
+    private function selectedTransferConfirmationDescription(): string
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $selectedIds = $this->getSelectedTableRecords()->modelKeys();
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+
+        if ($selectedIds === [] || $this->configurationId === null || $this->readinessDisplayedRunId === null) {
+            return __('product_channels.workbench.transfer.selected.empty');
+        }
+
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->first();
+
+        if ($account === null) {
+            return __('product_channels.workbench.transfer.selected.empty');
+        }
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $user,
+            $workspace,
+            $account,
+            $this->configurationId,
+            $this->readinessDisplayedRunId,
+            $selectedIds,
+        );
+
+        return __('product_channels.workbench.transfer.selected.confirm_body', [
+            'selected' => $summary->selected,
+            'ready' => $summary->transferable,
+            'trust' => $summary->skippedNeedsTrust,
+            'inactive' => $summary->skippedInactive,
+            'skipped' => $summary->skippedNotReady,
         ]);
     }
 

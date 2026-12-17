@@ -324,8 +324,19 @@ final class ProductVariantStructureService
 
             $sku = filled($sku) ? trim((string) $sku) : null;
             $gtin = filled($gtin) ? trim((string) $gtin) : null;
-            if ($sku !== null && ProductVariant::withoutWorkspaceScope()->where('workspace_id', $lockedWorkspace->id)->where('sku', $sku)->exists()) {
-                throw ProductVariantStructureException::duplicateSku();
+            if ($sku !== null) {
+                $productSkuCollision = Product::withoutWorkspaceScope()
+                    ->where('workspace_id', $lockedWorkspace->id)
+                    ->where('sku', $sku)
+                    ->exists();
+                $variantSkuCollision = ProductVariant::withoutWorkspaceScope()
+                    ->where('workspace_id', $lockedWorkspace->id)
+                    ->where('sku', $sku)
+                    ->exists();
+
+                if ($productSkuCollision || $variantSkuCollision) {
+                    throw ProductVariantStructureException::duplicateSku();
+                }
             }
 
             $variant = ProductVariant::withoutWorkspaceScope()->create([

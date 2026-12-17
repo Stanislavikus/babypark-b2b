@@ -132,6 +132,9 @@ final class ProductChannelWorkbenchReadService
             configurationAttentionAffectedProductCount: $configurationAttentionAffectedProductCount,
             previewEligible: $previewEligible,
             liveEligible: $liveEligible,
+            readyAwaitingTrustCount: 0,
+            transferableCount: $counts['ready'] + $counts['warning'],
+            transferInactiveCount: 0,
         );
     }
 

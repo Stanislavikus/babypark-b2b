@@ -30,6 +30,11 @@ final class SyncLiveWorklistBreakdownPresenter
             $lines[] = $productLine;
         }
 
+        $priceLine = $this->priceLine($parsed, $outcome);
+        if ($priceLine !== null) {
+            $lines[] = $priceLine;
+        }
+
         $photoLine = $this->photoLine($parsed);
         if ($photoLine !== null) {
             $lines[] = $photoLine;
@@ -242,6 +247,40 @@ final class SyncLiveWorklistBreakdownPresenter
         }
 
         return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $parsed
+     */
+    private function priceLine(array $parsed, SyncLiveOutcome $outcome): ?string
+    {
+        foreach ($parsed['direct_reasons'] ?? [] as $directReason) {
+            if (in_array($directReason, ['price_unavailable', 'price_configuration_error'], true)) {
+                return __('sync_live.breakdown.price.not_applied', [
+                    'reason' => $this->reasonText($directReason),
+                ]);
+            }
+        }
+
+        foreach ($parsed['command_entries'] ?? [] as $entry) {
+            $reason = is_string($entry['reason'] ?? null) ? $entry['reason'] : null;
+
+            if ($reason !== null && str_contains($reason, 'price')) {
+                if ($this->commandEntryIsApplied($entry)) {
+                    return __('sync_live.breakdown.price.applied');
+                }
+
+                return __('sync_live.breakdown.price.not_applied', [
+                    'reason' => $this->reasonText($reason),
+                ]);
+            }
+        }
+
+        if ($outcome === SyncLiveOutcome::Synchronized) {
+            return null;
+        }
+
+        return null;
     }
 
     /**

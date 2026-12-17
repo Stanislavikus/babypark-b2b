@@ -191,6 +191,12 @@ final class AdobeProductClassificationMutationService
                 ]);
             }
 
+            AdobeProductAttributeSetOverride::withoutWorkspaceScope()
+                ->where('workspace_id', $lockedWorkspace->id)
+                ->where('connector_account_id', $account->id)
+                ->where('product_id', $lockedProduct->id)
+                ->delete();
+
             return $rows;
         });
     }
