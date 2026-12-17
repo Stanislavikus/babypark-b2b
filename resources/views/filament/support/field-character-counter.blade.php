@@ -1,9 +1,11 @@
 @php
-    $mode = $mode ?? 'limited';
-    $soft = $soft ?? null;
-    $hard = $hard ?? null;
+    $counterMode = $counterMode ?? 'limited';
+    $softLimit = $softLimit ?? null;
+    $hardLimit = $hardLimit ?? null;
     $helperText = $helperText ?? null;
     $skuMagentoWarning = (bool) ($skuMagentoWarning ?? false);
+    $storedEan = (string) ($storedEan ?? '');
+    $checksumWarningMessage = $checksumWarningMessage ?? null;
 @endphp
 <div
     @class([
@@ -13,10 +15,13 @@
     ])
     x-data="{
         length: 0,
-        mode: @js($mode),
-        soft: @js($soft),
-        hard: @js($hard),
+        mode: @js($counterMode),
+        soft: @js($softLimit),
+        hard: @js($hardLimit),
         skuMagentoWarning: @js($skuMagentoWarning),
+        storedEan: @js($storedEan),
+        checksumWarningMessage: @js($checksumWarningMessage),
+        currentValue: @js($storedEan),
         init() {
             this.$nextTick(() => this.bindInput());
         },
@@ -36,6 +41,7 @@
                 }
                 const input = wrapper.querySelector('input:not([type=hidden]), textarea');
                 const value = input ? (input.value ?? '') : '';
+                this.currentValue = value;
                 this.length = [...value].length;
             };
             wrapper.addEventListener('input', update, true);
@@ -77,16 +83,21 @@
             }
             return 'text-gray-500 dark:text-gray-400';
         },
+        get showChecksumWarning() {
+            return Boolean(this.checksumWarningMessage)
+                && this.storedEan !== ''
+                && this.currentValue === this.storedEan;
+        },
     }"
 >
     @if (filled($helperText))
         <p class="mb-0.5 text-gray-500 dark:text-gray-400">{{ $helperText }}</p>
     @endif
     <p :class="toneClass">
-        @if ($mode === 'rich')
+        @if ($counterMode === 'rich')
             <span x-text="length + ' знаків'">0 знаків</span>
-        @elseif ($hard !== null)
-            Залишилось <span x-text="remaining">{{ $hard }}</span> з {{ $hard }}
+        @elseif ($hardLimit !== null)
+            Залишилось <span x-text="remaining">{{ $hardLimit }}</span> з {{ $hardLimit }}
         @else
             <span x-text="length + ' знаків'">0 знаків</span>
         @endif
@@ -101,4 +112,12 @@
             class="ms-1 text-warning-600 dark:text-warning-400"
         >Довше рекомендованого</span>
     </p>
+    @if (filled($checksumWarningMessage))
+        <p
+            x-show="showChecksumWarning"
+            x-cloak
+            x-text="checksumWarningMessage"
+            class="mt-0.5 text-warning-600 dark:text-warning-400"
+        >{{ $checksumWarningMessage }}</p>
+    @endif
 </div>

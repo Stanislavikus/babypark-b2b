@@ -50,6 +50,7 @@ use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\AdminAvailabilityPresenter;
 use App\Support\Catalog\ProductListDataStateSummary;
 use App\Support\Fields\FieldLimits;
+use App\Support\Fields\ProductFieldValidation;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\ProductFields\AdminProductMargin;
 use App\Support\ProductFields\MarginToggle;
@@ -261,8 +262,12 @@ class ProductResource extends Resource
                             FieldCharacterCounter::applyTextInput(
                                 TextInput::make('barcode_ean')
                                     ->label('EAN / GTIN')
-                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record)),
+                                    ->disabled(fn (?Product $record): bool => self::isSourceOwned($record))
+                                    ->rule(fn (?Product $record): \Closure => ProductFieldValidation::barcodeEanRule(
+                                        $record?->barcode_ean,
+                                    )),
                                 FieldLimits::CODE_BARCODE_EAN,
+                                eanStoredValueForChecksumWarning: fn (?Product $record): ?string => $record?->barcode_ean,
                             ),
                             SchemaActions::make([
                                 self::pendingCapabilityAction(
@@ -543,7 +548,6 @@ class ProductResource extends Resource
                                 'promote_variants',
                                 'add_variant_axis',
                                 'add_variant',
-                                'edit_variant_identity',
                             ]))->key('product_variant_actions')->columnSpanFull(),
                         ]),
 
@@ -1236,19 +1240,6 @@ class ProductResource extends Resource
                         $get('variant_id'),
                     )['editable']),
                 TextInput::make('compare_at_net')
-                    ->rules([
-                        fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
-                            $sell = $get('sell_net');
-
-                            if ($value === null || $value === '' || ! is_numeric($sell)) {
-                                return;
-                            }
-
-                            if (is_numeric($value) && (float) $value < (float) $sell) {
-                                $fail('Ціна до знижки має бути не меншою за ціну');
-                            }
-                        },
-                    ])
                     ->label('Ціна до знижки')
                     ->numeric()
                     ->nullable()
@@ -2177,7 +2168,6 @@ class ProductResource extends Resource
         $summary = app(ProductWorkspaceSummaryService::class)->variants($record);
         $label = e($summary['label']);
         $variantMediaAction = $page?->getSchema('form')?->getAction('assign_variant_media', 'product_media_manage_actions');
-        $variantIdentityAction = $page?->getSchema('form')?->getAction('edit_variant_identity', 'product_variant_actions');
 
         if ($summary['axes'] === [] && $summary['count'] <= 1) {
             $sku = $summary['skus'][0] ?? null;
@@ -2226,7 +2216,7 @@ class ProductResource extends Resource
             ->map(fn (array $axis): string => '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;font-weight:600;">'.e($axis['label']).'</th>')
             ->implode('');
         $rows = collect($summary['rows'])
-            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction, $variantIdentityAction): string {
+            ->map(function (array $row) use ($specificByVariant, $commonMediaCount, $canManageMedia, $mediaReadService, $variantMediaAction): string {
                 $optionCells = collect($row['options'])
                     ->map(fn (string $value): string => '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($value).'</td>')
                     ->implode('');
@@ -2263,18 +2253,6 @@ class ProductResource extends Resource
                     }
                 }
 
-                $editIdentity = '';
-
-                if ($variantIdentityAction) {
-                    $handler = $variantIdentityAction(['variant_id' => (int) $row['id']])->getLivewireClickHandler();
-
-                    if (filled($handler)) {
-                        $editIdentity = '<button type="button" wire:click="'.e($handler).'" '.
-                            'style="font-size:11px;color:#2563eb;background:transparent;border:0;padding:0;cursor:pointer;">'.
-                            e(__('sync_mappings.actions.change')).'</button>';
-                    }
-                }
-
                 return '<tr>'.
                     $optionCells.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.$photoState.'</td>'.
@@ -2282,7 +2260,6 @@ class ProductResource extends Resource
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;">'.e($row['gtin'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">'.e($row['price'] ?? '—').'</td>'.
                     '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.e((string) $row['stock']).'</td>'.
-                    '<td style="padding:8px 9px;border-bottom:1px solid #f3f4f6;text-align:right;">'.$editIdentity.'</td>'.
                     '</tr>';
             })
             ->implode('');
@@ -2300,7 +2277,6 @@ class ProductResource extends Resource
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">GTIN</th>'.
                         '<th style="text-align:left;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Ціна</th>'.
                         '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;">Залишок</th>'.
-                        '<th style="text-align:right;padding:7px 9px;border-bottom:1px solid #e5e7eb;font-size:11px;color:#6b7280;"></th>'.
                     '</tr></thead>'.
                     '<tbody>'.$rows.'</tbody>'.
                 '</table>'.

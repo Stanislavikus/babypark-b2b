@@ -9,24 +9,27 @@ final class Gs1Gtin
 
     public static function isValid(?string $value): bool
     {
-        if ($value === null || $value === '') {
-            return true;
-        }
-
-        if (! preg_match('/^\d+$/', $value)) {
-            return false;
-        }
-
-        $length = strlen($value);
-
-        if (! in_array($length, self::ALLOWED_LENGTHS, true)) {
-            return false;
+        if (! self::hasAllowedFormat($value)) {
+            return $value === null || $value === '';
         }
 
         $body = substr($value, 0, -1);
         $check = (int) substr($value, -1);
 
         return self::checkDigit($body) === $check;
+    }
+
+    public static function hasAllowedFormat(?string $value): bool
+    {
+        if ($value === null || $value === '') {
+            return true;
+        }
+
+        if (! is_string($value) || ! preg_match('/^\d+$/', $value)) {
+            return false;
+        }
+
+        return in_array(strlen($value), self::ALLOWED_LENGTHS, true);
     }
 
     public static function checkDigit(string $digitsWithoutCheck): int

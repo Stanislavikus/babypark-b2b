@@ -425,11 +425,13 @@ final class ProductWorkspaceFieldEditor
             AttributeDataType::Text => FieldCharacterCounter::applyTextInput(
                 TextInput::make($statePath),
                 FieldLimits::CODE_LIBRARY_TEXT,
+                helperText: filled($helper) ? $helper : null,
                 hardOverride: FieldLimits::libraryTextHard($definitionMaxLength),
             ),
             AttributeDataType::LongText => FieldCharacterCounter::applyTextarea(
                 Textarea::make($statePath)->rows(4),
                 FieldLimits::CODE_LIBRARY_LONG_TEXT,
+                helperText: filled($helper) ? $helper : null,
                 hardOverride: FieldLimits::libraryLongTextHard($definitionMaxLength),
             ),
             AttributeDataType::Number => TextInput::make($statePath)
@@ -452,7 +454,8 @@ final class ProductWorkspaceFieldEditor
         };
 
         $component->label($label);
-        if (filled($helper)) {
+
+        if (filled($helper) && ! in_array($definition->data_type, [AttributeDataType::Text, AttributeDataType::LongText], true)) {
             $component->helperText($helper);
         }
 
