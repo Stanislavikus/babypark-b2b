@@ -243,6 +243,24 @@ class F1ProductFieldLimitsTest extends TestCase
     }
 
     #[Test]
+    public function edit_product_page_rich_counter_markup_observes_wrapper_and_retries_initial_count(): void
+    {
+        $description = '<p>'.str_repeat('а', 66).'</p>';
+        $product = $this->createBareProduct(['description' => $description]);
+
+        $html = Livewire::actingAs($this->editor)
+            ->test(EditProduct::class, ['record' => $product->getRouteKey()])
+            ->html();
+
+        $this->assertStringContainsString(
+            'observer.observe(wrapper, { childList: true, subtree: true, characterData: true })',
+            $html,
+        );
+        $this->assertStringContainsString('[100, 300, 800].forEach((delay) => {', $html);
+        $this->assertStringContainsString('setTimeout(() => update(), delay);', $html);
+    }
+
+    #[Test]
     public function workspace_text_field_rejects_256_characters_and_long_text_rejects_65536(): void
     {
         [$product, $textBinding, $longBinding] = $this->workspaceTextFixtures();
