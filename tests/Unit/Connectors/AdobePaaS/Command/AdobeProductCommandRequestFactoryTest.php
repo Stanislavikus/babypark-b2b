@@ -5,6 +5,7 @@ namespace Tests\Unit\Connectors\AdobePaaS\Command;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandRequestFactory;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredState;
+use App\Support\Connectors\AdobePaaS\Command\AdobeProductParentDesiredState;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaDesiredEntry;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductMediaRole;
 use App\Support\Connectors\AdobePaaS\Media\AdobeProductRemoteMediaMetadataEntry;
@@ -75,6 +76,80 @@ class AdobeProductCommandRequestFactoryTest extends TestCase
         $this->assertSame('SKU-TEST-1', $payload['product']['sku']);
         $this->assertSame('simple', $payload['product']['type_id']);
         $this->assertSame(100, $payload['product']['price']);
+    }
+
+    #[Test]
+    public function put_request_omits_status_when_write_status_is_false(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-TEST-1',
+            name: 'Test Product',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 100.0,
+            priceCurrency: 'UAH',
+            customAttributes: [],
+            writeStatus: false,
+        );
+        $request = $this->factory->buildPut($this->context, $desired, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('status', $payload['product']);
+    }
+
+    #[Test]
+    public function put_request_includes_status_when_write_status_is_true(): void
+    {
+        $desired = $this->desiredState();
+        $request = $this->factory->buildPut($this->context, $desired, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(1, $payload['product']['status']);
+    }
+
+    #[Test]
+    public function post_request_includes_disabled_status_when_write_status_false_even_if_desired_enabled(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-TEST-1',
+            name: 'Test Product',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 2,
+            visibility: 4,
+            price: 100.0,
+            priceCurrency: 'UAH',
+            customAttributes: [],
+            writeStatus: false,
+        );
+        $request = $this->factory->buildPost($this->context, $desired, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $payload['product']['status']);
+    }
+
+    #[Test]
+    public function parent_put_omits_status_when_write_status_is_false(): void
+    {
+        $parent = new AdobeProductParentDesiredState(
+            productId: 1,
+            sku: 'CFG-PARENT',
+            name: 'Parent',
+            attributeSetId: 4,
+            typeId: 'configurable',
+            status: 1,
+            visibility: 4,
+            customAttributes: [],
+            writeStatus: false,
+        );
+        $request = $this->factory->buildPutParent($this->context, $parent, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('status', $payload['product']);
     }
 
     #[Test]

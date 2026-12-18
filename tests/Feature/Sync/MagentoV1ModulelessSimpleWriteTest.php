@@ -3,6 +3,7 @@
 namespace Tests\Feature\Sync;
 
 use App\Models\ConnectorAccount;
+use App\Models\DataSource;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -40,6 +41,68 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
 
         $this->seed(WorkspaceSeeder::class);
         $this->seed(ConnectorFoundationSeeder::class);
+    }
+
+    #[Test]
+    public function odoo_sourced_trusted_update_omits_status_and_keeps_remote_disabled(): void
+    {
+        $remoteName = 'Remote Name';
+        $remoteStatus = 2;
+        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remoteName, &$remoteStatus): ConnectorHttpResult {
+            if ($request->request->getMethod() === 'GET') {
+                return $this->productResult(77, name: $remoteName, status: $remoteStatus);
+            }
+
+            $payload = json_decode((string) $request->request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertArrayNotHasKey('price', $payload['product']);
+            $this->assertArrayNotHasKey('status', $payload['product']);
+            $this->assertSame('Updated Name', $payload['product']['name']);
+            $remoteName = (string) ($payload['product']['name'] ?? $remoteName);
+
+            return new ConnectorHttpResult(200, [], '{}');
+        });
+
+        [$workspace, $account, $variant] = $this->trustedVariant('77', odooSourced: true);
+        $result = $this->execute($workspace, $account->id, $variant->id, contextOverrides: [
+            'product_id' => (string) $variant->product_id,
+            'name' => 'Updated Name',
+            'status' => 1,
+            'export_write_status' => false,
+        ]);
+
+        $this->assertSame(AdobeProductAppliedStateKnowledge::KnownApplied, $result->appliedStateKnowledge);
+        $this->assertSame('stock_write_verified', $result->evidence->reasonCode);
+        $this->assertSame(2, $remoteStatus);
+        $this->assertSame(['GET', 'PUT', 'GET'], $this->methods($transport));
+    }
+
+    #[Test]
+    public function platform_sourced_trusted_update_still_includes_status(): void
+    {
+        $remoteName = 'Remote Name';
+        $transport = $this->bindTransport(function (ConnectorOutboundRequest $request) use (&$remoteName): ConnectorHttpResult {
+            if ($request->request->getMethod() === 'GET') {
+                return $this->productResult(77, name: $remoteName, status: 1);
+            }
+
+            $payload = json_decode((string) $request->request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertArrayHasKey('status', $payload['product']);
+            $this->assertSame(1, $payload['product']['status']);
+            $remoteName = (string) ($payload['product']['name'] ?? $remoteName);
+
+            return new ConnectorHttpResult(200, [], '{}');
+        });
+
+        [$workspace, $account, $variant] = $this->trustedVariant('77');
+        $result = $this->execute($workspace, $account->id, $variant->id, contextOverrides: [
+            'product_id' => (string) $variant->product_id,
+            'name' => 'Updated Name',
+            'status' => 1,
+            'export_write_status' => true,
+        ]);
+
+        $this->assertSame(AdobeProductAppliedStateKnowledge::KnownApplied, $result->appliedStateKnowledge);
+        $this->assertSame(['GET', 'PUT', 'GET'], $this->methods($transport));
     }
 
     #[Test]
@@ -678,12 +741,14 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
         float $price = 100.0,
         array $customAttributes = [],
         string $name = 'Test Product',
+        int $status = 1,
     ): ConnectorHttpResult {
         return new ConnectorHttpResult(200, [], json_encode(
             AdobeProductCommandTestFixtures::remoteProductPayload([
                 'id' => $entityId,
                 'price' => $price,
                 'name' => $name,
+                'status' => $status,
                 'custom_attributes' => $customAttributes,
             ]),
             JSON_THROW_ON_ERROR,
@@ -713,11 +778,11 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     /**
      * @return array{0: Workspace, 1: ConnectorAccount, 2: ProductVariant}
      */
-    private function trustedVariant(string $discriminator, string $externalSku = 'SKU-TEST-1'): array
+    private function trustedVariant(string $discriminator, string $externalSku = 'SKU-TEST-1', bool $odooSourced = false): array
     {
         $workspace = $this->defaultWorkspace();
         $account = $this->createConnectorAccount($workspace);
-        [$product, $variant] = $this->createProductVariant($workspace);
+        [$product, $variant] = $this->createProductVariant($workspace, odooSourced: $odooSourced);
         ExternalRecordLink::query()->create(
             $this->merchantConfirmedVariantLinkAttributes(
                 $workspace,
@@ -735,10 +800,16 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     /**
      * @return array{0: Product, 1: ProductVariant}
      */
-    private function createProductVariant(Workspace $workspace): array
+    private function createProductVariant(Workspace $workspace, bool $odooSourced = false): array
     {
+        $dataSourceId = null;
+        if ($odooSourced) {
+            $dataSourceId = DataSource::factory()->forWorkspace($workspace)->odoo()->create()->id;
+        }
+
         $product = Product::withoutWorkspaceScope()->create([
             'workspace_id' => $workspace->id,
+            'data_source_id' => $dataSourceId,
             'onec_guid' => (string) Str::uuid(),
             'sku' => 'SKU-'.Str::random(8),
             'name' => 'Product '.Str::random(4),

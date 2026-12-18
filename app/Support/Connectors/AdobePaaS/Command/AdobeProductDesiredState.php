@@ -23,5 +23,6 @@ final readonly class AdobeProductDesiredState
         public array $clearedCustomAttributeKeys = [],
         public array $customAttributeClearIntents = [],
         public ?float $weight = null,
+        public bool $writeStatus = true,
     ) {}
 }

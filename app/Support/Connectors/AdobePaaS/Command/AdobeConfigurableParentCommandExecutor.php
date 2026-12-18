@@ -68,7 +68,7 @@ final class AdobeConfigurableParentCommandExecutor
             return $this->unknownOrAmbiguous('configurable_parent_preflight_incomplete', $desiredState->sku);
         }
 
-        if ($this->comparator->parentControlledStateMatches($desiredState, $observed)) {
+        if ($this->comparator->parentControlledStateMatchesForProductUpdate($desiredState, $observed)) {
             return $this->knownApplied('configurable_parent_state_already_matches', $trustedSku);
         }
 
@@ -105,7 +105,7 @@ final class AdobeConfigurableParentCommandExecutor
                 );
             }
 
-            if ($this->comparator->parentControlledStateMatches($desiredState, $postObserved)) {
+            if ($this->comparator->parentControlledStateMatchesForProductUpdate($desiredState, $postObserved)) {
                 return $this->knownApplied(
                     'stock_write_verified',
                     $trustedSku,

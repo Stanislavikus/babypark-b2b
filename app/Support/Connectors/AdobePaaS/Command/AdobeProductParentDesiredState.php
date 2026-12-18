@@ -16,5 +16,6 @@ final readonly class AdobeProductParentDesiredState
         public int $status,
         public int $visibility,
         public array $customAttributes,
+        public bool $writeStatus = true,
     ) {}
 }

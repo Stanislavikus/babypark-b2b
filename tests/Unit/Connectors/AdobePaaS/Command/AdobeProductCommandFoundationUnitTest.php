@@ -818,6 +818,72 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
     }
 
     #[Test]
+    public function product_update_comparison_ignores_status_drift_when_write_status_false(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 80.0,
+            priceCurrency: 'UAH',
+            customAttributes: [],
+            writeStatus: false,
+        );
+
+        $observed = new AdobeProductObservedState(
+            entityId: 77,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 2,
+            visibility: 4,
+            price: 80.0,
+            weight: null,
+            customAttributes: [],
+        );
+
+        $this->assertTrue($this->comparator->controlledStateMatchesForProductUpdate($desired, $observed));
+    }
+
+    #[Test]
+    public function product_update_comparison_still_detects_status_drift_when_write_status_true(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 80.0,
+            priceCurrency: 'UAH',
+            customAttributes: [],
+            writeStatus: true,
+        );
+
+        $observed = new AdobeProductObservedState(
+            entityId: 77,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 2,
+            visibility: 4,
+            price: 80.0,
+            weight: null,
+            customAttributes: [],
+        );
+
+        $this->assertFalse($this->comparator->controlledStateMatchesForProductUpdate($desired, $observed));
+    }
+
+    #[Test]
     public function product_update_comparison_ignores_remote_price_drift(): void
     {
         $desired = new AdobeProductDesiredState(

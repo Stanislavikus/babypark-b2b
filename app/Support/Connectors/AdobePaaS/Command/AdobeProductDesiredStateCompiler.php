@@ -2,6 +2,9 @@
 
 namespace App\Support\Connectors\AdobePaaS\Command;
 
+use App\Models\Product;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
+use Illuminate\Support\Facades\Schema;
 use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
@@ -9,6 +12,8 @@ use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 
 final class AdobeProductDesiredStateCompiler
 {
+    private const int SOURCE_OWNED_MAGENTO_CREATE_STATUS = 2;
+
     /** @var list<string> */
     private const CONNECTOR_OWNED_EXTERNAL_KEYS = [
         'sku',
@@ -19,6 +24,10 @@ final class AdobeProductDesiredStateCompiler
         'type_id',
         'attribute_set_id',
     ];
+
+    public function __construct(
+        private readonly ProductExportFieldOwnershipResolver $fieldOwnershipResolver = new ProductExportFieldOwnershipResolver,
+    ) {}
 
     /**
      * @throws AdobeProductCommandCompilationException
@@ -89,9 +98,7 @@ final class AdobeProductDesiredStateCompiler
             throw AdobeProductCommandCompilationException::missingField('attribute_set_id');
         }
 
-        if (! is_int($status)) {
-            throw AdobeProductCommandCompilationException::missingField('status');
-        }
+        [$writeStatus, $status] = $this->resolveStatusForContext($context, $status);
 
         if (! is_int($visibilityNumeric)) {
             throw AdobeProductCommandCompilationException::missingField('visibility_numeric');
@@ -128,6 +135,7 @@ final class AdobeProductDesiredStateCompiler
             customAttributes: $customAttributes,
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
+            writeStatus: $writeStatus,
         );
     }
 
@@ -169,9 +177,7 @@ final class AdobeProductDesiredStateCompiler
             throw AdobeProductCommandCompilationException::missingField('attribute_set_id');
         }
 
-        if (! is_int($status)) {
-            throw AdobeProductCommandCompilationException::missingField('status');
-        }
+        [$writeStatus, $status] = $this->resolveStatusForContext($context, $status);
 
         if (! is_int($visibilityNumeric)) {
             throw AdobeProductCommandCompilationException::missingField('visibility_numeric');
@@ -217,7 +223,59 @@ final class AdobeProductDesiredStateCompiler
             customAttributes: $customAttributes,
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
+            writeStatus: $writeStatus,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{0: bool, 1: int}
+     *
+     * @throws AdobeProductCommandCompilationException
+     */
+    private function resolveStatusForContext(array $context, mixed $statusFromContext): array
+    {
+        $writeStatus = $this->resolveWriteStatusForContext($context);
+
+        if ($writeStatus) {
+            if (! is_int($statusFromContext)) {
+                throw AdobeProductCommandCompilationException::missingField('status');
+            }
+
+            return [$writeStatus, $statusFromContext];
+        }
+
+        return [$writeStatus, self::SOURCE_OWNED_MAGENTO_CREATE_STATUS];
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    private function resolveWriteStatusForContext(array $context): bool
+    {
+        if (array_key_exists('export_write_status', $context)) {
+            return (bool) $context['export_write_status'];
+        }
+
+        $productId = $context['product_id'] ?? null;
+
+        if ((! is_string($productId) && ! is_int($productId)) || (string) $productId === '') {
+            return true;
+        }
+
+        if (! Schema::hasTable('products')) {
+            return true;
+        }
+
+        $product = Product::withoutWorkspaceScope()
+            ->with('dataSource')
+            ->find((string) $productId);
+
+        if ($product === null) {
+            return true;
+        }
+
+        return $this->fieldOwnershipResolver->platformWrites($product, 'status');
     }
 
     /**

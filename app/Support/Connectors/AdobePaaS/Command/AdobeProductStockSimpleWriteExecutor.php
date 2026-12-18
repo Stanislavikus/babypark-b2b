@@ -7,6 +7,10 @@ use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 
+/**
+ * Future stock/qty writes must consult {@see ProductExportFieldOwnershipResolver}
+ * before sending stockItems or qty payloads to Magento.
+ */
 final class AdobeProductStockSimpleWriteExecutor
 {
     public function __construct(
@@ -153,6 +157,7 @@ final class AdobeProductStockSimpleWriteExecutor
                 customAttributes: $desiredState->customAttributes,
                 clearedCustomAttributeKeys: $desiredState->clearedCustomAttributeKeys,
                 customAttributeClearIntents: $desiredState->customAttributeClearIntents,
+                writeStatus: $desiredState->writeStatus,
             );
         }
 
@@ -342,6 +347,7 @@ final class AdobeProductStockSimpleWriteExecutor
             customAttributes: array_merge($desiredState->customAttributes, $clearPayloads),
             clearedCustomAttributeKeys: $desiredState->clearedCustomAttributeKeys,
             customAttributeClearIntents: $desiredState->customAttributeClearIntents,
+            writeStatus: $desiredState->writeStatus,
         );
     }
 

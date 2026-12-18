@@ -10,7 +10,9 @@ final class AdobeProductRemoteStateComparator
         AdobeProductDesiredState $desired,
         AdobeProductObservedState $observed,
         bool $comparePrice = true,
+        ?bool $compareStatus = null,
     ): bool {
+        $compareStatus ??= $desired->writeStatus;
         if ($desired->sku !== $observed->sku) {
             return false;
         }
@@ -27,7 +29,7 @@ final class AdobeProductRemoteStateComparator
             return false;
         }
 
-        if ($desired->status !== $observed->status) {
+        if ($compareStatus && $desired->status !== $observed->status) {
             return false;
         }
 
@@ -50,13 +52,20 @@ final class AdobeProductRemoteStateComparator
         AdobeProductDesiredState $desired,
         AdobeProductObservedState $observed,
     ): bool {
-        return $this->controlledStateMatches($desired, $observed, comparePrice: false);
+        return $this->controlledStateMatches(
+            $desired,
+            $observed,
+            comparePrice: false,
+            compareStatus: $desired->writeStatus,
+        );
     }
 
     public function parentControlledStateMatches(
         AdobeProductParentDesiredState $desired,
         AdobeProductParentObservedState $observed,
+        ?bool $compareStatus = null,
     ): bool {
+        $compareStatus ??= $desired->writeStatus;
         if ($desired->sku !== $observed->sku) {
             return false;
         }
@@ -73,7 +82,7 @@ final class AdobeProductRemoteStateComparator
             return false;
         }
 
-        if ($desired->status !== $observed->status) {
+        if ($compareStatus && $desired->status !== $observed->status) {
             return false;
         }
 
@@ -84,8 +93,22 @@ final class AdobeProductRemoteStateComparator
         return $this->controlledCustomAttributesMatch($desired->customAttributes, $observed->customAttributes);
     }
 
-    public function productStatusMatches(int $desiredStatus, AdobeProductObservedState $observed): bool
-    {
+    public function parentControlledStateMatchesForProductUpdate(
+        AdobeProductParentDesiredState $desired,
+        AdobeProductParentObservedState $observed,
+    ): bool {
+        return $this->parentControlledStateMatches($desired, $observed, compareStatus: $desired->writeStatus);
+    }
+
+    public function productStatusMatches(
+        int $desiredStatus,
+        AdobeProductObservedState $observed,
+        bool $compareStatus = true,
+    ): bool {
+        if (! $compareStatus) {
+            return true;
+        }
+
         return $desiredStatus === $observed->status;
     }
 

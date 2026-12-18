@@ -57,6 +57,9 @@ class ProductExecutionAggregateBuilder
                 'brand' => static fn ($query) => $query
                     ->withoutGlobalScope(WorkspaceScope::class)
                     ->where('workspace_id', $workspaceId),
+                'dataSource' => static fn ($query) => $query
+                    ->withoutGlobalScope(WorkspaceScope::class)
+                    ->where('workspace_id', $workspaceId),
                 'variants' => static fn ($query) => $query
                     ->where('is_active', true)
                     ->orderBy('id'),
@@ -162,6 +165,8 @@ class ProductExecutionAggregateBuilder
                     }
                 }
 
+                $dataSource = $product->dataSource;
+
                 return new ProductExecutionAggregate(
                     productId: (string) $product->id,
                     productValues: $productValues,
@@ -171,6 +176,11 @@ class ProductExecutionAggregateBuilder
                     categoryId: $product->category_id !== null ? (int) $product->category_id : null,
                     grossWeightKg: $product->gross_weight !== null ? (float) $product->gross_weight : null,
                     netWeightKg: $product->net_weight !== null ? (float) $product->net_weight : null,
+                    dataSourceId: $dataSource?->id !== null ? (string) $dataSource->id : null,
+                    dataSourceType: $dataSource?->type,
+                    dataSourceSettings: $dataSource !== null && is_array($dataSource->settings)
+                        ? $dataSource->settings
+                        : null,
                 );
             })
             ->values()
