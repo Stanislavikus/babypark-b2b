@@ -1,0 +1,194 @@
+<?php
+
+namespace Tests\Feature\Sources\Records;
+
+use App\Enums\DataSourceType;
+use App\Enums\SourceRecordState;
+use App\Models\DataSource;
+use App\Models\Product;
+use App\Models\SourceRecord;
+use App\Models\Workspace;
+use App\Services\ProductStructure\BasicProductStructureReconciler;
+use App\Services\ProductStructure\ProductStructureIdentity;
+use App\Services\Sources\Records\SourceRecordConflictDetector;
+use App\Services\Sources\Records\SourceRecordInput;
+use App\Services\Sources\Records\SourceRecordUpserter;
+use Database\Seeders\WorkspaceSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\InteractsWithWorkspaceRbac;
+use Tests\TestCase;
+
+class SourceRecordConflictDetectorTest extends TestCase
+{
+    use InteractsWithWorkspaceRbac;
+    use RefreshDatabase;
+
+    private SourceRecordUpserter $upserter;
+
+    private SourceRecordConflictDetector $detector;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(WorkspaceSeeder::class);
+        app(BasicProductStructureReconciler::class)->ensureWorkspace($this->defaultWorkspace()->id);
+        $this->upserter = app(SourceRecordUpserter::class);
+        $this->detector = app(SourceRecordConflictDetector::class);
+    }
+
+    #[Test]
+    public function sku_missing_conflict_is_detected_and_cleared(): void
+    {
+        $source = $this->source();
+        $result = $this->upserter->upsert($source, $this->input('product.template', '1', sku: null));
+
+        $this->assertSame('sku_missing', $result->record->conflict_code);
+
+        $cleared = $this->upserter->upsert($source, $this->input('product.template', '1', sku: 'UNIQUE-1'));
+
+        $this->assertNull($cleared->record->conflict_code);
+    }
+
+    #[Test]
+    public function sku_duplicate_marks_both_active_records(): void
+    {
+        $source = $this->source();
+
+        $first = $this->upserter->upsert($source, $this->input('product.template', '2', sku: 'DUP-SKU'));
+        $second = $this->upserter->upsert($source, $this->input('product.template', '3', sku: 'DUP-SKU'));
+
+        $this->assertSame('sku_duplicate', $first->record->fresh()->conflict_code);
+        $this->assertSame('sku_duplicate', $second->record->conflict_code);
+    }
+
+    #[Test]
+    public function ean_duplicate_marks_both_records_when_sku_unique(): void
+    {
+        $source = $this->source();
+
+        $first = $this->upserter->upsert($source, $this->input('product.template', '4', sku: 'SKU-4', barcode: '590123'));
+        $second = $this->upserter->upsert($source, $this->input('product.template', '5', sku: 'SKU-5', barcode: '590123'));
+
+        $this->assertSame('ean_duplicate', $first->record->fresh()->conflict_code);
+        $this->assertSame('ean_duplicate', $second->record->conflict_code);
+    }
+
+    #[Test]
+    public function sku_exists_in_platform_when_unlinked_product_matches_case_insensitive(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $source = $this->source($workspace);
+
+        Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_type_id' => ProductStructureIdentity::basicProductTypeId($workspace->id),
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'PlAtFoRm-77',
+            'name' => 'Existing',
+        ]);
+
+        $result = $this->upserter->upsert($source, $this->input('product.template', '6', sku: 'platform-77'));
+
+        $this->assertSame('sku_exists_in_platform', $result->record->conflict_code);
+    }
+
+    #[Test]
+    public function linked_platform_subject_does_not_trigger_sku_exists_conflict(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $source = $this->source($workspace);
+
+        $product = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'product_type_id' => ProductStructureIdentity::basicProductTypeId($workspace->id),
+            'onec_guid' => (string) Str::uuid(),
+            'sku' => 'LINKED-88',
+            'name' => 'Linked',
+        ]);
+
+        SourceRecord::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'data_source_id' => $source->id,
+            'external_model' => 'product.template',
+            'external_id' => '88',
+            'product_id' => $product->id,
+            'sku' => 'LINKED-88',
+            'source_state' => SourceRecordState::Active,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+
+        $this->detector->applyToRecord(SourceRecord::withoutWorkspaceScope()->where('external_id', '88')->firstOrFail());
+
+        $this->assertNull(SourceRecord::withoutWorkspaceScope()->where('external_id', '88')->value('conflict_code'));
+    }
+
+    #[Test]
+    public function conflict_priority_prefers_sku_missing_over_duplicates(): void
+    {
+        $source = $this->source();
+
+        $record = SourceRecord::withoutWorkspaceScope()->create([
+            'workspace_id' => $source->workspace_id,
+            'data_source_id' => $source->id,
+            'external_model' => 'product.template',
+            'external_id' => 'prio',
+            'sku' => null,
+            'barcode' => 'dup-ean',
+            'source_state' => SourceRecordState::Active,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+
+        SourceRecord::withoutWorkspaceScope()->create([
+            'workspace_id' => $source->workspace_id,
+            'data_source_id' => $source->id,
+            'external_model' => 'product.template',
+            'external_id' => 'prio-peer',
+            'sku' => null,
+            'barcode' => 'dup-ean',
+            'source_state' => SourceRecordState::Active,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+
+        $this->detector->applyToRecord($record->fresh());
+
+        $this->assertSame('sku_missing', $record->fresh()->conflict_code);
+    }
+
+    private function source(?Workspace $workspace = null): DataSource
+    {
+        $workspace ??= $this->defaultWorkspace();
+
+        return DataSource::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'code' => 'odoo-conflict-'.Str::lower(Str::random(4)),
+            'type' => DataSourceType::Odoo,
+            'name' => 'Odoo',
+        ]);
+    }
+
+    private function input(
+        string $model,
+        string $externalId,
+        ?string $sku,
+        ?string $barcode = null,
+    ): SourceRecordInput {
+        return SourceRecordInput::make(
+            externalModel: $model,
+            externalId: $externalId,
+            externalUid: null,
+            parentExternalId: null,
+            sku: $sku,
+            barcode: $barcode,
+            active: true,
+            updatedAt: null,
+            significantFields: ['name' => 'Item'],
+            snapshot: ['name' => 'Item'],
+        );
+    }
+}
