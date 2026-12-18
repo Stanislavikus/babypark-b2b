@@ -6,6 +6,8 @@ use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPoli
 use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
 use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
 use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
+use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableDesiredStateCompiler;
+use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableParentSkuGenerator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandCompilationException;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredState;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredStateCompiler;
@@ -16,10 +18,12 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeProductRemoteStateComparator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductRemoteStateNormalizer;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductSimpleCommandInput;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
+use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\TransportFailureReason;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\Connectors\AdobePaaS\Command\AdobeConfigurableCommandTestFixtures;
 use Tests\Support\Connectors\AdobePaaS\Command\AdobeProductCommandTestFixtures;
 use Tests\TestCase;
 
@@ -122,6 +126,127 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
     }
 
     #[Test]
+    public function compiler_skips_magento_provider_managed_system_attributes_without_clear_intent(): void
+    {
+        $providerManagedMappings = [];
+
+        foreach (['has_options', 'required_options', 'minimal_price', 'old_id'] as $key) {
+            $providerManagedMappings['binding-'.$key] = [
+                'external_field_key' => $key,
+                'external_value' => '',
+                'external_frontend_input' => 'text',
+                'external_scope' => 'global',
+                'external_is_required' => false,
+            ];
+            $providerManagedMappings['binding-'.$key.'-filled'] = [
+                'external_field_key' => $key,
+                'external_value' => '1',
+                'external_frontend_input' => 'text',
+                'external_scope' => 'global',
+                'external_is_required' => false,
+            ];
+        }
+
+        $desired = $this->compiler->compileFromSemanticResult(
+            AdobeProductCommandTestFixtures::semanticResult([
+                'mapped_product_values' => $providerManagedMappings,
+                'mapped_variant_values' => [
+                    'binding-desc' => [
+                        'external_field_key' => 'description',
+                        'external_value' => 'Visible text',
+                    ],
+                ],
+            ]),
+        );
+
+        $this->assertSame(['description' => 'Visible text'], $desired->customAttributes);
+        $this->assertSame([], $desired->clearedCustomAttributeKeys);
+        $this->assertSame([], $desired->customAttributeClearIntents);
+    }
+
+    #[Test]
+    public function simple_child_compiler_skips_magento_provider_managed_system_attributes_without_clear_intent(): void
+    {
+        $semantic = AdobeConfigurableCommandTestFixtures::configurableSemanticResult(
+            children: [[
+                'variant_id' => '10',
+                'sku' => 'CHILD-BLUE',
+                'color' => 'blue',
+                'color_index' => '93',
+            ]],
+        );
+
+        $operations = $semantic->operations;
+        foreach ($operations as $index => $operation) {
+            if ($operation->operation !== 'simple_child') {
+                continue;
+            }
+
+            $context = $operation->context;
+            $context['mapped_product_values'] = [
+                'binding-has-options' => [
+                    'external_field_key' => 'has_options',
+                    'external_value' => '',
+                    'external_frontend_input' => 'text',
+                    'external_scope' => 'global',
+                    'external_is_required' => false,
+                ],
+            ];
+
+            $operations[$index] = new AdobeProductExportSemanticOperation('simple_child', $context);
+        }
+
+        $semantic = new AdobeProductExportSemanticResult($semantic->findings, $operations);
+
+        $desired = $this->compiler->compileSimpleChildFromSemanticResult($semantic, '10');
+
+        $this->assertArrayHasKey('color', $desired->customAttributes);
+        $this->assertSame([], $desired->clearedCustomAttributeKeys);
+        $this->assertSame([], $desired->customAttributeClearIntents);
+    }
+
+    #[Test]
+    public function configurable_parent_compiler_never_writes_provider_managed_system_attributes(): void
+    {
+        $semantic = AdobeConfigurableCommandTestFixtures::configurableSemanticResult();
+        $operations = $semantic->operations;
+
+        foreach ($operations as $index => $operation) {
+            if ($operation->operation !== 'configurable_parent') {
+                continue;
+            }
+
+            $context = $operation->context;
+            $context['mapped_product_values'] = [
+                'binding-has-options' => [
+                    'external_field_key' => 'has_options',
+                    'external_value' => '1',
+                ],
+                'binding-minimal-price' => [
+                    'external_field_key' => 'minimal_price',
+                    'external_value' => '',
+                ],
+                'binding-description' => [
+                    'external_field_key' => 'description',
+                    'external_value' => 'Parent text',
+                ],
+            ];
+
+            $operations[$index] = new AdobeProductExportSemanticOperation('configurable_parent', $context);
+        }
+
+        $semantic = new AdobeProductExportSemanticResult($semantic->findings, $operations);
+
+        $desired = (new AdobeConfigurableDesiredStateCompiler(new AdobeConfigurableParentSkuGenerator))->compile(
+            $semantic,
+            'workspace-1',
+            null,
+        );
+
+        $this->assertSame(['description' => 'Parent text'], $desired->parent->customAttributes);
+    }
+
+    #[Test]
     public function comparator_ignores_provider_managed_custom_attribute_keys(): void
     {
         $desired = new AdobeProductDesiredState(
@@ -191,9 +316,45 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
     {
         $policy = new AdobeMagentoAttributeSetMaterializationPolicy;
 
-        foreach (['created_at', 'updated_at', 'has_options', 'required_options'] as $key) {
+        foreach (['created_at', 'updated_at', 'has_options', 'required_options', 'minimal_price', 'old_id'] as $key) {
             $this->assertTrue($policy->isSystemOrExcludedAttribute($key), $key);
         }
+    }
+
+    #[Test]
+    public function comparator_ignores_magento_option_flags_when_only_difference(): void
+    {
+        $desired = new AdobeProductDesiredState(
+            productVariantId: 'variant-1',
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 10.0,
+            priceCurrency: 'UAH',
+            customAttributes: ['description' => 'x'],
+        );
+
+        $observed = new AdobeProductObservedState(
+            entityId: 1,
+            sku: 'SKU-1',
+            name: 'Name',
+            attributeSetId: 4,
+            typeId: 'simple',
+            status: 1,
+            visibility: 4,
+            price: 10.0,
+            weight: null,
+            customAttributes: [
+                'description' => 'x',
+                'has_options' => '0',
+                'required_options' => '0',
+            ],
+        );
+
+        $this->assertTrue($this->comparator->controlledStateMatches($desired, $observed));
     }
 
     #[Test]

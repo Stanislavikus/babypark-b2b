@@ -75,6 +75,10 @@ final class AdobeMagentoAttributeSetMaterializationPolicy
 
     public function isSystemOrExcludedAttribute(string $externalFieldKey): bool
     {
+        if (AdobeProductProviderManagedAttributes::isProviderManaged($externalFieldKey)) {
+            return true;
+        }
+
         if (FieldMappingGlobalScopeExternalKeyPolicy::isGlobalScopeOnly($externalFieldKey)) {
             return true;
         }
