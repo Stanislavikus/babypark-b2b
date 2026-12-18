@@ -8,6 +8,10 @@ final class AdobeProductProviderManagedAttributes
     public const KEYS = [
         'created_at',
         'updated_at',
+        'has_options',
+        'required_options',
+        'minimal_price',
+        'old_id',
     ];
 
     public static function isProviderManaged(string $key): bool

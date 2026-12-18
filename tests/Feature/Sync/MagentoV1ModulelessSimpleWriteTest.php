@@ -538,6 +538,40 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
     }
 
     #[Test]
+    public function remote_magento_option_flags_without_clear_intent_do_not_block_stock_write(): void
+    {
+        $transport = $this->bindTransport(fn () => $this->productResult(77, 100.0, [
+            ['attribute_code' => 'has_options', 'value' => '0'],
+            ['attribute_code' => 'required_options', 'value' => '0'],
+        ]));
+        [$workspace, $account, $variant] = $this->trustedVariant('77');
+
+        $result = $this->execute($workspace, $account->id, $variant->id, contextOverrides: [
+            'mapped_product_values' => [
+                'binding-has-options' => [
+                    'external_field_key' => 'has_options',
+                    'external_value' => '',
+                    'external_frontend_input' => 'text',
+                    'external_scope' => 'global',
+                    'external_is_required' => false,
+                ],
+                'binding-required-options' => [
+                    'external_field_key' => 'required_options',
+                    'external_value' => '',
+                    'external_frontend_input' => 'text',
+                    'external_scope' => 'global',
+                    'external_is_required' => false,
+                ],
+            ],
+        ]);
+
+        $this->assertNotSame('stock_custom_attribute_clear_not_certified', $result->evidence->reasonCode);
+        $this->assertSame(AdobeProductAppliedStateKnowledge::KnownApplied, $result->appliedStateKnowledge);
+        $this->assertSame('stock_state_already_matches', $result->evidence->reasonCode);
+        $this->assertSame(['GET'], $this->methods($transport));
+    }
+
+    #[Test]
     public function uncertified_custom_attribute_clear_with_remote_stale_value_fails_before_put(): void
     {
         $transport = $this->bindTransport(fn () => $this->productResult(77, 100.0, [[
