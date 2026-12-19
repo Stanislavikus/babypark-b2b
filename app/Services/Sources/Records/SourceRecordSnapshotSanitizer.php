@@ -9,6 +9,14 @@ final class SourceRecordSnapshotSanitizer
      */
     private const FORBIDDEN_KEYS = [
         'standard_price',
+        'seller_ids',
+        'variant_seller_ids',
+        'supplier_price',
+        'supplier_prices',
+        'purchase_price',
+        'cost',
+        'cost_price',
+        'margin',
     ];
 
     /**
@@ -20,12 +28,16 @@ final class SourceRecordSnapshotSanitizer
         $filtered = [];
 
         foreach ($payload as $key => $value) {
-            if (in_array($key, self::FORBIDDEN_KEYS, true)) {
+            if ($this->isForbiddenKey($key)) {
                 continue;
             }
 
             if (is_array($value)) {
                 $value = $this->sanitize($value);
+
+                if ($value === []) {
+                    continue;
+                }
             }
 
             $filtered[$key] = $value;
@@ -40,11 +52,28 @@ final class SourceRecordSnapshotSanitizer
     public function containsForbiddenKeys(array $payload): bool
     {
         foreach ($payload as $key => $value) {
-            if (in_array($key, self::FORBIDDEN_KEYS, true)) {
+            if ($this->isForbiddenKey($key)) {
                 return true;
             }
 
             if (is_array($value) && $this->containsForbiddenKeys($value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isForbiddenKey(mixed $key): bool
+    {
+        if (! is_string($key)) {
+            return false;
+        }
+
+        $normalized = mb_strtolower($key);
+
+        foreach (self::FORBIDDEN_KEYS as $forbidden) {
+            if (mb_strtolower($forbidden) === $normalized) {
                 return true;
             }
         }

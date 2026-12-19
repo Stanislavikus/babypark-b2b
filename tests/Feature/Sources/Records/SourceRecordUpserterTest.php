@@ -12,6 +12,7 @@ use App\Models\Workspace;
 use App\Services\ProductStructure\BasicProductStructureReconciler;
 use App\Services\ProductStructure\ProductStructureIdentity;
 use App\Services\Sources\Records\SourceRecordInput;
+use App\Services\Sources\Records\SourceRecordReconciler;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -152,6 +153,28 @@ class SourceRecordUpserterTest extends TestCase
         $this->assertSame('Platform title', $fresh->name);
         $this->assertSame('PLATFORM-SKU', $fresh->sku);
         $this->assertTrue(SourceRecord::withoutWorkspaceScope()->whereKey($record->id)->exists());
+    }
+
+    #[Test]
+    public function missing_record_archived_when_inactive_upsert_returns(): void
+    {
+        $source = $this->odooSource();
+        $reconciler = app(SourceRecordReconciler::class);
+
+        $this->upserter->upsert($source, $this->input('product.template', '16-miss', sku: 'SKU-16'));
+
+        foreach (range(1, 3) as $_) {
+            $reconciler->applyFullListing($source, 'product.template', [], listingComplete: true, missingThreshold: 3);
+        }
+
+        $missing = SourceRecord::withoutWorkspaceScope()->where('external_id', '16-miss')->firstOrFail();
+        $this->assertSame(SourceRecordState::Missing, $missing->source_state);
+
+        $result = $this->upserter->upsert($source, $this->input('product.template', '16-miss', sku: 'SKU-16', active: false));
+
+        $this->assertSame(SourceRecordOutcome::Archived, $result->outcome);
+        $this->assertSame(SourceRecordState::Archived, $result->record->source_state);
+        $this->assertSame(0, $result->record->missing_streak);
     }
 
     #[Test]

@@ -126,4 +126,67 @@ final class SourceRecordConflictDetector
             ->orderBy('id')
             ->each(fn (SourceRecord $record) => $this->applyToRecord($record));
     }
+
+    /**
+     * @param  list<?string>  $skus
+     * @param  list<?string>  $barcodes
+     */
+    public function reapplyPeersForIdentifierKeys(
+        string $workspaceId,
+        string $dataSourceId,
+        string $externalModel,
+        string $excludingRecordId,
+        array $skus,
+        array $barcodes,
+    ): void {
+        $normalizedSkus = [];
+        foreach ($skus as $sku) {
+            if ($sku !== null && $sku !== '') {
+                $normalizedSkus[$sku] = true;
+            }
+        }
+
+        $normalizedBarcodes = [];
+        foreach ($barcodes as $barcode) {
+            if ($barcode !== null && $barcode !== '') {
+                $normalizedBarcodes[$barcode] = true;
+            }
+        }
+
+        if ($normalizedSkus === [] && $normalizedBarcodes === []) {
+            return;
+        }
+
+        $peerIds = SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->where('data_source_id', $dataSourceId)
+            ->where('external_model', $externalModel)
+            ->where('id', '!=', $excludingRecordId)
+            ->where(function ($query) use ($normalizedSkus, $normalizedBarcodes): void {
+                $added = false;
+
+                if ($normalizedSkus !== []) {
+                    $query->whereIn('sku', array_keys($normalizedSkus));
+                    $added = true;
+                }
+
+                if ($normalizedBarcodes !== []) {
+                    if ($added) {
+                        $query->orWhereIn('barcode', array_keys($normalizedBarcodes));
+                    } else {
+                        $query->whereIn('barcode', array_keys($normalizedBarcodes));
+                    }
+                }
+            })
+            ->lockForUpdate()
+            ->pluck('id');
+
+        foreach ($peerIds as $peerId) {
+            $peer = SourceRecord::withoutWorkspaceScope()->whereKey($peerId)->first();
+
+            if ($peer !== null) {
+                $this->applyToRecord($peer);
+            }
+        }
+    }
 }

@@ -127,6 +127,48 @@ class SourceRecordConflictDetectorTest extends TestCase
     }
 
     #[Test]
+    public function peer_sku_duplicate_cleared_when_other_record_changes_sku(): void
+    {
+        $source = $this->source();
+
+        $first = $this->upserter->upsert($source, $this->input('product.template', 'dup-a', sku: 'SHARED-DUP'));
+        $second = $this->upserter->upsert($source, $this->input('product.template', 'dup-b', sku: 'SHARED-DUP'));
+
+        $this->assertSame('sku_duplicate', $first->record->fresh()->conflict_code);
+        $this->assertSame('sku_duplicate', $second->record->conflict_code);
+
+        $this->upserter->upsert($source, $this->input('product.template', 'dup-a', sku: 'UNIQUE-A'));
+
+        $this->assertNull($second->record->fresh()->conflict_code);
+    }
+
+    #[Test]
+    public function peer_sku_duplicate_cleared_when_other_record_archived(): void
+    {
+        $source = $this->source();
+
+        $first = $this->upserter->upsert($source, $this->input('product.template', 'arch-a', sku: 'SHARED-ARCH'));
+        $second = $this->upserter->upsert($source, $this->input('product.template', 'arch-b', sku: 'SHARED-ARCH'));
+
+        $this->assertSame('sku_duplicate', $second->record->fresh()->conflict_code);
+
+        $this->upserter->upsert($source, SourceRecordInput::make(
+            externalModel: 'product.template',
+            externalId: 'arch-a',
+            externalUid: null,
+            parentExternalId: null,
+            sku: 'SHARED-ARCH',
+            barcode: null,
+            active: false,
+            updatedAt: null,
+            significantFields: ['name' => 'Item'],
+            snapshot: ['name' => 'Item'],
+        ));
+
+        $this->assertNull($second->record->fresh()->conflict_code);
+    }
+
+    #[Test]
     public function conflict_priority_prefers_sku_missing_over_duplicates(): void
     {
         $source = $this->source();

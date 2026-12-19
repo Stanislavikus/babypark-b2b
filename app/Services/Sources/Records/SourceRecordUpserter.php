@@ -86,6 +86,8 @@ final class SourceRecordUpserter
 
         $previousHash = $record->source_hash;
         $hashChanged = $previousHash !== $hash;
+        $previousSku = $record->sku;
+        $previousBarcode = $record->barcode;
 
         $record->fill([
             'external_uid' => $input->externalUid,
@@ -103,23 +105,63 @@ final class SourceRecordUpserter
             $record->source_updated_at = $input->updatedAt;
         }
 
-        if ($previousState === SourceRecordState::Missing || $previousState === SourceRecordState::Archived) {
-            if ($input->active) {
-                $record->source_state = SourceRecordState::Active;
-            }
-        } elseif ($input->active) {
-            $record->source_state = SourceRecordState::Active;
-        } else {
-            $record->source_state = SourceRecordState::Archived;
-        }
+        $this->applySourceStateTransition($record, $previousState, $input->active);
 
         $record->save();
 
         $outcome = $this->resolveOutcome($previousState, $input->active, $hashChanged);
 
-        $this->conflictDetector->applyToRecord($record->fresh());
+        $freshRecord = $record->fresh();
+        $this->conflictDetector->applyToRecord($freshRecord);
 
-        return new SourceRecordUpsertResult($outcome, $record->fresh());
+        $stateChanged = $previousState !== $freshRecord->source_state;
+        if (
+            $previousSku !== $freshRecord->sku
+            || $previousBarcode !== $freshRecord->barcode
+            || $stateChanged
+        ) {
+            $this->conflictDetector->reapplyPeersForIdentifierKeys(
+                $workspaceId,
+                (string) $dataSource->id,
+                $input->externalModel,
+                (string) $freshRecord->id,
+                [$previousSku, $freshRecord->sku],
+                [$previousBarcode, $freshRecord->barcode],
+            );
+        }
+
+        return new SourceRecordUpsertResult($outcome, $freshRecord);
+    }
+
+    /**
+     * Applies source_state for an existing record from the incoming active flag.
+     *
+     * - active + active=true → active
+     * - active + active=false → archived (outcome Archived)
+     * - missing + active=true → active (outcome Restored)
+     * - missing + active=false → archived (outcome Archived)
+     * - archived + active=true → active (outcome Restored)
+     * - archived + active=false → archived
+     */
+    private function applySourceStateTransition(
+        SourceRecord $record,
+        SourceRecordState $previousState,
+        bool $active,
+    ): void {
+        if ($active) {
+            if ($previousState !== SourceRecordState::Active) {
+                $record->source_state = SourceRecordState::Active;
+            }
+
+            return;
+        }
+
+        if (
+            $previousState === SourceRecordState::Active
+            || $previousState === SourceRecordState::Missing
+        ) {
+            $record->source_state = SourceRecordState::Archived;
+        }
     }
 
     private function resolveOutcome(
@@ -131,7 +173,10 @@ final class SourceRecordUpserter
             return SourceRecordOutcome::Restored;
         }
 
-        if (! $active && $previousState === SourceRecordState::Active) {
+        if (
+            ! $active
+            && ($previousState === SourceRecordState::Active || $previousState === SourceRecordState::Missing)
+        ) {
             return SourceRecordOutcome::Archived;
         }
 

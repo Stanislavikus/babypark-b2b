@@ -17,6 +17,17 @@ final class SourceCursorStore
             $workspaceId = (string) $dataSource->workspace_id;
             $now = Carbon::now();
 
+            SourceSyncCursor::withoutWorkspaceScope()->insertOrIgnore([
+                'id' => Str::uuid()->toString(),
+                'workspace_id' => $workspaceId,
+                'data_source_id' => $dataSource->id,
+                'scope' => $scope,
+                'state' => SourceSyncCursorState::Idle->value,
+                'lock_token' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
             $cursorRow = SourceSyncCursor::withoutWorkspaceScope()
                 ->where('workspace_id', $workspaceId)
                 ->where('data_source_id', $dataSource->id)
