@@ -148,6 +148,11 @@ class Product extends Model
         return $this->hasMany(ProductSourceCategory::class);
     }
 
+    public function sourceRecords(): HasMany
+    {
+        return $this->hasMany(SourceRecord::class);
+    }
+
     public function brand(): BelongsTo
     {
         return $this->belongsTo(Brand::class);

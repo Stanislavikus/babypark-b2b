@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\SourceRecordState;
+use App\Support\Workspace\BelongsToWorkspace;
+use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+final class SourceRecord extends Model
+{
+    use BelongsToWorkspace;
+    use HasFactory;
+    use HasUuids;
+
+    protected $fillable = [
+        'workspace_id',
+        'data_source_id',
+        'external_model',
+        'external_id',
+        'external_uid',
+        'parent_external_id',
+        'product_id',
+        'product_variant_id',
+        'sku',
+        'barcode',
+        'source_state',
+        'conflict_code',
+        'source_updated_at',
+        'source_hash',
+        'source_snapshot',
+        'accepted_hash',
+        'accepted_snapshot',
+        'first_seen_at',
+        'last_seen_at',
+        'last_synced_at',
+        'missing_streak',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'source_state' => SourceRecordState::class,
+            'source_snapshot' => 'array',
+            'accepted_snapshot' => 'array',
+            'source_updated_at' => 'datetime',
+            'first_seen_at' => 'datetime',
+            'last_seen_at' => 'datetime',
+            'last_synced_at' => 'datetime',
+            'missing_streak' => 'integer',
+        ];
+    }
+
+    public function workspace(): BelongsTo
+    {
+        return $this->belongsTo(Workspace::class);
+    }
+
+    public function dataSource(): BelongsTo
+    {
+        return $this->belongsTo(DataSource::class);
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
+    }
+
+    public function productVariant(): BelongsTo
+    {
+        return $this->belongsTo(ProductVariant::class);
+    }
+}

@@ -65,4 +65,14 @@ final class DataSource extends Model
     {
         return $this->hasMany(Product::class);
     }
+
+    public function sourceRecords(): HasMany
+    {
+        return $this->hasMany(SourceRecord::class);
+    }
+
+    public function sourceSyncCursors(): HasMany
+    {
+        return $this->hasMany(SourceSyncCursor::class);
+    }
 }
