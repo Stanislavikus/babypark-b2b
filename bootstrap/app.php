@@ -13,6 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withSchedule(function ($schedule) {
         $schedule->command('reservations:expire')->everyMinute()->withoutOverlapping();
         $schedule->command('connectors:dispatch-adobe-magento-structure-refresh')->everyTwoHours();
+        $schedule->command('sources:odoo-read-due')->everyFifteenMinutes()->withoutOverlapping();
+        $schedule->command('sources:odoo-reconcile-all')->dailyAt('03:10');
     })
     ->withMiddleware(function (Middleware $middleware) {
         //

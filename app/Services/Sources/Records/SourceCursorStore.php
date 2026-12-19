@@ -33,7 +33,10 @@ final class SourceCursorStore
                 return null;
             }
 
-            if ($cursorRow->state === SourceSyncCursorState::AuthFailed) {
+            if (
+                $cursorRow->state === SourceSyncCursorState::AuthFailed
+                || $cursorRow->state === SourceSyncCursorState::Paused
+            ) {
                 return null;
             }
 

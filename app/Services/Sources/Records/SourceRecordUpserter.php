@@ -2,6 +2,7 @@
 
 namespace App\Services\Sources\Records;
 
+use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordOutcome;
 use App\Enums\SourceRecordState;
 use App\Models\DataSource;
@@ -76,6 +77,7 @@ final class SourceRecordUpserter
                 'last_seen_at' => $now,
                 'last_synced_at' => $now,
                 'missing_streak' => 0,
+                'intake_state' => $input->intakeStateOnCreate ?? SourceRecordIntakeState::Queued,
             ]);
 
             $this->conflictDetector->applyToRecord($record->fresh());
