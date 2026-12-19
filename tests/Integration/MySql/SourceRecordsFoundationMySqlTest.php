@@ -319,6 +319,80 @@ final class SourceRecordsFoundationMySqlTest extends TestCase
         }
     }
 
+    #[Test]
+    public function parallel_cursor_acquire_on_existing_row_grants_single_token(): void
+    {
+        Artisan::call('migrate:fresh');
+        $this->seed(WorkspaceSeeder::class);
+
+        $workspaceId = (string) DB::table('workspaces')->where('is_default', true)->value('id');
+        $sourceId = (string) Str::uuid();
+
+        DB::table('data_sources')->insert([
+            'id' => $sourceId,
+            'workspace_id' => $workspaceId,
+            'code' => 'odoo-cursor-existing',
+            'type' => 'odoo',
+            'name' => 'Odoo',
+            'sort_order' => 0,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $worker = base_path('tests/Support/SourceCursorAcquireConcurrencyWorker.php');
+
+        for ($i = 0; $i < self::PARALLEL_CURSOR_ACQUIRE_ITERATIONS; $i++) {
+            $scope = 'product.template.existing.'.$i;
+
+            DB::table('source_sync_cursors')->insert([
+                'id' => (string) Str::uuid(),
+                'workspace_id' => $workspaceId,
+                'data_source_id' => $sourceId,
+                'scope' => $scope,
+                'state' => 'idle',
+                'lock_token' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $ipcDir = sys_get_temp_dir().'/sr-cursor-existing-'.$i.'-'.uniqid('', true);
+            if (! mkdir($ipcDir) && ! is_dir($ipcDir)) {
+                $this->fail('Could not create IPC directory.');
+            }
+
+            $resultA = $ipcDir.'/a.json';
+            $resultB = $ipcDir.'/b.json';
+
+            $processA = new Process([PHP_BINARY, $worker, $workspaceId, $sourceId, $scope, $resultA], base_path());
+            $processB = new Process([PHP_BINARY, $worker, $workspaceId, $sourceId, $scope, $resultB], base_path());
+            $processA->setTimeout(120);
+            $processB->setTimeout(120);
+
+            $processA->start();
+            $processB->start();
+
+            $processA->wait();
+            $processB->wait();
+
+            $this->assertTrue($processA->isSuccessful(), $processA->getErrorOutput());
+            $this->assertTrue($processB->isSuccessful(), $processB->getErrorOutput());
+
+            $payloadA = json_decode((string) file_get_contents($resultA), true, flags: JSON_THROW_ON_ERROR);
+            $payloadB = json_decode((string) file_get_contents($resultB), true, flags: JSON_THROW_ON_ERROR);
+
+            $this->assertSame(1, (int) ($payloadA['count'] ?? 0), "iteration {$i}");
+            $this->assertSame(1, (int) ($payloadB['count'] ?? 0), "iteration {$i}");
+
+            $tokenA = $payloadA['token'] ?? null;
+            $tokenB = $payloadB['token'] ?? null;
+            $this->assertTrue(
+                ($tokenA !== null && $tokenB === null) || ($tokenA === null && $tokenB !== null),
+                "iteration {$i}: expected exactly one acquire token",
+            );
+        }
+    }
+
     private function insertWorkspaceBProduct(string $workspaceB): int
     {
         $productTypeId = ProductStructureIdentity::basicProductTypeId($workspaceB);

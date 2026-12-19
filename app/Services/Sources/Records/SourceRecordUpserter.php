@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
 
 final class SourceRecordUpserter
 {
+    /** Laravel retries the whole transaction on InnoDB deadlock (1213) up to this many attempts. */
+    private const TRANSACTION_ATTEMPTS = 5;
+
     public function __construct(
         private readonly SourceRecordHasher $hasher,
         private readonly SourceRecordConflictDetector $conflictDetector,
@@ -20,9 +23,9 @@ final class SourceRecordUpserter
     public function upsert(DataSource $dataSource, SourceRecordInput $input): SourceRecordUpsertResult
     {
         try {
-            return DB::transaction(fn (): SourceRecordUpsertResult => $this->upsertWithinTransaction($dataSource, $input, false));
+            return DB::transaction(fn (): SourceRecordUpsertResult => $this->upsertWithinTransaction($dataSource, $input, false), self::TRANSACTION_ATTEMPTS);
         } catch (UniqueConstraintViolationException) {
-            return DB::transaction(fn (): SourceRecordUpsertResult => $this->upsertWithinTransaction($dataSource, $input, true));
+            return DB::transaction(fn (): SourceRecordUpsertResult => $this->upsertWithinTransaction($dataSource, $input, true), self::TRANSACTION_ATTEMPTS);
         }
     }
 

@@ -11,22 +11,16 @@ use Illuminate\Support\Str;
 
 final class SourceCursorStore
 {
+    /** Laravel retries the whole transaction on InnoDB deadlock (1213) up to this many attempts. */
+    private const TRANSACTION_ATTEMPTS = 5;
+
     public function acquire(DataSource $dataSource, string $scope, int $ttlSeconds = 300): ?string
     {
+        $this->ensureRowExists($dataSource, $scope);
+
         return DB::transaction(function () use ($dataSource, $scope, $ttlSeconds): ?string {
             $workspaceId = (string) $dataSource->workspace_id;
             $now = Carbon::now();
-
-            SourceSyncCursor::withoutWorkspaceScope()->insertOrIgnore([
-                'id' => Str::uuid()->toString(),
-                'workspace_id' => $workspaceId,
-                'data_source_id' => $dataSource->id,
-                'scope' => $scope,
-                'state' => SourceSyncCursorState::Idle->value,
-                'lock_token' => null,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
 
             $cursorRow = SourceSyncCursor::withoutWorkspaceScope()
                 ->where('workspace_id', $workspaceId)
@@ -36,19 +30,7 @@ final class SourceCursorStore
                 ->first();
 
             if ($cursorRow === null) {
-                $token = Str::random(40);
-
-                SourceSyncCursor::withoutWorkspaceScope()->create([
-                    'workspace_id' => $workspaceId,
-                    'data_source_id' => $dataSource->id,
-                    'scope' => $scope,
-                    'state' => SourceSyncCursorState::Running,
-                    'last_attempt_at' => $now,
-                    'lock_token' => $token,
-                    'locked_until' => $now->copy()->addSeconds($ttlSeconds),
-                ]);
-
-                return $token;
+                return null;
             }
 
             if ($cursorRow->state === SourceSyncCursorState::AuthFailed) {
@@ -73,7 +55,41 @@ final class SourceCursorStore
             $cursorRow->save();
 
             return $token;
-        });
+        }, self::TRANSACTION_ATTEMPTS);
+    }
+
+    /**
+     * Creates the idle cursor row without holding InnoDB locks: a plain existence check first
+     * (no INSERT IGNORE shared lock in the steady state), then INSERT IGNORE outside the locking
+     * transaction (autocommit), so concurrent first acquires and steady-state acquires both
+     * serialize on SELECT ... FOR UPDATE instead of deadlocking.
+     */
+    private function ensureRowExists(DataSource $dataSource, string $scope): void
+    {
+        $workspaceId = (string) $dataSource->workspace_id;
+
+        $exists = SourceSyncCursor::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->where('data_source_id', $dataSource->id)
+            ->where('scope', $scope)
+            ->exists();
+
+        if ($exists) {
+            return;
+        }
+
+        $now = Carbon::now();
+
+        SourceSyncCursor::withoutWorkspaceScope()->insertOrIgnore([
+            'id' => Str::uuid()->toString(),
+            'workspace_id' => $workspaceId,
+            'data_source_id' => $dataSource->id,
+            'scope' => $scope,
+            'state' => SourceSyncCursorState::Idle->value,
+            'lock_token' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
     }
 
     /**

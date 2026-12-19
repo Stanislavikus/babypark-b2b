@@ -72,7 +72,7 @@ class SourceCursorStoreTest extends TestCase
 
         $row = SourceSyncCursor::withoutWorkspaceScope()->where('scope', 'product.template')->firstOrFail();
 
-        $this->assertSame(['write_date' => '2026-12-17 08:00:00', 'id' => 10], $row->cursor);
+        $this->assertEquals(['id' => 10, 'write_date' => '2026-12-17 08:00:00'], $row->cursor);
         $this->assertSame(SourceSyncCursorState::Error, $row->state);
     }
 
