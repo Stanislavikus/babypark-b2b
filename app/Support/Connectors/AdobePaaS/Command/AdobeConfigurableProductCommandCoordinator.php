@@ -329,6 +329,7 @@ final class AdobeConfigurableProductCommandCoordinator
             status: 2,
             visibility: $parent->visibility,
             customAttributes: $parent->customAttributes,
+            writeStatus: $parent->writeStatus,
         );
         $state = new AdobeConfigurableDesiredState(
             productId: $input->desiredState->productId,

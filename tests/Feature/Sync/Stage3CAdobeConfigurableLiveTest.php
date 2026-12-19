@@ -15,6 +15,7 @@ use App\Models\ProductVariant;
 use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
+use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportLiveCapability;
@@ -25,6 +26,7 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkCommandEx
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableChildLinkDesiredState;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableCommandEvidence;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableCommandInput;
+use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableDesiredState;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableDesiredStateCompiler;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableInactiveLinkedVariantLifecycleExecutor;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableOptionCommandExecutor;
@@ -51,7 +53,9 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeProductStockSimpleWriteExecuto
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductWriteAccessClassification;
 use App\Support\Connectors\AdobePaaS\Command\ConservativeAdobeProductOwnershipTrustPolicy;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use App\Support\Connectors\OAuth1\OAuth1Credentials;
 use App\Support\Connectors\OAuth1\OAuth1RequestSigner;
+use App\Support\Connectors\OAuth1\OAuth1SigningContext;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
@@ -229,6 +233,68 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
         $payload = json_decode($encoded, true);
 
         $this->assertArrayNotHasKey('price', $payload['product']);
+    }
+
+    #[Test]
+    public function configurable_resume_core_parent_update_omits_status_when_source_owns_status(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        [$product] = $this->createConfigurableProduct($workspace, 'CFG-SOURCE-STATUS');
+        $input = $this->inputWithParentWriteStatus(
+            $this->configurableInput($workspace, $account, $product),
+            false,
+        );
+
+        $coreInput = $this->disabledCoreInputFromCoordinator($input);
+
+        $this->assertSame(2, $coreInput->desiredState->parent->status);
+        $this->assertFalse($coreInput->desiredState->parent->writeStatus);
+
+        $factory = new AdobeProductCommandRequestFactory(new OAuth1RequestSigner);
+        $request = $factory->buildPutParent(
+            new AdobePaaSRequestContext(
+                baseUrl: 'https://shop.example.com',
+                storeCode: 'default',
+                credentials: new OAuth1Credentials('ck', 'cs', 'at', 'ts'),
+            ),
+            $coreInput->desiredState->parent,
+            new OAuth1SigningContext('nonce', 1_700_000_000),
+        );
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('status', $payload['product']);
+    }
+
+    #[Test]
+    public function configurable_resume_core_parent_update_writes_disabled_status_when_platform_owns_status(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        [$product] = $this->createConfigurableProduct($workspace, 'CFG-PLATFORM-STATUS');
+        $input = $this->inputWithParentWriteStatus(
+            $this->configurableInput($workspace, $account, $product),
+            true,
+        );
+
+        $coreInput = $this->disabledCoreInputFromCoordinator($input);
+
+        $this->assertSame(2, $coreInput->desiredState->parent->status);
+        $this->assertTrue($coreInput->desiredState->parent->writeStatus);
+
+        $factory = new AdobeProductCommandRequestFactory(new OAuth1RequestSigner);
+        $request = $factory->buildPutParent(
+            new AdobePaaSRequestContext(
+                baseUrl: 'https://shop.example.com',
+                storeCode: 'default',
+                credentials: new OAuth1Credentials('ck', 'cs', 'at', 'ts'),
+            ),
+            $coreInput->desiredState->parent,
+            new OAuth1SigningContext('nonce', 1_700_000_000),
+        );
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $payload['product']['status']);
     }
 
     #[Test]
@@ -3030,6 +3096,53 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
         $this->assertSame(2, $desired->createParent?->status);
         $this->assertSame(93, $desired->createParent?->customAttributes['color']);
         $this->assertSame(['color'], $desired->bootstrapAttributeCodes);
+    }
+
+    private function disabledCoreInputFromCoordinator(AdobeConfigurableCommandInput $input): AdobeConfigurableCommandInput
+    {
+        $coordinator = (new \ReflectionClass(AdobeConfigurableProductCommandCoordinator::class))
+            ->newInstanceWithoutConstructor();
+        $method = new \ReflectionMethod($coordinator, 'disabledCoreInput');
+        $method->setAccessible(true);
+
+        return $method->invoke($coordinator, $input);
+    }
+
+    private function inputWithParentWriteStatus(AdobeConfigurableCommandInput $input, bool $writeStatus): AdobeConfigurableCommandInput
+    {
+        $parent = $input->desiredState->parent;
+        $rewrittenParent = new AdobeProductParentDesiredState(
+            productId: $parent->productId,
+            sku: $parent->sku,
+            name: $parent->name,
+            attributeSetId: $parent->attributeSetId,
+            typeId: $parent->typeId,
+            status: $parent->status,
+            visibility: $parent->visibility,
+            customAttributes: $parent->customAttributes,
+            writeStatus: $writeStatus,
+        );
+
+        $desiredState = new AdobeConfigurableDesiredState(
+            productId: $input->desiredState->productId,
+            parentSku: $input->desiredState->parentSku,
+            parent: $rewrittenParent,
+            options: $input->desiredState->options,
+            activeChildVariantIds: $input->desiredState->activeChildVariantIds,
+            childLinks: $input->desiredState->childLinks,
+            createParent: $input->desiredState->createParent,
+            bootstrapAttributeCodes: $input->desiredState->bootstrapAttributeCodes,
+        );
+
+        return new AdobeConfigurableCommandInput(
+            workspaceId: $input->workspaceId,
+            connectorAccountId: $input->connectorAccountId,
+            semanticResult: $input->semanticResult,
+            desiredState: $desiredState,
+            adobeBaseCurrency: $input->adobeBaseCurrency,
+            metadata: $input->metadata,
+            consequentialWriteGate: $input->consequentialWriteGate,
+        );
     }
 
     /**

@@ -204,6 +204,7 @@ final class AdobeProductEntityTrustIntentResolver
             status: $compiled->parent->status,
             visibility: $compiled->parent->visibility,
             customAttributes: $compiled->parent->customAttributes,
+            writeStatus: $compiled->parent->writeStatus,
         );
 
         return new AdobeConfigurableDesiredState(
