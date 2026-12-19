@@ -97,67 +97,73 @@ final class SourceCursorStore
      */
     public function advance(DataSource $dataSource, string $scope, string $token, ?array $cursor): bool
     {
-        $row = $this->findScoped($dataSource, $scope);
+        return DB::transaction(function () use ($dataSource, $scope, $token, $cursor): bool {
+            $row = $this->lockScopedRow($dataSource, $scope);
 
-        if ($row === null || $row->lock_token !== $token) {
-            return false;
-        }
+            if ($row === null || $row->lock_token !== $token) {
+                return false;
+            }
 
-        $now = Carbon::now();
-        $row->fill([
-            'cursor' => $cursor,
-            'state' => SourceSyncCursorState::Idle,
-            'last_success_at' => $now,
-            'lock_token' => null,
-            'locked_until' => null,
-            'last_error_code' => null,
-            'last_error_message' => null,
-        ]);
-        $row->save();
+            $now = Carbon::now();
+            $row->fill([
+                'cursor' => $cursor,
+                'state' => SourceSyncCursorState::Idle,
+                'last_success_at' => $now,
+                'lock_token' => null,
+                'locked_until' => null,
+                'last_error_code' => null,
+                'last_error_message' => null,
+            ]);
+            $row->save();
 
-        return true;
+            return true;
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     public function fail(DataSource $dataSource, string $scope, string $token, string $code, string $message): bool
     {
-        $row = $this->findScoped($dataSource, $scope);
+        return DB::transaction(function () use ($dataSource, $scope, $token, $code, $message): bool {
+            $row = $this->lockScopedRow($dataSource, $scope);
 
-        if ($row === null || $row->lock_token !== $token) {
-            return false;
-        }
+            if ($row === null || $row->lock_token !== $token) {
+                return false;
+            }
 
-        $now = Carbon::now();
-        $state = $code === 'auth_failed'
-            ? SourceSyncCursorState::AuthFailed
-            : SourceSyncCursorState::Error;
+            $now = Carbon::now();
+            $state = $code === 'auth_failed'
+                ? SourceSyncCursorState::AuthFailed
+                : SourceSyncCursorState::Error;
 
-        $row->fill([
-            'state' => $state,
-            'last_error_at' => $now,
-            'last_error_code' => mb_substr($code, 0, 64),
-            'last_error_message' => mb_substr($message, 0, 500),
-            'lock_token' => null,
-            'locked_until' => null,
-        ]);
-        $row->save();
+            $row->fill([
+                'state' => $state,
+                'last_error_at' => $now,
+                'last_error_code' => mb_substr($code, 0, 64),
+                'last_error_message' => mb_substr($message, 0, 500),
+                'lock_token' => null,
+                'locked_until' => null,
+            ]);
+            $row->save();
 
-        return true;
+            return true;
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     public function resume(DataSource $dataSource, string $scope): void
     {
-        $row = $this->findScoped($dataSource, $scope);
+        DB::transaction(function () use ($dataSource, $scope): void {
+            $row = $this->lockScopedRow($dataSource, $scope);
 
-        if ($row === null) {
-            return;
-        }
+            if ($row === null) {
+                return;
+            }
 
-        if ($row->state !== SourceSyncCursorState::AuthFailed) {
-            return;
-        }
+            if ($row->state !== SourceSyncCursorState::AuthFailed) {
+                return;
+            }
 
-        $row->state = SourceSyncCursorState::Idle;
-        $row->save();
+            $row->state = SourceSyncCursorState::Idle;
+            $row->save();
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     /**
@@ -197,6 +203,16 @@ final class SourceCursorStore
             ->where('workspace_id', $dataSource->workspace_id)
             ->where('data_source_id', $dataSource->id)
             ->where('scope', $scope)
+            ->first();
+    }
+
+    private function lockScopedRow(DataSource $dataSource, string $scope): ?SourceSyncCursor
+    {
+        return SourceSyncCursor::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('scope', $scope)
+            ->lockForUpdate()
             ->first();
     }
 }

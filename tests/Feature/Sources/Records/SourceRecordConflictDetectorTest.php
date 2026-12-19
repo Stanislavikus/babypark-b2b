@@ -143,6 +143,22 @@ class SourceRecordConflictDetectorTest extends TestCase
     }
 
     #[Test]
+    public function peer_ean_duplicate_cleared_when_other_record_changes_barcode(): void
+    {
+        $source = $this->source();
+
+        $first = $this->upserter->upsert($source, $this->input('product.template', 'ean-a', sku: 'SKU-EAN-A', barcode: 'SHARED-EAN'));
+        $second = $this->upserter->upsert($source, $this->input('product.template', 'ean-b', sku: 'SKU-EAN-B', barcode: 'SHARED-EAN'));
+
+        $this->assertSame('ean_duplicate', $first->record->fresh()->conflict_code);
+        $this->assertSame('ean_duplicate', $second->record->fresh()->conflict_code);
+
+        $this->upserter->upsert($source, $this->input('product.template', 'ean-a', sku: 'SKU-EAN-A', barcode: 'UNIQUE-EAN'));
+
+        $this->assertNull($second->record->fresh()->conflict_code);
+    }
+
+    #[Test]
     public function peer_sku_duplicate_cleared_when_other_record_archived(): void
     {
         $source = $this->source();

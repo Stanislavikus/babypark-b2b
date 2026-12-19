@@ -92,6 +92,61 @@ class SourceCursorStoreTest extends TestCase
     }
 
     #[Test]
+    public function advance_with_stale_token_after_reacquire_does_not_touch_new_lease(): void
+    {
+        $source = $this->source();
+        $scope = 'product.template.stale-advance';
+
+        SourceSyncCursor::withoutWorkspaceScope()->create([
+            'workspace_id' => $source->workspace_id,
+            'data_source_id' => $source->id,
+            'scope' => $scope,
+            'cursor' => ['write_date' => '2026-12-17 08:00:00', 'id' => 10],
+            'state' => SourceSyncCursorState::Idle,
+        ]);
+
+        $tokenA = $this->store->acquire($source, $scope, 60);
+        $this->assertNotNull($tokenA);
+
+        SourceSyncCursor::withoutWorkspaceScope()
+            ->where('scope', $scope)
+            ->update(['locked_until' => now()->subSecond()]);
+
+        $tokenB = $this->store->acquire($source, $scope, 60);
+        $this->assertNotNull($tokenB);
+
+        $this->assertFalse($this->store->advance($source, $scope, (string) $tokenA, ['id' => 99]));
+
+        $row = SourceSyncCursor::withoutWorkspaceScope()->where('scope', $scope)->firstOrFail();
+        $this->assertSame($tokenB, $row->lock_token);
+        $this->assertSame(SourceSyncCursorState::Running, $row->state);
+        $this->assertEquals(['id' => 10, 'write_date' => '2026-12-17 08:00:00'], $row->cursor);
+    }
+
+    #[Test]
+    public function fail_with_stale_token_after_reacquire_does_not_touch_new_lease(): void
+    {
+        $source = $this->source();
+        $scope = 'product.template.stale-fail';
+
+        $tokenA = $this->store->acquire($source, $scope, 60);
+        $this->assertNotNull($tokenA);
+
+        SourceSyncCursor::withoutWorkspaceScope()
+            ->where('scope', $scope)
+            ->update(['locked_until' => now()->subSecond()]);
+
+        $tokenB = $this->store->acquire($source, $scope, 60);
+        $this->assertNotNull($tokenB);
+
+        $this->assertFalse($this->store->fail($source, $scope, (string) $tokenA, 'network', 'timeout'));
+
+        $row = SourceSyncCursor::withoutWorkspaceScope()->where('scope', $scope)->firstOrFail();
+        $this->assertSame($tokenB, $row->lock_token);
+        $this->assertSame(SourceSyncCursorState::Running, $row->state);
+    }
+
+    #[Test]
     public function expired_lock_allows_new_acquire(): void
     {
         Carbon::setTestNow('2026-12-18 10:00:00');

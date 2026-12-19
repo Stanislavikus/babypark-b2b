@@ -3,7 +3,9 @@
 namespace Tests\Integration\MySql;
 
 use App\Enums\DataSourceType;
+use App\Models\DataSource;
 use App\Services\ProductStructure\ProductStructureIdentity;
+use App\Services\Sources\Records\SourceCursorStore;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -391,6 +393,76 @@ final class SourceRecordsFoundationMySqlTest extends TestCase
                 "iteration {$i}: expected exactly one acquire token",
             );
         }
+    }
+
+    #[Test]
+    public function cursor_advance_and_fail_lock_row_inside_transaction(): void
+    {
+        $workspaceId = (string) DB::table('workspaces')->where('is_default', true)->value('id');
+        $sourceId = (string) Str::uuid();
+
+        DB::table('data_sources')->insert([
+            'id' => $sourceId,
+            'workspace_id' => $workspaceId,
+            'code' => 'odoo-cursor-lock-inspect',
+            'type' => DataSourceType::Odoo->value,
+            'name' => 'Odoo',
+            'sort_order' => 0,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $dataSource = DataSource::withoutWorkspaceScope()->whereKey($sourceId)->firstOrFail();
+        $store = app(SourceCursorStore::class);
+        $scope = 'product.template.lock-inspect';
+
+        $seenAdvanceLockInTransaction = false;
+        $seenFailLockInTransaction = false;
+        $watchAdvance = false;
+        $watchFail = false;
+
+        DB::listen(function ($query) use (
+            &$seenAdvanceLockInTransaction,
+            &$seenFailLockInTransaction,
+            &$watchAdvance,
+            &$watchFail,
+        ): void {
+            if ($query->connection->transactionLevel() <= 0) {
+                return;
+            }
+
+            $sql = strtolower($query->sql);
+
+            if (! str_contains($sql, 'for update') || ! str_contains($sql, 'source_sync_cursors')) {
+                return;
+            }
+
+            if ($watchAdvance) {
+                $seenAdvanceLockInTransaction = true;
+            }
+
+            if ($watchFail) {
+                $seenFailLockInTransaction = true;
+            }
+        });
+
+        $token = $store->acquire($dataSource, $scope, 120);
+        $this->assertNotNull($token);
+
+        $watchAdvance = true;
+        $this->assertTrue($store->advance($dataSource, $scope, (string) $token, ['id' => 1, 'write_date' => '2026-12-19']));
+        $watchAdvance = false;
+
+        $token = $store->acquire($dataSource, $scope, 120);
+        $this->assertNotNull($token);
+
+        $watchFail = true;
+        $this->assertTrue($store->fail($dataSource, $scope, (string) $token, 'network', 'timeout'));
+        $watchFail = false;
+
+        $this->assertTrue($seenAdvanceLockInTransaction);
+        $this->assertTrue($seenFailLockInTransaction);
     }
 
     private function insertWorkspaceBProduct(string $workspaceB): int
