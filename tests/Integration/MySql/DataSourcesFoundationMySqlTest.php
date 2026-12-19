@@ -34,7 +34,16 @@ final class DataSourcesFoundationMySqlTest extends TestCase
         $this->assertTrue(Schema::hasTable('data_sources'));
         $this->assertTrue(Schema::hasTable('source_categories'));
         $this->assertTrue(Schema::hasTable('product_source_categories'));
+        $this->assertTrue(Schema::hasTable('source_records'));
+        $this->assertTrue(Schema::hasTable('source_sync_cursors'));
         $this->assertTrue(Schema::hasColumn('products', 'data_source_id'));
+
+        Artisan::call('migrate:rollback', [
+            '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
+        ]);
+
+        $this->assertFalse(Schema::hasTable('source_sync_cursors'));
+        $this->assertFalse(Schema::hasTable('source_records'));
 
         Artisan::call('migrate:rollback', [
             '--path' => 'database/migrations/2026_12_16_200000_create_data_sources_foundation.php',
@@ -49,8 +58,14 @@ final class DataSourcesFoundationMySqlTest extends TestCase
             '--path' => 'database/migrations/2026_12_16_200000_create_data_sources_foundation.php',
         ]);
 
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
+        ]);
+
         $this->assertTrue(Schema::hasTable('data_sources'));
         $this->assertTrue(Schema::hasColumn('products', 'data_source_id'));
+        $this->assertTrue(Schema::hasTable('source_records'));
+        $this->assertTrue(Schema::hasTable('source_sync_cursors'));
     }
 
     #[Test]
