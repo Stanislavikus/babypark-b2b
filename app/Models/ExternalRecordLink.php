@@ -109,6 +109,16 @@ class ExternalRecordLink extends Model
         return $this->hasMerchantConfirmedTrust() || $this->hasPlatformCreatedTrust();
     }
 
+    public function isMarkedDeletedInRemote(): bool
+    {
+        return $this->remote_catalog_presence === ExternalRecordLinkRemoteCatalogPresence::DeletedInRemote;
+    }
+
+    public function hasActiveTrustedIdentity(): bool
+    {
+        return $this->hasTrustedIdentity() && ! $this->isMarkedDeletedInRemote();
+    }
+
     private function assertValidSubject(): void
     {
         $hasProduct = $this->product_id !== null;

@@ -11,6 +11,7 @@ final class AdobeProductPlatformCreatedLinkPersister
 {
     public function __construct(
         private readonly AdobeProductExternalRecordLinkGuard $linkGuard,
+        private readonly AdobeProductRemoteDeleteLinkPresencePersister $presencePersister,
     ) {}
 
     public function persistVariantLink(
@@ -58,12 +59,10 @@ final class AdobeProductPlatformCreatedLinkPersister
             $existing = $subjectLinks->first();
 
             if ($existing instanceof ExternalRecordLink) {
-                if (
-                    $existing->hasTrustedIdentity()
-                    && (string) $existing->external_identifier === $sku
-                    && (string) $existing->external_record_discriminator === (string) $logicalEntityId
-                ) {
-                    return $existing;
+                $rebound = $this->rebindDeletedInRemoteLink($existing, $sku, $logicalEntityId);
+
+                if ($rebound !== null) {
+                    return $rebound;
                 }
 
                 throw new AdobeProductPlatformCreatedLinkPersistenceException('platform_created_subject_link_conflict');
@@ -139,11 +138,10 @@ final class AdobeProductPlatformCreatedLinkPersister
             $existing = $subjectLinks->first();
 
             if ($existing instanceof ExternalRecordLink) {
-                if ($existing->hasTrustedIdentity()
-                    && (string) $existing->external_identifier === $sku
-                    && (string) $existing->external_record_discriminator === (string) $logicalEntityId
-                ) {
-                    return $existing;
+                $rebound = $this->rebindDeletedInRemoteLink($existing, $sku, $logicalEntityId);
+
+                if ($rebound !== null) {
+                    return $rebound;
                 }
 
                 throw new AdobeProductPlatformCreatedLinkPersistenceException('platform_created_subject_link_conflict');
@@ -179,5 +177,35 @@ final class AdobeProductPlatformCreatedLinkPersister
                 'established_at' => now(),
             ]);
         }, 3);
+    }
+
+    private function rebindDeletedInRemoteLink(
+        ExternalRecordLink $existing,
+        string $sku,
+        int $logicalEntityId,
+    ): ?ExternalRecordLink {
+        if (
+            $existing->hasActiveTrustedIdentity()
+            && (string) $existing->external_identifier === $sku
+            && (string) $existing->external_record_discriminator === (string) $logicalEntityId
+        ) {
+            return $existing;
+        }
+
+        if (! $existing->isMarkedDeletedInRemote() || ! $existing->hasTrustedIdentity()) {
+            return null;
+        }
+
+        $existing->forceFill([
+            'external_identifier' => $sku,
+            'external_record_discriminator' => (string) $logicalEntityId,
+            'trust_origin' => ExternalRecordLinkTrustOrigin::PlatformCreated->value,
+            'established_by_workspace_user_id' => null,
+            'established_at' => now(),
+        ])->save();
+
+        $this->presencePersister->clearDeletedInRemote($existing);
+
+        return $existing->refresh();
     }
 }

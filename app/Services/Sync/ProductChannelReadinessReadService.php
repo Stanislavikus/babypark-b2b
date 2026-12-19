@@ -28,7 +28,9 @@ final class ProductChannelReadinessReadService
      *   platform:string,
      *   status_label:string,
      *   details:list<string>,
-     *   classification_ready:?bool
+     *   classification_ready:?bool,
+     *   deleted_in_magento:bool,
+     *   actions:list<string>
      * }>
      */
     public function rows(Product $product): array
@@ -62,6 +64,8 @@ final class ProductChannelReadinessReadService
                     'status_label' => 'Додано до каналу',
                     'details' => [],
                     'classification_ready' => null,
+                    'deleted_in_magento' => false,
+                    'actions' => [],
                 ];
 
                 continue;
@@ -79,7 +83,9 @@ final class ProductChannelReadinessReadService
      *   platform:string,
      *   status_label:string,
      *   details:list<string>,
-     *   classification_ready:bool
+     *   classification_ready:bool,
+     *   deleted_in_magento:bool,
+     *   actions:list<string>
      * }
      */
     private function magentoRow(
@@ -96,6 +102,38 @@ final class ProductChannelReadinessReadService
                 'status_label' => 'Потрібна перевірка',
                 'details' => ['Не вдалося перевірити класифікацію Magento для цього товару.'],
                 'classification_ready' => false,
+                'deleted_in_magento' => false,
+                'actions' => [],
+            ];
+        }
+
+        $deletedInMagento = in_array(
+            AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_DELETED_IN_MAGENTO,
+            $classification->blockers,
+            true,
+        ) || in_array(
+            AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_PARTIAL_CHILD_DELETION,
+            $classification->blockers,
+            true,
+        );
+
+        if ($deletedInMagento) {
+            return [
+                'label' => $label,
+                'platform' => 'adobe_commerce',
+                'status_label' => __('product_channels.deleted_in_magento.badge'),
+                'details' => collect($classification->blockers)
+                    ->map(fn (string $blocker): string => $this->blockerMessage($blocker))
+                    ->unique()
+                    ->values()
+                    ->all(),
+                'classification_ready' => false,
+                'deleted_in_magento' => true,
+                'actions' => [
+                    'verify_deleted_in_magento',
+                    'recreate_in_magento',
+                    'unlink_magento_link',
+                ],
             ];
         }
 
@@ -106,6 +144,8 @@ final class ProductChannelReadinessReadService
                 'status_label' => 'Класифікація готова',
                 'details' => ['Категорія та набір атрибутів Magento визначені.'],
                 'classification_ready' => true,
+                'deleted_in_magento' => false,
+                'actions' => [],
             ];
         }
 
@@ -124,6 +164,8 @@ final class ProductChannelReadinessReadService
                 ? $details
                 : ['Потрібно завершити класифікацію Magento для цього товару.'],
             'classification_ready' => false,
+            'deleted_in_magento' => false,
+            'actions' => [],
         ];
     }
 
@@ -137,6 +179,12 @@ final class ProductChannelReadinessReadService
             'trusted_remote_attribute_set_unresolved' => 'Не вдалося підтвердити набір атрибутів пов’язаного товару Magento.',
             'trusted_remote_attribute_set_conflict' => 'Пов’язані варіанти Magento мають різні набори атрибутів.',
             'trusted_remote_subject_ambiguous' => 'Потрібно перевірити зв’язок із товаром Magento.',
+            AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_DELETED_IN_MAGENTO => __(
+                'product_channels.deleted_in_magento.detail.deleted',
+            ),
+            AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_PARTIAL_CHILD_DELETION => __(
+                'product_channels.deleted_in_magento.detail.partial_child',
+            ),
             default => 'Потрібна перевірка налаштувань Magento.',
         };
     }

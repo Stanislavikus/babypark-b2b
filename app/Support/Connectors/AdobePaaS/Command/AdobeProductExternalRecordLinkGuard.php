@@ -2,7 +2,9 @@
 
 namespace App\Support\Connectors\AdobePaaS\Command;
 
+use App\Enums\ExternalRecordLinkRemoteCatalogPresence;
 use App\Models\ExternalRecordLink;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 final class AdobeProductExternalRecordLinkGuard
@@ -46,12 +48,13 @@ final class AdobeProductExternalRecordLinkGuard
             return false;
         }
 
-        return ExternalRecordLink::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)
-            ->where('connector_account_id', $connectorAccountId)
-            ->where('product_variant_id', (int) $productVariantId)
-            ->whereNotNull('product_variant_id')
-            ->exists();
+        return self::excludingDeletedInRemoteOnly(
+            ExternalRecordLink::withoutWorkspaceScope()
+                ->where('workspace_id', $workspaceId)
+                ->where('connector_account_id', $connectorAccountId)
+                ->where('product_variant_id', (int) $productVariantId)
+                ->whereNotNull('product_variant_id'),
+        )->exists();
     }
 
     public function hasAnyParentLinkBySubject(
@@ -59,12 +62,13 @@ final class AdobeProductExternalRecordLinkGuard
         string $connectorAccountId,
         int $productId,
     ): bool {
-        return ExternalRecordLink::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)
-            ->where('connector_account_id', $connectorAccountId)
-            ->where('product_id', $productId)
-            ->whereNotNull('product_id')
-            ->exists();
+        return self::excludingDeletedInRemoteOnly(
+            ExternalRecordLink::withoutWorkspaceScope()
+                ->where('workspace_id', $workspaceId)
+                ->where('connector_account_id', $connectorAccountId)
+                ->where('product_id', $productId)
+                ->whereNotNull('product_id'),
+        )->exists();
     }
 
     public function hasCrossSubjectCollision(
@@ -188,7 +192,7 @@ final class AdobeProductExternalRecordLinkGuard
 
         $link = $links->first();
 
-        if ($link !== null && $link->hasTrustedIdentity()) {
+        if ($link !== null && $link->hasActiveTrustedIdentity()) {
             return AdobeProductTrustedVariantLinkLookup::trusted($link);
         }
 
@@ -210,10 +214,26 @@ final class AdobeProductExternalRecordLinkGuard
 
         $link = $links->first();
 
-        if ($link !== null && $link->hasTrustedIdentity()) {
+        if ($link !== null && $link->hasActiveTrustedIdentity()) {
             return AdobeProductTrustedParentLinkLookup::trusted($link);
         }
 
         return AdobeProductTrustedParentLinkLookup::none();
+    }
+
+    /**
+     * @param  Builder<ExternalRecordLink>  $query
+     * @return Builder<ExternalRecordLink>
+     */
+    private static function excludingDeletedInRemoteOnly(Builder $query): Builder
+    {
+        return $query->where(function (Builder $inner): void {
+            $inner->whereNull('remote_catalog_presence')
+                ->orWhere(
+                    'remote_catalog_presence',
+                    '!=',
+                    ExternalRecordLinkRemoteCatalogPresence::DeletedInRemote->value,
+                );
+        });
     }
 }

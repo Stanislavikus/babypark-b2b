@@ -2,11 +2,13 @@
 
 namespace App\Filament\Resources\ProductResource\Concerns;
 
+use App\Enums\ExternalRecordLinkRemoteCatalogPresence;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Models\Brand;
+use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\ProductType;
 use App\Models\SyncConfigurationProductSelection;
@@ -500,6 +502,27 @@ trait ConfiguresProductListTables
                             ->where('sync_configuration_id', $configurationId),
                     );
                 }),
+
+            TernaryFilter::make('deleted_in_magento')
+                ->label(__('products.filters.deleted_in_magento'))
+                ->queries(
+                    true: fn (Builder $query): Builder => $query->where(function (Builder $inner): void {
+                        $workspaceId = app(WorkspaceContext::class)->id();
+                        $inner->whereIn('products.id', ExternalRecordLink::withoutWorkspaceScope()
+                            ->select('product_id')
+                            ->where('workspace_id', $workspaceId)
+                            ->whereNotNull('product_id')
+                            ->where('remote_catalog_presence', ExternalRecordLinkRemoteCatalogPresence::DeletedInRemote->value))
+                            ->orWhereIn('products.id', ExternalRecordLink::withoutWorkspaceScope()
+                                ->select('product_variants.product_id')
+                                ->join('product_variants', 'product_variants.id', '=', 'external_record_links.product_variant_id')
+                                ->where('external_record_links.workspace_id', $workspaceId)
+                                ->whereNotNull('external_record_links.product_variant_id')
+                                ->where('external_record_links.remote_catalog_presence', ExternalRecordLinkRemoteCatalogPresence::DeletedInRemote->value));
+                    }),
+                    false: fn (Builder $query): Builder => $query,
+                    blank: fn (Builder $query): Builder => $query,
+                ),
         ];
     }
 

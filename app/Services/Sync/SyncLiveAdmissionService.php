@@ -46,6 +46,7 @@ final class SyncLiveAdmissionService
         ConnectorAccount $account,
         string $syncConfigurationId,
         ?array $productIds = null,
+        bool $stripRemotePresenceBlockers = false,
     ): SyncRun {
         if (DB::transactionLevel() > 0 && ! app()->environment('testing')) {
             throw new \RuntimeException('Sync live admission must not run inside a nested transaction.');
@@ -74,6 +75,7 @@ final class SyncLiveAdmissionService
             $account,
             $syncConfigurationId,
             $normalizedProductIds,
+            $stripRemotePresenceBlockers,
             &$run,
             &$admissionTiming,
         ): void {
@@ -181,7 +183,22 @@ final class SyncLiveAdmissionService
                 throw SyncLiveAdmissionException::previewEvidenceMissing();
             }
 
-            if ($this->classificationSnapshotService->isApplicable(
+            if (
+                $stripRemotePresenceBlockers
+                && $normalizedProductIds !== null
+                && $this->classificationSnapshotService->isApplicable(
+                    $freshAccount,
+                    $configuration,
+                    SyncSemanticOperation::Export,
+                )
+            ) {
+                $snapshot = $this->classificationSnapshotService->patchSnapshotStrippingRemotePresenceBlockersForProducts(
+                    $snapshot,
+                    $freshAccount,
+                    $configuration,
+                    $normalizedProductIds,
+                );
+            } elseif ($this->classificationSnapshotService->isApplicable(
                 $freshAccount,
                 $configuration,
                 SyncSemanticOperation::Export,

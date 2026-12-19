@@ -168,7 +168,7 @@ final class AdobeRemoteCatalogProjectionService
             ->where('workspace_id', $account->workspace_id)
             ->where('connector_account_id', $account->id)
             ->get()
-            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity())
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity())
             ->values();
     }
 }

@@ -19,4 +19,17 @@ final class AdobeProductRemoteDeleteLinkPresencePersister
 
         return true;
     }
+
+    public function clearDeletedInRemote(ExternalRecordLink $link): bool
+    {
+        if ($link->remote_catalog_presence === null) {
+            return false;
+        }
+
+        $link->forceFill([
+            'remote_catalog_presence' => null,
+        ])->save();
+
+        return true;
+    }
 }

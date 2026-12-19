@@ -117,6 +117,83 @@ final class AdobeProductClassificationSnapshotService
     }
 
     /**
+     * @param  list<array<string, mixed>>  $payload
+     * @return list<array<string, mixed>>
+     */
+    public function stripRemotePresenceBlockersFromPayload(array $payload): array
+    {
+        return array_map(static function (array $row): array {
+            $blockers = $row['blockers'] ?? [];
+
+            if (! is_array($blockers)) {
+                return $row;
+            }
+
+            $row['blockers'] = array_values(array_diff($blockers, [
+                AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_DELETED_IN_MAGENTO,
+                AdobeProductClassificationReadService::REMOTE_PRESENCE_BLOCKER_PARTIAL_CHILD_DELETION,
+            ]));
+            sort($row['blockers']);
+
+            return $row;
+        }, $payload);
+    }
+
+    /**
+     * @param  array<string, mixed>  $snapshot
+     * @param  list<string>  $productIds
+     * @return array<string, mixed>
+     */
+    public function patchSnapshotStrippingRemotePresenceBlockersForProducts(
+        array $snapshot,
+        ConnectorAccount $account,
+        SyncConfiguration $configuration,
+        array $productIds,
+    ): array {
+        $classificationPayload = $snapshot['adobe_product_classifications'] ?? null;
+
+        if (! is_array($classificationPayload) || ! array_is_list($classificationPayload)) {
+            return $snapshot;
+        }
+
+        $ids = array_values(array_unique(array_map(static fn (string $id): int => (int) $id, $productIds)));
+        sort($ids, SORT_NUMERIC);
+
+        $freshRows = $this->payload(
+            $account,
+            $configuration,
+            SyncSemanticOperation::Export,
+            $ids,
+        );
+
+        if ($freshRows === null) {
+            return $snapshot;
+        }
+
+        $strippedByProductId = collect($this->stripRemotePresenceBlockersFromPayload($freshRows))
+            ->keyBy(static fn (array $row): string => (string) ($row['product_id'] ?? ''));
+
+        $patched = [];
+
+        foreach ($classificationPayload as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $productId = (string) ($row['product_id'] ?? '');
+            $replacement = $strippedByProductId->get($productId);
+
+            $patched[] = $replacement ?? $row;
+        }
+
+        $snapshot['adobe_product_classifications'] = $patched;
+        $snapshot['adobe_product_classification_revision'] = $this->revisionFromPayload($patched);
+        $snapshot['merchant_strip_remote_presence_blockers'] = $productIds;
+
+        return $snapshot;
+    }
+
+    /**
      * @param  array<string, mixed>  $snapshot
      * @return array<string, mixed>|null
      */

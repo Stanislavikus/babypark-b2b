@@ -10,6 +10,7 @@ use App\Models\ConnectorAccount;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\RemoteCatalogSnapshotItem;
 use App\Services\Connectors\AdobeRemoteCatalogProjectionService;
 use App\Support\Sync\AdobeProductEffectiveClassification;
@@ -18,6 +19,10 @@ use Illuminate\Support\Collection;
 
 final class AdobeProductClassificationReadService
 {
+    public const REMOTE_PRESENCE_BLOCKER_DELETED_IN_MAGENTO = 'remote_catalog_deleted_in_magento';
+
+    public const REMOTE_PRESENCE_BLOCKER_PARTIAL_CHILD_DELETION = 'remote_catalog_partial_child_deletion';
+
     public function __construct(
         private readonly AdobeRemoteCatalogProjectionService $remoteCatalogProjection,
     ) {}
@@ -114,14 +119,14 @@ final class AdobeProductClassificationReadService
             ->get();
 
         $trustedByProduct = $links
-            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity())
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity())
             ->groupBy('product_id');
         $trustedByVariant = $links
-            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity())
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity())
             ->groupBy('product_variant_id');
 
         $trustedDiscriminators = $links
-            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity())
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity())
             ->pluck('external_record_discriminator')
             ->filter(static fn ($value): bool => is_string($value) && $value !== '')
             ->unique()
@@ -177,6 +182,22 @@ final class AdobeProductClassificationReadService
         $resolved = [];
 
         foreach ($products as $product) {
+            $variantIdsForProduct = $product->variants
+                ->map(static fn (ProductVariant $variant): int => (int) $variant->id)
+                ->flip();
+
+            $presenceLinks = $links->filter(static function (ExternalRecordLink $link) use ($product, $variantIdsForProduct): bool {
+                if ($link->product_id !== null) {
+                    return (int) $link->product_id === (int) $product->id;
+                }
+
+                if ($link->product_variant_id === null) {
+                    return false;
+                }
+
+                return $variantIdsForProduct->has((int) $link->product_variant_id);
+            })->values();
+
             $resolved[(string) $product->id] = $this->resolveLoadedProduct(
                 $product,
                 $categoryOverrides,
@@ -188,6 +209,7 @@ final class AdobeProductClassificationReadService
                 $trustedByProduct,
                 $trustedByVariant,
                 $remoteItemsByIdentifier,
+                $presenceLinks,
             );
         }
 
@@ -205,6 +227,7 @@ final class AdobeProductClassificationReadService
         Collection $trustedByProduct,
         Collection $trustedByVariant,
         Collection $remoteItemsByIdentifier,
+        Collection $presenceLinks,
     ): AdobeProductEffectiveClassification {
         [$externalCategoryIds, $categorySource, $categoryBlockers] = $this->resolveCategories(
             $product,
@@ -303,7 +326,11 @@ final class AdobeProductClassificationReadService
             }
         }
 
-        $blockers = array_values(array_unique(array_merge($categoryBlockers, $attributeBlockers)));
+        $blockers = array_values(array_unique(array_merge(
+            $categoryBlockers,
+            $attributeBlockers,
+            $this->remotePresenceBlockers($product, $presenceLinks),
+        )));
         sort($blockers);
         $advisories = array_values(array_unique($advisories));
         sort($advisories);
@@ -390,6 +417,36 @@ final class AdobeProductClassificationReadService
         }
 
         return [$trustedVariantLinks, []];
+    }
+
+    /**
+     * @param  Collection<int, ExternalRecordLink>  $presenceLinks
+     * @return list<string>
+     */
+    private function remotePresenceBlockers(Product $product, Collection $presenceLinks): array
+    {
+        unset($product);
+
+        /** @var Collection<int, ExternalRecordLink> $presenceLinks */
+        $relevant = $presenceLinks
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity());
+
+        if ($relevant->isEmpty()) {
+            return [];
+        }
+
+        $deleted = $relevant->filter(static fn (ExternalRecordLink $link): bool => $link->isMarkedDeletedInRemote());
+        $active = $relevant->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity());
+
+        if ($deleted->isEmpty()) {
+            return [];
+        }
+
+        if ($active->isNotEmpty()) {
+            return [self::REMOTE_PRESENCE_BLOCKER_PARTIAL_CHILD_DELETION];
+        }
+
+        return [self::REMOTE_PRESENCE_BLOCKER_DELETED_IN_MAGENTO];
     }
 
     private function assertAdobeAccount(ConnectorAccount $account): void

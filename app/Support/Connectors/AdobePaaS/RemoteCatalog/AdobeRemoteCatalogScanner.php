@@ -7,6 +7,7 @@ use App\Models\ConnectorAccount;
 use App\Models\RemoteCatalogSnapshot;
 use App\Services\Connectors\AdobeProductCategoryCatalogueReconciler;
 use App\Services\Connectors\RemoteCatalogScanService;
+use App\Services\Sync\AdobeRemoteCatalogDeletedLinkCandidateVerifier;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshot;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshotResolver;
@@ -24,6 +25,7 @@ final class AdobeRemoteCatalogScanner
         private readonly AdobeProductCategoryCatalogueReconciler $categoryCatalogueReconciler,
         private readonly AdobeRemoteCatalogBrandProjectionResolver $brandProjectionResolver,
         private readonly RemoteCatalogScanService $scanService,
+        private readonly AdobeRemoteCatalogDeletedLinkCandidateVerifier $deletedLinkCandidateVerifier,
     ) {}
 
     public function scan(ConnectorAccount $account, ?string $executionToken = null): RemoteCatalogSnapshot
@@ -102,7 +104,10 @@ final class AdobeRemoteCatalogScanner
 
             $this->assertTargetUnchanged($account, $target);
 
-            return $this->scanService->publish($scan);
+            $snapshot = $this->scanService->publish($scan);
+            $this->deletedLinkCandidateVerifier->verifyAfterSuccessfulPublish($account, $snapshot);
+
+            return $snapshot;
         } catch (Throwable $exception) {
             $failureCode = $exception instanceof AdobeRemoteCatalogTargetChangedException
                 ? 'target_changed_during_scan'

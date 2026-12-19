@@ -39,6 +39,7 @@ final class AdobeProductExportSemanticPlanner
         $findings = [];
 
         $classification = $this->classificationForProduct($aggregate, $configurationSnapshot);
+        $findings = array_merge($findings, $this->findingsForRemoteCatalogPresenceBlockers($classification, $aggregate->productId));
         $attributeSetId = $this->resolveAttributeSetId(
             $aggregate,
             $configurationSnapshot,
@@ -913,6 +914,33 @@ final class AdobeProductExportSemanticPlanner
      * @param  array<string, mixed>  $configurationSnapshot
      * @return array<string, mixed>|null
      */
+    /**
+     * @param  array<string, mixed>|null  $classification
+     * @return list<AdobeProductExportSemanticFinding>
+     */
+    private function findingsForRemoteCatalogPresenceBlockers(?array $classification, string $productId): array
+    {
+        if ($classification === null) {
+            return [];
+        }
+
+        $blockers = $classification['blockers'] ?? [];
+
+        if (! is_array($blockers)) {
+            return [];
+        }
+
+        if (in_array('remote_catalog_deleted_in_magento', $blockers, true)) {
+            return [$this->finding('remote_catalog_deleted_in_magento', subject: $productId)];
+        }
+
+        if (in_array('remote_catalog_partial_child_deletion', $blockers, true)) {
+            return [$this->finding('remote_catalog_partial_child_deletion', subject: $productId)];
+        }
+
+        return [];
+    }
+
     private function classificationForProduct(
         ProductExecutionAggregate $aggregate,
         array $configurationSnapshot,

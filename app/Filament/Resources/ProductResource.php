@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\AdobeProductsExportRunStartResult;
 use App\Enums\MediaRole;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
@@ -25,6 +26,7 @@ use App\Filament\Support\FieldCharacterCounter;
 use App\Filament\Support\MediaSourceArea;
 use App\Filament\Support\MediaUrlSourceAction;
 use App\Filament\Support\OriginalImageAssetPicker;
+use App\Models\ConnectorAccount;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Tag;
@@ -43,6 +45,7 @@ use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Pricing\MasterOfferMutationService;
 use App\Services\Pricing\MasterOfferReadService;
 use App\Services\Pricing\ProductPricingSummary;
+use App\Services\Sync\AdobeProductDeletedInRemoteMerchantService;
 use App\Services\Sync\ProductChannelReadinessReadService;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductMagentoClassificationEditor;
@@ -756,6 +759,9 @@ class ProductResource extends Resource
                                 ->content(fn (?Product $record): HtmlString => self::buildChannelWorkspaceHtml($record)),
                             SchemaActions::make([
                                 self::magentoClassificationAction(),
+                                self::verifyDeletedInMagentoAction(),
+                                self::recreateInMagentoAction(),
+                                self::unlinkMagentoLinkAction(),
                                 Action::make('open_magento_v1')
                                     ->label('Відкрити Magento V1')
                                     ->icon('heroicon-o-arrow-top-right-on-square')
@@ -2044,6 +2050,149 @@ class ProductResource extends Resource
             ->action(fn (): null => null);
     }
 
+    private static function verifyDeletedInMagentoAction(): Action
+    {
+        return Action::make('verify_deleted_in_magento')
+            ->label(__('product_channels.deleted_in_magento.actions.verify.label'))
+            ->icon('heroicon-o-magnifying-glass')
+            ->color('warning')
+            ->visible(fn (?Product $record): bool => self::productHasDeletedInMagentoAction($record, 'verify_deleted_in_magento'))
+            ->requiresConfirmation()
+            ->modalHeading(__('product_channels.deleted_in_magento.actions.verify.modal_title'))
+            ->modalDescription(__('product_channels.deleted_in_magento.actions.verify.modal_description'))
+            ->action(function (?Product $record): void {
+                self::runDeletedInMagentoMerchantAction($record, 'verify');
+            });
+    }
+
+    private static function recreateInMagentoAction(): Action
+    {
+        return Action::make('recreate_in_magento')
+            ->label(__('product_channels.deleted_in_magento.actions.recreate.label'))
+            ->icon('heroicon-o-arrow-path')
+            ->color('warning')
+            ->visible(fn (?Product $record): bool => self::productHasDeletedInMagentoAction($record, 'recreate_in_magento'))
+            ->requiresConfirmation()
+            ->modalHeading(__('product_channels.deleted_in_magento.actions.recreate.modal_title'))
+            ->modalDescription(__('product_channels.deleted_in_magento.actions.recreate.modal_description'))
+            ->action(function (?Product $record): void {
+                self::runDeletedInMagentoMerchantAction($record, 'recreate');
+            });
+    }
+
+    private static function unlinkMagentoLinkAction(): Action
+    {
+        return Action::make('unlink_magento_link')
+            ->label(__('product_channels.deleted_in_magento.actions.unlink.label'))
+            ->icon('heroicon-o-link-slash')
+            ->color('gray')
+            ->visible(fn (?Product $record): bool => self::productHasDeletedInMagentoAction($record, 'unlink_magento_link'))
+            ->requiresConfirmation()
+            ->modalHeading(__('product_channels.deleted_in_magento.actions.unlink.modal_title'))
+            ->modalDescription(__('product_channels.deleted_in_magento.actions.unlink.modal_description'))
+            ->action(function (?Product $record): void {
+                self::runDeletedInMagentoMerchantAction($record, 'unlink');
+            });
+    }
+
+    private static function productHasDeletedInMagentoAction(?Product $record, string $action): bool
+    {
+        if (! $record instanceof Product) {
+            return false;
+        }
+
+        foreach (app(ProductChannelReadinessReadService::class)->rows($record) as $channel) {
+            if (($channel['deleted_in_magento'] ?? false) !== true) {
+                continue;
+            }
+
+            $actions = $channel['actions'] ?? [];
+
+            if (in_array($action, $actions, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function runDeletedInMagentoMerchantAction(?Product $record, string $operation): void
+    {
+        if (! $record instanceof Product) {
+            return;
+        }
+
+        $actor = auth()->user();
+        if (! $actor instanceof User) {
+            return;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $account = self::primaryAdobeConnectorAccount($record);
+
+        if (! $account instanceof ConnectorAccount) {
+            return;
+        }
+
+        $service = app(AdobeProductDeletedInRemoteMerchantService::class);
+
+        try {
+            match ($operation) {
+                'verify' => tap($service->verify($actor, $workspace, $account, $record), static function (array $results): void {
+                    Notification::make()
+                        ->success()
+                        ->title(__('product_channels.deleted_in_magento.actions.verify.notification', [
+                            'count' => count($results),
+                        ]))
+                        ->send();
+                }),
+                'recreate' => tap($service->recreate($actor, $workspace, $account, $record), static function (
+                    AdobeProductsExportRunStartResult $result,
+                ): void {
+                    Notification::make()
+                        ->when(
+                            $result === AdobeProductsExportRunStartResult::Started,
+                            fn (Notification $notification) => $notification->success()
+                                ->title(__('product_channels.deleted_in_magento.actions.recreate.notification_started')),
+                            fn (Notification $notification) => $notification->warning()
+                                ->title(__('product_channels.deleted_in_magento.actions.recreate.notification_blocked')),
+                        )
+                        ->send();
+                }),
+                'unlink' => tap($service->unlink($actor, $workspace, $account, $record), static function (int $removed): void {
+                    Notification::make()
+                        ->success()
+                        ->title(__('product_channels.deleted_in_magento.actions.unlink.notification', [
+                            'count' => $removed,
+                        ]))
+                        ->send();
+                }),
+                default => null,
+            };
+        } catch (AuthorizationException) {
+            Notification::make()
+                ->danger()
+                ->title(__('product_channels.deleted_in_magento.actions.recreate.notification_blocked'))
+                ->send();
+        }
+    }
+
+    private static function primaryAdobeConnectorAccount(Product $record): ?ConnectorAccount
+    {
+        $record->loadMissing('syncChannelSelections.syncConfiguration.connectorAccount.connectorDefinition');
+
+        foreach ($record->syncChannelSelections as $selection) {
+            $account = $selection->syncConfiguration?->connectorAccount;
+
+            if ($account instanceof ConnectorAccount
+                && $account->connectorDefinition?->code === 'adobe_commerce') {
+                return $account;
+            }
+        }
+
+        return null;
+    }
+
     private static function magentoChannelUrl(?Product $record): ?string
     {
         if ($record === null) {
@@ -2516,9 +2665,10 @@ class ProductResource extends Resource
                 $isMagento = $channel['platform'] === 'adobe_commerce';
                 $hasMagento = $hasMagento || $isMagento;
 
-                $statusColor = match ($channel['status_label']) {
-                    'Класифікація готова' => '#166534',
-                    'Потрібне налаштування', 'Потрібна перевірка' => '#92400e',
+                $statusColor = match (true) {
+                    ($channel['deleted_in_magento'] ?? false) === true => '#92400e',
+                    $channel['status_label'] === 'Класифікація готова' => '#166534',
+                    in_array($channel['status_label'], ['Потрібне налаштування', 'Потрібна перевірка'], true) => '#92400e',
                     default => '#6b7280',
                 };
 

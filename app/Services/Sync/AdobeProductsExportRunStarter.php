@@ -87,6 +87,7 @@ final class AdobeProductsExportRunStarter
         Workspace $workspace,
         string $connectorAccountId,
         ?array $productIds = null,
+        bool $stripRemotePresenceBlockers = false,
     ): AdobeProductsExportRunStartResult {
         if (! $this->liveAuthorizationService->canAccessLive($user, $workspace)) {
             throw new AuthorizationException('This action is unauthorized.');
@@ -113,6 +114,7 @@ final class AdobeProductsExportRunStarter
                 $account,
                 $configuration->id,
                 $productIds,
+                $stripRemotePresenceBlockers,
             );
         } catch (AuthorizationException $authorizationException) {
             throw $authorizationException;

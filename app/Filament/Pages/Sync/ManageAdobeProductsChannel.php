@@ -971,7 +971,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->where('connector_account_id', $this->accountId)
             ->with('productVariant:id,product_id')
             ->get()
-            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity())
+            ->filter(static fn (ExternalRecordLink $link): bool => $link->hasActiveTrustedIdentity())
             ->map(static fn (ExternalRecordLink $link): int|string|null => $link->product_id
                 ?? $link->productVariant?->product_id)
             ->filter(static fn ($productId): bool => is_int($productId) || (is_string($productId) && $productId !== ''))
