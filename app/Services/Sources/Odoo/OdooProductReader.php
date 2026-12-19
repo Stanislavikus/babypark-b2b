@@ -7,19 +7,13 @@ use App\Jobs\Sources\OdooReadJob;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
 use App\Models\SourceSyncCursor;
-use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
-use App\Services\Sources\Odoo\Exceptions\OdooBadRequestException;
 use App\Services\Sources\Odoo\Exceptions\OdooClientException;
-use App\Services\Sources\Odoo\Exceptions\OdooForbiddenException;
-use App\Services\Sources\Odoo\Exceptions\OdooNotFoundException;
 use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
-use App\Services\Sources\Odoo\Exceptions\OdooTransientException;
 use App\Services\Sources\Records\SourceCursorStore;
 use App\Services\Sources\Records\SourceRecordConflictDetector;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\Log;
 
 final class OdooProductReader
 {
@@ -35,6 +29,9 @@ final class OdooProductReader
         private readonly SourceRecordUpserter $upserter,
         private readonly SourceRecordConflictDetector $conflictDetector,
         private readonly OdooIntakeSinceService $intakeSinceService,
+        private readonly OdooSyncFailureHandler $failureHandler,
+        private readonly OdooTemplateAttributeValueResolver $attributeValueResolver,
+        private readonly OdooSourceRecordUpsertPreparer $upsertPreparer,
     ) {}
 
     public function run(DataSource $dataSource, ?string $scope, bool $dryRun = false): OdooRunCounters
@@ -48,6 +45,7 @@ final class OdooProductReader
         $aggregate = new OdooRunCounters;
         $intakeBoundary = null;
         $intakeInitialized = false;
+        $runMutated = false;
 
         foreach ($scopes as $currentScope) {
             if ($aggregate->errorCode === 'auth_failed') {
@@ -82,6 +80,10 @@ final class OdooProductReader
 
                 $aggregate = $aggregate->merge($pageResult);
 
+                if ($pageResult->created > 0 || $pageResult->changed > 0) {
+                    $runMutated = true;
+                }
+
                 if ($pageResult->errorCode === 'auth_failed') {
                     break 2;
                 }
@@ -94,6 +96,13 @@ final class OdooProductReader
                     break;
                 }
             }
+        }
+
+        if (! $dryRun && $runMutated) {
+            $this->conflictDetector->reapplyForDataSource(
+                (string) $dataSource->workspace_id,
+                (string) $dataSource->id,
+            );
         }
 
         if ($aggregate->hasMorePages && ! $dryRun && $aggregate->success) {
@@ -154,63 +163,43 @@ final class OdooProductReader
                 $settings->odooDatabase,
                 $settings->fieldMap,
             );
-        } catch (OdooAuthException $exception) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'auth_failed', $exception->getMessage());
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'auth_failed');
-        } catch (OdooForbiddenException $exception) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'forbidden:'.$scope, $exception->getMessage());
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'forbidden');
-        } catch (OdooNotFoundException|OdooBadRequestException $exception) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', $exception->getMessage());
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'protocol');
-        } catch (OdooTransientException $exception) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'transient', $exception->getMessage());
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'transient');
-        } catch (OdooProtocolException|OdooClientException $exception) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', $exception->getMessage());
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'protocol');
+        } catch (OdooClientException $exception) {
+            return $this->failureHandler->failPage($dataSource, $scope, $token, $exception);
         }
 
         $records = $this->extractRecords($response);
 
         if ($records === null) {
-            if ($token !== null) {
-                $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', 'Unexpected search_read payload.');
-            }
-
-            return new OdooRunCounters(success: false, errorCode: 'protocol');
+            return $this->failureHandler->failPageWithCode($dataSource, $scope, $token, 'protocol', 'Unexpected search_read payload.');
         }
 
-        $singleTemplateIds = $scope === self::SCOPE_VARIANT
-            ? $this->singleVariantTemplateIds($account, $settings, $records)
-            : [];
+        $singleTemplateIds = [];
+        if ($scope === self::SCOPE_VARIANT && $records !== []) {
+            try {
+                $singleTemplateIds = $this->singleVariantTemplateIds($account, $settings, $records);
+            } catch (OdooClientException $exception) {
+                return $this->failureHandler->failPage($dataSource, $scope, $token, $exception);
+            }
+        }
+
+        $attributeMap = [];
+        if ($scope === self::SCOPE_VARIANT && $records !== []) {
+            try {
+                $attributeMap = $this->attributeValueResolver->resolveForVariantRows($account, $settings, $records);
+            } catch (OdooClientException $exception) {
+                return $this->failureHandler->failPage($dataSource, $scope, $token, $exception);
+            }
+        }
 
         $counters = new OdooRunCounters;
-        $lastRecord = null;
+        $lastSeenRow = null;
 
         foreach ($records as $row) {
             if (! is_array($row)) {
-                if ($token !== null) {
-                    $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', 'Record row is invalid.');
-                }
-
-                return new OdooRunCounters(success: false, errorCode: 'protocol');
+                return $this->failureHandler->failPageWithCode($dataSource, $scope, $token, 'protocol', 'Record row is invalid.');
             }
+
+            $lastSeenRow = $row;
 
             if ($scope === self::SCOPE_VARIANT) {
                 $tmplId = $this->templateIdFromVariant($row);
@@ -226,51 +215,44 @@ final class OdooProductReader
 
                 $input = $scope === self::SCOPE_TEMPLATE
                     ? $this->mapper->mapTemplate($row, $settings->fieldMap, $settings->hashExclude, $intakeState)
-                    : $this->mapper->mapVariant($row, $settings->fieldMap, $settings->hashExclude, $intakeState);
+                    : $this->mapper->mapVariant(
+                        $row,
+                        $settings->fieldMap,
+                        $settings->hashExclude,
+                        $intakeState,
+                        $this->attributeValueResolver->pairsForRow($row, $attributeMap),
+                    );
             } catch (OdooProtocolException $exception) {
-                if ($token !== null) {
-                    $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', $exception->getMessage());
-                }
-
-                return new OdooRunCounters(success: false, errorCode: 'protocol');
+                return $this->failureHandler->failPageWithCode($dataSource, $scope, $token, 'protocol', $exception->getMessage());
             }
 
             $counters->read++;
 
             if ($dryRun) {
-                $lastRecord = $row;
-
                 continue;
             }
 
-            $result = $this->upserter->upsert($dataSource, $input);
+            $result = $this->upserter->upsert($dataSource, $this->upsertPreparer->prepare($dataSource, $input));
 
             if ($result->outcome === SourceRecordOutcome::Created) {
                 $counters->created++;
             } elseif ($result->outcome === SourceRecordOutcome::Changed) {
                 $counters->changed++;
             }
-
-            $lastRecord = $row;
         }
 
         if ($token !== null) {
-            $this->conflictDetector->reapplyForDataSource(
-                (string) $dataSource->workspace_id,
-                (string) $dataSource->id,
-            );
-
-            $advanceCursor = $this->advanceCursorPayload($lastRecord, $records !== []);
+            $advanceCursor = $this->advanceCursorPayload($lastSeenRow, $records !== []);
             $this->cursorStore->advance($dataSource, $scope, $token, $advanceCursor);
         }
 
         $hasMore = count($records) >= $settings->pageSize;
         $counters->hasMorePages = $hasMore;
 
-        if ($lastRecord !== null && isset($lastRecord['write_date'], $lastRecord['id']) && is_string($lastRecord['write_date']) && is_int($lastRecord['id'])) {
+        if ($lastSeenRow !== null && isset($lastSeenRow['write_date'], $lastSeenRow['id']) && is_string($lastSeenRow['write_date']) && is_int($lastSeenRow['id'])) {
             $counters->lastPageKey = [
-                'write_date' => $lastRecord['write_date'],
-                'id' => $lastRecord['id'],
+                'write_date' => $lastSeenRow['write_date'],
+                'id' => $lastSeenRow['id'],
             ];
         }
 
@@ -368,24 +350,18 @@ final class OdooProductReader
             return [];
         }
 
-        try {
-            $templates = $this->client->call(
-                $account,
-                self::SCOPE_TEMPLATE,
-                'read',
-                [
-                    'ids' => array_map(intval(...), array_keys($templateIds)),
-                    'fields' => ['id', 'product_variant_count'],
-                    'context' => $this->odooContext($settings),
-                ],
-                $settings->odooDatabase,
-                $settings->fieldMap,
-            );
-        } catch (OdooClientException $exception) {
-            Log::warning('Failed to load template variant counts.', ['message' => $exception->getMessage()]);
-
-            return [];
-        }
+        $templates = $this->client->call(
+            $account,
+            self::SCOPE_TEMPLATE,
+            'read',
+            [
+                'ids' => array_map(intval(...), array_keys($templateIds)),
+                'fields' => ['id', 'product_variant_count'],
+                'context' => $this->odooContext($settings),
+            ],
+            $settings->odooDatabase,
+            $settings->fieldMap,
+        );
 
         $rows = $this->extractRecords($templates) ?? [];
 
@@ -433,17 +409,17 @@ final class OdooProductReader
     }
 
     /**
-     * @param  array<string, mixed>|null  $lastRecord
+     * @param  array<string, mixed>|null  $lastSeenRow
      * @return array<string, mixed>|null
      */
-    private function advanceCursorPayload(?array $lastRecord, bool $hadRecords): ?array
+    private function advanceCursorPayload(?array $lastSeenRow, bool $hadRecords): ?array
     {
-        if (! $hadRecords || $lastRecord === null) {
+        if (! $hadRecords || $lastSeenRow === null) {
             return null;
         }
 
-        $writeDate = $lastRecord['write_date'] ?? null;
-        $id = $lastRecord['id'] ?? null;
+        $writeDate = $lastSeenRow['write_date'] ?? null;
+        $id = $lastSeenRow['id'] ?? null;
 
         if (! is_string($writeDate) || ! is_int($id)) {
             return null;

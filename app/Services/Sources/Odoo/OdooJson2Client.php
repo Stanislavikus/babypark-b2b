@@ -15,6 +15,7 @@ use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\ConnectorTransportLimits;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use JsonException;
 
 final class OdooJson2Client
@@ -42,6 +43,7 @@ final class OdooJson2Client
         array $fieldMap = [],
     ): array {
         $this->fieldAllowlist->assertMethodAllowed($method);
+        $this->assertBodyShape($method, $body);
 
         if (isset($body['fields']) && is_array($body['fields'])) {
             $this->fieldAllowlist->assertFieldsAllowed($model, array_values($body['fields']), $fieldMap);
@@ -180,6 +182,32 @@ final class OdooJson2Client
         }
 
         return $decoded;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function assertBodyShape(string $method, array $body): void
+    {
+        if (in_array($method, ['search_read', 'read'], true)) {
+            $fields = $body['fields'] ?? null;
+
+            if (! is_array($fields) || $fields === []) {
+                throw new InvalidArgumentException(sprintf('Odoo %s requires a non-empty fields list.', $method));
+            }
+        }
+
+        if ($method === 'read') {
+            $ids = $body['ids'] ?? null;
+
+            if (! is_array($ids) || $ids === []) {
+                throw new InvalidArgumentException('Odoo read requires a non-empty ids list.');
+            }
+        }
+
+        if (in_array($method, ['search', 'search_count'], true) && array_key_exists('fields', $body)) {
+            throw new InvalidArgumentException(sprintf('Odoo %s must not include fields.', $method));
+        }
     }
 
     /**

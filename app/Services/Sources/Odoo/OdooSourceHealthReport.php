@@ -16,5 +16,6 @@ final readonly class OdooSourceHealthReport
         public array $keyWarnings,
         public array $recordCountsByState,
         public array $recordCountsByIntakeState,
+        public ?string $accountStatus = null,
     ) {}
 }

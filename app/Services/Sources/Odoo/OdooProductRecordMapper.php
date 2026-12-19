@@ -43,11 +43,15 @@ final class OdooProductRecordMapper
      * @param  array<string, string>  $fieldMap
      * @param  list<string>  $hashExclude
      */
+    /**
+     * @param  list<array{0: string, 1: string}>  $variantAttributePairs
+     */
     public function mapVariant(
         array $row,
         array $fieldMap,
         array $hashExclude,
         ?SourceRecordIntakeState $intakeState,
+        array $variantAttributePairs = [],
     ): SourceRecordInput {
         $template = $row['product_tmpl_id'] ?? null;
         $parentId = null;
@@ -67,7 +71,7 @@ final class OdooProductRecordMapper
             hashExclude: $hashExclude,
             intakeState: $intakeState,
             variantCount: null,
-            variantAttributes: $this->variantAttributes($row),
+            variantAttributes: $variantAttributePairs,
         );
     }
 
@@ -97,8 +101,11 @@ final class OdooProductRecordMapper
         $updatedAt = $this->normalizer->parseWriteDateUtc($row['write_date'] ?? null);
         $createDate = $this->normalizer->parseWriteDateUtc($row['create_date'] ?? $row['write_date'] ?? null);
 
+        $remoteDefaultCode = $this->normalizer->odooString($row['default_code'] ?? null);
+
         $significant = [
             'name' => $this->normalizer->odooString($row['name'] ?? null),
+            'odoo_default_code' => $remoteDefaultCode,
             'categ_id' => $this->normalizer->many2one($row['categ_id'] ?? null),
             'weight' => $this->normalizer->odooScalar($row['weight'] ?? null),
             'volume' => $this->normalizer->odooScalar($row['volume'] ?? null),
@@ -140,26 +147,5 @@ final class OdooProductRecordMapper
             hashExcludeKeys: $hashExclude,
             intakeStateOnCreate: $intakeState,
         );
-    }
-
-    /**
-     * @param  array<string, mixed>  $row
-     * @return list<array{0: string, 1: string}>
-     */
-    private function variantAttributes(array $row): array
-    {
-        if (isset($row['variant_attribute_pairs']) && is_array($row['variant_attribute_pairs'])) {
-            $pairs = [];
-
-            foreach ($row['variant_attribute_pairs'] as $pair) {
-                if (is_array($pair) && count($pair) >= 2) {
-                    $pairs[] = [(string) $pair[0], (string) $pair[1]];
-                }
-            }
-
-            return $pairs;
-        }
-
-        return [];
     }
 }

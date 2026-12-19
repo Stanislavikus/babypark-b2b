@@ -86,6 +86,18 @@ final class OdooJson2ClientTest extends TestCase
     }
 
     #[Test]
+    public function client_rejects_search_read_without_fields_before_transport(): void
+    {
+        $account = $this->account();
+
+        try {
+            app(OdooJson2Client::class)->call($account, 'product.template', 'search_read', ['domain' => []]);
+            $this->fail('Expected InvalidArgumentException.');
+        } catch (\InvalidArgumentException) {
+            $this->assertSame([], $this->transport->recorded);
+        }
+    }
+
     public function sends_database_header_when_configured(): void
     {
         $account = $this->account();

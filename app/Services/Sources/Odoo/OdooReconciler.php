@@ -2,7 +2,6 @@
 
 namespace App\Services\Sources\Odoo;
 
-use App\Enums\SourceRecordOutcome;
 use App\Enums\SourceRecordState;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
@@ -10,14 +9,18 @@ use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
 use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
 use App\Services\Sources\Odoo\Exceptions\OdooClientException;
+use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
 use App\Services\Sources\Records\SourceCursorStore;
 use App\Services\Sources\Records\SourceRecordReconciler;
 use App\Services\Sources\Records\SourceRecordUpserter;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 final class OdooReconciler
 {
+    private const int HYDRATE_BATCH = 100;
+
     public function __construct(
         private readonly OdooJson2Client $client,
         private readonly OdooFieldAllowlist $fieldAllowlist,
@@ -26,6 +29,9 @@ final class OdooReconciler
         private readonly SourceRecordReconciler $recordReconciler,
         private readonly SourceCursorStore $cursorStore,
         private readonly OdooIntakeSinceService $intakeSinceService,
+        private readonly OdooValueNormalizer $valueNormalizer,
+        private readonly OdooTemplateAttributeValueResolver $attributeValueResolver,
+        private readonly OdooSourceRecordUpsertPreparer $upsertPreparer,
     ) {}
 
     public function run(DataSource $dataSource, bool $dryRun = false): OdooRunCounters
@@ -33,13 +39,29 @@ final class OdooReconciler
         $account = $this->resolveAccount($dataSource);
         $settings = OdooSourceSettings::from($dataSource, $account);
 
-        $aggregate = new OdooRunCounters;
+        $templateVariantCounts = [];
 
-        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $model) {
-            $aggregate = $aggregate->merge($this->reconcileModel($dataSource, $account, $settings, $model, $dryRun));
-        }
+        $aggregate = $this->reconcileModel(
+            $dataSource,
+            $account,
+            $settings,
+            OdooProductReader::SCOPE_TEMPLATE,
+            $dryRun,
+            $templateVariantCounts,
+            [],
+        );
 
-        return $aggregate;
+        $variantCountsUnused = [];
+
+        return $aggregate->merge($this->reconcileModel(
+            $dataSource,
+            $account,
+            $settings,
+            OdooProductReader::SCOPE_VARIANT,
+            $dryRun,
+            $variantCountsUnused,
+            $templateVariantCounts,
+        ));
     }
 
     public function acknowledgeShrink(DataSource $dataSource, string $scope): void
@@ -65,12 +87,18 @@ final class OdooReconciler
         });
     }
 
+    /**
+     * @param  array<string, int>  $templateVariantCounts
+     * @param  array<string, int>  $variantCountsFromTemplatePass
+     */
     private function reconcileModel(
         DataSource $dataSource,
         ConnectorAccount $account,
         OdooSourceSettings $settings,
         string $model,
         bool $dryRun,
+        array &$templateVariantCounts,
+        array $variantCountsFromTemplatePass,
     ): OdooRunCounters {
         $scope = $this->reconcileScope($model);
         $token = $dryRun ? null : $this->cursorStore->acquire($dataSource, $scope);
@@ -88,7 +116,7 @@ final class OdooReconciler
 
         $fields = $model === OdooProductReader::SCOPE_TEMPLATE
             ? ['id', 'write_date', 'active', 'product_variant_count']
-            : ['id', 'write_date', 'active'];
+            : ['id', 'write_date', 'active', 'product_tmpl_id'];
 
         while (true) {
             try {
@@ -143,8 +171,22 @@ final class OdooReconciler
                 }
 
                 $externalId = (string) $row['id'];
-                $seenAll[$externalId] = true;
                 $lastId = (int) $row['id'];
+
+                if ($model === OdooProductReader::SCOPE_TEMPLATE) {
+                    $templateVariantCounts[$externalId] = (int) ($row['product_variant_count'] ?? 1);
+                }
+
+                if ($model === OdooProductReader::SCOPE_VARIANT) {
+                    $tmplId = $this->templateIdFromVariantRow($row);
+
+                    if ($tmplId !== null && ($variantCountsFromTemplatePass[$tmplId] ?? 1) === 1) {
+                        // E-3: N→1 variant shrink is handled when operators reconcile catalog changes.
+                        continue;
+                    }
+                }
+
+                $seenAll[$externalId] = true;
                 $active = (bool) ($row['active'] ?? true);
 
                 if ($active) {
@@ -182,12 +224,10 @@ final class OdooReconciler
             }
         }
 
-        if (! $dryRun) {
-            foreach ($changedIds as $id) {
-                $this->hydrateFullRecord($dataSource, $account, $settings, $model, $id);
-                $counters->changed++;
-            }
-        } else {
+        if (! $dryRun && $changedIds !== []) {
+            $this->hydrateChangedRecordsInBatches($dataSource, $account, $settings, $model, $changedIds);
+            $counters->changed = count($changedIds);
+        } elseif ($dryRun) {
             $counters->changed = count($changedIds);
         }
 
@@ -227,6 +267,98 @@ final class OdooReconciler
         }
 
         return $counters;
+    }
+
+    /**
+     * @param  list<int>  $changedIds
+     */
+    private function hydrateChangedRecordsInBatches(
+        DataSource $dataSource,
+        ConnectorAccount $account,
+        OdooSourceSettings $settings,
+        string $model,
+        array $changedIds,
+    ): void {
+        $fields = $this->fieldAllowlist->allowedFieldsFor($model, $settings->fieldMap);
+        $rawSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
+        $intakeBoundary = $rawSettings['intake_since'] ?? null;
+
+        foreach (array_chunk($changedIds, self::HYDRATE_BATCH) as $chunk) {
+            $response = $this->client->call(
+                $account,
+                $model,
+                'read',
+                [
+                    'ids' => $chunk,
+                    'fields' => $fields,
+                    'context' => ['active_test' => false],
+                ],
+                $settings->odooDatabase,
+                $settings->fieldMap,
+            );
+
+            $rows = array_is_list($response) ? $response : ($response['records'] ?? []);
+
+            if (! is_array($rows)) {
+                continue;
+            }
+
+            $attributeMap = [];
+            if ($model === OdooProductReader::SCOPE_VARIANT) {
+                $attributeMap = $this->attributeValueResolver->resolveForVariantRows($account, $settings, $rows);
+            }
+
+            foreach ($rows as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $createDate = $this->parseCreateDate($row);
+                $intakeState = $this->intakeSinceService->resolveForCreateDate($intakeBoundary, $createDate);
+
+                $input = $model === OdooProductReader::SCOPE_TEMPLATE
+                    ? $this->mapper->mapTemplate($row, $settings->fieldMap, $settings->hashExclude, $intakeState)
+                    : $this->mapper->mapVariant(
+                        $row,
+                        $settings->fieldMap,
+                        $settings->hashExclude,
+                        $intakeState,
+                        $this->attributeValueResolver->pairsForRow($row, $attributeMap),
+                    );
+
+                $this->upserter->upsert($dataSource, $this->upsertPreparer->prepare($dataSource, $input));
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function parseCreateDate(array $row): ?CarbonImmutable
+    {
+        try {
+            return $this->valueNormalizer->parseWriteDateUtc($row['create_date'] ?? $row['write_date'] ?? null);
+        } catch (OdooProtocolException) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function templateIdFromVariantRow(array $row): ?string
+    {
+        $template = $row['product_tmpl_id'] ?? null;
+
+        if (is_array($template) && isset($template[0])) {
+            return (string) $template[0];
+        }
+
+        if (is_int($template)) {
+            return (string) $template;
+        }
+
+        return null;
     }
 
     /**
@@ -279,51 +411,6 @@ final class OdooReconciler
         $percent = ($unseen / max($knownActive, 1)) * 100;
 
         return $percent > $settings->reconcileShrinkGuardPercent;
-    }
-
-    private function hydrateFullRecord(
-        DataSource $dataSource,
-        ConnectorAccount $account,
-        OdooSourceSettings $settings,
-        string $model,
-        int $id,
-    ): void {
-        $fields = $this->fieldAllowlist->allowedFieldsFor($model, $settings->fieldMap);
-
-        $response = $this->client->call(
-            $account,
-            $model,
-            'read',
-            [
-                'ids' => [$id],
-                'fields' => $fields,
-                'context' => ['active_test' => false],
-            ],
-            $settings->odooDatabase,
-            $settings->fieldMap,
-        );
-
-        $rows = array_is_list($response) ? $response : ($response['records'] ?? []);
-
-        if (! is_array($rows) || ! isset($rows[0]) || ! is_array($rows[0])) {
-            return;
-        }
-
-        $row = $rows[0];
-        $rawSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
-        $intakeBoundary = $rawSettings['intake_since'] ?? null;
-        $createDate = Carbon::parse((string) ($row['create_date'] ?? $row['write_date']))->utc();
-        $intakeState = $this->intakeSinceService->resolveForCreateDate($intakeBoundary, $createDate);
-
-        $input = $model === OdooProductReader::SCOPE_TEMPLATE
-            ? $this->mapper->mapTemplate($row, $settings->fieldMap, $settings->hashExclude, $intakeState)
-            : $this->mapper->mapVariant($row, $settings->fieldMap, $settings->hashExclude, $intakeState);
-
-        $result = $this->upserter->upsert($dataSource, $input);
-
-        if ($result->outcome === SourceRecordOutcome::Created) {
-            // intake_state only on create; unchanged on updates
-        }
     }
 
     private function reconcileScope(string $model): string

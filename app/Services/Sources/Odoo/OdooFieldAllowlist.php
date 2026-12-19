@@ -50,6 +50,13 @@ final class OdooFieldAllowlist
             'complete_name',
             'write_date',
         ],
+        'product.template.attribute.value' => [
+            'id',
+            'name',
+            'attribute_id',
+            'product_attribute_value_id',
+            'write_date',
+        ],
     ];
 
     /**

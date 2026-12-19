@@ -5,6 +5,7 @@ namespace App\Services\Sources\Odoo;
 use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
 use App\Enums\SourceSyncCursorState;
+use App\Models\ConnectorAccount;
 use App\Models\DataSource;
 use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
@@ -14,7 +15,13 @@ final class OdooSourceHealth
 {
     public function for(DataSource $dataSource): OdooSourceHealthReport
     {
-        $settings = OdooSourceSettings::from($dataSource);
+        $account = $this->resolveAccount($dataSource);
+
+        if ($account === null) {
+            return $this->reportWithAccountMissing($dataSource);
+        }
+
+        $settings = OdooSourceSettings::from($dataSource, $account);
 
         $scopes = [];
         foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT, 'product.template:reconcile', 'product.product:reconcile'] as $scope) {
@@ -53,6 +60,51 @@ final class OdooSourceHealth
             keyWarnings: $keyWarnings,
             recordCountsByState: $recordCountsByState,
             recordCountsByIntakeState: $recordCountsByIntake,
+            accountStatus: 'ok',
+        );
+    }
+
+    private function resolveAccount(DataSource $dataSource): ?ConnectorAccount
+    {
+        try {
+            $settings = OdooSourceSettings::from($dataSource);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return ConnectorAccount::withoutWorkspaceScope()
+            ->whereKey($settings->connectorAccountId)
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->first();
+    }
+
+    private function reportWithAccountMissing(DataSource $dataSource): OdooSourceHealthReport
+    {
+        $recordCountsByState = [];
+        foreach (SourceRecordState::cases() as $state) {
+            $recordCountsByState[$state->value] = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('source_state', $state)
+                ->count();
+        }
+
+        $recordCountsByIntake = [];
+        foreach (SourceRecordIntakeState::cases() as $intake) {
+            $recordCountsByIntake[$intake->value] = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('intake_state', $intake)
+                ->count();
+        }
+
+        return new OdooSourceHealthReport(
+            scopes: [],
+            keyExpiresAt: null,
+            keyWarnings: [],
+            recordCountsByState: $recordCountsByState,
+            recordCountsByIntakeState: $recordCountsByIntake,
+            accountStatus: 'account_missing',
         );
     }
 

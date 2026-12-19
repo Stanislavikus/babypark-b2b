@@ -1,1 +1,58 @@
-{"contract_version":"odoo_saas_magento_v1","description":"Example 3: product.product variants for family 201.","response":[{"id":301,"product_tmpl_id":[201,"Family header"],"default_code":"FAM-RED","write_date":"2026-12-02 11:00:00","create_date":"2026-12-02 10:30:00","active":true,"name":"Red","barcode":false,"list_price":10,"type":"product","categ_id":[5,"Strollers"],"weight":1,"volume":0.1,"uom_id":[1,"Units"],"variant_attribute_pairs":[["Colour","Red"]]},{"id":302,"product_tmpl_id":[201,"Family header"],"default_code":"FAM-BLUE","write_date":"2026-12-02 11:00:00","create_date":"2026-12-02 10:30:00","active":true,"name":"Blue","barcode":false,"list_price":10,"type":"product","categ_id":[5,"Strollers"],"weight":1,"volume":0.1,"uom_id":[1,"Units"],"variant_attribute_pairs":[["Colour","Blue"]]}]}
+{
+    "contract_version": "odoo_saas_magento_v1",
+    "description": "Example 3: product.product variants for family 201 with PTAV ids.",
+    "variant_search_read": [
+        {
+            "id": 301,
+            "product_tmpl_id": [201, "Family header"],
+            "product_template_attribute_value_ids": [1],
+            "default_code": "FAM-RED",
+            "write_date": "2026-12-02 11:00:00",
+            "create_date": "2026-12-02 10:30:00",
+            "active": true,
+            "name": "Red",
+            "barcode": false,
+            "list_price": 10,
+            "type": "product",
+            "categ_id": [5, "Strollers"],
+            "weight": 1,
+            "volume": 0.1,
+            "uom_id": [1, "Units"],
+            "display_name": "Red"
+        },
+        {
+            "id": 302,
+            "product_tmpl_id": [201, "Family header"],
+            "product_template_attribute_value_ids": [2],
+            "default_code": "FAM-BLUE",
+            "write_date": "2026-12-02 11:00:00",
+            "create_date": "2026-12-02 10:30:00",
+            "active": true,
+            "name": "Blue",
+            "barcode": false,
+            "list_price": 10,
+            "type": "product",
+            "categ_id": [5, "Strollers"],
+            "weight": 1,
+            "volume": 0.1,
+            "uom_id": [1, "Units"],
+            "display_name": "Blue"
+        }
+    ],
+    "attribute_values_read": [
+        {
+            "id": 1,
+            "name": "Red",
+            "attribute_id": [10, "Colour"],
+            "product_attribute_value_id": [100, "Red"],
+            "write_date": "2026-12-01 08:00:00"
+        },
+        {
+            "id": 2,
+            "name": "Blue",
+            "attribute_id": [10, "Colour"],
+            "product_attribute_value_id": [101, "Blue"],
+            "write_date": "2026-12-01 08:00:00"
+        }
+    ]
+}
