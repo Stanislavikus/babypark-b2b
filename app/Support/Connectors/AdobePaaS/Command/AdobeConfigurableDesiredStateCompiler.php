@@ -4,17 +4,17 @@ namespace App\Support\Connectors\AdobePaaS\Command;
 
 use App\Models\Product;
 use App\Services\Connectors\ProductExportFieldOwnershipResolver;
-use Illuminate\Support\Facades\Schema;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use Illuminate\Support\Facades\Schema;
 
 final class AdobeConfigurableDesiredStateCompiler
 {
-    private const int SOURCE_OWNED_MAGENTO_CREATE_STATUS = 2;
+    private const int MAGENTO_CREATE_DISABLED_STATUS = 2;
 
     /** @var list<string> */
     private const CONNECTOR_OWNED_EXTERNAL_KEYS = [
@@ -61,9 +61,8 @@ final class AdobeConfigurableDesiredStateCompiler
         if ($writeStatus) {
             $status = $this->requireInt($parentContext, 'status', 'status');
         } else {
-            $status = self::SOURCE_OWNED_MAGENTO_CREATE_STATUS;
+            $status = self::MAGENTO_CREATE_DISABLED_STATUS;
         }
-        $createParentStatus = $status;
 
         $ordinaryCustomAttributes = $this->compileMappedCustomAttributes($parentContext['mapped_product_values'] ?? []);
         $attributeOperations = $this->operationsOfType($semanticResult, 'configurable_attribute');
@@ -92,7 +91,7 @@ final class AdobeConfigurableDesiredStateCompiler
             name: $name,
             attributeSetId: $attributeSetId,
             typeId: 'configurable',
-            status: $createParentStatus,
+            status: self::MAGENTO_CREATE_DISABLED_STATUS,
             visibility: $visibilityNumeric,
             customAttributes: $createCustomAttributes,
             writeStatus: $writeStatus,
@@ -412,6 +411,9 @@ final class AdobeConfigurableDesiredStateCompiler
     }
 
     /**
+     * Unit tests compile without a database; when export_write_status is absent we probe products only if the table exists.
+     * The production export path always supplies export_write_status from the semantic planner.
+     *
      * @param  array<string, mixed>  $parentContext
      */
     private function resolveParentWriteStatus(array $parentContext, int $productId): bool

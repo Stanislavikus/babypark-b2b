@@ -133,6 +133,46 @@ class AdobeProductCommandRequestFactoryTest extends TestCase
     }
 
     #[Test]
+    public function parent_post_includes_disabled_status_even_when_update_parent_would_be_enabled(): void
+    {
+        $parent = new AdobeProductParentDesiredState(
+            productId: 1,
+            sku: 'CFG-PARENT',
+            name: 'Parent',
+            attributeSetId: 4,
+            typeId: 'configurable',
+            status: 2,
+            visibility: 4,
+            customAttributes: [],
+            writeStatus: true,
+        );
+        $request = $this->factory->buildPostParent($this->context, $parent, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $payload['product']['status']);
+    }
+
+    #[Test]
+    public function parent_put_includes_mapped_status_when_write_status_is_true(): void
+    {
+        $parent = new AdobeProductParentDesiredState(
+            productId: 1,
+            sku: 'CFG-PARENT',
+            name: 'Parent',
+            attributeSetId: 4,
+            typeId: 'configurable',
+            status: 1,
+            visibility: 4,
+            customAttributes: [],
+            writeStatus: true,
+        );
+        $request = $this->factory->buildPutParent($this->context, $parent, $this->signingContext);
+
+        $payload = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(1, $payload['product']['status']);
+    }
+
+    #[Test]
     public function parent_put_omits_status_when_write_status_is_false(): void
     {
         $parent = new AdobeProductParentDesiredState(

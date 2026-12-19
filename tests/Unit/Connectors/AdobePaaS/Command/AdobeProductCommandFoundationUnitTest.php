@@ -4,11 +4,13 @@ namespace Tests\Unit\Connectors\AdobePaaS\Command;
 
 use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
+use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
 use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
 use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableDesiredStateCompiler;
 use App\Support\Connectors\AdobePaaS\Command\AdobeConfigurableParentSkuGenerator;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandCompilationException;
+use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandRequestFactory;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredState;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredStateCompiler;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductObservedState;
@@ -19,6 +21,9 @@ use App\Support\Connectors\AdobePaaS\Command\AdobeProductRemoteStateNormalizer;
 use App\Support\Connectors\AdobePaaS\Command\AdobeProductSimpleCommandInput;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use App\Support\Connectors\OAuth1\OAuth1Credentials;
+use App\Support\Connectors\OAuth1\OAuth1RequestSigner;
+use App\Support\Connectors\OAuth1\OAuth1SigningContext;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\TransportFailureReason;
@@ -244,6 +249,95 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
         );
 
         $this->assertSame(['description' => 'Parent text'], $desired->parent->customAttributes);
+    }
+
+    #[Test]
+    public function configurable_parent_create_parent_always_disabled_status_while_update_parent_uses_mapped_status_when_platform_owns(): void
+    {
+        $compiler = new AdobeConfigurableDesiredStateCompiler(new AdobeConfigurableParentSkuGenerator);
+        $desired = $compiler->compile(
+            AdobeConfigurableCommandTestFixtures::configurableSemanticResult(),
+            'workspace-1',
+            null,
+        );
+
+        $this->assertTrue($desired->parent->writeStatus);
+        $this->assertSame(1, $desired->parent->status);
+        $this->assertNotNull($desired->createParent);
+        $this->assertSame(2, $desired->createParent->status);
+
+        $factory = new AdobeProductCommandRequestFactory(new OAuth1RequestSigner);
+        $httpContext = new AdobePaaSRequestContext(
+            baseUrl: 'https://shop.example.com',
+            storeCode: 'default',
+            credentials: new OAuth1Credentials('ck', 'cs', 'at', 'ts'),
+        );
+        $signingContext = new OAuth1SigningContext('nonce', 1_700_000_000);
+
+        $createPayload = json_decode(
+            (string) $factory->buildPostParent($httpContext, $desired->createParent, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        $this->assertSame(2, $createPayload['product']['status']);
+
+        $updatePayload = json_decode(
+            (string) $factory->buildPutParent($httpContext, $desired->parent, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        $this->assertSame(1, $updatePayload['product']['status']);
+    }
+
+    #[Test]
+    public function configurable_parent_update_omits_status_from_write_body_when_source_owns_status(): void
+    {
+        $semantic = AdobeConfigurableCommandTestFixtures::configurableSemanticResult();
+        $operations = $semantic->operations;
+
+        foreach ($operations as $index => $operation) {
+            if ($operation->operation !== 'configurable_parent') {
+                continue;
+            }
+
+            $context = $operation->context;
+            $context['export_write_status'] = false;
+            $operations[$index] = new AdobeProductExportSemanticOperation('configurable_parent', $context);
+        }
+
+        $semantic = new AdobeProductExportSemanticResult($semantic->findings, $operations);
+
+        $desired = (new AdobeConfigurableDesiredStateCompiler(new AdobeConfigurableParentSkuGenerator))->compile(
+            $semantic,
+            'workspace-1',
+            null,
+        );
+
+        $this->assertFalse($desired->parent->writeStatus);
+        $this->assertNotNull($desired->createParent);
+        $this->assertSame(2, $desired->createParent->status);
+
+        $factory = new AdobeProductCommandRequestFactory(new OAuth1RequestSigner);
+        $httpContext = new AdobePaaSRequestContext(
+            baseUrl: 'https://shop.example.com',
+            storeCode: 'default',
+            credentials: new OAuth1Credentials('ck', 'cs', 'at', 'ts'),
+        );
+        $signingContext = new OAuth1SigningContext('nonce', 1_700_000_000);
+
+        $createPayload = json_decode(
+            (string) $factory->buildPostParent($httpContext, $desired->createParent, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        $this->assertSame(2, $createPayload['product']['status']);
+
+        $updatePayload = json_decode(
+            (string) $factory->buildPutParent($httpContext, $desired->parent, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        $this->assertArrayNotHasKey('status', $updatePayload['product']);
     }
 
     #[Test]
