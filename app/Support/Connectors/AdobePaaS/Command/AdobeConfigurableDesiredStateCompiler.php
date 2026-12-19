@@ -2,15 +2,20 @@
 
 namespace App\Support\Connectors\AdobePaaS\Command;
 
+use App\Models\Product;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductProviderManagedAttributes;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use Illuminate\Support\Facades\Schema;
 
 final class AdobeConfigurableDesiredStateCompiler
 {
+    private const int MAGENTO_CREATE_DISABLED_STATUS = 2;
+
     /** @var list<string> */
     private const CONNECTOR_OWNED_EXTERNAL_KEYS = [
         'sku',
@@ -24,6 +29,7 @@ final class AdobeConfigurableDesiredStateCompiler
 
     public function __construct(
         private readonly AdobeConfigurableParentSkuGenerator $parentSkuGenerator,
+        private readonly ProductExportFieldOwnershipResolver $fieldOwnershipResolver = new ProductExportFieldOwnershipResolver,
     ) {}
 
     /**
@@ -50,8 +56,13 @@ final class AdobeConfigurableDesiredStateCompiler
 
         $name = $this->requireString($parentContext, 'name');
         $attributeSetId = $this->requireInt($parentContext, 'attribute_set_id', 'attribute_set_id');
-        $status = $this->requireInt($parentContext, 'status', 'status');
         $visibilityNumeric = $this->requireInt($parentContext, 'visibility_numeric', 'visibility_numeric');
+        $writeStatus = $this->resolveParentWriteStatus($parentContext, $productId);
+        if ($writeStatus) {
+            $status = $this->requireInt($parentContext, 'status', 'status');
+        } else {
+            $status = self::MAGENTO_CREATE_DISABLED_STATUS;
+        }
 
         $ordinaryCustomAttributes = $this->compileMappedCustomAttributes($parentContext['mapped_product_values'] ?? []);
         $attributeOperations = $this->operationsOfType($semanticResult, 'configurable_attribute');
@@ -72,6 +83,7 @@ final class AdobeConfigurableDesiredStateCompiler
             status: $status,
             visibility: $visibilityNumeric,
             customAttributes: $ordinaryCustomAttributes,
+            writeStatus: $writeStatus,
         );
         $createParent = new AdobeProductParentDesiredState(
             productId: $productId,
@@ -79,9 +91,10 @@ final class AdobeConfigurableDesiredStateCompiler
             name: $name,
             attributeSetId: $attributeSetId,
             typeId: 'configurable',
-            status: 2,
+            status: self::MAGENTO_CREATE_DISABLED_STATUS,
             visibility: $visibilityNumeric,
             customAttributes: $createCustomAttributes,
+            writeStatus: $writeStatus,
         );
 
         $childOperations = $this->operationsOfType($semanticResult, 'simple_child');
@@ -395,5 +408,32 @@ final class AdobeConfigurableDesiredStateCompiler
         }
 
         return $value;
+    }
+
+    /**
+     * Unit tests compile without a database; when export_write_status is absent we probe products only if the table exists.
+     * The production export path always supplies export_write_status from the semantic planner.
+     *
+     * @param  array<string, mixed>  $parentContext
+     */
+    private function resolveParentWriteStatus(array $parentContext, int $productId): bool
+    {
+        if (array_key_exists('export_write_status', $parentContext)) {
+            return (bool) $parentContext['export_write_status'];
+        }
+
+        if (! Schema::hasTable('products')) {
+            return true;
+        }
+
+        $product = Product::withoutWorkspaceScope()
+            ->with('dataSource')
+            ->find($productId);
+
+        if ($product === null) {
+            return true;
+        }
+
+        return $this->fieldOwnershipResolver->platformWrites($product, 'status');
     }
 }

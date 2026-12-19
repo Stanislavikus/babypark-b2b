@@ -3,6 +3,7 @@
 namespace Tests\Unit\Connectors\AdobePaaS;
 
 use App\Enums\AttributeDataType;
+use App\Enums\DataSourceType;
 use App\Enums\FieldObjectType;
 use App\Services\Pricing\Resolution\PriceResolutionStatus;
 use App\Services\Pricing\ResolvedPrice;
@@ -578,6 +579,79 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $result = $this->planner->evaluate($aggregate, $snapshot, $metadata);
 
         $this->assertFalse($result->hasFindingCode('missing_mapped_product_value'));
+    }
+
+    #[Test]
+    public function odoo_sourced_product_does_not_require_status_field_mapping(): void
+    {
+        $aggregate = new ProductExecutionAggregate(
+            productId: 'product-odoo',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Odoo Product'),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-ODOO'),
+                    ],
+                    resolvedPrice: $this->makeResolvedPrice(),
+                    priceResolutionStatus: PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+            dataSourceId: 'odoo-source-1',
+            dataSourceType: DataSourceType::Odoo,
+        );
+
+        $snapshot = [
+            'field_mappings' => [
+                ['field_binding_id' => 'binding-name', 'external_field_key' => 'name'],
+                ['field_binding_id' => 'binding-sku', 'external_field_key' => 'sku'],
+            ],
+            'connector_execution_configuration' => ['attribute_set_id' => 4],
+        ];
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture());
+
+        $this->assertFalse($result->hasFindingCode('missing_required_field_mapping'));
+        $this->assertFalse($result->hasBlockingFindings());
+    }
+
+    #[Test]
+    public function manual_product_without_status_mapping_still_blocks(): void
+    {
+        $aggregate = new ProductExecutionAggregate(
+            productId: 'product-manual',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Manual Product'),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-MAN'),
+                    ],
+                    resolvedPrice: $this->makeResolvedPrice(),
+                    priceResolutionStatus: PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+        );
+
+        $snapshot = [
+            'field_mappings' => [
+                ['field_binding_id' => 'binding-name', 'external_field_key' => 'name'],
+                ['field_binding_id' => 'binding-sku', 'external_field_key' => 'sku'],
+            ],
+            'connector_execution_configuration' => ['attribute_set_id' => 4],
+        ];
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture());
+
+        $this->assertTrue($result->hasFindingCode('missing_required_field_mapping'));
     }
 
     public function frozen_product_classification_outranks_legacy_global_attribute_set(): void

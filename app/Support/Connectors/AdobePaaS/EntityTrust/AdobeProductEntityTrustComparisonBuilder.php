@@ -30,10 +30,18 @@ final class AdobeProductEntityTrustComparisonBuilder
             new EntityTrustControlledFieldComparison('name', 'Назва', $desired->name, $observed->name),
             new EntityTrustControlledFieldComparison('type', 'Тип', $desired->typeId, $observed->typeId),
             new EntityTrustControlledFieldComparison('attribute_set', 'Набір атрибутів', (string) $desired->attributeSetId, (string) $observed->attributeSetId),
-            new EntityTrustControlledFieldComparison('status', 'Статус', (string) $desired->status, (string) $observed->status),
             new EntityTrustControlledFieldComparison('visibility', 'Видимість', (string) $desired->visibility, (string) $observed->visibility),
             new EntityTrustControlledFieldComparison('price', 'Ціна', $this->formatPrice($desired->price), $this->formatPrice($observed->price)),
         ];
+
+        if ($desired->writeStatus) {
+            $comparisons[] = new EntityTrustControlledFieldComparison(
+                'status',
+                'Статус',
+                (string) $desired->status,
+                (string) $observed->status,
+            );
+        }
 
         foreach ($this->sortedCustomAttributeKeys($desired->customAttributes, $observed->customAttributes) as $key) {
             $comparisons[] = new EntityTrustControlledFieldComparison(
@@ -59,9 +67,17 @@ final class AdobeProductEntityTrustComparisonBuilder
             new EntityTrustControlledFieldComparison('name', 'Назва', $desired->name, $observed->name),
             new EntityTrustControlledFieldComparison('type', 'Тип', $desired->typeId, $observed->typeId),
             new EntityTrustControlledFieldComparison('attribute_set', 'Набір атрибутів', (string) $desired->attributeSetId, (string) $observed->attributeSetId),
-            new EntityTrustControlledFieldComparison('status', 'Статус', (string) $desired->status, (string) $observed->status),
             new EntityTrustControlledFieldComparison('visibility', 'Видимість', (string) $desired->visibility, (string) $observed->visibility),
         ];
+
+        if ($desired->writeStatus) {
+            $comparisons[] = new EntityTrustControlledFieldComparison(
+                'status',
+                'Статус',
+                (string) $desired->status,
+                (string) $observed->status,
+            );
+        }
 
         foreach ($this->sortedCustomAttributeKeys($desired->customAttributes, $observed->customAttributes) as $key) {
             $comparisons[] = new EntityTrustControlledFieldComparison(

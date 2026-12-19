@@ -4,6 +4,7 @@ namespace App\Support\Connectors\AdobePaaS\Semantic;
 
 use App\Enums\AttributeDataType;
 use App\Enums\FieldObjectType;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
 use App\Services\Pricing\ResolvedPrice;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoWeightUnitNormalizer;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
@@ -18,6 +19,10 @@ use App\Support\Sync\Preview\ProductVariantExecutionSlice;
 
 final class AdobeProductExportSemanticPlanner
 {
+    public function __construct(
+        private readonly ProductExportFieldOwnershipResolver $fieldOwnershipResolver = new ProductExportFieldOwnershipResolver,
+    ) {}
+
     private const string VISIBILITY_CATALOG_SEARCH = 'catalog_search';
 
     private const int VISIBILITY_CATALOG_SEARCH_NUMERIC = 4;
@@ -101,7 +106,9 @@ final class AdobeProductExportSemanticPlanner
             $findings[] = $this->finding('missing_required_field_mapping', subject: 'sku');
         }
 
-        if ($statusBindingId === null) {
+        $exportWriteStatus = $this->fieldOwnershipResolver->platformWritesForAggregate($aggregate, 'status');
+
+        if ($exportWriteStatus && $statusBindingId === null) {
             $findings[] = $this->finding('missing_required_field_mapping', subject: 'status');
         }
 
@@ -174,6 +181,7 @@ final class AdobeProductExportSemanticPlanner
                 $adobeStatus,
                 $metadata,
                 $resolvedShippingWeight,
+                $exportWriteStatus,
             );
 
             $findings = array_merge($findings, $configurableResult['findings']);
@@ -193,6 +201,7 @@ final class AdobeProductExportSemanticPlanner
             $adobeStatus,
             $metadata,
             $resolvedShippingWeight,
+            $exportWriteStatus,
         );
         $findings = array_merge($findings, $simpleResult['findings']);
 
@@ -278,6 +287,7 @@ final class AdobeProductExportSemanticPlanner
         ?int $adobeStatus,
         ?AdobeProductExportExecutionMetadata $metadata,
         ?float $resolvedShippingWeight,
+        bool $exportWriteStatus,
     ): array {
         $findings = [];
         $operations = [];
@@ -331,6 +341,7 @@ final class AdobeProductExportSemanticPlanner
                 'visibility' => self::VISIBILITY_CATALOG_SEARCH,
                 'visibility_numeric' => self::VISIBILITY_CATALOG_SEARCH_NUMERIC,
                 'status' => $adobeStatus,
+                'export_write_status' => $exportWriteStatus,
                 'mapped_product_values' => $projectedProduct['projected'],
                 'mapped_variant_values' => $projectedVariant['projected'],
                 'resolved_price' => $this->serializeResolvedPrice($variantSlice->resolvedPrice),
@@ -352,6 +363,7 @@ final class AdobeProductExportSemanticPlanner
         ?int $adobeStatus,
         ?AdobeProductExportExecutionMetadata $metadata,
         ?float $resolvedShippingWeight,
+        bool $exportWriteStatus,
     ): array {
         $findings = [];
         $operations = [];
@@ -532,6 +544,7 @@ final class AdobeProductExportSemanticPlanner
                 'visibility' => self::VISIBILITY_CATALOG_SEARCH,
                 'visibility_numeric' => self::VISIBILITY_CATALOG_SEARCH_NUMERIC,
                 'status' => $adobeStatus,
+                'export_write_status' => $exportWriteStatus,
                 'mapped_product_values' => $projectedProduct['projected'],
             ],
         );
@@ -601,6 +614,7 @@ final class AdobeProductExportSemanticPlanner
                     'visibility' => self::VISIBILITY_NOT_VISIBLE,
                     'visibility_numeric' => self::VISIBILITY_NOT_VISIBLE_NUMERIC,
                     'status' => $adobeStatus,
+                    'export_write_status' => $exportWriteStatus,
                     'name' => is_string($name) ? $name : (is_scalar($name) ? (string) $name : null),
                     'mapped_product_values' => AdobeProductRoutingFieldPolicy::withoutRoutingValues($projectedProduct['projected']),
                     'mapped_variant_values' => $projectedVariant['projected'],

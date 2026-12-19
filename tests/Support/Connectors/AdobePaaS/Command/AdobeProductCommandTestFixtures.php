@@ -28,6 +28,7 @@ final class AdobeProductCommandTestFixtures
             'visibility' => 'catalog_search',
             'visibility_numeric' => 4,
             'status' => 1,
+            'export_write_status' => true,
             'mapped_product_values' => [],
             'mapped_variant_values' => [],
             'resolved_price' => self::serializedResolvedPrice(),

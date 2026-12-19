@@ -38,6 +38,7 @@ final class AdobeConfigurableCommandTestFixtures
                 'visibility' => 'catalog_search',
                 'visibility_numeric' => 4,
                 'status' => 1,
+                'export_write_status' => true,
                 'mapped_product_values' => [],
             ]),
             new AdobeProductExportSemanticOperation('configurable_attribute', [
@@ -73,6 +74,7 @@ final class AdobeConfigurableCommandTestFixtures
                 'visibility' => 'not_visible',
                 'visibility_numeric' => 1,
                 'status' => 1,
+                'export_write_status' => true,
                 'name' => 'Configurable Product',
                 'mapped_product_values' => [],
                 'mapped_variant_values' => [],

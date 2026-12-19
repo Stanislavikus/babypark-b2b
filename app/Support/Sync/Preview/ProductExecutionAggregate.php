@@ -2,6 +2,8 @@
 
 namespace App\Support\Sync\Preview;
 
+use App\Enums\DataSourceType;
+
 final readonly class ProductExecutionAggregate
 {
     /**
@@ -17,6 +19,10 @@ final readonly class ProductExecutionAggregate
         public ?int $categoryId = null,
         public ?float $grossWeightKg = null,
         public ?float $netWeightKg = null,
+        public ?string $dataSourceId = null,
+        public ?DataSourceType $dataSourceType = null,
+        /** @var array<string, mixed>|null */
+        public ?array $dataSourceSettings = null,
     ) {}
 
     public function hasSellableVariants(): bool
@@ -59,6 +65,9 @@ final readonly class ProductExecutionAggregate
             categoryId: $this->categoryId,
             grossWeightKg: $this->grossWeightKg,
             netWeightKg: $this->netWeightKg,
+            dataSourceId: $this->dataSourceId,
+            dataSourceType: $this->dataSourceType,
+            dataSourceSettings: $this->dataSourceSettings,
         );
     }
 }

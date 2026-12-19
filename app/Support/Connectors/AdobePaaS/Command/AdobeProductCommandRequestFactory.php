@@ -45,7 +45,7 @@ final class AdobeProductCommandRequestFactory
             'POST',
             $context,
             '/V1/products',
-            $this->encodeProductEnvelope($desiredState, includePrice: true),
+            $this->encodeProductEnvelope($desiredState, includePrice: true, forUpdate: false),
             $signingContext,
         );
     }
@@ -59,7 +59,7 @@ final class AdobeProductCommandRequestFactory
             'PUT',
             $context,
             '/V1/products/'.rawurlencode($desiredState->sku),
-            $this->encodeProductEnvelope($desiredState, includePrice: false),
+            $this->encodeProductEnvelope($desiredState, includePrice: false, forUpdate: true),
             $signingContext,
         );
     }
@@ -73,7 +73,7 @@ final class AdobeProductCommandRequestFactory
             'POST',
             $context,
             '/V1/products',
-            $this->encodeParentProductEnvelope($desiredState),
+            $this->encodeParentProductEnvelope($desiredState, forUpdate: false),
             $signingContext,
         );
     }
@@ -87,7 +87,7 @@ final class AdobeProductCommandRequestFactory
             'PUT',
             $context,
             '/V1/products/'.rawurlencode($desiredState->sku),
-            $this->encodeParentProductEnvelope($desiredState),
+            $this->encodeParentProductEnvelope($desiredState, forUpdate: true),
             $signingContext,
         );
     }
@@ -389,17 +389,23 @@ final class AdobeProductCommandRequestFactory
         return $parsed['scheme'].'://'.$parsed['host'].$port.$path;
     }
 
-    private function encodeProductEnvelope(AdobeProductDesiredState $desiredState, bool $includePrice): string
-    {
+    private function encodeProductEnvelope(
+        AdobeProductDesiredState $desiredState,
+        bool $includePrice,
+        bool $forUpdate,
+    ): string {
         $product = [
             'sku' => $desiredState->sku,
             'name' => $desiredState->name,
             'attribute_set_id' => $desiredState->attributeSetId,
             'type_id' => $desiredState->typeId,
-            'status' => $desiredState->status,
             'visibility' => $desiredState->visibility,
             'custom_attributes' => $this->encodeCustomAttributes($desiredState->customAttributes),
         ];
+
+        if (! $forUpdate || $desiredState->writeStatus) {
+            $product['status'] = $desiredState->status;
+        }
 
         if ($includePrice) {
             $product['price'] = $desiredState->price;
@@ -412,17 +418,20 @@ final class AdobeProductCommandRequestFactory
         return json_encode(['product' => $product], JSON_THROW_ON_ERROR);
     }
 
-    private function encodeParentProductEnvelope(AdobeProductParentDesiredState $desiredState): string
+    private function encodeParentProductEnvelope(AdobeProductParentDesiredState $desiredState, bool $forUpdate): string
     {
         $product = [
             'sku' => $desiredState->sku,
             'name' => $desiredState->name,
             'attribute_set_id' => $desiredState->attributeSetId,
             'type_id' => $desiredState->typeId,
-            'status' => $desiredState->status,
             'visibility' => $desiredState->visibility,
             'custom_attributes' => $this->encodeCustomAttributes($desiredState->customAttributes),
         ];
+
+        if (! $forUpdate || $desiredState->writeStatus) {
+            $product['status'] = $desiredState->status;
+        }
 
         return json_encode(['product' => $product], JSON_THROW_ON_ERROR);
     }
