@@ -1,0 +1,195 @@
+<?php
+
+namespace App\Services\Catalog;
+
+use App\Models\Product;
+use App\Models\ProductTypeGroupPlacement;
+use App\Services\ProductStructure\ProductCompletenessService;
+use App\Support\Catalog\ProductListDataStateSummary;
+use App\Support\ProductStructure\ProductCompletenessProjection;
+use Illuminate\Support\Collection;
+
+final class ProductListDataStateService
+{
+    public function __construct(
+        private readonly ProductCompletenessService $productCompletenessService,
+        private readonly ProductMediaReadService $productMediaReadService,
+    ) {}
+
+    /**
+     * @param  Collection<int, Product>  $products
+     * @return array<int, ProductListDataStateSummary>
+     */
+    public function summarizeForProducts(Collection $products, string $locale = 'uk'): array
+    {
+        if ($products->isEmpty()) {
+            return [];
+        }
+
+        $workspaceIds = $products->pluck('workspace_id')->unique()->values();
+        if ($workspaceIds->count() !== 1) {
+            throw new \InvalidArgumentException('Product list data state can only be summarized for one workspace at a time.');
+        }
+
+        $mediaByProductId = $this->productMediaReadService->orderedUrlsByProductId($products);
+        $structureByProductId = $this->productCompletenessService->projectMany($products, $locale);
+        $bindingLabels = $this->bindingLabelsForProjections($structureByProductId, $locale);
+
+        $summaries = [];
+        foreach ($products as $product) {
+            $summaries[(int) $product->id] = $this->summarizeProduct(
+                $product,
+                $mediaByProductId[(int) $product->id] ?? [],
+                $structureByProductId[(int) $product->id] ?? null,
+                $bindingLabels,
+            );
+        }
+
+        return $summaries;
+    }
+
+    /**
+     * @param  list<string>  $mediaUrls
+     * @param  array<string, string>  $bindingLabels
+     */
+    private function summarizeProduct(
+        Product $product,
+        array $mediaUrls,
+        ?ProductCompletenessProjection $structure,
+        array $bindingLabels,
+    ): ProductListDataStateSummary {
+        $basicChecks = [
+            'Назва' => filled($product->name),
+            'Категорія' => $product->category_id !== null,
+            'Бренд' => $product->brand_id !== null,
+            'Опис' => filled(strip_tags((string) $product->description)),
+            'Медіа' => $mediaUrls !== [],
+        ];
+
+        $basicFilled = count(array_filter($basicChecks));
+        $basicTotal = count($basicChecks);
+
+        $structureFilled = $structure?->filledCount ?? 0;
+        $structureTotal = $structure?->requiredCount ?? 0;
+        $missingProduct = $structure !== null ? count($structure->missingProductBindingIds) : 0;
+        $missingVariant = $structure !== null ? count($structure->missingVariantCells) : 0;
+
+        $pooledTotal = $basicTotal + $structureTotal;
+        $percentage = $pooledTotal === 0
+            ? 100
+            : (int) round((($basicFilled + $structureFilled) / $pooledTotal) * 100);
+
+        $redIssues = [];
+        if (! $basicChecks['Назва']) {
+            $redIssues[] = 'Назва';
+        }
+        if (! $basicChecks['Категорія']) {
+            $redIssues[] = 'Категорія';
+        }
+
+        $structureMissingLabels = [];
+        if ($structure !== null) {
+            foreach ($structure->missingProductBindingIds as $bindingId) {
+                $structureMissingLabels[] = $bindingLabels[$bindingId] ?? $bindingId;
+            }
+
+            foreach ($structure->missingVariantCells as $cell) {
+                $bindingId = (string) $cell['field_binding_id'];
+                $structureMissingLabels[] = $bindingLabels[$bindingId] ?? $bindingId;
+            }
+        }
+
+        $structureMissingLabels = array_values(array_unique($structureMissingLabels));
+        if ($missingProduct + $missingVariant > 0) {
+            array_push($redIssues, ...$structureMissingLabels);
+        }
+
+        $yellowIssues = [];
+        if ($redIssues === []) {
+            if (! $basicChecks['Бренд']) {
+                $yellowIssues[] = 'Бренд';
+            }
+            if (! $basicChecks['Опис']) {
+                $yellowIssues[] = 'Опис';
+            }
+            if (! $basicChecks['Медіа']) {
+                $yellowIssues[] = 'Медіа';
+            }
+        }
+
+        $missing = array_values(array_unique([
+            ...array_keys(array_filter($basicChecks, static fn (bool $isFilled): bool => ! $isFilled)),
+            ...$structureMissingLabels,
+        ]));
+
+        $band = match (true) {
+            $redIssues !== [] => 'red',
+            $yellowIssues !== [] => 'yellow',
+            default => 'green',
+        };
+
+        return new ProductListDataStateSummary(
+            percentage: $percentage,
+            band: $band,
+            redIssueCount: count($redIssues),
+            yellowIssueCount: count($yellowIssues),
+            missing: $missing,
+        );
+    }
+
+    /**
+     * @param  array<int, ProductCompletenessProjection>  $projections
+     * @return array<string, string>
+     */
+    private function bindingLabelsForProjections(array $projections, string $locale): array
+    {
+        $bindingIds = collect($projections)
+            ->flatMap(fn (ProductCompletenessProjection $projection): array => [
+                ...$projection->missingProductBindingIds,
+                ...collect($projection->missingVariantCells)->pluck('field_binding_id')->all(),
+            ])
+            ->unique()
+            ->values();
+
+        if ($bindingIds->isEmpty()) {
+            return [];
+        }
+
+        $workspaceId = collect($projections)->first()?->workspaceId;
+        if ($workspaceId === null) {
+            return [];
+        }
+
+        $placements = ProductTypeGroupPlacement::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->whereHas('fieldPlacements', fn ($query) => $query->withoutGlobalScopes()
+                ->whereIn('field_binding_id', $bindingIds))
+            ->with([
+                'fieldPlacements' => fn ($query) => $query->withoutGlobalScopes()
+                    ->whereIn('field_binding_id', $bindingIds),
+                'fieldPlacements.fieldBinding.fieldDefinition' => fn ($query) => $query->withoutGlobalScopes(),
+            ])
+            ->get();
+
+        $labels = [];
+        foreach ($placements as $placement) {
+            foreach ($placement->fieldPlacements as $fieldPlacement) {
+                $bindingId = (string) $fieldPlacement->field_binding_id;
+                if (! $bindingIds->contains($bindingId)) {
+                    continue;
+                }
+
+                $definition = $fieldPlacement->fieldBinding?->fieldDefinition;
+                $labels[$bindingId] = (string) (
+                    $definition?->localized_labels[$locale]
+                    ?? $definition?->localized_labels['uk']
+                    ?? $definition?->localized_labels['en']
+                    ?? $definition?->code
+                    ?? $bindingId
+                );
+            }
+        }
+
+        return $labels;
+    }
+}
