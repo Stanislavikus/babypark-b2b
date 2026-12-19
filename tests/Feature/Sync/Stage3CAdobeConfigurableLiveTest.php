@@ -225,7 +225,7 @@ class Stage3CAdobeConfigurableLiveTest extends TestCase
 
         $method = new \ReflectionMethod($factory, 'encodeParentProductEnvelope');
         $method->setAccessible(true);
-        $encoded = $method->invoke($factory, $parent);
+        $encoded = $method->invoke($factory, $parent, false);
         $payload = json_decode($encoded, true);
 
         $this->assertArrayNotHasKey('price', $payload['product']);
