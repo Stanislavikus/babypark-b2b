@@ -3,6 +3,8 @@
 namespace App\Services\Sources\Odoo;
 
 use App\Models\DataSource;
+use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Services\Sources\Records\SourceRecordInput;
 
@@ -21,19 +23,26 @@ final class OdooSourceRecordUpsertPreparer
             return $input;
         }
 
-        $incomingSku = $input->sku;
-        $storedSku = $existing->sku;
+        $platformSku = $this->linkedPlatformSku($existing);
 
-        if ($incomingSku === null || $storedSku === null || $incomingSku === $storedSku) {
+        if ($platformSku === null) {
+            return $input;
+        }
+
+        $incomingSku = $input->sku;
+
+        if ($incomingSku === null || $incomingSku === '') {
+            return $input;
+        }
+
+        if (mb_strtolower(trim($incomingSku)) === mb_strtolower(trim($platformSku))) {
             return $input;
         }
 
         $significant = $input->significantFields;
-        $significant['odoo_default_code'] = $incomingSku;
         $significant['sku_remote_changed'] = true;
 
         $snapshot = $input->snapshot;
-        $snapshot['odoo_default_code'] = $incomingSku;
         $snapshot['sku_remote_changed'] = true;
 
         return SourceRecordInput::make(
@@ -41,7 +50,7 @@ final class OdooSourceRecordUpsertPreparer
             externalId: $input->externalId,
             externalUid: $input->externalUid,
             parentExternalId: $input->parentExternalId,
-            sku: $storedSku,
+            sku: $input->sku,
             barcode: $input->barcode,
             active: $input->active,
             updatedAt: $input->updatedAt,
@@ -50,5 +59,22 @@ final class OdooSourceRecordUpsertPreparer
             hashExcludeKeys: $input->hashExcludeKeys,
             intakeStateOnCreate: $input->intakeStateOnCreate,
         );
+    }
+
+    private function linkedPlatformSku(SourceRecord $record): ?string
+    {
+        if ($record->product_variant_id !== null) {
+            $variant = ProductVariant::withoutWorkspaceScope()->find($record->product_variant_id);
+
+            return $variant?->sku;
+        }
+
+        if ($record->product_id !== null) {
+            $product = Product::withoutWorkspaceScope()->find($record->product_id);
+
+            return $product?->sku;
+        }
+
+        return null;
     }
 }

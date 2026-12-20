@@ -104,12 +104,30 @@ final class OdooAmend1SupplementTest extends TestCase
             'list_price' => 1,
             'product_variant_count' => 2,
         ]]);
-        $this->odooTransport->pushJson(200, []);
-        $this->odooTransport->pushJson(200, [['id' => 911, 'write_date' => '2026-12-08 10:00:00', 'active' => true, 'product_tmpl_id' => [910, 'Dual']]]);
+        $this->odooTransport->pushJson(200, [
+            ['id' => 911, 'write_date' => '2026-12-08 10:00:00', 'active' => true, 'product_tmpl_id' => [910, 'Dual']],
+            ['id' => 912, 'write_date' => '2026-12-08 10:00:00', 'active' => true, 'product_tmpl_id' => [910, 'Dual']],
+        ]);
         $this->odooTransport->pushJson(200, [[
             'id' => 911,
             'name' => 'Dual / Blue',
             'default_code' => 'SKU-910-B',
+            'barcode' => false,
+            'active' => true,
+            'write_date' => '2026-12-08 10:00:00',
+            'create_date' => '2026-12-01 09:00:00',
+            'categ_id' => [1, 'C'],
+            'weight' => 1,
+            'volume' => 1,
+            'uom_id' => [1, 'U'],
+            'type' => 'product',
+            'list_price' => 1,
+            'product_tmpl_id' => [910, 'Dual'],
+            'product_template_attribute_value_ids' => [],
+        ], [
+            'id' => 912,
+            'name' => 'Dual / Red',
+            'default_code' => 'SKU-910-R',
             'barcode' => false,
             'active' => true,
             'write_date' => '2026-12-08 10:00:00',
@@ -130,32 +148,9 @@ final class OdooAmend1SupplementTest extends TestCase
         $this->assertSame(2, $template->source_snapshot['variant_count'] ?? null);
         $this->assertNull($template->sku);
 
-        $this->odooTransport->recorded = [];
-        $this->odooTransport->pushJson(200, [[
-            'id' => 911,
-            'name' => 'Dual / Blue',
-            'default_code' => 'SKU-910-B',
-            'barcode' => false,
-            'active' => true,
-            'write_date' => '2026-12-08 10:00:00',
-            'create_date' => '2026-12-01 09:00:00',
-            'categ_id' => [1, 'C'],
-            'weight' => 1,
-            'volume' => 1,
-            'uom_id' => [1, 'U'],
-            'type' => 'product',
-            'list_price' => 1,
-            'product_tmpl_id' => [910, 'Dual'],
-            'product_template_attribute_value_ids' => [],
-        ]]);
-        $this->odooTransport->pushJson(200, [['id' => 910, 'product_variant_count' => 2]]);
-        $this->odooTransport->pushJson(200, []);
-
-        app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_VARIANT, false);
-
-        $this->assertSame(1, SourceRecord::withoutWorkspaceScope()
+        $this->assertSame(2, SourceRecord::withoutWorkspaceScope()
             ->where('external_model', 'product.product')
-            ->where('external_id', '911')
+            ->whereIn('external_id', ['911', '912'])
             ->count());
     }
 

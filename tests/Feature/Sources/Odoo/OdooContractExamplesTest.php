@@ -33,7 +33,7 @@ final class OdooContractExamplesTest extends TestCase
     }
 
     #[Test]
-    public function example_4_sku_change_keeps_source_sku_and_notes_remote_code(): void
+    public function linked_record_sku_follows_odoo_product_sku_unchanged_and_flag_set(): void
     {
         $fixture = $this->loadFixture('04_sku_change.json');
         $source = $this->odooSource(['page_size' => 1, 'max_pages_per_run' => 5]);
@@ -61,10 +61,8 @@ final class OdooContractExamplesTest extends TestCase
         app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_TEMPLATE, false);
 
         $record = SourceRecord::withoutWorkspaceScope()->where('external_id', '401')->firstOrFail();
-        $this->assertSame('WIDGET-OLD', $record->sku);
+        $this->assertSame('WIDGET-NEW', $record->sku);
         $this->assertTrue((bool) ($record->source_snapshot['sku_remote_changed'] ?? false));
-        $this->assertSame('WIDGET-NEW', $record->source_snapshot['odoo_default_code'] ?? null);
-        $this->assertSame('WIDGET-NEW', $record->source_snapshot['odoo_default_code'] ?? null);
         $this->assertSame('WIDGET-OLD', $product->fresh()->sku);
     }
 

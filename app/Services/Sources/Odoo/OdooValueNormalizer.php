@@ -41,7 +41,11 @@ final class OdooValueNormalizer
             throw new OdooProtocolException('write_date is required.');
         }
 
-        $parsed = CarbonImmutable::createFromFormat('Y-m-d H:i:s', $string, 'UTC');
+        try {
+            $parsed = CarbonImmutable::createFromFormat('Y-m-d H:i:s', $string, 'UTC');
+        } catch (\Throwable) {
+            throw new OdooProtocolException('write_date format is invalid.');
+        }
 
         if ($parsed === false) {
             throw new OdooProtocolException('write_date format is invalid.');

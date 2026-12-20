@@ -32,6 +32,7 @@ final class OdooReconciler
         private readonly OdooValueNormalizer $valueNormalizer,
         private readonly OdooTemplateAttributeValueResolver $attributeValueResolver,
         private readonly OdooSourceRecordUpsertPreparer $upsertPreparer,
+        private readonly OdooSyncFailureHandler $failureHandler,
     ) {}
 
     public function run(DataSource $dataSource, bool $dryRun = false): OdooRunCounters
@@ -50,6 +51,10 @@ final class OdooReconciler
             $templateVariantCounts,
             [],
         );
+
+        if (! $aggregate->success) {
+            return $aggregate;
+        }
 
         $variantCountsUnused = [];
 
@@ -180,9 +185,20 @@ final class OdooReconciler
                 if ($model === OdooProductReader::SCOPE_VARIANT) {
                     $tmplId = $this->templateIdFromVariantRow($row);
 
-                    if ($tmplId !== null && ($variantCountsFromTemplatePass[$tmplId] ?? 1) === 1) {
-                        // E-3: N→1 variant shrink is handled when operators reconcile catalog changes.
-                        continue;
+                    if ($tmplId !== null) {
+                        if (! array_key_exists($tmplId, $variantCountsFromTemplatePass)) {
+                            $seenAll[$externalId] = true;
+                            if ((bool) ($row['active'] ?? true)) {
+                                $seenActive[$externalId] = true;
+                            }
+
+                            continue;
+                        }
+
+                        if ($variantCountsFromTemplatePass[$tmplId] === 1) {
+                            // E-3: N→1 variant shrink is handled when operators reconcile catalog changes.
+                            continue;
+                        }
                     }
                 }
 
@@ -225,13 +241,24 @@ final class OdooReconciler
         }
 
         if (! $dryRun && $changedIds !== []) {
-            $this->hydrateChangedRecordsInBatches($dataSource, $account, $settings, $model, $changedIds);
+            try {
+                $this->hydrateChangedRecordsInBatches($dataSource, $account, $settings, $model, $changedIds);
+            } catch (OdooClientException $exception) {
+                return $this->failureHandler->failPage($dataSource, $scope, $token, $exception);
+            } catch (OdooProtocolException $exception) {
+                if ($token !== null) {
+                    $this->cursorStore->fail($dataSource, $scope, $token, 'protocol', $exception->getMessage());
+                }
+
+                return new OdooRunCounters(success: false, errorCode: 'protocol');
+            }
+
             $counters->changed = count($changedIds);
         } elseif ($dryRun) {
             $counters->changed = count($changedIds);
         }
 
-        if (! $dryRun && $listingComplete) {
+        if (! $dryRun && $listingComplete && $counters->success) {
             $shrinkBlocked = $this->shrinkGuardBlocks($dataSource, $model, $scope, $seenActive, $settings);
 
             if ($shrinkBlocked) {
@@ -300,7 +327,7 @@ final class OdooReconciler
             $rows = array_is_list($response) ? $response : ($response['records'] ?? []);
 
             if (! is_array($rows)) {
-                continue;
+                throw new OdooProtocolException('Invalid reconcile hydrate payload.');
             }
 
             $attributeMap = [];
@@ -310,7 +337,7 @@ final class OdooReconciler
 
             foreach ($rows as $row) {
                 if (! is_array($row)) {
-                    continue;
+                    throw new OdooProtocolException('Invalid reconcile hydrate row.');
                 }
 
                 $createDate = $this->parseCreateDate($row);
