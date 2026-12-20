@@ -14,6 +14,7 @@ use App\Services\Catalog\MasterProductDraftCreator;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeAlreadyProcessedException;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeValidationException;
 use App\Services\Sources\Records\SourceRecordConflictDetector;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -113,73 +114,77 @@ final class OdooIntakeQueueService
         $variantCountHint = (int) ($record->source_snapshot['variant_count'] ?? 1);
         $variantRowsHint = $variantCountHint > 1 ? $this->queueQuery->variantRowsForTemplate($record) : [];
 
-        $product = DB::transaction(function () use ($workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
-            $locked = $this->lockMutableRow($record);
-            $this->assertTemplateCreatesCard($locked, $variantCountHint, $variantRowsHint);
+        try {
+            $product = DB::transaction(function () use ($workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
+                $locked = $this->lockMutableRow($record);
+                $this->assertTemplateCreatesCard($locked, $variantCountHint, $variantRowsHint);
 
-            $variantCount = (int) ($locked->source_snapshot['variant_count'] ?? 1);
-            $variantRows = $variantCount > 1 ? $this->queueQuery->variantRowsForTemplate($locked) : [];
+                $variantCount = (int) ($locked->source_snapshot['variant_count'] ?? 1);
+                $variantRows = $variantCount > 1 ? $this->queueQuery->variantRowsForTemplate($locked) : [];
 
-            if ($variantCount > 1) {
-                $this->assertFamilyReadyForCreate($variantRows, $variantCount);
-            }
-
-            $variantsPayload = [];
-
-            if ($variantCount > 1) {
-                foreach ($variantRows as $variantRecord) {
-                    $variantsPayload[] = [
-                        'source_record_id' => (string) $variantRecord->id,
-                        'sku' => $variantRecord->sku,
-                        'barcode_ean' => $variantRecord->barcode,
-                        'attributes' => $this->attributesFromSnapshot($variantRecord),
-                    ];
+                if ($variantCount > 1) {
+                    $this->assertFamilyReadyForCreate($variantRows, $variantCount);
                 }
-            }
 
-            $productInput = [
-                'name' => $input['name'],
-                'sku' => $input['sku'] ?? ($variantCount === 1 ? $locked->sku : null),
-                'barcode_ean' => $input['barcode_ean'] ?? ($variantCount === 1 ? $locked->barcode : null),
-                'category_id' => $input['category_id'] ?? null,
-            ];
+                $variantsPayload = [];
 
-            if ($variantsPayload === []) {
-                $product = $this->draftCreator->create($workspace, $productInput);
-                $variant = $product->variants()->first();
-
-                if ($variant instanceof ProductVariant) {
-                    $this->linkVariantRecord($locked, $product, $variant);
-                }
-            } else {
-                $created = $this->draftCreator->createWithVariants($workspace, $productInput, $variantsPayload);
-                $product = $created['product'];
-                $createdVariants = $created['variants'];
-
-                foreach ($variantRows as $index => $variantRecord) {
-                    $variantRow = SourceRecord::withoutWorkspaceScope()
-                        ->whereKey($variantRecord->id)
-                        ->lockForUpdate()
-                        ->firstOrFail();
-
-                    $variant = $createdVariants[$index] ?? null;
-
-                    if (! $variant instanceof ProductVariant) {
-                        throw new OdooIntakeValidationException(__('odoo.intake.errors.variant_link_failed'));
+                if ($variantCount > 1) {
+                    foreach ($variantRows as $variantRecord) {
+                        $variantsPayload[] = [
+                            'source_record_id' => (string) $variantRecord->id,
+                            'sku' => $variantRecord->sku,
+                            'barcode_ean' => $variantRecord->barcode,
+                            'attributes' => $this->attributesFromSnapshot($variantRecord),
+                        ];
                     }
-
-                    $this->linkVariantRecord($variantRow, $product, $variant);
                 }
-            }
 
-            $product->forceFill([
-                'data_source_id' => $dataSource->id,
-            ])->save();
+                $productInput = [
+                    'name' => $input['name'],
+                    'sku' => $input['sku'] ?? ($variantCount === 1 ? $locked->sku : null),
+                    'barcode_ean' => $input['barcode_ean'] ?? ($variantCount === 1 ? $locked->barcode : null),
+                    'category_id' => $input['category_id'] ?? null,
+                ];
 
-            $this->linkTemplate($locked, $product);
+                if ($variantsPayload === []) {
+                    $product = $this->draftCreator->create($workspace, $productInput);
+                    $variant = $product->variants()->first();
 
-            return $product->fresh(['variants']);
-        });
+                    if ($variant instanceof ProductVariant) {
+                        $this->linkTemplateWithSingleVariant($locked, $product, $variant);
+                    }
+                } else {
+                    $created = $this->draftCreator->createWithVariants($workspace, $productInput, $variantsPayload);
+                    $product = $created['product'];
+                    $createdVariants = $created['variants'];
+
+                    foreach ($variantRows as $index => $variantRecord) {
+                        $variantRow = SourceRecord::withoutWorkspaceScope()
+                            ->whereKey($variantRecord->id)
+                            ->lockForUpdate()
+                            ->firstOrFail();
+
+                        $variant = $createdVariants[$index] ?? null;
+
+                        if (! $variant instanceof ProductVariant) {
+                            throw new OdooIntakeValidationException(__('odoo.intake.errors.variant_link_failed'));
+                        }
+
+                        $this->linkVariantOnlyRecord($variantRow, $variant);
+                    }
+                }
+
+                $product->forceFill([
+                    'data_source_id' => $dataSource->id,
+                ])->save();
+
+                $this->linkTemplate($locked, $product);
+
+                return $product->fresh(['variants']);
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
+        }
 
         $this->reapplyConflictsForRecord($workspace, $dataSource, $record);
 
@@ -206,38 +211,42 @@ final class OdooIntakeQueueService
             }
         }
 
-        DB::transaction(function () use ($workspace, $dataSource, $record, $product, $variant): void {
-            $locked = $this->lockMutableRow($record);
-            $this->assertLinkAllowed($locked);
+        try {
+            DB::transaction(function () use ($workspace, $dataSource, $record, $product, $variant): void {
+                $locked = $this->lockMutableRow($record);
+                $this->assertLinkAllowed($locked);
 
-            if ($locked->external_model === OdooProductReader::SCOPE_TEMPLATE) {
-                $variantCount = (int) ($locked->source_snapshot['variant_count'] ?? 1);
+                if ($locked->external_model === OdooProductReader::SCOPE_TEMPLATE) {
+                    $variantCount = (int) ($locked->source_snapshot['variant_count'] ?? 1);
 
-                if ($variantCount > 1 && $variant !== null) {
-                    throw new OdooIntakeValidationException(__('odoo.intake.errors.link_template_only_for_family'));
+                    if ($variantCount > 1 && $variant !== null) {
+                        throw new OdooIntakeValidationException(__('odoo.intake.errors.link_template_only_for_family'));
+                    }
+
+                    $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, (string) $product->id, null);
+
+                    $locked->product_id = $product->id;
+                    $locked->save();
+
+                    if ($variantCount === 1) {
+                        $targetVariant = $this->resolveSingleTemplateVariant($product, $variant);
+                        $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, null, (string) $targetVariant->id);
+                        $this->linkTemplateWithSingleVariant($locked, $product, $targetVariant);
+                    }
+
+                    return;
                 }
 
-                $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, $product, null);
-
-                $locked->product_id = $product->id;
-                $locked->save();
-
-                if ($variantCount === 1) {
-                    $targetVariant = $this->resolveSingleTemplateVariant($product, $variant);
-                    $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, $product, $targetVariant);
-                    $this->linkVariantRecord($locked, $product, $targetVariant);
+                if ($variant === null) {
+                    throw new OdooIntakeValidationException(__('odoo.intake.errors.variant_required'));
                 }
 
-                return;
-            }
-
-            if ($variant === null) {
-                throw new OdooIntakeValidationException(__('odoo.intake.errors.variant_required'));
-            }
-
-            $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, $product, $variant);
-            $this->linkVariantRecord($locked, $product, $variant);
-        });
+                $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, null, (string) $variant->id);
+                $this->linkVariantOnlyRecord($locked, $variant);
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
+        }
 
         $this->reapplyConflictsForRecord($workspace, $dataSource, $record);
     }
@@ -297,7 +306,8 @@ final class OdooIntakeQueueService
                 if (count($errors) < 5) {
                     $errors[] = $exception->getMessage();
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $exception) {
+                report($exception);
                 $failed++;
                 if (count($errors) < 5) {
                     $errors[] = __('odoo.errors.unexpected');
@@ -441,22 +451,21 @@ final class OdooIntakeQueueService
         Workspace $workspace,
         DataSource $dataSource,
         SourceRecord $excluding,
-        Product $product,
-        ?ProductVariant $variant,
+        ?string $productId,
+        ?string $productVariantId,
     ): void {
-        $query = SourceRecord::withoutWorkspaceScope()
+        $base = SourceRecord::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)
             ->where('data_source_id', $dataSource->id)
             ->where('id', '!=', $excluding->id)
+            ->where('external_model', $excluding->external_model)
             ->lockForUpdate();
 
-        if ($variant !== null) {
-            $query->where('product_variant_id', $variant->id);
-        } else {
-            $query->where('product_id', $product->id)->whereNull('product_variant_id');
+        if ($productId !== null && (clone $base)->where('product_id', $productId)->exists()) {
+            throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
         }
 
-        if ($query->exists()) {
+        if ($productVariantId !== null && (clone $base)->where('product_variant_id', $productVariantId)->exists()) {
             throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
         }
     }
@@ -525,7 +534,17 @@ final class OdooIntakeQueueService
         $template->save();
     }
 
-    private function linkVariantRecord(SourceRecord $record, Product $product, ProductVariant $variant): void
+    private function linkVariantOnlyRecord(SourceRecord $record, ProductVariant $variant): void
+    {
+        if ($record->external_model !== OdooProductReader::SCOPE_VARIANT) {
+            throw new InvalidArgumentException('Expected a product.product source row.');
+        }
+
+        $record->product_variant_id = $variant->id;
+        $record->save();
+    }
+
+    private function linkTemplateWithSingleVariant(SourceRecord $record, Product $product, ProductVariant $variant): void
     {
         $record->product_id = $product->id;
         $record->product_variant_id = $variant->id;

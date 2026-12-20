@@ -163,8 +163,9 @@ class OdooNewProductsQueue extends Page implements HasTable
 
                     return (string) ($record->product?->sku ?? '');
                 });
-            $columns[] = TextColumn::make('sku')
-                ->label(__('odoo.queue.columns.odoo_sku'));
+            $columns[] = TextColumn::make('odoo_sku')
+                ->label(__('odoo.queue.columns.odoo_sku'))
+                ->state(fn (SourceRecord $record): string => (string) ($record->sku ?? ''));
         }
 
         $columns[] = TextColumn::make('conflict_code')
@@ -409,7 +410,11 @@ class OdooNewProductsQueue extends Page implements HasTable
                     $hasIssues = $result['skipped'] > 0 || $result['failed'] > 0;
 
                     $notification = Notification::make()
-                        ->title(__('odoo.queue.notifications.bulk_result', $result));
+                        ->title(__('odoo.queue.notifications.bulk_result', [
+                            'created' => $result['created'],
+                            'skipped' => $result['skipped'],
+                            'failed' => $result['failed'],
+                        ]));
 
                     if ($hasIssues) {
                         $body = implode("\n", array_slice($result['errors'], 0, 5));

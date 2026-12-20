@@ -246,7 +246,12 @@ final class OdooE1bAmend1Test extends TestCase
         $manager = $this->manager($workspace);
         $account = $this->connectorAccountFor($source);
 
-        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $scope) {
+        foreach ([
+            OdooProductReader::SCOPE_TEMPLATE,
+            OdooProductReader::SCOPE_VARIANT,
+            'product.template:reconcile',
+            'product.product:reconcile',
+        ] as $scope) {
             SourceSyncCursor::withoutWorkspaceScope()->create([
                 'workspace_id' => $workspace->id,
                 'data_source_id' => $source->id,
@@ -267,7 +272,12 @@ final class OdooE1bAmend1Test extends TestCase
         $this->assertSame('ok', $result['check']->status);
         $this->assertSame('new-valid-key', $this->connectorAccountFor($source->fresh())->credentials['api_key'] ?? null);
 
-        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $scope) {
+        foreach ([
+            OdooProductReader::SCOPE_TEMPLATE,
+            OdooProductReader::SCOPE_VARIANT,
+            'product.template:reconcile',
+            'product.product:reconcile',
+        ] as $scope) {
             $row = SourceSyncCursor::withoutWorkspaceScope()
                 ->where('data_source_id', $source->id)
                 ->where('scope', $scope)

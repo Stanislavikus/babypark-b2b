@@ -206,7 +206,17 @@ final class OdooConnectionSetupService
     ): array {
         $this->access->assertCanManage($user, $workspace);
 
+        if ((string) $dataSource->workspace_id !== (string) $workspace->id) {
+            throw new OdooIntakeValidationException(__('odoo.errors.access_denied'));
+        }
+
         if ((string) $account->workspace_id !== (string) $workspace->id) {
+            throw new OdooIntakeValidationException(__('odoo.errors.access_denied'));
+        }
+
+        $settings = OdooSourceSettings::from($dataSource);
+
+        if ((string) $account->id !== (string) $settings->connectorAccountId) {
             throw new OdooIntakeValidationException(__('odoo.errors.access_denied'));
         }
 

@@ -196,7 +196,9 @@ final class OdooSourceHealth
             ->where('data_source_id', $dataSource->id)
             ->whereNotNull('conflict_code')
             ->where('intake_state', SourceRecordIntakeState::Queued)
+            ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
             ->whereNull('product_id')
+            ->whereNull('product_variant_id')
             ->count();
     }
 

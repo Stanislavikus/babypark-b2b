@@ -133,7 +133,7 @@ class ManageOdooDataSource extends Page implements HasForms
             ->statePath('data');
     }
 
-    public function saveAndVerify(OdooConnectionSetupService $setup): void
+    public function saveAndVerify(OdooConnectionSetupService $setup, OdooDataSourceLocator $locator): void
     {
         $user = Auth::user();
         if (! $user instanceof User) {
@@ -144,11 +144,9 @@ class ManageOdooDataSource extends Page implements HasForms
         $state = $this->form->getState();
 
         $existingAccountId = null;
-        if ($this->dataSourceId !== null) {
-            $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
-            if ($source !== null) {
-                $existingAccountId = OdooSourceSettings::from($source)->connectorAccountId;
-            }
+        $existing = $locator->forWorkspace($workspace);
+        if ($existing !== null) {
+            $existingAccountId = OdooSourceSettings::from($existing)->connectorAccountId;
         }
 
         try {
@@ -185,20 +183,19 @@ class ManageOdooDataSource extends Page implements HasForms
         $this->refreshOdooHealth();
     }
 
-    public function updatedDataReadingEnabled(bool $value, OdooConnectionSetupService $setup): void
+    public function updatedDataReadingEnabled(bool $value, OdooConnectionSetupService $setup, OdooDataSourceLocator $locator): void
     {
         $user = Auth::user();
-        if (! $user instanceof User || $this->dataSourceId === null) {
-            return;
-        }
-
-        $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
-
-        if ($source === null) {
+        if (! $user instanceof User) {
             return;
         }
 
         $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+
+        if ($source === null) {
+            return;
+        }
 
         try {
             $setup->setReadingEnabled($user, $workspace, $source, $value);
@@ -210,21 +207,25 @@ class ManageOdooDataSource extends Page implements HasForms
         $this->refreshOdooHealth();
     }
 
-    public function submitReplaceKey(OdooConnectionSetupService $setup): void
+    public function submitReplaceKey(OdooConnectionSetupService $setup, OdooDataSourceLocator $locator): void
     {
         $user = Auth::user();
-        if (! $user instanceof User || $this->dataSourceId === null || $this->replacementKey === null || $this->replacementKey === '') {
+        if (! $user instanceof User || $this->replacementKey === null || $this->replacementKey === '') {
             return;
         }
 
         $workspace = app(WorkspaceContext::class)->current();
-        $source = DataSource::withoutWorkspaceScope()->findOrFail($this->dataSourceId);
+        $source = $locator->forWorkspace($workspace);
+
+        if ($source === null) {
+            return;
+        }
+
         $accountId = OdooSourceSettings::from($source)->connectorAccountId;
         $account = ConnectorAccount::withoutWorkspaceScope()->findOrFail($accountId);
 
-        Gate::authorize('replaceCredentials', $account);
-
         try {
+            Gate::authorize('replaceCredentials', $account);
             $result = $setup->verifyAndReplaceApiKey($user, $workspace, $source, $account, $this->replacementKey);
         } catch (\Throwable $throwable) {
             OdooUiExceptionMapper::notify($this, $throwable);
