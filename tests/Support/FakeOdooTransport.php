@@ -9,13 +9,13 @@ use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\TransportFailureReason;
 use Psr\Http\Message\RequestInterface;
 
-final class FakeOdooTransport implements ConnectorHttpTransport
+class FakeOdooTransport implements ConnectorHttpTransport
 {
     /** @var list<array{request: RequestInterface, body: string}> */
     public array $recorded = [];
 
     /** @var list<array{status: int, body: string, headers?: array<string, list<string>>}> */
-    private array $responses = [];
+    protected array $responses = [];
 
     public function pushResponse(int $status, string $body, array $headers = []): void
     {

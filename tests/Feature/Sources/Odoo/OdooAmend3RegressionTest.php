@@ -89,7 +89,7 @@ final class OdooAmend3RegressionTest extends TestCase
         app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_TEMPLATE, false);
 
         $row = $row->fresh();
-        $this->assertEquals($stored, $row->cursor);
+        $this->assertEquals([...$stored, 'resume' => false], $row->cursor);
         $this->assertSame(SourceSyncCursorState::Idle, $row->state);
         $this->assertNull($row->lock_token);
         $this->assertTrue($row->last_success_at !== null && $row->last_success_at->gt($beforeSuccess ?? CarbonImmutable::parse('2000-01-01')));
@@ -107,7 +107,7 @@ final class OdooAmend3RegressionTest extends TestCase
         app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_VARIANT, false);
 
         $row = $row->fresh();
-        $this->assertEquals($stored, $row->cursor);
+        $this->assertEquals([...$stored, 'resume' => false], $row->cursor);
         $this->assertNull($row->lock_token);
         $this->assertSame(SourceSyncCursorState::Idle, $row->state);
     }

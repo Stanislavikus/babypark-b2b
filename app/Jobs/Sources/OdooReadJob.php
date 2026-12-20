@@ -24,6 +24,7 @@ final class OdooReadJob implements ShouldQueue
     public function __construct(
         private readonly string $dataSourceId,
         private readonly ?string $scope = null,
+        private readonly bool $skipCategoryRead = false,
     ) {}
 
     public function handle(OdooProductReader $productReader, OdooCategoryReader $categoryReader): void
@@ -39,7 +40,20 @@ final class OdooReadJob implements ShouldQueue
         }
 
         $productReader->run($source, $this->scope, false);
-        $categoryReader->run($source, false);
+
+        if (! $this->skipCategoryRead) {
+            $categoryReader->run($source, false);
+        }
+    }
+
+    public function continuationScope(): ?string
+    {
+        return $this->scope;
+    }
+
+    public function skipsCategoryRead(): bool
+    {
+        return $this->skipCategoryRead;
     }
 
     private function sourceInAuthFailed(DataSource $source): bool

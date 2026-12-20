@@ -15,6 +15,7 @@ use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Log;
 
 final class OdooProductReader
 {
@@ -48,12 +49,16 @@ final class OdooProductReader
         $intakeInitialized = false;
         $runMutated = false;
 
+        $continuationScopes = [];
+
         foreach ($scopes as $currentScope) {
             if ($aggregate->errorCode === 'auth_failed') {
                 break;
             }
 
             $runPageKey = null;
+            $cursorAtScopeStart = $this->cursorPayloadForScope($dataSource, $currentScope);
+            $scopeRunFailed = false;
 
             for ($page = 0; $page < $settings->maxPagesPerRun; $page++) {
                 if (! $intakeInitialized) {
@@ -89,6 +94,11 @@ final class OdooProductReader
                     break 2;
                 }
 
+                if (! $pageResult->success) {
+                    $scopeRunFailed = true;
+                    break;
+                }
+
                 if ($pageResult->lastPageKey !== null) {
                     $runPageKey = $pageResult->lastPageKey;
                 }
@@ -96,6 +106,14 @@ final class OdooProductReader
                 if (! $pageResult->hasMorePages) {
                     break;
                 }
+            }
+
+            if (
+                ! $dryRun
+                && ! $scopeRunFailed
+                && $this->shouldScheduleContinuation($dataSource, $currentScope, $cursorAtScopeStart)
+            ) {
+                $continuationScopes[] = $currentScope;
             }
         }
 
@@ -106,9 +124,21 @@ final class OdooProductReader
             );
         }
 
-        if ($aggregate->hasMorePages && ! $dryRun && $aggregate->success) {
-            OdooReadJob::dispatch((string) $dataSource->id, $scope);
+        if ($continuationScopes !== [] && ! $dryRun) {
+            foreach ($continuationScopes as $continuationScope) {
+                OdooReadJob::dispatch(
+                    (string) $dataSource->id,
+                    $continuationScope,
+                    skipCategoryRead: true,
+                );
+            }
         }
+
+        $aggregate->scopesWithMorePages = array_values(array_unique([
+            ...$aggregate->scopesWithMorePages,
+            ...$continuationScopes,
+        ]));
+        $aggregate->hasMorePages = $aggregate->scopesWithMorePages !== [];
 
         return $aggregate;
     }
@@ -139,12 +169,18 @@ final class OdooProductReader
             ->first();
 
         $storedCursor = is_array($cursorRow?->cursor) ? $cursorRow->cursor : null;
-        $windowStart = $firstPageOfScopeRun && $runPageKey === null
-            ? $this->cursorStore->windowStart($storedCursor, $settings->overlapSeconds)
-            : null;
-
+        $windowStart = null;
         $lastWrite = $runPageKey['write_date'] ?? null;
         $lastId = $runPageKey['id'] ?? null;
+
+        if ($firstPageOfScopeRun && $runPageKey === null) {
+            if ($this->cursorHasOpenResumeChain($storedCursor)) {
+                $lastWrite = $storedCursor['write_date'];
+                $lastId = $storedCursor['id'];
+            } else {
+                $windowStart = $this->cursorStore->windowStart($storedCursor, $settings->overlapSeconds);
+            }
+        }
 
         $domain = $this->buildDomain($windowStart, is_string($lastWrite) ? $lastWrite : null, is_int($lastId) ? $lastId : null);
         $fields = $this->fieldAllowlist->allowedFieldsFor($scope, $settings->fieldMap);
@@ -250,14 +286,26 @@ final class OdooProductReader
             }
         }
 
+        $pageFull = count($records) >= $settings->pageSize;
+        $extractedKey = $this->extractCursorKey($lastSeenRow, $records !== []);
+        $resume = $records !== [] && $pageFull && $extractedKey !== null;
+
+        if ($records !== [] && $extractedKey === null) {
+            Log::warning('Odoo read page returned rows without a cursor key; not scheduling continuation.', [
+                'data_source_id' => $dataSource->id,
+                'scope' => $scope,
+            ]);
+        }
+
         if ($token !== null) {
-            $advanceCursor = $this->advanceCursorPayload($lastSeenRow, $records !== []);
-            $cursorToPersist = $advanceCursor ?? $storedCursor;
+            $cursorToPersist = $extractedKey !== null
+                ? $this->cursorPayloadWithResume($extractedKey, $resume)
+                : $this->cursorPayloadWithResume($storedCursor, false);
+
             $this->cursorStore->advance($dataSource, $scope, $token, $cursorToPersist);
         }
 
-        $hasMore = count($records) >= $settings->pageSize;
-        $counters->hasMorePages = $hasMore;
+        $counters->hasMorePages = $resume;
 
         if ($lastSeenRow !== null && isset($lastSeenRow['write_date'], $lastSeenRow['id']) && is_string($lastSeenRow['write_date']) && is_int($lastSeenRow['id'])) {
             $counters->lastPageKey = [
@@ -419,10 +467,9 @@ final class OdooProductReader
     }
 
     /**
-     * @param  array<string, mixed>|null  $lastSeenRow
-     * @return array<string, mixed>|null
+     * @return array{write_date: string, id: int}|null
      */
-    private function advanceCursorPayload(?array $lastSeenRow, bool $hadRecords): ?array
+    private function extractCursorKey(?array $lastSeenRow, bool $hadRecords): ?array
     {
         if (! $hadRecords || $lastSeenRow === null) {
             return null;
@@ -439,5 +486,95 @@ final class OdooProductReader
             'write_date' => $writeDate,
             'id' => $id,
         ];
+    }
+
+    /**
+     * @param  array{write_date: string, id: int}|array<string, mixed>|null  $payload
+     * @return array<string, mixed>|null
+     */
+    private function cursorPayloadWithResume(?array $payload, bool $resume): ?array
+    {
+        if ($payload === null) {
+            return null;
+        }
+
+        $writeDate = $payload['write_date'] ?? null;
+        $id = $payload['id'] ?? null;
+
+        if (! is_string($writeDate) || ! is_int($id)) {
+            return null;
+        }
+
+        return [
+            'write_date' => $writeDate,
+            'id' => $id,
+            'resume' => $resume,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $cursor
+     */
+    private function cursorHasOpenResumeChain(?array $cursor): bool
+    {
+        return is_array($cursor)
+            && ($cursor['resume'] ?? false) === true
+            && isset($cursor['write_date'], $cursor['id'])
+            && is_string($cursor['write_date'])
+            && is_int($cursor['id']);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $cursorAtScopeStart
+     */
+    private function shouldScheduleContinuation(
+        DataSource $dataSource,
+        string $scope,
+        ?array $cursorAtScopeStart,
+    ): bool {
+        $cursorNow = $this->cursorPayloadForScope($dataSource, $scope);
+
+        if (! $this->cursorHasOpenResumeChain($cursorNow)) {
+            return false;
+        }
+
+        return $this->cursorPositionAdvanced($cursorAtScopeStart, $cursorNow);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function cursorPayloadForScope(DataSource $dataSource, string $scope): ?array
+    {
+        $row = SourceSyncCursor::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('scope', $scope)
+            ->first();
+
+        return is_array($row?->cursor) ? $row->cursor : null;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    private function cursorPositionAdvanced(?array $before, ?array $after): bool
+    {
+        $afterKey = $this->extractCursorKey($after, true);
+        if ($afterKey === null) {
+            return false;
+        }
+
+        $beforeKey = $this->extractCursorKey($before, true);
+        if ($beforeKey === null) {
+            return true;
+        }
+
+        if ($afterKey['write_date'] !== $beforeKey['write_date']) {
+            return $afterKey['write_date'] > $beforeKey['write_date'];
+        }
+
+        return $afterKey['id'] > $beforeKey['id'];
     }
 }

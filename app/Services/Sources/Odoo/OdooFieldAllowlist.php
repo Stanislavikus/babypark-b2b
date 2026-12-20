@@ -62,6 +62,14 @@ final class OdooFieldAllowlist
     /**
      * @var list<string>
      */
+    private const FIELD_MAP_PRODUCT_MODELS = [
+        'product.template',
+        'product.product',
+    ];
+
+    /**
+     * @var list<string>
+     */
     private const FIELD_MAP_CANONICAL = [
         'brand',
         'length',
@@ -112,6 +120,10 @@ final class OdooFieldAllowlist
     public function allowedFieldsFor(string $model, array $fieldMap): array
     {
         $core = self::CORE_FIELDS[$model] ?? throw new InvalidArgumentException(sprintf('Unknown Odoo model "%s".', $model));
+
+        if (! in_array($model, self::FIELD_MAP_PRODUCT_MODELS, true)) {
+            return array_values(array_unique($core));
+        }
 
         $extra = [];
         foreach ($fieldMap as $canonical => $odooField) {
