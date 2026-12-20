@@ -68,11 +68,7 @@ final class OdooSyncFailureHandler
             }
         }
 
-        $message = $exception->getMessage();
-
-        return str_contains($message, '40001')
-            || str_contains($message, '1213')
-            || str_contains($message, '1205');
+        return false;
     }
 
     public function failPageWithCode(

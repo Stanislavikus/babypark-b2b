@@ -11,6 +11,7 @@ use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
 use App\Services\Sources\Odoo\Exceptions\OdooClientException;
 use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
 use App\Services\Sources\Records\SourceCursorStore;
+use App\Services\Sources\Records\SourceRecordConflictDetector;
 use App\Services\Sources\Records\SourceRecordReconciler;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\CarbonImmutable;
@@ -34,6 +35,7 @@ final class OdooReconciler
         private readonly OdooTemplateAttributeValueResolver $attributeValueResolver,
         private readonly OdooSourceRecordUpsertPreparer $upsertPreparer,
         private readonly OdooSyncFailureHandler $failureHandler,
+        private readonly SourceRecordConflictDetector $conflictDetector,
     ) {}
 
     public function run(DataSource $dataSource, bool $dryRun = false): OdooRunCounters
@@ -59,7 +61,7 @@ final class OdooReconciler
 
         $variantCountsUnused = [];
 
-        return $aggregate->merge($this->reconcileModel(
+        $aggregate = $aggregate->merge($this->reconcileModel(
             $dataSource,
             $account,
             $settings,
@@ -68,6 +70,15 @@ final class OdooReconciler
             $variantCountsUnused,
             $templateVariantCounts,
         ));
+
+        if (! $dryRun && $aggregate->success) {
+            $this->conflictDetector->reapplyForDataSource(
+                (string) $dataSource->workspace_id,
+                (string) $dataSource->id,
+            );
+        }
+
+        return $aggregate;
     }
 
     public function acknowledgeShrink(DataSource $dataSource, string $scope): void

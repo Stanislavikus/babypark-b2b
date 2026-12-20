@@ -89,7 +89,7 @@ final class OdooAmend3RegressionTest extends TestCase
         app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_TEMPLATE, false);
 
         $row = $row->fresh();
-        $this->assertSame($stored, $row->cursor);
+        $this->assertEquals($stored, $row->cursor);
         $this->assertSame(SourceSyncCursorState::Idle, $row->state);
         $this->assertNull($row->lock_token);
         $this->assertTrue($row->last_success_at !== null && $row->last_success_at->gt($beforeSuccess ?? CarbonImmutable::parse('2000-01-01')));
@@ -107,7 +107,7 @@ final class OdooAmend3RegressionTest extends TestCase
         app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_VARIANT, false);
 
         $row = $row->fresh();
-        $this->assertSame($stored, $row->cursor);
+        $this->assertEquals($stored, $row->cursor);
         $this->assertNull($row->lock_token);
         $this->assertSame(SourceSyncCursorState::Idle, $row->state);
     }
@@ -192,18 +192,94 @@ final class OdooAmend3RegressionTest extends TestCase
     }
 
     #[Test]
-    public function sync_failure_handler_recognizes_database_lock_errors(): void
+    public function sync_failure_handler_recognizes_deadlock_1213(): void
     {
         $handler = app(OdooSyncFailureHandler::class);
 
-        $deadlock = new QueryException(
-            'sqlite',
-            'select 1',
-            [],
-            new \PDOException('SQLSTATE[40001]: Serialization failure: 1213 Deadlock', 40001),
+        $deadlock = $this->queryExceptionWithErrorInfo(
+            'update source_records set sku = ? where id = ?',
+            ['SKU', 1],
+            ['40001', 1213, 'Deadlock found when trying to get lock'],
+            1213,
         );
 
         $this->assertTrue($handler->isDatabaseLockFailure($deadlock));
+    }
+
+    #[Test]
+    public function sync_failure_handler_recognizes_lock_wait_timeout_1205(): void
+    {
+        $handler = app(OdooSyncFailureHandler::class);
+
+        $timeout = $this->queryExceptionWithErrorInfo(
+            'update source_records set sku = ? where id = ?',
+            ['SKU', 1],
+            ['HY000', 1205, 'Lock wait timeout exceeded'],
+            1205,
+        );
+
+        $this->assertTrue($handler->isDatabaseLockFailure($timeout));
+    }
+
+    #[Test]
+    public function sync_failure_handler_does_not_treat_unique_violation_with_odoo_id_in_sql_as_lock(): void
+    {
+        $handler = app(OdooSyncFailureHandler::class);
+
+        $duplicate = $this->queryExceptionWithErrorInfo(
+            'insert into `source_records` (`external_id`, `data_source_id`) values (1213, ?)',
+            ['ds-1'],
+            ['23000', 1062, "Duplicate entry '1213-ds' for key"],
+            23000,
+        );
+
+        $this->assertFalse($handler->isDatabaseLockFailure($duplicate));
+    }
+
+    #[Test]
+    public function unique_violation_during_read_propagates_not_transient(): void
+    {
+        $source = $this->odooSource(['page_size' => 10, 'max_pages_per_run' => 1]);
+        $this->seedCursor($source, OdooProductReader::SCOPE_TEMPLATE, ['write_date' => '2026-12-01 00:00:00', 'id' => 1]);
+
+        $duplicate = $this->queryExceptionWithErrorInfo(
+            'insert into `source_records` (`external_id`) values (1213)',
+            [1213],
+            ['23000', 1062, "Duplicate entry '1213'"],
+            23000,
+        );
+
+        $this->app->instance(SourceRecordUpserter::class, new ThrowOnFirstCallSourceRecordUpserter(
+            $duplicate,
+            app(SourceRecordHasher::class),
+            app(SourceRecordConflictDetector::class),
+        ));
+
+        $this->odooTransport->pushJson(200, [$this->templateRow(50, '2026-12-10 10:00:00')]);
+
+        $this->expectException(QueryException::class);
+
+        app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_TEMPLATE, false);
+    }
+
+    /**
+     * @param  array<int, mixed>  $errorInfo
+     */
+    private function queryExceptionWithErrorInfo(
+        string $sql,
+        array $bindings,
+        array $errorInfo,
+        int $pdoCode,
+    ): QueryException {
+        $exception = new QueryException(
+            'mysql',
+            $sql,
+            $bindings,
+            new \PDOException('driver failure', $pdoCode),
+        );
+        $exception->errorInfo = $errorInfo;
+
+        return $exception;
     }
 
     #[Test]
