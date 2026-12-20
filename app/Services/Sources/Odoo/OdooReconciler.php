@@ -14,6 +14,7 @@ use App\Services\Sources\Records\SourceCursorStore;
 use App\Services\Sources\Records\SourceRecordReconciler;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -251,6 +252,12 @@ final class OdooReconciler
                 }
 
                 return new OdooRunCounters(success: false, errorCode: 'protocol');
+            } catch (QueryException $exception) {
+                if ($this->failureHandler->isDatabaseLockFailure($exception)) {
+                    return $this->failureHandler->failPageFromDatabaseLock($dataSource, $scope, $token);
+                }
+
+                throw $exception;
             }
 
             $counters->changed = count($changedIds);
@@ -269,13 +276,21 @@ final class OdooReconciler
                 return new OdooRunCounters(success: false, errorCode: 'reconcile_shrink_suspected');
             }
 
-            $this->recordReconciler->applyFullListing(
-                $dataSource,
-                $model,
-                array_keys($seenAll),
-                true,
-                $settings->missingThreshold,
-            );
+            try {
+                $this->recordReconciler->applyFullListing(
+                    $dataSource,
+                    $model,
+                    array_keys($seenAll),
+                    true,
+                    $settings->missingThreshold,
+                );
+            } catch (QueryException $exception) {
+                if ($this->failureHandler->isDatabaseLockFailure($exception)) {
+                    return $this->failureHandler->failPageFromDatabaseLock($dataSource, $scope, $token);
+                }
+
+                throw $exception;
+            }
 
             if ($token !== null) {
                 $this->cursorStore->advance($dataSource, $scope, $token, [

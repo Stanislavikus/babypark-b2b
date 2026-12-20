@@ -11,7 +11,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-final class SourceRecordUpserter
+class SourceRecordUpserter
 {
     /** Laravel retries the whole transaction on InnoDB deadlock (1213) up to this many attempts. */
     private const TRANSACTION_ATTEMPTS = 5;

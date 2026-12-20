@@ -9,6 +9,11 @@ use Illuminate\Support\Facades\DB;
 
 final class SourceRecordReconciler
 {
+    private const int LISTING_BATCH_SIZE = 200;
+
+    /** Laravel retries each batch transaction on InnoDB deadlock (1213) up to this many attempts. */
+    private const int TRANSACTION_ATTEMPTS = 5;
+
     /**
      * @param  iterable<string>  $seenExternalIds
      */
@@ -30,26 +35,36 @@ final class SourceRecordReconciler
 
         $workspaceId = (string) $dataSource->workspace_id;
 
-        DB::transaction(function () use ($workspaceId, $dataSource, $externalModel, $seen, $missingThreshold): void {
-            SourceRecord::withoutWorkspaceScope()
-                ->where('workspace_id', $workspaceId)
-                ->where('data_source_id', $dataSource->id)
-                ->where('external_model', $externalModel)
-                ->lockForUpdate()
-                ->orderBy('id')
-                ->each(function (SourceRecord $record) use ($seen, $missingThreshold): void {
-                    if (isset($seen[$record->external_id])) {
-                        return;
-                    }
+        $recordIds = SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->where('data_source_id', $dataSource->id)
+            ->where('external_model', $externalModel)
+            ->orderBy('id')
+            ->pluck('id');
 
-                    $record->missing_streak = (int) $record->missing_streak + 1;
+        foreach ($recordIds->chunk(self::LISTING_BATCH_SIZE) as $idChunk) {
+            DB::transaction(function () use ($workspaceId, $dataSource, $externalModel, $idChunk, $seen, $missingThreshold): void {
+                SourceRecord::withoutWorkspaceScope()
+                    ->where('workspace_id', $workspaceId)
+                    ->where('data_source_id', $dataSource->id)
+                    ->where('external_model', $externalModel)
+                    ->whereIn('id', $idChunk->all())
+                    ->lockForUpdate()
+                    ->orderBy('id')
+                    ->each(function (SourceRecord $record) use ($seen, $missingThreshold): void {
+                        if (isset($seen[$record->external_id])) {
+                            return;
+                        }
 
-                    if ($record->missing_streak >= $missingThreshold) {
-                        $record->source_state = SourceRecordState::Missing;
-                    }
+                        $record->missing_streak = (int) $record->missing_streak + 1;
 
-                    $record->save();
-                });
-        });
+                        if ($record->missing_streak >= $missingThreshold) {
+                            $record->source_state = SourceRecordState::Missing;
+                        }
+
+                        $record->save();
+                    });
+            }, self::TRANSACTION_ATTEMPTS);
+        }
     }
 }

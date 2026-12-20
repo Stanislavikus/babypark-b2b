@@ -14,6 +14,7 @@ use App\Services\Sources\Records\SourceRecordConflictDetector;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 
 final class OdooProductReader
 {
@@ -232,7 +233,15 @@ final class OdooProductReader
                 continue;
             }
 
-            $result = $this->upserter->upsert($dataSource, $this->upsertPreparer->prepare($dataSource, $input));
+            try {
+                $result = $this->upserter->upsert($dataSource, $this->upsertPreparer->prepare($dataSource, $input));
+            } catch (QueryException $exception) {
+                if ($this->failureHandler->isDatabaseLockFailure($exception)) {
+                    return $this->failureHandler->failPageFromDatabaseLock($dataSource, $scope, $token);
+                }
+
+                throw $exception;
+            }
 
             if ($result->outcome === SourceRecordOutcome::Created) {
                 $counters->created++;
@@ -243,7 +252,8 @@ final class OdooProductReader
 
         if ($token !== null) {
             $advanceCursor = $this->advanceCursorPayload($lastSeenRow, $records !== []);
-            $this->cursorStore->advance($dataSource, $scope, $token, $advanceCursor);
+            $cursorToPersist = $advanceCursor ?? $storedCursor;
+            $this->cursorStore->advance($dataSource, $scope, $token, $cursorToPersist);
         }
 
         $hasMore = count($records) >= $settings->pageSize;

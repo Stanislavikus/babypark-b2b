@@ -11,6 +11,7 @@ use App\Services\Sources\Odoo\Exceptions\OdooNotFoundException;
 use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
 use App\Services\Sources\Odoo\Exceptions\OdooTransientException;
 use App\Services\Sources\Records\SourceCursorStore;
+use Illuminate\Database\QueryException;
 
 final class OdooSyncFailureHandler
 {
@@ -32,6 +33,46 @@ final class OdooSyncFailureHandler
         $this->cursorStore->fail($dataSource, $scope, $token, $code, $message);
 
         return $this->countersFor($exception);
+    }
+
+    public function failPageFromDatabaseLock(
+        DataSource $dataSource,
+        string $scope,
+        ?string $token,
+    ): OdooRunCounters {
+        return $this->failPageWithCode(
+            $dataSource,
+            $scope,
+            $token,
+            'transient',
+            'Database lock contention.',
+        );
+    }
+
+    public function isDatabaseLockFailure(QueryException $exception): bool
+    {
+        $sqlState = $exception->errorInfo[0] ?? '';
+        $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+
+        if ($sqlState === '40001' || in_array($driverCode, [1205, 1213], true)) {
+            return true;
+        }
+
+        $previous = $exception->getPrevious();
+
+        if ($previous instanceof \PDOException) {
+            $code = (int) $previous->getCode();
+
+            if ($code === 40001 || in_array($code, [1205, 1213], true)) {
+                return true;
+            }
+        }
+
+        $message = $exception->getMessage();
+
+        return str_contains($message, '40001')
+            || str_contains($message, '1213')
+            || str_contains($message, '1205');
     }
 
     public function failPageWithCode(
