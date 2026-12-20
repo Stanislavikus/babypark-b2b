@@ -59,6 +59,12 @@ class ConnectorFoundationSeeder extends Seeder
                 'direction' => ConnectorDirection::Both,
                 'status' => ConnectorDefinitionStatus::Draft,
             ],
+            [
+                'code' => 'odoo',
+                'name' => 'Odoo',
+                'direction' => ConnectorDirection::Both,
+                'status' => ConnectorDefinitionStatus::Draft,
+            ],
         ];
 
         foreach ($definitions as $definitionData) {

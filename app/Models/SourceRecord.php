@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
@@ -27,6 +28,7 @@ final class SourceRecord extends Model
         'sku',
         'barcode',
         'source_state',
+        'intake_state',
         'conflict_code',
         'source_updated_at',
         'source_hash',
@@ -43,6 +45,7 @@ final class SourceRecord extends Model
     {
         return [
             'source_state' => SourceRecordState::class,
+            'intake_state' => SourceRecordIntakeState::class,
             'source_snapshot' => 'array',
             'accepted_snapshot' => 'array',
             'source_updated_at' => 'datetime',

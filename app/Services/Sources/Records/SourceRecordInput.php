@@ -2,6 +2,7 @@
 
 namespace App\Services\Sources\Records;
 
+use App\Enums\SourceRecordIntakeState;
 use Carbon\CarbonInterface;
 use InvalidArgumentException;
 
@@ -30,6 +31,7 @@ final readonly class SourceRecordInput
         array $significantFields,
         array $snapshot,
         public array $hashExcludeKeys,
+        public ?SourceRecordIntakeState $intakeStateOnCreate = null,
     ) {
         $this->significantFields = $significantFields;
         $this->snapshot = $snapshot;
@@ -52,6 +54,7 @@ final readonly class SourceRecordInput
         array $significantFields,
         array $snapshot,
         array $hashExcludeKeys = [],
+        ?SourceRecordIntakeState $intakeStateOnCreate = null,
     ): self {
         if ($externalModel === '' || $externalId === '') {
             throw new InvalidArgumentException('external_model and external_id are required.');
@@ -71,6 +74,7 @@ final readonly class SourceRecordInput
             $sanitizer->sanitize($significantFields),
             $sanitizer->sanitize($snapshot),
             $hashExcludeKeys,
+            $intakeStateOnCreate,
         );
     }
 }

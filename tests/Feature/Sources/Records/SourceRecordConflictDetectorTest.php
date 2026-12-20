@@ -218,6 +218,38 @@ class SourceRecordConflictDetectorTest extends TestCase
         $this->assertSame('sku_missing', $record->fresh()->conflict_code);
     }
 
+    #[Test]
+    public function family_header_with_variant_count_gt_one_skips_sku_conflicts(): void
+    {
+        $source = $this->source();
+
+        $header = $this->upserter->upsert($source, SourceRecordInput::make(
+            externalModel: 'product.template',
+            externalId: 'family-1',
+            externalUid: null,
+            parentExternalId: null,
+            sku: null,
+            barcode: null,
+            active: true,
+            updatedAt: null,
+            significantFields: ['name' => 'Family', 'variant_count' => 3],
+            snapshot: ['name' => 'Family', 'variant_count' => 3],
+        ));
+
+        $this->assertNull($header->record->conflict_code);
+
+        $variantA = $this->upserter->upsert($source, $this->input('product.product', 'v-a', sku: 'SKU-A'));
+        $variantB = $this->upserter->upsert($source, $this->input('product.product', 'v-b', sku: 'SKU-B'));
+        $variantC = $this->upserter->upsert($source, $this->input('product.product', 'v-c', sku: 'SKU-C'));
+
+        $this->assertNull($variantA->record->conflict_code);
+        $this->assertNull($variantB->record->conflict_code);
+        $this->assertNull($variantC->record->conflict_code);
+
+        $dup = $this->upserter->upsert($source, $this->input('product.product', 'v-dup', sku: 'SKU-A'));
+        $this->assertSame('sku_duplicate', $dup->record->conflict_code);
+    }
+
     private function source(?Workspace $workspace = null): DataSource
     {
         $workspace ??= $this->defaultWorkspace();

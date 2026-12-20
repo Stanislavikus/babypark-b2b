@@ -23,6 +23,13 @@ final class SourceRecordConflictDetector
 
     private function resolveConflictCode(SourceRecord $record): ?string
     {
+        $snapshot = is_array($record->source_snapshot) ? $record->source_snapshot : [];
+        $variantCount = $snapshot['variant_count'] ?? null;
+
+        if (is_int($variantCount) && $variantCount > 1) {
+            return null;
+        }
+
         $sku = $record->sku;
         $barcode = $record->barcode;
         $workspaceId = (string) $record->workspace_id;
