@@ -5,27 +5,49 @@ namespace Tests\Feature\Sources\Odoo;
 use App\Enums\SourceRecordIntakeState;
 use App\Models\Product;
 use App\Models\SourceRecord;
+use App\Models\User;
+use App\Models\Workspace;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeAlreadyProcessedException;
 use App\Services\Sources\Odoo\OdooIntakeQueueService;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Records\SourceRecordInput;
 use App\Services\Sources\Records\SourceRecordUpserter;
+use App\Support\Workspace\WorkspacePermissions;
 use Carbon\CarbonImmutable;
+use Database\Seeders\WorkspacePermissionSeeder;
+use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\InteractsWithWorkspaceRbac;
 use Tests\Support\InteractsWithOdooTestFixtures;
 use Tests\TestCase;
 
 final class OdooE1bIntakeQueueServiceTest extends TestCase
 {
     use InteractsWithOdooTestFixtures;
+    use InteractsWithWorkspaceRbac;
     use RefreshDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->seed(WorkspaceSeeder::class);
+        $this->seed(WorkspacePermissionSeeder::class);
+        $this->seed(WorkspaceRbacPermissionSeeder::class);
+    }
+
+    private function managerUser(Workspace $workspace): User
+    {
+        $membership = $this->makeWorkspaceMembership($workspace);
+        $role = $this->createRoleWithPermissions(
+            $workspace->id,
+            'Odoo intake manager',
+            [WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS],
+        );
+        $this->assignRoleToMembership($membership, $role);
+
+        return $membership->user;
     }
 
     #[Test]
@@ -49,20 +71,23 @@ final class OdooE1bIntakeQueueServiceTest extends TestCase
 
         $record = SourceRecord::withoutWorkspaceScope()->where('external_id', '800')->firstOrFail();
         $service = app(OdooIntakeQueueService::class);
+        $user = $this->managerUser($workspace);
 
-        $product = $service->createCard($workspace, $source, $record, ['name' => 'Single platform']);
+        $product = $service->createCard($user, $workspace, $source, $record, ['name' => 'Single platform']);
         $this->assertInstanceOf(Product::class, $product);
         $this->assertSame((string) $source->id, (string) $product->data_source_id);
 
         $record = SourceRecord::withoutWorkspaceScope()->where('external_id', '800')->firstOrFail();
         $this->expectException(OdooIntakeAlreadyProcessedException::class);
-        $service->createCard($workspace, $source, $record, ['name' => 'Again']);
+        $service->createCard($user, $workspace, $source, $record, ['name' => 'Again']);
     }
 
     #[Test]
     public function dismiss_moves_record_to_dismissed_state(): void
     {
         $source = $this->odooSource();
+        $workspace = $source->workspace;
+        $user = $this->managerUser($workspace);
         $upserter = app(SourceRecordUpserter::class);
         $upserter->upsert($source, SourceRecordInput::make(
             externalModel: OdooProductReader::SCOPE_TEMPLATE,
@@ -78,10 +103,11 @@ final class OdooE1bIntakeQueueServiceTest extends TestCase
         ));
 
         $record = SourceRecord::withoutWorkspaceScope()->where('external_id', '801')->firstOrFail();
-        app(OdooIntakeQueueService::class)->dismiss($record, 'noise');
+        $queue = app(OdooIntakeQueueService::class);
+        $queue->dismiss($user, $workspace, $source, $record, 'noise');
         $fresh = $record->fresh();
         $this->assertSame(SourceRecordIntakeState::Dismissed, $fresh->intake_state);
-        app(OdooIntakeQueueService::class)->restoreToQueue($fresh);
+        $queue->restoreToQueue($user, $workspace, $source, $fresh);
         $this->assertSame(SourceRecordIntakeState::Queued, $record->fresh()->intake_state);
     }
 }

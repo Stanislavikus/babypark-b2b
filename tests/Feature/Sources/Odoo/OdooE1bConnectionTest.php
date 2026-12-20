@@ -128,7 +128,14 @@ final class OdooE1bConnectionTest extends TestCase
     public function save_rejects_http_through_setup_service(): void
     {
         $workspace = $this->defaultWorkspace();
-        $user = User::factory()->create();
+        $membership = $this->makeWorkspaceMembership($workspace);
+        $role = $this->createRoleWithPermissions(
+            $workspace->id,
+            'Odoo admin',
+            [WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS],
+        );
+        $this->assignRoleToMembership($membership, $role);
+        $user = $membership->user;
 
         $this->expectException(\InvalidArgumentException::class);
         app(OdooConnectionSetupService::class)->saveAndVerify(

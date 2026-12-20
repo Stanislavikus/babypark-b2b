@@ -2,18 +2,16 @@
 
 namespace App\Filament\Pages\Sources;
 
+use App\Filament\Pages\Sources\Concerns\InteractsWithOdooSourceHealth;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
 use App\Models\User;
 use App\Services\Sources\Odoo\OdooConnectionSetupService;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
-use App\Services\Sources\Odoo\OdooManualReadDispatchService;
-use App\Services\Sources\Odoo\OdooProductReader;
-use App\Services\Sources\Odoo\OdooReconciler;
-use App\Services\Sources\Odoo\OdooSourceHealth;
 use App\Services\Sources\Odoo\OdooSourceSettings;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooConnectionCheckMessages;
+use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TextInput;
@@ -32,6 +30,7 @@ use Livewire\Attributes\Locked;
 class ManageOdooDataSource extends Page implements HasForms
 {
     use InteractsWithForms;
+    use InteractsWithOdooSourceHealth;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-cloud';
 
@@ -99,7 +98,7 @@ class ManageOdooDataSource extends Page implements HasForms
             ]);
         }
 
-        $this->refreshHealth();
+        $this->refreshOdooHealth();
     }
 
     public function form(Schema $schema): Schema
@@ -137,7 +136,9 @@ class ManageOdooDataSource extends Page implements HasForms
     public function saveAndVerify(OdooConnectionSetupService $setup): void
     {
         $user = Auth::user();
-        abort_unless($user instanceof User, 403);
+        if (! $user instanceof User) {
+            return;
+        }
 
         $workspace = app(WorkspaceContext::class)->current();
         $state = $this->form->getState();
@@ -150,17 +151,23 @@ class ManageOdooDataSource extends Page implements HasForms
             }
         }
 
-        $result = $setup->saveAndVerify(
-            $user,
-            $workspace,
-            (string) ($state['name'] ?? ''),
-            (string) ($state['base_url'] ?? ''),
-            filled($state['api_key'] ?? null) ? (string) $state['api_key'] : null,
-            (string) ($state['key_expires_at'] ?? ''),
-            filled($state['odoo_db'] ?? null) ? (string) $state['odoo_db'] : null,
-            null,
-            $existingAccountId,
-        );
+        try {
+            $result = $setup->saveAndVerify(
+                $user,
+                $workspace,
+                (string) ($state['name'] ?? ''),
+                (string) ($state['base_url'] ?? ''),
+                filled($state['api_key'] ?? null) ? (string) $state['api_key'] : null,
+                (string) ($state['key_expires_at'] ?? ''),
+                filled($state['odoo_db'] ?? null) ? (string) $state['odoo_db'] : null,
+                null,
+                $existingAccountId,
+            );
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+
+            return;
+        }
 
         $this->dataSourceId = (string) $result['data_source']->id;
         $this->checkMessage = OdooConnectionCheckMessages::forResult($result['check']);
@@ -175,12 +182,13 @@ class ManageOdooDataSource extends Page implements HasForms
             ->success()
             ->send();
 
-        $this->refreshHealth();
+        $this->refreshOdooHealth();
     }
 
     public function updatedDataReadingEnabled(bool $value, OdooConnectionSetupService $setup): void
     {
-        if ($this->dataSourceId === null) {
+        $user = Auth::user();
+        if (! $user instanceof User || $this->dataSourceId === null) {
             return;
         }
 
@@ -190,67 +198,61 @@ class ManageOdooDataSource extends Page implements HasForms
             return;
         }
 
+        $workspace = app(WorkspaceContext::class)->current();
+
         try {
-            $setup->setReadingEnabled($source, $value);
-        } catch (\Throwable $exception) {
-            Notification::make()->title($exception->getMessage())->danger()->send();
+            $setup->setReadingEnabled($user, $workspace, $source, $value);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
             $this->data['reading_enabled'] = $source->is_active;
         }
 
-        $this->refreshHealth();
+        $this->refreshOdooHealth();
     }
 
     public function submitReplaceKey(OdooConnectionSetupService $setup): void
     {
-        if ($this->dataSourceId === null || $this->replacementKey === null || $this->replacementKey === '') {
+        $user = Auth::user();
+        if (! $user instanceof User || $this->dataSourceId === null || $this->replacementKey === null || $this->replacementKey === '') {
             return;
         }
 
+        $workspace = app(WorkspaceContext::class)->current();
         $source = DataSource::withoutWorkspaceScope()->findOrFail($this->dataSourceId);
         $accountId = OdooSourceSettings::from($source)->connectorAccountId;
         $account = ConnectorAccount::withoutWorkspaceScope()->findOrFail($accountId);
 
         Gate::authorize('replaceCredentials', $account);
 
-        $setup->replaceApiKey($account, $this->replacementKey);
+        try {
+            $result = $setup->verifyAndReplaceApiKey($user, $workspace, $source, $account, $this->replacementKey);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+
+            return;
+        }
+
+        if ($result['check']->status !== 'ok') {
+            $this->checkMessage = OdooConnectionCheckMessages::forResult($result['check']);
+            Notification::make()
+                ->title(__('odoo.connection.notifications.key_replace_failed'))
+                ->danger()
+                ->send();
+
+            return;
+        }
+
         $this->replacementKey = null;
         $this->replacingKey = false;
+        $this->checkMessage = OdooConnectionCheckMessages::forResult($result['check']);
 
         Notification::make()
             ->title(__('odoo.connection.notifications.key_replaced'))
             ->success()
             ->send();
+
+        $this->refreshOdooHealth();
     }
-
-    public function dispatchReadNow(OdooManualReadDispatchService $dispatch): void
-    {
-        if ($this->dataSourceId === null) {
-            return;
-        }
-
-        $source = DataSource::withoutWorkspaceScope()->findOrFail($this->dataSourceId);
-        $dispatch->dispatch($source);
-
-        Notification::make()
-            ->title(__('odoo.health.read_now.queued'))
-            ->success()
-            ->send();
-    }
-
-    public function acknowledgeShrink(OdooReconciler $reconciler): void
-    {
-        if ($this->dataSourceId === null) {
-            return;
-        }
-
-        $source = DataSource::withoutWorkspaceScope()->findOrFail($this->dataSourceId);
-        $reconciler->acknowledgeShrink($source, OdooProductReader::SCOPE_TEMPLATE);
-        $reconciler->acknowledgeShrink($source, OdooProductReader::SCOPE_VARIANT);
-        Notification::make()->title(__('odoo.health.shrink.acknowledged'))->success()->send();
-        $this->refreshHealth();
-    }
-
-    public ?array $healthView = null;
 
     private function readingVerified(): bool
     {
@@ -261,37 +263,5 @@ class ManageOdooDataSource extends Page implements HasForms
         $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
 
         return (bool) (is_array($source?->settings) ? ($source->settings['reading_verified'] ?? false) : false);
-    }
-
-    private function refreshHealth(): void
-    {
-        if ($this->dataSourceId === null) {
-            $this->healthView = null;
-
-            return;
-        }
-
-        $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
-
-        if ($source === null) {
-            $this->healthView = null;
-
-            return;
-        }
-
-        $health = app(OdooSourceHealth::class);
-        $report = $health->for($source);
-
-        $this->healthView = [
-            'chip' => $health->chipStatus($source, $report),
-            'queued' => $health->queuedUnlinkedCount($source),
-            'dismissed' => $health->dismissedCount($source),
-            'conflicts' => $health->openConflictCount($source),
-            'last_success' => $health->lastSuccessfulReadAt($source)?->toIso8601String(),
-            'next_read' => $health->nextScheduledReadAt($source)?->toIso8601String(),
-            'key_warnings' => $report->keyWarnings,
-            'scopes' => $report->scopes,
-            'can_read_now' => app(OdooManualReadDispatchService::class)->canDispatchNow($source),
-        ];
     }
 }

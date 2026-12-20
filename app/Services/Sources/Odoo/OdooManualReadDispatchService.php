@@ -6,10 +6,17 @@ use App\Enums\SourceSyncCursorState;
 use App\Jobs\Sources\OdooReadJob;
 use App\Models\DataSource;
 use App\Models\SourceSyncCursor;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Sources\Odoo\Exceptions\OdooIntakeValidationException;
 use Illuminate\Support\Facades\Cache;
 
 final class OdooManualReadDispatchService
 {
+    public function __construct(
+        private readonly OdooConnectorAccess $access,
+    ) {}
+
     public function canDispatchNow(DataSource $dataSource): bool
     {
         if (! $dataSource->is_active) {
@@ -20,18 +27,21 @@ final class OdooManualReadDispatchService
             return false;
         }
 
-        $key = $this->rateLimitKey($dataSource);
-
-        return ! Cache::has($key);
+        return ! Cache::has($this->rateLimitKey($dataSource));
     }
 
-    public function dispatch(DataSource $dataSource): void
+    public function dispatch(User $user, Workspace $workspace, DataSource $dataSource): void
     {
-        if (! $this->canDispatchNow($dataSource)) {
-            throw new \RuntimeException(__('odoo.health.read_now.blocked'));
+        $this->access->assertCanManage($user, $workspace);
+
+        if (! $dataSource->is_active || $this->hasActiveCursorLock($dataSource)) {
+            throw new OdooIntakeValidationException(__('odoo.health.read_now.blocked'));
         }
 
-        Cache::put($this->rateLimitKey($dataSource), true, now()->addMinute());
+        if (! Cache::add($this->rateLimitKey($dataSource), true, now()->addMinute())) {
+            throw new OdooIntakeValidationException(__('odoo.health.read_now.rate_limited'));
+        }
+
         OdooReadJob::dispatch((string) $dataSource->id, null);
     }
 

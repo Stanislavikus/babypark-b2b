@@ -25,12 +25,6 @@
                 <x-filament::button type="button" color="gray" wire:click="$set('replacingKey', true)">
                     {{ __('odoo.connection.actions.replace_key') }}
                 </x-filament::button>
-
-                @if ($healthView['can_read_now'] ?? false)
-                    <x-filament::button type="button" color="gray" wire:click="dispatchReadNow">
-                        {{ __('odoo.health.read_now.action') }}
-                    </x-filament::button>
-                @endif
             @endif
         </div>
     </form>

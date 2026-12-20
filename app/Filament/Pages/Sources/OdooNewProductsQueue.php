@@ -2,26 +2,31 @@
 
 namespace App\Filament\Pages\Sources;
 
+use App\Filament\Pages\Sources\Concerns\InteractsWithOdooSourceHealth;
 use App\Models\Category;
 use App\Models\DataSource;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooIntakeQueueQuery;
 use App\Services\Sources\Odoo\OdooIntakeQueueService;
-use App\Services\Sources\Odoo\OdooManualReadDispatchService;
+use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooSourceHealth;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooIntakeConflictLabels;
+use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
-use Filament\Tables\Actions\Action;
-use Filament\Tables\Actions\BulkAction;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -34,6 +39,7 @@ use Livewire\Attributes\Url;
 
 class OdooNewProductsQueue extends Page implements HasTable
 {
+    use InteractsWithOdooSourceHealth;
     use InteractsWithTable;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-inbox-arrow-down';
@@ -44,8 +50,6 @@ class OdooNewProductsQueue extends Page implements HasTable
 
     #[Url]
     public string $tab = OdooIntakeQueueQuery::TAB_NEW;
-
-    public ?array $healthView = null;
 
     public static function getNavigationGroup(): ?string
     {
@@ -86,7 +90,7 @@ class OdooNewProductsQueue extends Page implements HasTable
 
     public function mount(): void
     {
-        $this->refreshHealth();
+        $this->refreshOdooHealth();
     }
 
     public function setTab(string $tab): void
@@ -105,12 +109,15 @@ class OdooNewProductsQueue extends Page implements HasTable
         }
 
         $queryService = app(OdooIntakeQueueQuery::class);
+        $canManage = $this->userCanManage($workspace);
 
         return $table
             ->query(fn (): Builder => $queryService->base($source, $this->tab))
             ->columns($this->tableColumns($source))
-            ->recordActions($this->recordActions())
-            ->bulkActions($this->tab === OdooIntakeQueueQuery::TAB_NEW ? $this->bulkActions($source, $workspace) : [])
+            ->recordActions($this->recordActions($workspace, $source, $canManage))
+            ->bulkActions($this->bulkActions($source, $workspace, $canManage))
+            ->selectCurrentPageOnly()
+            ->selectable($canManage)
             ->paginated([25, 50, 100]);
     }
 
@@ -120,9 +127,12 @@ class OdooNewProductsQueue extends Page implements HasTable
     private function tableColumns(DataSource $source): array
     {
         $columns = [
-            TextColumn::make('source_snapshot.name')
+            TextColumn::make('odoo_name')
                 ->label(__('odoo.queue.columns.name'))
-                ->searchable(),
+                ->state(fn (SourceRecord $record): string => (string) ($record->source_snapshot['name'] ?? ''))
+                ->searchable(query: function (Builder $query, string $search): Builder {
+                    return $query->where('source_snapshot->name', 'like', '%'.addcslashes($search, '%_\\').'%');
+                }),
             TextColumn::make('sku')
                 ->label(__('odoo.queue.columns.sku')),
             TextColumn::make('barcode')
@@ -144,8 +154,15 @@ class OdooNewProductsQueue extends Page implements HasTable
         ];
 
         if ($this->tab === OdooIntakeQueueQuery::TAB_REMOTE_SKU_CHANGES) {
-            $columns[] = TextColumn::make('product.sku')
-                ->label(__('odoo.queue.columns.platform_sku'));
+            $columns[] = TextColumn::make('platform_sku')
+                ->label(__('odoo.queue.columns.platform_sku'))
+                ->state(function (SourceRecord $record): string {
+                    if ($record->external_model === OdooProductReader::SCOPE_VARIANT && $record->product_variant_id !== null) {
+                        return (string) ($record->productVariant?->sku ?? '');
+                    }
+
+                    return (string) ($record->product?->sku ?? '');
+                });
             $columns[] = TextColumn::make('sku')
                 ->label(__('odoo.queue.columns.odoo_sku'));
         }
@@ -165,27 +182,13 @@ class OdooNewProductsQueue extends Page implements HasTable
     /**
      * @return list<Action>
      */
-    private function recordActions(): array
+    private function recordActions(Workspace $workspace, DataSource $source, bool $canManage): array
     {
-        if ($this->tab === OdooIntakeQueueQuery::TAB_REMOTE_SKU_CHANGES) {
-            return [];
-        }
-
-        $user = Auth::user();
-        $canManage = $user instanceof User
-            && app(ConnectorAuthorization::class)->canManage($user, app(WorkspaceContext::class)->current());
-
-        if (! $canManage) {
+        if (! $canManage || $this->tab === OdooIntakeQueueQuery::TAB_REMOTE_SKU_CHANGES) {
             return [];
         }
 
         $queue = app(OdooIntakeQueueService::class);
-        $workspace = app(WorkspaceContext::class)->current();
-        $source = app(OdooDataSourceLocator::class)->forWorkspace($workspace);
-
-        if ($source === null) {
-            return [];
-        }
 
         return [
             Action::make('create_card')
@@ -208,8 +211,17 @@ class OdooNewProductsQueue extends Page implements HasTable
                 ])
                 ->visible(fn (): bool => $this->tab === OdooIntakeQueueQuery::TAB_NEW)
                 ->action(function (SourceRecord $record, array $data) use ($queue, $workspace, $source): void {
-                    $queue->createCard($workspace, $source, $record, $data);
-                    Notification::make()->title(__('odoo.queue.notifications.created'))->success()->send();
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    try {
+                        $queue->createCard($user, $workspace, $source, $record, $data);
+                        Notification::make()->title(__('odoo.queue.notifications.created'))->success()->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
                 }),
             Action::make('link')
                 ->label(__('odoo.queue.actions.link'))
@@ -217,45 +229,138 @@ class OdooNewProductsQueue extends Page implements HasTable
                     Select::make('product_id')
                         ->label(__('odoo.queue.fields.product'))
                         ->searchable()
-                        ->getSearchResultsUsing(function (string $search) use ($workspace): array {
+                        ->live()
+                        ->required()
+                        ->getSearchResultsUsing(fn (string $search): array => $this->productSearchOptions($workspace, $search)),
+                    Select::make('product_variant_id')
+                        ->label(__('odoo.queue.fields.variant'))
+                        ->visible(function (Get $get, SourceRecord $record) use ($workspace): bool {
+                            if ((int) ($record->source_snapshot['variant_count'] ?? 1) > 1) {
+                                return false;
+                            }
+
+                            $productId = $get('product_id');
+                            if (! filled($productId)) {
+                                return false;
+                            }
+
                             return Product::withoutWorkspaceScope()
+                                ->whereKey($productId)
                                 ->where('workspace_id', $workspace->id)
-                                ->where(function ($q) use ($search): void {
-                                    $q->where('sku', 'like', "%{$search}%")
-                                        ->orWhere('barcode_ean', 'like', "%{$search}%")
-                                        ->orWhere('name', 'like', "%{$search}%");
-                                })
-                                ->limit(20)
-                                ->pluck('name', 'id')
+                                ->withCount('variants')
+                                ->value('variants_count') > 1;
+                        })
+                        ->required(function (Get $get, SourceRecord $record) use ($workspace): bool {
+                            if ((int) ($record->source_snapshot['variant_count'] ?? 1) > 1) {
+                                return false;
+                            }
+
+                            $productId = $get('product_id');
+                            if (! filled($productId)) {
+                                return false;
+                            }
+
+                            return Product::withoutWorkspaceScope()
+                                ->whereKey($productId)
+                                ->where('workspace_id', $workspace->id)
+                                ->withCount('variants')
+                                ->value('variants_count') > 1;
+                        })
+                        ->options(function (Get $get) use ($workspace): array {
+                            $productId = $get('product_id');
+                            if (! filled($productId)) {
+                                return [];
+                            }
+
+                            return ProductVariant::withoutWorkspaceScope()
+                                ->where('workspace_id', $workspace->id)
+                                ->where('product_id', $productId)
+                                ->get()
+                                ->mapWithKeys(fn (ProductVariant $v): array => [
+                                    (string) $v->id => trim(($v->sku ?? '—').' · '.($v->barcode_ean ?? '—')),
+                                ])
                                 ->all();
                         }),
+                    Placeholder::make('family_hint')
+                        ->label('')
+                        ->content(__('odoo.queue.link.family_variants_hint'))
+                        ->visible(fn (SourceRecord $record): bool => (int) ($record->source_snapshot['variant_count'] ?? 1) > 1),
                 ])
                 ->visible(fn (): bool => $this->tab === OdooIntakeQueueQuery::TAB_NEW)
-                ->action(function (SourceRecord $record, array $data) use ($queue): void {
-                    $product = Product::withoutWorkspaceScope()->findOrFail($data['product_id']);
-                    $queue->linkToProduct($record, $product);
-                    Notification::make()->title(__('odoo.queue.notifications.linked'))->success()->send();
+                ->action(function (SourceRecord $record, array $data) use ($queue, $workspace, $source): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    try {
+                        $product = Product::withoutWorkspaceScope()
+                            ->whereKey($data['product_id'])
+                            ->where('workspace_id', $workspace->id)
+                            ->firstOrFail();
+
+                        $variant = null;
+                        if (filled($data['product_variant_id'] ?? null)) {
+                            $variant = ProductVariant::withoutWorkspaceScope()
+                                ->whereKey($data['product_variant_id'])
+                                ->where('workspace_id', $workspace->id)
+                                ->where('product_id', $product->id)
+                                ->firstOrFail();
+                        }
+
+                        $queue->linkToProduct($user, $workspace, $source, $record, $product, $variant);
+                        Notification::make()->title(__('odoo.queue.notifications.linked'))->success()->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
                 }),
             Action::make('dismiss')
                 ->label(__('odoo.queue.actions.dismiss'))
                 ->visible(fn (): bool => $this->tab === OdooIntakeQueueQuery::TAB_NEW)
-                ->action(function (SourceRecord $record) use ($queue): void {
-                    $queue->dismiss($record);
-                    Notification::make()->title(__('odoo.queue.notifications.dismissed'))->success()->send();
+                ->action(function (SourceRecord $record) use ($queue, $workspace, $source): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    try {
+                        $queue->dismiss($user, $workspace, $source, $record);
+                        Notification::make()->title(__('odoo.queue.notifications.dismissed'))->success()->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
                 }),
             Action::make('restore')
                 ->label(__('odoo.queue.actions.restore'))
                 ->visible(fn (): bool => $this->tab === OdooIntakeQueueQuery::TAB_DISMISSED)
-                ->action(function (SourceRecord $record) use ($queue): void {
-                    $queue->restoreToQueue($record);
-                    Notification::make()->title(__('odoo.queue.notifications.restored'))->success()->send();
+                ->action(function (SourceRecord $record) use ($queue, $workspace, $source): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    try {
+                        $queue->restoreToQueue($user, $workspace, $source, $record);
+                        Notification::make()->title(__('odoo.queue.notifications.restored'))->success()->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
                 }),
             Action::make('add_to_queue')
                 ->label(__('odoo.queue.actions.add_to_queue'))
                 ->visible(fn (): bool => $this->tab === OdooIntakeQueueQuery::TAB_BASELINE)
-                ->action(function (SourceRecord $record) use ($queue): void {
-                    $queue->addBaselineToQueue($record);
-                    Notification::make()->title(__('odoo.queue.notifications.added_to_queue'))->success()->send();
+                ->action(function (SourceRecord $record) use ($queue, $workspace, $source): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    try {
+                        $queue->addBaselineToQueue($user, $workspace, $source, $record);
+                        Notification::make()->title(__('odoo.queue.notifications.added_to_queue'))->success()->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
                 }),
         ];
     }
@@ -263,61 +368,153 @@ class OdooNewProductsQueue extends Page implements HasTable
     /**
      * @return list<BulkAction>
      */
-    private function bulkActions(DataSource $source, Workspace $workspace): array
+    private function bulkActions(DataSource $source, Workspace $workspace, bool $canManage): array
     {
-        return [
-            BulkAction::make('bulk_create')
+        if (! $canManage) {
+            return [];
+        }
+
+        $actions = [];
+
+        if ($this->tab === OdooIntakeQueueQuery::TAB_NEW) {
+            $actions[] = BulkAction::make('bulk_create')
                 ->label(__('odoo.queue.actions.bulk_create'))
                 ->requiresConfirmation()
+                ->modalDescription(function (Collection $records): string {
+                    $total = $records->count();
+                    $conflicts = $records->filter(fn (SourceRecord $r): bool => $r->conflict_code !== null)->count();
+
+                    return __('odoo.queue.bulk_create.confirm', [
+                        'total' => $total,
+                        'conflicts' => $conflicts,
+                    ]);
+                })
                 ->action(function (Collection $records) use ($source, $workspace): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
                     $service = app(OdooIntakeQueueService::class);
                     $ids = $records->pluck('id')->map(fn ($id): string => (string) $id)->all();
-                    $result = $service->bulkCreateCards($workspace, $source, $ids, []);
 
-                    Notification::make()
-                        ->title(__('odoo.queue.notifications.bulk_result', $result))
-                        ->success()
-                        ->send();
+                    try {
+                        $result = $service->bulkCreateCards($user, $workspace, $source, $ids, []);
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+
+                        return;
+                    }
+
+                    $hasIssues = $result['skipped'] > 0 || $result['failed'] > 0;
+
+                    $notification = Notification::make()
+                        ->title(__('odoo.queue.notifications.bulk_result', $result));
+
+                    if ($hasIssues) {
+                        $body = implode("\n", array_slice($result['errors'], 0, 5));
+                        $notification->warning()->body($body !== '' ? $body : null);
+                    } else {
+                        $notification->success();
+                    }
+
+                    $notification->send();
                 })
-                ->deselectRecordsAfterCompletion(),
-        ];
-    }
-
-    public function dispatchReadNow(OdooManualReadDispatchService $dispatch, OdooDataSourceLocator $locator): void
-    {
-        $source = $locator->forWorkspace(app(WorkspaceContext::class)->current());
-
-        if ($source === null) {
-            return;
+                ->deselectRecordsAfterCompletion();
         }
 
-        $dispatch->dispatch($source);
-        Notification::make()->title(__('odoo.health.read_now.queued'))->success()->send();
-    }
+        if ($this->tab === OdooIntakeQueueQuery::TAB_BASELINE) {
+            $actions[] = BulkAction::make('bulk_add_to_queue')
+                ->label(__('odoo.queue.actions.bulk_add_to_queue'))
+                ->requiresConfirmation()
+                ->action(function (Collection $records) use ($source, $workspace): void {
+                    $user = Auth::user();
+                    if (! $user instanceof User) {
+                        return;
+                    }
 
-    private function refreshHealth(): void
-    {
-        $source = app(OdooDataSourceLocator::class)->forWorkspace(app(WorkspaceContext::class)->current());
+                    $service = app(OdooIntakeQueueService::class);
+                    $ids = $records->pluck('id')->map(fn ($id): string => (string) $id)->all();
 
-        if ($source === null) {
-            $this->healthView = null;
-
-            return;
+                    try {
+                        $added = $service->bulkAddBaselineToQueue($user, $workspace, $source, $ids);
+                        Notification::make()
+                            ->title(__('odoo.queue.notifications.bulk_added_to_queue', ['count' => $added]))
+                            ->success()
+                            ->send();
+                    } catch (\Throwable $throwable) {
+                        OdooUiExceptionMapper::notify($this, $throwable);
+                    }
+                })
+                ->deselectRecordsAfterCompletion();
         }
 
-        $health = app(OdooSourceHealth::class);
-        $report = $health->for($source);
+        return $actions;
+    }
 
-        $this->healthView = [
-            'chip' => $health->chipStatus($source, $report),
-            'queued' => $health->queuedUnlinkedCount($source),
-            'dismissed' => $health->dismissedCount($source),
-            'conflicts' => $health->openConflictCount($source),
-            'last_success' => $health->lastSuccessfulReadAt($source)?->toIso8601String(),
-            'next_read' => $health->nextScheduledReadAt($source)?->toIso8601String(),
-            'key_warnings' => $report->keyWarnings,
-            'scopes' => $report->scopes,
-            'can_read_now' => app(OdooManualReadDispatchService::class)->canDispatchNow($source),
-        ];
+    /**
+     * @return array<string, string>
+     */
+    private function productSearchOptions(Workspace $workspace, string $search): array
+    {
+        $search = trim($search);
+
+        if ($search === '') {
+            return [];
+        }
+
+        $needle = mb_strtolower($search);
+
+        $products = Product::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where(function ($q) use ($search): void {
+                $q->where('sku', 'like', "%{$search}%")
+                    ->orWhere('barcode_ean', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%");
+            })
+            ->limit(40)
+            ->get()
+            ->sortByDesc(function (Product $product) use ($needle): int {
+                $score = 0;
+                foreach ([$product->sku, $product->barcode_ean] as $value) {
+                    if ($value === null || $value === '') {
+                        continue;
+                    }
+
+                    $lower = mb_strtolower($value);
+                    if ($lower === $needle) {
+                        $score += 100;
+                    } elseif (str_starts_with($lower, $needle)) {
+                        $score += 60;
+                    } elseif (str_contains($lower, $needle)) {
+                        $score += 30;
+                    }
+                }
+
+                return $score;
+            });
+
+        $options = [];
+
+        foreach ($products->take(20) as $product) {
+            $label = $product->name;
+            if ($product->sku) {
+                $label .= ' · '.$product->sku;
+            }
+            if ($product->barcode_ean) {
+                $label .= ' · '.$product->barcode_ean;
+            }
+            $options[(string) $product->id] = $label;
+        }
+
+        return $options;
+    }
+
+    private function userCanManage(Workspace $workspace): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User
+            && app(ConnectorAuthorization::class)->canManage($user, $workspace);
     }
 }

@@ -10,6 +10,7 @@ use App\Models\ConnectorDefinition;
 use App\Models\DataSource;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sources\Odoo\Exceptions\OdooIntakeValidationException;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -21,6 +22,8 @@ final class OdooConnectionSetupService
         private readonly OdooBaseUrlValidator $baseUrlValidator,
         private readonly OdooConnectionChecker $connectionChecker,
         private readonly OdooIntakeSinceService $intakeSinceService,
+        private readonly OdooConnectorAccess $access,
+        private readonly OdooSourceCursorResumeService $cursorResume,
     ) {}
 
     /**
@@ -38,6 +41,8 @@ final class OdooConnectionSetupService
         ?array $companyIds = null,
         ?string $existingAccountId = null,
     ): array {
+        $this->access->assertCanManage($user, $workspace);
+
         if ($displayName === '') {
             throw new InvalidArgumentException(__('odoo.connection.validation.name_required'));
         }
@@ -58,7 +63,9 @@ final class OdooConnectionSetupService
             ],
         );
 
-        return DB::transaction(function () use (
+        $previousActive = null;
+
+        $saved = DB::transaction(function () use (
             $workspace,
             $displayName,
             $normalizedUrl,
@@ -68,6 +75,7 @@ final class OdooConnectionSetupService
             $companyIds,
             $existingAccountId,
             $definition,
+            &$previousActive,
         ): array {
             $account = $this->resolveAccount($workspace, $definition, $existingAccountId);
             $accountSettings = is_array($account->settings) ? $account->settings : [];
@@ -92,11 +100,10 @@ final class OdooConnectionSetupService
             $account->save();
 
             $dataSource = $this->dataSourceLocator->findOrCreate($workspace, $displayName);
+            $previousActive = $dataSource->exists ? $dataSource->is_active : false;
+
             $sourceSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
             $sourceSettings['connector_account_id'] = (string) $account->id;
-            $sourceSettings['last_connection_check_status'] = null;
-            $sourceSettings['last_connection_check_at'] = null;
-            $sourceSettings['reading_verified'] = false;
 
             if ($dataSource->type !== DataSourceType::Odoo) {
                 throw new InvalidArgumentException('Invalid data source type.');
@@ -105,39 +112,74 @@ final class OdooConnectionSetupService
             $dataSource->fill([
                 'name' => $displayName,
                 'settings' => $sourceSettings,
-                'is_active' => false,
             ]);
-            $dataSource->save();
 
-            $check = $this->connectionChecker->check($account);
+            if (! $dataSource->exists || ! ($sourceSettings['reading_verified'] ?? false)) {
+                $dataSource->is_active = false;
+            }
 
-            $sourceSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
-            $sourceSettings['last_connection_check_status'] = $check->status;
-            $sourceSettings['last_connection_check_at'] = CarbonImmutable::now()->toIso8601String();
-            $sourceSettings['reading_verified'] = $check->status === 'ok';
-
-            $dataSource->settings = $sourceSettings;
             $dataSource->save();
 
             return [
                 'data_source' => $dataSource->fresh(),
                 'account' => $account->fresh(),
-                'check' => $check,
             ];
         });
+
+        $check = $this->connectionChecker->check($saved['account']);
+
+        $dataSource = DB::transaction(function () use ($saved, $check, $previousActive): DataSource {
+            $locked = DataSource::withoutWorkspaceScope()
+                ->whereKey($saved['data_source']->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $sourceSettings = is_array($locked->settings) ? $locked->settings : [];
+            $sourceSettings['last_connection_check_status'] = $check->status;
+            $sourceSettings['last_connection_check_at'] = CarbonImmutable::now()->toIso8601String();
+            $verified = $check->status === 'ok';
+            $sourceSettings['reading_verified'] = $verified;
+
+            $locked->settings = $sourceSettings;
+
+            if ($verified) {
+                if ($previousActive !== null && $previousActive === true) {
+                    $locked->is_active = true;
+                }
+            } else {
+                $locked->is_active = false;
+            }
+
+            $locked->save();
+
+            return $locked->fresh();
+        });
+
+        if ($check->status === 'ok') {
+            $this->cursorResume->resumeAllAfterSuccessfulAuth($dataSource);
+        }
+
+        return [
+            'data_source' => $dataSource->fresh(),
+            'account' => $saved['account']->fresh(),
+            'check' => $check,
+        ];
     }
 
-    public function setReadingEnabled(DataSource $dataSource, bool $enabled): DataSource
+    public function setReadingEnabled(User $user, Workspace $workspace, DataSource $dataSource, bool $enabled): DataSource
     {
+        $this->access->assertCanManage($user, $workspace);
+
         $settings = is_array($dataSource->settings) ? $dataSource->settings : [];
 
         if ($enabled && ! ($settings['reading_verified'] ?? false)) {
             throw new InvalidArgumentException(__('odoo.connection.reading.requires_verified_connection'));
         }
 
-        return DB::transaction(function () use ($dataSource, $enabled): DataSource {
+        return DB::transaction(function () use ($dataSource, $enabled, $workspace): DataSource {
             $locked = DataSource::withoutWorkspaceScope()
                 ->whereKey($dataSource->id)
+                ->where('workspace_id', $workspace->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
@@ -152,20 +194,66 @@ final class OdooConnectionSetupService
         });
     }
 
-    public function replaceApiKey(ConnectorAccount $account, string $apiKey): ConnectorAccount
-    {
+    /**
+     * @return array{account: ConnectorAccount, check: OdooConnectionCheckResult}
+     */
+    public function verifyAndReplaceApiKey(
+        User $user,
+        Workspace $workspace,
+        DataSource $dataSource,
+        ConnectorAccount $account,
+        string $apiKey,
+    ): array {
+        $this->access->assertCanManage($user, $workspace);
+
+        if ((string) $account->workspace_id !== (string) $workspace->id) {
+            throw new OdooIntakeValidationException(__('odoo.errors.access_denied'));
+        }
+
         if ($apiKey === '') {
             throw new InvalidArgumentException(__('odoo.connection.validation.api_key_required'));
+        }
+
+        $trial = $account->replicate();
+        $trial->credentials = ['api_key' => $apiKey];
+        $check = $this->connectionChecker->check($trial);
+
+        if ($check->status !== 'ok') {
+            return [
+                'account' => $account->fresh(),
+                'check' => $check,
+            ];
         }
 
         $account->credentials = ['api_key' => $apiKey];
         $account->save();
 
-        return $account->fresh();
+        DB::transaction(function () use ($dataSource, $check): void {
+            $locked = DataSource::withoutWorkspaceScope()
+                ->whereKey($dataSource->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $sourceSettings = is_array($locked->settings) ? $locked->settings : [];
+            $sourceSettings['last_connection_check_status'] = $check->status;
+            $sourceSettings['last_connection_check_at'] = CarbonImmutable::now()->toIso8601String();
+            $sourceSettings['reading_verified'] = true;
+            $locked->settings = $sourceSettings;
+            $locked->save();
+        });
+
+        $this->cursorResume->resumeAllAfterSuccessfulAuth($dataSource->fresh());
+
+        return [
+            'account' => $account->fresh(),
+            'check' => $check,
+        ];
     }
 
-    public function updateKeyExpiry(ConnectorAccount $account, string $keyExpiresAt): ConnectorAccount
+    public function updateKeyExpiry(User $user, Workspace $workspace, ConnectorAccount $account, string $keyExpiresAt): ConnectorAccount
     {
+        $this->access->assertCanManage($user, $workspace);
+
         if ($keyExpiresAt === '') {
             throw new InvalidArgumentException(__('odoo.connection.validation.key_expires_required'));
         }
