@@ -1,0 +1,201 @@
+<?php
+
+namespace App\Services\Sources\Odoo;
+
+use App\Enums\ConnectorDefinitionStatus;
+use App\Enums\ConnectorDirection;
+use App\Enums\DataSourceType;
+use App\Models\ConnectorAccount;
+use App\Models\ConnectorDefinition;
+use App\Models\DataSource;
+use App\Models\User;
+use App\Models\Workspace;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+final class OdooConnectionSetupService
+{
+    public function __construct(
+        private readonly OdooDataSourceLocator $dataSourceLocator,
+        private readonly OdooBaseUrlValidator $baseUrlValidator,
+        private readonly OdooConnectionChecker $connectionChecker,
+        private readonly OdooIntakeSinceService $intakeSinceService,
+    ) {}
+
+    /**
+     * @param  list<int>|null  $companyIds
+     * @return array{data_source: DataSource, account: ConnectorAccount, check: OdooConnectionCheckResult}
+     */
+    public function saveAndVerify(
+        User $user,
+        Workspace $workspace,
+        string $displayName,
+        string $baseUrl,
+        ?string $apiKey,
+        string $keyExpiresAt,
+        ?string $odooDatabase = null,
+        ?array $companyIds = null,
+        ?string $existingAccountId = null,
+    ): array {
+        if ($displayName === '') {
+            throw new InvalidArgumentException(__('odoo.connection.validation.name_required'));
+        }
+
+        if ($keyExpiresAt === '') {
+            throw new InvalidArgumentException(__('odoo.connection.validation.key_expires_required'));
+        }
+
+        $normalizedUrl = $this->baseUrlValidator->assertAcceptable($baseUrl);
+        $expires = CarbonImmutable::parse($keyExpiresAt)->startOfDay();
+
+        $definition = ConnectorDefinition::query()->firstOrCreate(
+            ['code' => 'odoo'],
+            [
+                'name' => 'Odoo',
+                'direction' => ConnectorDirection::Both,
+                'status' => ConnectorDefinitionStatus::Draft,
+            ],
+        );
+
+        return DB::transaction(function () use (
+            $workspace,
+            $displayName,
+            $normalizedUrl,
+            $apiKey,
+            $expires,
+            $odooDatabase,
+            $companyIds,
+            $existingAccountId,
+            $definition,
+        ): array {
+            $account = $this->resolveAccount($workspace, $definition, $existingAccountId);
+            $accountSettings = is_array($account->settings) ? $account->settings : [];
+            $accountSettings['odoo_db'] = $odooDatabase !== null && $odooDatabase !== '' ? $odooDatabase : null;
+            $accountSettings['key_expires_at'] = $expires->toDateString();
+            $accountSettings['company_ids'] = $companyIds ?? [];
+
+            $account->fill([
+                'name' => $displayName,
+                'base_url' => $normalizedUrl,
+                'auth_profile' => 'api_key',
+                'settings' => $accountSettings,
+                'is_enabled' => true,
+            ]);
+
+            if ($apiKey !== null && $apiKey !== '') {
+                $account->credentials = ['api_key' => $apiKey];
+            } elseif ($account->credentials === null) {
+                throw new InvalidArgumentException(__('odoo.connection.validation.api_key_required'));
+            }
+
+            $account->save();
+
+            $dataSource = $this->dataSourceLocator->findOrCreate($workspace, $displayName);
+            $sourceSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
+            $sourceSettings['connector_account_id'] = (string) $account->id;
+            $sourceSettings['last_connection_check_status'] = null;
+            $sourceSettings['last_connection_check_at'] = null;
+            $sourceSettings['reading_verified'] = false;
+
+            if ($dataSource->type !== DataSourceType::Odoo) {
+                throw new InvalidArgumentException('Invalid data source type.');
+            }
+
+            $dataSource->fill([
+                'name' => $displayName,
+                'settings' => $sourceSettings,
+                'is_active' => false,
+            ]);
+            $dataSource->save();
+
+            $check = $this->connectionChecker->check($account);
+
+            $sourceSettings = is_array($dataSource->settings) ? $dataSource->settings : [];
+            $sourceSettings['last_connection_check_status'] = $check->status;
+            $sourceSettings['last_connection_check_at'] = CarbonImmutable::now()->toIso8601String();
+            $sourceSettings['reading_verified'] = $check->status === 'ok';
+
+            $dataSource->settings = $sourceSettings;
+            $dataSource->save();
+
+            return [
+                'data_source' => $dataSource->fresh(),
+                'account' => $account->fresh(),
+                'check' => $check,
+            ];
+        });
+    }
+
+    public function setReadingEnabled(DataSource $dataSource, bool $enabled): DataSource
+    {
+        $settings = is_array($dataSource->settings) ? $dataSource->settings : [];
+
+        if ($enabled && ! ($settings['reading_verified'] ?? false)) {
+            throw new InvalidArgumentException(__('odoo.connection.reading.requires_verified_connection'));
+        }
+
+        return DB::transaction(function () use ($dataSource, $enabled): DataSource {
+            $locked = DataSource::withoutWorkspaceScope()
+                ->whereKey($dataSource->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $locked->is_active = $enabled;
+            $locked->save();
+
+            if ($enabled) {
+                $this->intakeSinceService->ensureInitialized($locked);
+            }
+
+            return $locked->fresh();
+        });
+    }
+
+    public function replaceApiKey(ConnectorAccount $account, string $apiKey): ConnectorAccount
+    {
+        if ($apiKey === '') {
+            throw new InvalidArgumentException(__('odoo.connection.validation.api_key_required'));
+        }
+
+        $account->credentials = ['api_key' => $apiKey];
+        $account->save();
+
+        return $account->fresh();
+    }
+
+    public function updateKeyExpiry(ConnectorAccount $account, string $keyExpiresAt): ConnectorAccount
+    {
+        if ($keyExpiresAt === '') {
+            throw new InvalidArgumentException(__('odoo.connection.validation.key_expires_required'));
+        }
+
+        $settings = is_array($account->settings) ? $account->settings : [];
+        $settings['key_expires_at'] = CarbonImmutable::parse($keyExpiresAt)->startOfDay()->toDateString();
+        $account->settings = $settings;
+        $account->save();
+
+        return $account->fresh();
+    }
+
+    private function resolveAccount(Workspace $workspace, ConnectorDefinition $definition, ?string $existingAccountId): ConnectorAccount
+    {
+        if ($existingAccountId !== null && $existingAccountId !== '') {
+            $account = ConnectorAccount::withoutWorkspaceScope()
+                ->whereKey($existingAccountId)
+                ->where('workspace_id', $workspace->id)
+                ->firstOrFail();
+
+            if ($account->connector_definition_id !== $definition->id) {
+                throw new InvalidArgumentException('Invalid connector account.');
+            }
+
+            return $account;
+        }
+
+        return new ConnectorAccount([
+            'workspace_id' => $workspace->id,
+            'connector_definition_id' => $definition->id,
+        ]);
+    }
+}
