@@ -18,7 +18,7 @@ final class OdooProductWriteBackReadModel
 
     public function isVisible(Product $product): bool
     {
-        $workspace = Workspace::withoutWorkspaceScope()->find($product->workspace_id);
+        $workspace = Workspace::query()->find($product->workspace_id);
         if ($workspace === null) {
             return false;
         }
@@ -42,7 +42,7 @@ final class OdooProductWriteBackReadModel
      */
     public function forProduct(Product $product): array
     {
-        $workspace = Workspace::withoutWorkspaceScope()->find($product->workspace_id);
+        $workspace = Workspace::query()->find($product->workspace_id);
         $source = $workspace !== null ? $this->dataSourceLocator->forWorkspace($workspace) : null;
         $record = $source !== null ? $this->contextResolver->templateRecord($source, $product) : null;
 
@@ -92,14 +92,21 @@ final class OdooProductWriteBackReadModel
             ];
         })->values()->all();
 
-        $canRetry = static fn (SourceWriteOperation $op): bool => in_array($op->status->value, ['failed', 'rejected_stale'], true);
+        // Retry is offered by the NEWEST operation of each type only: an old failure that was
+        // later followed by a success must not keep a "retry" button on the card.
+        $canRetry = static function (string $type) use ($operations): bool {
+            /** @var SourceWriteOperation|null $latest */
+            $latest = $operations->first(fn (SourceWriteOperation $op): bool => $op->operation->value === $type);
+
+            return $latest !== null && in_array($latest->status->value, ['failed', 'rejected_stale'], true);
+        };
 
         return [
             'odoo_name' => $odooName,
             'last_categories_text' => $lastStatusApplied?->intended_value ?: $lastStatusApplied?->applied_value,
             'operations' => $rows,
-            'can_retry_name' => $operations->contains(fn (SourceWriteOperation $op): bool => $op->operation->value === 'set_name' && $canRetry($op)),
-            'can_retry_status' => $operations->contains(fn (SourceWriteOperation $op): bool => $op->operation->value === 'set_status' && $canRetry($op)),
+            'can_retry_name' => $canRetry('set_name'),
+            'can_retry_status' => $canRetry('set_status'),
         ];
     }
 }

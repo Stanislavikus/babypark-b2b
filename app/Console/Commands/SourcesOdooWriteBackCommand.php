@@ -60,7 +60,7 @@ final class SourcesOdooWriteBackCommand extends Command
                 continue;
             }
 
-            $workspace = Workspace::withoutWorkspaceScope()->find($product->workspace_id);
+            $workspace = Workspace::query()->find($product->workspace_id);
             if ($workspace === null) {
                 $rows[] = [$productId, '-', '-', '-', 'workspace_not_found'];
 
