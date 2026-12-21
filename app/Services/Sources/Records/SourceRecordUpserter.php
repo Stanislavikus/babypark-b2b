@@ -114,7 +114,7 @@ class SourceRecordUpserter
 
         $record->save();
 
-        $outcome = $this->resolveOutcome($previousState, $input->active, $hashChanged);
+        $outcome = $this->resolveOutcome($previousState, $input->active, $hashChanged, $input->suppressChangeOutcome);
 
         $freshRecord = $record->fresh();
         $this->conflictDetector->applyToRecord($freshRecord);
@@ -173,6 +173,7 @@ class SourceRecordUpserter
         SourceRecordState $previousState,
         bool $active,
         bool $hashChanged,
+        bool $suppressChangeOutcome = false,
     ): SourceRecordOutcome {
         if ($active && ($previousState === SourceRecordState::Archived || $previousState === SourceRecordState::Missing)) {
             return SourceRecordOutcome::Restored;
@@ -185,7 +186,7 @@ class SourceRecordUpserter
             return SourceRecordOutcome::Archived;
         }
 
-        if ($hashChanged) {
+        if ($hashChanged && ! $suppressChangeOutcome) {
             return SourceRecordOutcome::Changed;
         }
 

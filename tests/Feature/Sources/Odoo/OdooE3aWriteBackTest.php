@@ -1,0 +1,302 @@
+<?php
+
+namespace Tests\Feature\Sources\Odoo;
+
+use App\Enums\SourceWriteOperationStatus;
+use App\Models\ConnectorAccount;
+use App\Models\DataSource;
+use App\Models\Product;
+use App\Models\SourceRecord;
+use App\Models\SourceWriteOperation;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
+use App\Services\Sources\Odoo\Write\OdooWriteBackEchoSuppressor;
+use App\Services\Sources\Records\SourceRecordInput;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\WorkspacePermissionSeeder;
+use Database\Seeders\WorkspaceRbacPermissionSeeder;
+use Database\Seeders\WorkspaceSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\InteractsWithWorkspaceRbac;
+use Tests\Support\InteractsWithOdooTestFixtures;
+use Tests\TestCase;
+
+final class OdooE3aWriteBackTest extends TestCase
+{
+    use InteractsWithOdooTestFixtures;
+    use InteractsWithWorkspaceRbac;
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(WorkspaceSeeder::class);
+        $this->seed(ConnectorFoundationSeeder::class);
+        $this->seed(WorkspacePermissionSeeder::class);
+        $this->seed(WorkspaceRbacPermissionSeeder::class);
+        $this->bindFakeOdooTransport();
+    }
+
+    #[Test]
+    public function dry_run_makes_no_http_and_no_journal_rows(): void
+    {
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace] = $this->writeReadyFixture();
+
+        app(OdooNameWriteBackService::class)->push($user, $workspace, $product, dryRun: true);
+
+        $this->assertSame([], $this->odooTransport->recorded);
+        $this->assertSame(0, SourceWriteOperation::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    public function disabled_write_makes_no_http(): void
+    {
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace, 'source' => $source] = $this->writeReadyFixture();
+        $settings = is_array($source->settings) ? $source->settings : [];
+        $settings['write_enabled'] = false;
+        $source->settings = $settings;
+        $source->save();
+
+        app(OdooNameWriteBackService::class)->push($user, $workspace, $product);
+
+        $this->assertSame([], $this->odooTransport->recorded);
+    }
+
+    #[Test]
+    public function outside_write_scope_makes_no_http(): void
+    {
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace, 'source' => $source] = $this->writeReadyFixture();
+        $settings = is_array($source->settings) ? $source->settings : [];
+        $settings['write_scope'] = ['odoo_ids' => [999]];
+        $source->settings = $settings;
+        $source->save();
+
+        app(OdooNameWriteBackService::class)->push($user, $workspace, $product);
+
+        $this->assertSame([], $this->odooTransport->recorded);
+    }
+
+    #[Test]
+    public function pending_journal_row_exists_before_http(): void
+    {
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace] = $this->writeReadyFixture();
+
+        $this->odooTransport->pushJson(200, ['result' => ['status' => 'applied']]);
+        $this->odooTransport->pushJson(200, [
+            'result' => [[
+                'id' => 42,
+                'name' => 'Нова назва SaaS',
+                'default_code' => false,
+                'barcode' => false,
+                'active' => true,
+                'write_date' => '2026-12-21 10:00:00',
+                'create_date' => '2026-12-21 09:00:00',
+                'categ_id' => [1, 'Cat'],
+                'weight' => 0,
+                'volume' => 0,
+                'uom_id' => [1, 'Unit'],
+                'type' => 'consu',
+                'list_price' => 0,
+                'product_variant_count' => 1,
+            ]],
+        ]);
+
+        app(OdooNameWriteBackService::class)->push($user, $workspace, $product);
+
+        $row = SourceWriteOperation::withoutWorkspaceScope()->first();
+        $this->assertNotNull($row);
+        $this->assertNotSame(SourceWriteOperationStatus::Pending, $row->status);
+        $this->assertNotNull($row->requested_at);
+    }
+
+    #[Test]
+    public function replacing_reader_key_does_not_erase_writer_key(): void
+    {
+        $fixture = $this->writeReadyFixture();
+        $reader = $this->connectorAccountFor($fixture['source']);
+        $writerId = $fixture['source']->settings['write_connector_account_id'] ?? null;
+        $this->assertNotNull($writerId);
+
+        $reader->credentials = ['api_key' => 'new-reader-key-only'];
+        $reader->save();
+
+        $writer = ConnectorAccount::withoutWorkspaceScope()->find($writerId);
+        $this->assertSame('writer-fixture-key', $writer?->credentials['api_key'] ?? null);
+    }
+
+    #[Test]
+    public function echo_suppressor_skips_change_marker_for_own_name_write(): void
+    {
+        $fixture = $this->writeReadyFixture();
+        $record = SourceRecord::withoutWorkspaceScope()
+            ->where('product_id', $fixture['product']->id)
+            ->firstOrFail();
+
+        SourceWriteOperation::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $record->workspace_id,
+            'data_source_id' => $record->data_source_id,
+            'source_record_id' => $record->id,
+            'product_id' => $fixture['product']->id,
+            'external_id' => $record->external_id,
+            'operation' => 'set_name',
+            'request_id' => (string) Str::uuid(),
+            'payload_hash' => hash('sha256', 'x'),
+            'intended_value' => 'Нова назва',
+            'status' => SourceWriteOperationStatus::Applied,
+            'attempts' => 1,
+            'requested_at' => now(),
+            'completed_at' => now(),
+        ]);
+
+        $snapshot = is_array($record->source_snapshot) ? $record->source_snapshot : [];
+        $significant = $snapshot;
+        $significant['name'] = 'Нова назва';
+
+        $incoming = SourceRecordInput::make(
+            externalModel: $record->external_model,
+            externalId: $record->external_id,
+            externalUid: null,
+            parentExternalId: null,
+            sku: $record->sku,
+            barcode: $record->barcode,
+            active: true,
+            updatedAt: now(),
+            significantFields: $significant,
+            snapshot: $significant,
+        );
+
+        $prepared = app(OdooWriteBackEchoSuppressor::class)->apply($record, $incoming);
+        $this->assertTrue($prepared->suppressChangeOutcome);
+    }
+
+    #[Test]
+    public function echo_suppressor_fails_when_second_field_changes(): void
+    {
+        $fixture = $this->writeReadyFixture();
+        $record = SourceRecord::withoutWorkspaceScope()
+            ->where('product_id', $fixture['product']->id)
+            ->firstOrFail();
+
+        SourceWriteOperation::withoutWorkspaceScope()->create([
+            'id' => (string) Str::uuid(),
+            'workspace_id' => $record->workspace_id,
+            'data_source_id' => $record->data_source_id,
+            'source_record_id' => $record->id,
+            'product_id' => $fixture['product']->id,
+            'external_id' => $record->external_id,
+            'operation' => 'set_name',
+            'request_id' => (string) Str::uuid(),
+            'payload_hash' => hash('sha256', 'x'),
+            'intended_value' => 'Нова назва',
+            'status' => SourceWriteOperationStatus::Applied,
+            'attempts' => 1,
+            'requested_at' => now(),
+            'completed_at' => now(),
+        ]);
+
+        $snapshot = is_array($record->source_snapshot) ? $record->source_snapshot : [];
+        $significant = $snapshot;
+        $significant['name'] = 'Нова назва';
+        $significant['weight'] = 99;
+
+        $incoming = SourceRecordInput::make(
+            externalModel: $record->external_model,
+            externalId: $record->external_id,
+            externalUid: null,
+            parentExternalId: null,
+            sku: $record->sku,
+            barcode: $record->barcode,
+            active: true,
+            updatedAt: now(),
+            significantFields: $significant,
+            snapshot: $significant,
+        );
+
+        $prepared = app(OdooWriteBackEchoSuppressor::class)->apply($record, $incoming);
+        $this->assertFalse($prepared->suppressChangeOutcome);
+    }
+
+    /**
+     * @return array{source: DataSource, product: Product, user: User, workspace: Workspace}
+     */
+    private function writeReadyFixture(): array
+    {
+        $workspace = $this->defaultWorkspace();
+        $membership = $this->makeWorkspaceMembership($workspace);
+        $role = $this->createRoleWithPermissions(
+            $workspace->id,
+            'Odoo writer',
+            [WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS],
+        );
+        $this->assignRoleToMembership($membership, $role);
+        $user = $membership->user;
+
+        $bootstrapSource = $this->odooSource();
+        $definitionId = $this->connectorAccountFor($bootstrapSource)->connector_definition_id;
+        $bootstrapSource->delete();
+
+        $reader = ConnectorAccount::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_definition_id' => $definitionId,
+            'name' => 'reader',
+            'auth_profile' => 'api_key',
+            'base_url' => 'https://odoo.example.com',
+            'is_enabled' => true,
+            'credentials' => ['api_key' => 'reader-key'],
+            'settings' => [],
+        ]);
+
+        $source = $this->odooSource([
+            'connector_account_id' => (string) $reader->id,
+            'reading_verified' => true,
+            'writing_verified' => true,
+            'write_enabled' => true,
+            'write_scope' => ['odoo_ids' => [42]],
+        ]);
+
+        $writer = ConnectorAccount::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_definition_id' => $reader->connector_definition_id,
+            'name' => 'writer',
+            'auth_profile' => 'api_key',
+            'base_url' => 'https://odoo.example.com',
+            'is_enabled' => true,
+            'credentials' => ['api_key' => 'writer-fixture-key'],
+            'settings' => ['role' => 'writer'],
+        ]);
+
+        $settings = is_array($source->settings) ? $source->settings : [];
+        $settings['write_connector_account_id'] = (string) $writer->id;
+        $source->settings = $settings;
+        $source->save();
+
+        $product = Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'sku' => 'E3A-'.uniqid(),
+            'name' => 'Нова назва SaaS',
+            'is_active' => true,
+        ]);
+
+        SourceRecord::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'data_source_id' => $source->id,
+            'external_model' => 'product.template',
+            'external_id' => '42',
+            'product_id' => $product->id,
+            'source_snapshot' => ['name' => 'Стара назва Odoo', 'prep_state' => 'prep'],
+            'source_hash' => hash('sha256', 'baseline'),
+        ]);
+
+        return [
+            'source' => $source->fresh(),
+            'product' => $product,
+            'user' => $user,
+            'workspace' => $workspace,
+        ];
+    }
+}

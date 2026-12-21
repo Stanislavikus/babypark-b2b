@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('connectors:dispatch-adobe-magento-structure-refresh')->everyTwoHours();
         $schedule->command('sources:odoo-read-due')->everyFifteenMinutes()->withoutOverlapping();
         $schedule->command('sources:odoo-reconcile-all')->dailyAt('03:10');
+        $schedule->command('sources:odoo-fail-stale-write-operations')->everyFiveMinutes()->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {
         //

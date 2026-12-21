@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Services\Sources\Odoo\OdooConnectionSetupService;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooSourceSettings;
+use App\Services\Sources\Odoo\OdooWriterConnectionSetupService;
+use App\Services\Sources\Odoo\OdooWriteSourceSettings;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooConnectionCheckMessages;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
@@ -51,6 +53,8 @@ class ManageOdooDataSource extends Page implements HasForms
 
     public ?string $replacementKey = null;
 
+    public ?string $writeCheckMessage = null;
+
     public static function getNavigationGroup(): ?string
     {
         return __('odoo.navigation.group');
@@ -84,12 +88,19 @@ class ManageOdooDataSource extends Page implements HasForms
             $settings = OdooSourceSettings::from($source);
             $account = ConnectorAccount::withoutWorkspaceScope()->find($settings->connectorAccountId);
 
+            $writeSettings = OdooWriteSourceSettings::from($source);
+            $writer = $writeSettings->writeConnectorAccountId !== null
+                ? ConnectorAccount::withoutWorkspaceScope()->find($writeSettings->writeConnectorAccountId)
+                : null;
+
             $this->form->fill([
                 'name' => $source->name,
                 'base_url' => $account?->base_url,
                 'odoo_db' => is_array($account?->settings) ? ($account->settings['odoo_db'] ?? '') : '',
                 'key_expires_at' => is_array($account?->settings) ? ($account->settings['key_expires_at'] ?? null) : null,
                 'reading_enabled' => $source->is_active,
+                'write_key_expires_at' => is_array($writer?->settings) ? ($writer->settings['key_expires_at'] ?? null) : null,
+                'write_enabled' => $writeSettings->writeEnabled,
             ]);
         } else {
             $this->form->fill([
@@ -129,6 +140,21 @@ class ManageOdooDataSource extends Page implements HasForms
                             ->label(__('odoo.connection.fields.reading_enabled'))
                             ->disabled(fn (): bool => ! $this->readingVerified()),
                     ]),
+                Section::make(__('odoo.write.section_title'))
+                    ->schema([
+                        TextInput::make('write_api_key')
+                            ->label(__('odoo.write.fields.api_key'))
+                            ->password()
+                            ->revealable(false)
+                            ->dehydrated(true),
+                        DatePicker::make('write_key_expires_at')
+                            ->label(__('odoo.write.fields.key_expires_at'))
+                            ->helperText(__('odoo.connection.hints.key_expires')),
+                        Toggle::make('write_enabled')
+                            ->label(__('odoo.write.fields.write_enabled'))
+                            ->disabled(fn (): bool => ! $this->writingVerified()),
+                    ])
+                    ->visible(fn (): bool => $this->dataSourceId !== null),
             ])
             ->statePath('data');
     }
@@ -255,6 +281,73 @@ class ManageOdooDataSource extends Page implements HasForms
         $this->refreshOdooHealth();
     }
 
+    public function saveAndVerifyWriteKey(OdooWriterConnectionSetupService $writerSetup, OdooDataSourceLocator $locator): void
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+        if ($source === null) {
+            return;
+        }
+
+        $state = $this->form->getState();
+        $readerId = OdooSourceSettings::from($source)->connectorAccountId;
+        $reader = ConnectorAccount::withoutWorkspaceScope()->findOrFail($readerId);
+
+        try {
+            $result = $writerSetup->saveAndVerifyWriteKey(
+                $user,
+                $workspace,
+                $source,
+                $reader,
+                filled($state['write_api_key'] ?? null) ? (string) $state['write_api_key'] : null,
+                (string) ($state['write_key_expires_at'] ?? ''),
+            );
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+
+            return;
+        }
+
+        $this->form->fill([
+            ...$state,
+            'write_api_key' => null,
+            'write_enabled' => (bool) ($result['data_source']->settings['write_enabled'] ?? false),
+        ]);
+
+        Notification::make()
+            ->title($result['ok']
+                ? __('odoo.write.notifications.verified')
+                : __('odoo.write.notifications.verify_failed'))
+            ->{$result['ok'] ? 'success' : 'danger'}()
+            ->send();
+    }
+
+    public function updatedDataWriteEnabled(bool $value, OdooWriterConnectionSetupService $writerSetup, OdooDataSourceLocator $locator): void
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+        if ($source === null) {
+            return;
+        }
+
+        try {
+            $writerSetup->setWriteEnabled($user, $workspace, $source, $value);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+            $this->data['write_enabled'] = OdooWriteSourceSettings::from($source)->writeEnabled;
+        }
+    }
+
     private function readingVerified(): bool
     {
         if ($this->dataSourceId === null) {
@@ -264,5 +357,16 @@ class ManageOdooDataSource extends Page implements HasForms
         $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
 
         return (bool) (is_array($source?->settings) ? ($source->settings['reading_verified'] ?? false) : false);
+    }
+
+    private function writingVerified(): bool
+    {
+        if ($this->dataSourceId === null) {
+            return false;
+        }
+
+        $source = DataSource::withoutWorkspaceScope()->find($this->dataSourceId);
+
+        return (bool) (is_array($source?->settings) ? ($source->settings['writing_verified'] ?? false) : false);
     }
 }

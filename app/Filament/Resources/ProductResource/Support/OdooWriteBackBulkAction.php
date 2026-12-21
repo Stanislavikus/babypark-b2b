@@ -1,0 +1,122 @@
+<?php
+
+namespace App\Filament\Resources\ProductResource\Support;
+
+use App\Models\Product;
+use App\Models\User;
+use App\Services\Sources\Odoo\OdooDataSourceLocator;
+use App\Services\Sources\Odoo\OdooWriteSourceSettings;
+use App\Services\Sources\Odoo\Write\OdooProductWriteBackService;
+use App\Support\Connectors\ConnectorAuthorization;
+use App\Support\Workspace\WorkspaceContext;
+use Filament\Actions\BulkAction;
+use Filament\Notifications\Notification;
+use Illuminate\Support\Collection;
+
+final class OdooWriteBackBulkAction
+{
+    public static function make(): BulkAction
+    {
+        return BulkAction::make('odoo_write_back')
+            ->label(__('odoo.products.bulk.odoo_write_back'))
+            ->icon('heroicon-o-cloud-arrow-up')
+            ->color('gray')
+            ->deselectRecordsAfterCompletion()
+            ->visible(function (): bool {
+                $user = auth()->user();
+                $workspace = app(WorkspaceContext::class)->current();
+
+                if (! $user instanceof User || ! app(ConnectorAuthorization::class)->canManage($user, $workspace)) {
+                    return false;
+                }
+
+                $source = app(OdooDataSourceLocator::class)->forWorkspace($workspace);
+
+                return $source !== null && OdooWriteSourceSettings::from($source)->isOperational();
+            })
+            ->requiresConfirmation()
+            ->modalHeading(__('odoo.products.bulk.odoo_write_back'))
+            ->modalDescription(function (Collection $records): string {
+                $preview = self::preview($records);
+
+                return sprintf(
+                    'Буде надіслано назв: %d, статусів: %d, пропущено: %d',
+                    $preview['names'],
+                    $preview['statuses'],
+                    $preview['skipped'],
+                );
+            })
+            ->action(function (Collection $records): void {
+                $user = auth()->user();
+                abort_unless($user instanceof User, 403);
+
+                $workspace = app(WorkspaceContext::class)->current();
+                $service = app(OdooProductWriteBackService::class);
+
+                $limited = $records->take(20);
+                $appliedNames = 0;
+                $appliedStatuses = 0;
+                $skipped = 0;
+
+                foreach ($limited as $record) {
+                    if (! $record instanceof Product) {
+                        continue;
+                    }
+
+                    $pair = $service->pushAll($user, $workspace, $record, dryRun: false);
+                    foreach ($pair as $result) {
+                        if ($result->kind === 'skipped') {
+                            $skipped++;
+                        } elseif ($result->operation?->operation->value === 'set_name') {
+                            $appliedNames++;
+                        } elseif ($result->operation?->operation->value === 'set_status') {
+                            $appliedStatuses++;
+                        }
+                    }
+                }
+
+                Notification::make()
+                    ->title('Передача в Odoo завершена')
+                    ->body("Назви: {$appliedNames}, статуси: {$appliedStatuses}, пропусків: {$skipped}")
+                    ->success()
+                    ->send();
+            });
+    }
+
+    /**
+     * @param  Collection<int, Product>  $records
+     * @return array{names:int,statuses:int,skipped:int}
+     */
+    private static function preview(Collection $records): array
+    {
+        $user = auth()->user();
+        $workspace = app(WorkspaceContext::class)->current();
+
+        if (! $user instanceof User) {
+            return ['names' => 0, 'statuses' => 0, 'skipped' => (int) $records->count()];
+        }
+
+        $service = app(OdooProductWriteBackService::class);
+        $names = 0;
+        $statuses = 0;
+        $skipped = 0;
+
+        foreach ($records->take(20) as $record) {
+            if (! $record instanceof Product) {
+                continue;
+            }
+
+            $pair = $service->pushAll($user, $workspace, $record, dryRun: true);
+            foreach ($pair as $result) {
+                if ($result->kind === 'skipped') {
+                    $skipped++;
+                } elseif ($result->kind === 'dry_run') {
+                    $names++;
+                    $statuses++;
+                }
+            }
+        }
+
+        return ['names' => $names, 'statuses' => $statuses, 'skipped' => $skipped];
+    }
+}
