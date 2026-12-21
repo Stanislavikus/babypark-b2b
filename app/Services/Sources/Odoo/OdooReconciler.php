@@ -18,10 +18,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final class OdooReconciler
 {
     private const int HYDRATE_BATCH = 100;
+
+    private const int EXISTENCE_CHECK_BATCH = 500;
 
     public function __construct(
         private readonly OdooJson2Client $client,
@@ -130,6 +133,21 @@ final class OdooReconciler
         $listingComplete = true;
         $lastId = 0;
         $counters = new OdooRunCounters;
+        $skippedNewHydrates = 0;
+
+        $maxTemplatesRemaining = null;
+        if (
+            $model === OdooProductReader::SCOPE_TEMPLATE
+            && $settings->readScope->maxTemplates !== null
+        ) {
+            $storedTemplates = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
+                ->count();
+
+            $maxTemplatesRemaining = max(0, $settings->readScope->maxTemplates - $storedTemplates);
+        }
 
         $fields = $model === OdooProductReader::SCOPE_TEMPLATE
             ? ['id', 'write_date', 'active', 'product_variant_count']
@@ -142,7 +160,7 @@ final class OdooReconciler
                     $model,
                     'search_read',
                     [
-                        'domain' => [['id', '>', $lastId]],
+                        'domain' => $settings->readScope->buildReconcileListingDomain($lastId, $model === OdooProductReader::SCOPE_VARIANT),
                         'fields' => $fields,
                         'limit' => 1000,
                         'order' => 'id asc',
@@ -243,13 +261,28 @@ final class OdooReconciler
                 }
 
                 if ($changed) {
-                    $changedIds[] = (int) $row['id'];
+                    if ($existing === null && $maxTemplatesRemaining !== null) {
+                        if ($maxTemplatesRemaining > 0) {
+                            $changedIds[] = (int) $row['id'];
+                            $maxTemplatesRemaining--;
+                        } else {
+                            $skippedNewHydrates++;
+                        }
+                    } else {
+                        $changedIds[] = (int) $row['id'];
+                    }
                 }
             }
 
             if (count($rows) < 1000) {
                 break;
             }
+        }
+
+        if ($skippedNewHydrates > 0) {
+            Log::info('Odoo reconcile skipped new template hydrates due to read_scope.max_templates.', [
+                'skipped_new' => $skippedNewHydrates,
+            ]);
         }
 
         if (! $dryRun && $changedIds !== []) {
@@ -288,12 +321,32 @@ final class OdooReconciler
             }
 
             try {
+                $readScope = $settings->readScope;
+                $outOfScopeExisting = $this->resolveOutOfScopeStillInOdoo(
+                    $dataSource,
+                    $account,
+                    $settings,
+                    $model,
+                    $seenAll,
+                    $readScope,
+                );
+
+                if ($outOfScopeExisting === null) {
+                    if ($token !== null) {
+                        $this->cursorStore->fail($dataSource, $scope, $token, 'transient', 'Out-of-scope existence check failed.');
+                    }
+
+                    return new OdooRunCounters(success: false, errorCode: 'transient');
+                }
+
                 $this->recordReconciler->applyFullListing(
                     $dataSource,
                     $model,
                     array_keys($seenAll),
                     true,
                     $settings->missingThreshold,
+                    fn (SourceRecord $record): bool => $readScope->isEligibleForMissingDetection($record)
+                        && ! isset($outOfScopeExisting[$record->external_id]),
                 );
             } catch (QueryException $exception) {
                 if ($this->failureHandler->isDatabaseLockFailure($exception)) {
@@ -436,34 +489,151 @@ final class OdooReconciler
             return false;
         }
 
-        $knownActive = SourceRecord::withoutWorkspaceScope()
-            ->where('workspace_id', $dataSource->workspace_id)
-            ->where('data_source_id', $dataSource->id)
-            ->where('external_model', $model)
-            ->where('source_state', SourceRecordState::Active)
-            ->count();
+        $readScope = $settings->readScope;
 
-        if ($knownActive < 20) {
-            return false;
+        if (! $readScope->hasRestrictions()) {
+            $knownActive = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('external_model', $model)
+                ->where('source_state', SourceRecordState::Active)
+                ->count();
+
+            if ($knownActive < 20) {
+                return false;
+            }
+
+            $unseen = 0;
+            SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('external_model', $model)
+                ->where('source_state', SourceRecordState::Active)
+                ->select(['external_id'])
+                ->orderBy('id')
+                ->each(function (SourceRecord $record) use ($seenActive, &$unseen): void {
+                    if (! isset($seenActive[$record->external_id])) {
+                        $unseen++;
+                    }
+                });
+
+            $percent = ($unseen / max($knownActive, 1)) * 100;
+
+            return $percent > $settings->reconcileShrinkGuardPercent;
         }
 
+        $knownActive = 0;
         $unseen = 0;
+
         SourceRecord::withoutWorkspaceScope()
             ->where('workspace_id', $dataSource->workspace_id)
             ->where('data_source_id', $dataSource->id)
             ->where('external_model', $model)
             ->where('source_state', SourceRecordState::Active)
-            ->select(['external_id'])
+            ->select(['id', 'external_id', 'external_model', 'parent_external_id', 'source_snapshot'])
             ->orderBy('id')
-            ->each(function (SourceRecord $record) use ($seenActive, &$unseen): void {
-                if (! isset($seenActive[$record->external_id])) {
-                    $unseen++;
+            ->chunkById(200, function ($records) use ($readScope, $seenActive, &$knownActive, &$unseen): void {
+                foreach ($records as $record) {
+                    if (! $readScope->isEligibleForMissingDetection($record)) {
+                        continue;
+                    }
+
+                    $knownActive++;
+
+                    if (! isset($seenActive[$record->external_id])) {
+                        $unseen++;
+                    }
                 }
             });
+
+        if ($knownActive < 20) {
+            return false;
+        }
 
         $percent = ($unseen / max($knownActive, 1)) * 100;
 
         return $percent > $settings->reconcileShrinkGuardPercent;
+    }
+
+    /**
+     * @param  array<string, true>  $seenAll
+     * @return array<string, true>|null
+     */
+    private function resolveOutOfScopeStillInOdoo(
+        DataSource $dataSource,
+        ConnectorAccount $account,
+        OdooSourceSettings $settings,
+        string $model,
+        array $seenAll,
+        OdooReadScope $readScope,
+    ): ?array {
+        if (! $readScope->hasRestrictions() || ! $readScope->onlyWithPrepState) {
+            return [];
+        }
+
+        $candidateIds = [];
+
+        SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('external_model', $model)
+            ->select(['id', 'external_id', 'external_model', 'parent_external_id', 'source_snapshot'])
+            ->orderBy('id')
+            ->chunkById(200, function ($records) use ($readScope, $seenAll, &$candidateIds): void {
+                foreach ($records as $record) {
+                    if (! $readScope->isEligibleForMissingDetection($record)) {
+                        continue;
+                    }
+
+                    if (isset($seenAll[$record->external_id])) {
+                        continue;
+                    }
+
+                    $candidateIds[] = (int) $record->external_id;
+                }
+            });
+
+        $candidateIds = array_values(array_unique($candidateIds));
+
+        if ($candidateIds === []) {
+            return [];
+        }
+
+        $stillInOdoo = [];
+
+        foreach (array_chunk($candidateIds, self::EXISTENCE_CHECK_BATCH) as $chunk) {
+            try {
+                $response = $this->client->call(
+                    $account,
+                    $model,
+                    'search_read',
+                    [
+                        'domain' => [['id', 'in', $chunk]],
+                        'fields' => ['id'],
+                        'limit' => self::EXISTENCE_CHECK_BATCH,
+                        'context' => ['active_test' => false],
+                    ],
+                    $settings->odooDatabase,
+                    $settings->fieldMap,
+                );
+            } catch (OdooClientException) {
+                return null;
+            }
+
+            $rows = array_is_list($response) ? $response : ($response['records'] ?? null);
+
+            if (! is_array($rows)) {
+                return null;
+            }
+
+            foreach ($rows as $row) {
+                if (is_array($row) && isset($row['id']) && is_int($row['id'])) {
+                    $stillInOdoo[(string) $row['id']] = true;
+                }
+            }
+        }
+
+        return $stillInOdoo;
     }
 
     private function reconcileScope(string $model): string

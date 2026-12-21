@@ -123,6 +123,20 @@ final class OdooProductRecordMapper
         }
 
         foreach ($fieldMap as $canonical => $odooField) {
+            if ($canonical === 'brand') {
+                $m2o = $this->normalizer->many2one($row[$odooField] ?? null);
+                $significant['brand'] = $m2o['name'] ?? null;
+                $significant['brand_odoo_id'] = $m2o['id'] ?? null;
+
+                continue;
+            }
+
+            if (in_array($canonical, ['prep_state', 'origin_supplier_name', 'origin_supplier_code', 'origin_barcode'], true)) {
+                $significant[$canonical] = $this->normalizer->odooString($row[$odooField] ?? null);
+
+                continue;
+            }
+
             $significant[$canonical] = $this->normalizer->odooScalar($row[$odooField] ?? null);
         }
 

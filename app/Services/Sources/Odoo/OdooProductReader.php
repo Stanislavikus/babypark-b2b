@@ -6,6 +6,7 @@ use App\Enums\SourceRecordOutcome;
 use App\Jobs\Sources\OdooReadJob;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
+use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
 use App\Services\Sources\Odoo\Exceptions\OdooClientException;
 use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
@@ -182,7 +183,29 @@ final class OdooProductReader
             }
         }
 
+        if ($scope === self::SCOPE_TEMPLATE && $settings->readScope->maxTemplates !== null) {
+            $storedTemplates = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('external_model', self::SCOPE_TEMPLATE)
+                ->count();
+
+            if ($storedTemplates >= $settings->readScope->maxTemplates) {
+                if ($token !== null) {
+                    $this->cursorStore->advance(
+                        $dataSource,
+                        $scope,
+                        $token,
+                        $this->cursorPayloadWithReadScopeLimit($storedCursor),
+                    );
+                }
+
+                return new OdooRunCounters(readScopeLimitReached: true);
+            }
+        }
+
         $domain = $this->buildDomain($windowStart, is_string($lastWrite) ? $lastWrite : null, is_int($lastId) ? $lastId : null);
+        $domain = $settings->readScope->mergeWithPaginationDomain($domain, $scope === self::SCOPE_VARIANT);
         $fields = $this->fieldAllowlist->allowedFieldsFor($scope, $settings->fieldMap);
 
         try {
@@ -290,6 +313,20 @@ final class OdooProductReader
         $extractedKey = $this->extractCursorKey($lastSeenRow, $records !== []);
         $resume = $records !== [] && $pageFull && $extractedKey !== null;
 
+        $limitReachedAfterPage = false;
+        if ($scope === self::SCOPE_TEMPLATE && $settings->readScope->maxTemplates !== null) {
+            $storedTemplates = SourceRecord::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('external_model', self::SCOPE_TEMPLATE)
+                ->count();
+
+            if ($storedTemplates >= $settings->readScope->maxTemplates) {
+                $limitReachedAfterPage = true;
+                $resume = false;
+            }
+        }
+
         if ($records !== [] && $extractedKey === null) {
             Log::warning('Odoo read page returned rows without a cursor key; not scheduling continuation.', [
                 'data_source_id' => $dataSource->id,
@@ -298,14 +335,19 @@ final class OdooProductReader
         }
 
         if ($token !== null) {
-            $cursorToPersist = $extractedKey !== null
+            $basePayload = $extractedKey !== null
                 ? $this->cursorPayloadWithResume($extractedKey, $resume)
                 : $this->cursorPayloadWithResume($storedCursor, false);
+
+            $cursorToPersist = $limitReachedAfterPage
+                ? $this->cursorPayloadWithReadScopeLimit($basePayload)
+                : $basePayload;
 
             $this->cursorStore->advance($dataSource, $scope, $token, $cursorToPersist);
         }
 
         $counters->hasMorePages = $resume;
+        $counters->readScopeLimitReached = $limitReachedAfterPage;
 
         if ($lastSeenRow !== null && isset($lastSeenRow['write_date'], $lastSeenRow['id']) && is_string($lastSeenRow['write_date']) && is_int($lastSeenRow['id'])) {
             $counters->lastPageKey = [
@@ -517,11 +559,42 @@ final class OdooProductReader
      */
     private function cursorHasOpenResumeChain(?array $cursor): bool
     {
+        if ($this->cursorReadScopeLimitReached($cursor)) {
+            return false;
+        }
+
         return is_array($cursor)
             && ($cursor['resume'] ?? false) === true
             && isset($cursor['write_date'], $cursor['id'])
             && is_string($cursor['write_date'])
             && is_int($cursor['id']);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $payload
+     * @return array<string, mixed>|null
+     */
+    private function cursorPayloadWithReadScopeLimit(?array $payload): ?array
+    {
+        if ($payload === null) {
+            return [
+                'read_scope_limit_reached' => true,
+                'resume' => false,
+            ];
+        }
+
+        $payload['read_scope_limit_reached'] = true;
+        $payload['resume'] = false;
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $cursor
+     */
+    private function cursorReadScopeLimitReached(?array $cursor): bool
+    {
+        return is_array($cursor) && ($cursor['read_scope_limit_reached'] ?? false) === true;
     }
 
     /**
@@ -533,6 +606,10 @@ final class OdooProductReader
         ?array $cursorAtScopeStart,
     ): bool {
         $cursorNow = $this->cursorPayloadForScope($dataSource, $scope);
+
+        if ($this->cursorReadScopeLimitReached($cursorNow)) {
+            return false;
+        }
 
         if (! $this->cursorHasOpenResumeChain($cursorNow)) {
             return false;

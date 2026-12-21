@@ -124,11 +124,17 @@ final class OdooSourceHealth
             default => 'ok',
         };
 
+        $cursor = is_array($row->cursor) ? $row->cursor : [];
+
         $payload = [
             'state' => $mapped,
             'last_success_at' => $row->last_success_at?->toIso8601String(),
             'last_error_at' => $row->last_error_at?->toIso8601String(),
         ];
+
+        if (($cursor['read_scope_limit_reached'] ?? false) === true) {
+            $payload['read_scope_limit_reached'] = true;
+        }
 
         if (
             $row->last_error_at !== null
