@@ -72,6 +72,10 @@ final class OdooFieldAllowlist
      */
     private const FIELD_MAP_CANONICAL = [
         'brand',
+        'prep_state',
+        'origin_supplier_name',
+        'origin_supplier_code',
+        'origin_barcode',
         'length',
         'width',
         'height',
@@ -81,6 +85,11 @@ final class OdooFieldAllowlist
         'seo_name_ru',
         'seo_name_en',
         'seo_name_de',
+    ];
+
+    private const FORBIDDEN_SUPPLIER_FIELD_EXCEPTIONS = [
+        'bp_origin_supplier_name',
+        'bp_origin_supplier_code',
     ];
 
     public function assertMethodAllowed(string $method): void
@@ -169,6 +178,12 @@ final class OdooFieldAllowlist
     public function isForbiddenFieldName(string $fieldName): bool
     {
         $normalized = mb_strtolower($fieldName);
+
+        foreach (self::FORBIDDEN_SUPPLIER_FIELD_EXCEPTIONS as $allowed) {
+            if ($normalized === mb_strtolower($allowed)) {
+                return false;
+            }
+        }
 
         $blocked = ['standard_price', 'seller_ids', 'product.supplierinfo'];
 

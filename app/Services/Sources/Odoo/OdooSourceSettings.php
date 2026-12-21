@@ -28,6 +28,7 @@ final readonly class OdooSourceSettings
         public ?string $keyExpiresAt,
         /** @var list<int>|null */
         public ?array $companyIds,
+        public OdooReadScope $readScope,
     ) {}
 
     public static function from(DataSource $dataSource, ?ConnectorAccount $account = null): self
@@ -52,6 +53,8 @@ final readonly class OdooSourceSettings
         }
 
         (new OdooFieldAllowlist)->assertFieldMapValid($normalizedMap);
+
+        $readScope = OdooReadScope::fromDataSourceSettings($settings, $normalizedMap);
 
         $hashExclude = $settings['hash_exclude'] ?? [
             'seo_name_uk',
@@ -118,6 +121,7 @@ final readonly class OdooSourceSettings
             odooVersion: $odooVersion,
             keyExpiresAt: $keyExpiresAt,
             companyIds: $companyIds,
+            readScope: $readScope,
         );
     }
 

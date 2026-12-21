@@ -18,6 +18,7 @@ final class OdooRunCounters
         public ?string $errorCode = null,
         public ?array $lastPageKey = null,
         public array $scopesWithMorePages = [],
+        public bool $readScopeLimitReached = false,
     ) {}
 
     public function merge(self $other): self
@@ -36,6 +37,7 @@ final class OdooRunCounters
             errorCode: $this->errorCode ?? $other->errorCode,
             lastPageKey: $other->lastPageKey ?? $this->lastPageKey,
             scopesWithMorePages: $scopesWithMorePages,
+            readScopeLimitReached: $this->readScopeLimitReached || $other->readScopeLimitReached,
         );
     }
 }

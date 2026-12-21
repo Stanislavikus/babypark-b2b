@@ -142,7 +142,7 @@ final class OdooReconciler
                     $model,
                     'search_read',
                     [
-                        'domain' => [['id', '>', $lastId]],
+                        'domain' => $settings->readScope->buildReconcileListingDomain($lastId, $model === OdooProductReader::SCOPE_VARIANT),
                         'fields' => $fields,
                         'limit' => 1000,
                         'order' => 'id asc',
@@ -288,12 +288,14 @@ final class OdooReconciler
             }
 
             try {
+                $readScope = $settings->readScope;
                 $this->recordReconciler->applyFullListing(
                     $dataSource,
                     $model,
                     array_keys($seenAll),
                     true,
                     $settings->missingThreshold,
+                    fn (SourceRecord $record): bool => $readScope->isEligibleForMissingDetection($record),
                 );
             } catch (QueryException $exception) {
                 if ($this->failureHandler->isDatabaseLockFailure($exception)) {

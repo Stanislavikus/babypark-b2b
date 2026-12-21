@@ -137,6 +137,35 @@ class OdooNewProductsQueue extends Page implements HasTable
                 ->label(__('odoo.queue.columns.sku')),
             TextColumn::make('barcode')
                 ->label(__('odoo.queue.columns.barcode')),
+        ];
+
+        if ($this->tab === OdooIntakeQueueQuery::TAB_NEW) {
+            $columns[] = TextColumn::make('source_snapshot.prep_state')
+                ->label(__('odoo.queue.columns.prep_state'))
+                ->formatStateUsing(function ($state): string {
+                    if ($state === 'prep') {
+                        return __('odoo.queue.prep_state.prep');
+                    }
+
+                    if ($state === 'ready') {
+                        return __('odoo.queue.prep_state.ready');
+                    }
+
+                    return '—';
+                });
+            $columns[] = TextColumn::make('source_snapshot.origin_supplier_name')
+                ->label(__('odoo.queue.columns.origin_supplier_name'))
+                ->limit(48)
+                ->tooltip(function (SourceRecord $record): ?string {
+                    $name = $record->source_snapshot['origin_supplier_name'] ?? null;
+
+                    return is_string($name) && mb_strlen($name) > 48 ? $name : null;
+                })
+                ->formatStateUsing(fn ($state): string => is_string($state) && $state !== '' ? $state : '—');
+        }
+
+        $columns = [
+            ...$columns,
             TextColumn::make('source_snapshot.categ_id')
                 ->label(__('odoo.queue.columns.category'))
                 ->formatStateUsing(function ($state): string {
