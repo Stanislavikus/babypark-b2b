@@ -18,6 +18,7 @@ use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\SyncRunItem;
 use App\Models\User;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteMerchantService;
@@ -1594,13 +1595,44 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $selectedIds,
         );
 
-        return __('product_channels.workbench.transfer.selected.confirm_body', [
+        $body = __('product_channels.workbench.transfer.selected.confirm_body', [
             'selected' => $summary->selected,
             'ready' => $summary->transferable,
             'trust' => $summary->skippedNeedsTrust,
             'inactive' => $summary->skippedInactive,
             'skipped' => $summary->skippedNotReady,
         ]);
+
+        if ($this->selectedProductsIncludeSourceOwnedExportPrice($selectedIds)) {
+            $body .= ' '.__('product_channels.workbench.transfer.selected.price_owned_by_source_note');
+        }
+
+        return $body;
+    }
+
+    /**
+     * @param  list<int|string>  $productIds
+     */
+    private function selectedProductsIncludeSourceOwnedExportPrice(array $productIds): bool
+    {
+        if ($productIds === []) {
+            return false;
+        }
+
+        $resolver = app(ProductExportFieldOwnershipResolver::class);
+
+        $products = Product::withoutWorkspaceScope()
+            ->whereIn('id', $productIds)
+            ->with('dataSource')
+            ->get();
+
+        foreach ($products as $product) {
+            if (! $resolver->platformWrites($product, 'price')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, Action> */

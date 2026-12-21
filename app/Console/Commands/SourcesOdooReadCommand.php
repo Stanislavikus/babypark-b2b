@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\DataSourceType;
 use App\Models\DataSource;
+use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooSourceReadFromStartService;
@@ -21,6 +22,7 @@ final class SourcesOdooReadCommand extends Command
         OdooProductReader $productReader,
         OdooCategoryReader $categoryReader,
         OdooSourceReadFromStartService $readFromStart,
+        OdooAutoIntakeService $autoIntakeService,
     ): int {
         $dryRun = (bool) $this->option('dry-run');
         $fromStart = (bool) $this->option('from-start');
@@ -33,6 +35,10 @@ final class SourcesOdooReadCommand extends Command
 
                 $counters = $productReader->run($source, $this->option('scope') ?: null, $dryRun)
                     ->merge($categoryReader->run($source, $dryRun));
+
+                if (! $dryRun) {
+                    $autoIntakeService->runForSource($source->fresh(), dryRun: false);
+                }
 
                 $this->line(sprintf(
                     'source=%s read=%d created=%d changed=%d',

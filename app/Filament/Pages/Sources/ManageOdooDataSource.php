@@ -6,7 +6,10 @@ use App\Filament\Pages\Sources\Concerns\InteractsWithOdooSourceHealth;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
 use App\Models\User;
+use App\Services\Sources\Odoo\OdooAutoIntakeService;
+use App\Services\Sources\Odoo\OdooAutoIntakeSettings;
 use App\Services\Sources\Odoo\OdooConnectionSetupService;
+use App\Services\Sources\Odoo\OdooConnectorAccess;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooSourceSettings;
 use App\Support\Connectors\ConnectorAuthorization;
@@ -84,12 +87,17 @@ class ManageOdooDataSource extends Page implements HasForms
             $settings = OdooSourceSettings::from($source);
             $account = ConnectorAccount::withoutWorkspaceScope()->find($settings->connectorAccountId);
 
+            $autoIntake = OdooAutoIntakeSettings::fromDataSourceSettings(
+                is_array($source->settings) ? $source->settings : [],
+            );
+
             $this->form->fill([
                 'name' => $source->name,
                 'base_url' => $account?->base_url,
                 'odoo_db' => is_array($account?->settings) ? ($account->settings['odoo_db'] ?? '') : '',
                 'key_expires_at' => is_array($account?->settings) ? ($account->settings['key_expires_at'] ?? null) : null,
                 'reading_enabled' => $source->is_active,
+                'auto_intake_enabled' => $autoIntake->enabled,
             ]);
         } else {
             $this->form->fill([
@@ -128,6 +136,10 @@ class ManageOdooDataSource extends Page implements HasForms
                         Toggle::make('reading_enabled')
                             ->label(__('odoo.connection.fields.reading_enabled'))
                             ->disabled(fn (): bool => ! $this->readingVerified()),
+                        Toggle::make('auto_intake_enabled')
+                            ->label(__('odoo.connection.fields.auto_intake_enabled'))
+                            ->helperText(__('odoo.connection.hints.auto_intake'))
+                            ->disabled(fn (): bool => $this->dataSourceId === null),
                     ]),
             ])
             ->statePath('data');
@@ -181,6 +193,30 @@ class ManageOdooDataSource extends Page implements HasForms
             ->send();
 
         $this->refreshOdooHealth();
+    }
+
+    public function updatedDataAutoIntakeEnabled(bool $value, OdooAutoIntakeService $autoIntake, OdooDataSourceLocator $locator): void
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+
+        if ($source === null) {
+            return;
+        }
+
+        try {
+            app(OdooConnectorAccess::class)->assertCanManage($user, $workspace);
+            $autoIntake->setEnabled($source, $value);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+            $settings = is_array($source->settings) ? $source->settings : [];
+            $this->data['auto_intake_enabled'] = OdooAutoIntakeSettings::fromDataSourceSettings($settings)->enabled;
+        }
     }
 
     public function updatedDataReadingEnabled(bool $value, OdooConnectionSetupService $setup, OdooDataSourceLocator $locator): void

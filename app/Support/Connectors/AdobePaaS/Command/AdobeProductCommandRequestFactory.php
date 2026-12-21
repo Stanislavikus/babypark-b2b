@@ -18,6 +18,8 @@ final class AdobeProductCommandRequestFactory
 {
     private const string JSON_CONTENT_TYPE = 'application/json';
 
+    private const int MAGENTO_CREATE_DISABLED_STATUS = 2;
+
     public function __construct(
         private readonly OAuth1RequestSigner $signer,
     ) {}
@@ -403,7 +405,11 @@ final class AdobeProductCommandRequestFactory
             'custom_attributes' => $this->encodeCustomAttributes($desiredState->customAttributes),
         ];
 
-        if (! $forUpdate || $desiredState->writeStatus) {
+        if (! $forUpdate) {
+            $product['status'] = $desiredState->forceMagentoCreateDisabledStatus
+                ? self::MAGENTO_CREATE_DISABLED_STATUS
+                : $desiredState->status;
+        } elseif ($desiredState->writeStatus) {
             $product['status'] = $desiredState->status;
         }
 

@@ -10,6 +10,7 @@ use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sources\Odoo\OdooAutoIntakeSettings;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooIntakeQueueQuery;
 use App\Services\Sources\Odoo\OdooIntakeQueueService;
@@ -33,6 +34,7 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\On;
@@ -92,6 +94,34 @@ class OdooNewProductsQueue extends Page implements HasTable
     public function mount(): void
     {
         $this->refreshOdooHealth();
+    }
+
+    public function autoIntakeStatsLine(): ?string
+    {
+        if ($this->tab !== OdooIntakeQueueQuery::TAB_NEW) {
+            return null;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = app(OdooDataSourceLocator::class)->forWorkspace($workspace);
+
+        if ($source === null) {
+            return null;
+        }
+
+        $autoIntake = OdooAutoIntakeSettings::fromDataSourceSettings(
+            is_array($source->settings) ? $source->settings : [],
+        );
+
+        $lastRun = $autoIntake->lastRunAt !== null
+            ? Carbon::parse($autoIntake->lastRunAt)->timezone(config('app.timezone'))->format('d.m.Y H:i')
+            : __('odoo.auto_intake.stats.never');
+
+        return __('odoo.auto_intake.stats', [
+            'total' => $autoIntake->createdTotal,
+            'last_run' => $lastRun,
+            'errors' => $autoIntake->lastRunErrors,
+        ]);
     }
 
     public function setTab(string $tab): void
