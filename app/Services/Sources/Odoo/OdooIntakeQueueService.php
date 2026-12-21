@@ -17,6 +17,7 @@ use App\Services\Sources\Records\SourceRecordConflictDetector;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 final class OdooIntakeQueueService
@@ -28,6 +29,7 @@ final class OdooIntakeQueueService
         private readonly MasterProductDraftCreator $draftCreator,
         private readonly SourceRecordConflictDetector $conflictDetector,
         private readonly OdooConnectorAccess $access,
+        private readonly OdooTemplateInitialPriceApplicator $initialPriceApplicator,
     ) {}
 
     public function dismiss(User $user, Workspace $workspace, DataSource $dataSource, SourceRecord $record, ?string $reason = null): SourceRecord
@@ -188,6 +190,22 @@ final class OdooIntakeQueueService
         }
 
         $this->reapplyConflictsForRecord($workspace, $dataSource, $record);
+
+        try {
+            $snapshot = $record->fresh()?->source_snapshot;
+            $this->initialPriceApplicator->applyFromTemplateSnapshot(
+                $user,
+                $workspace,
+                $product,
+                is_array($snapshot) ? $snapshot : [],
+            );
+        } catch (\Throwable $exception) {
+            Log::warning('Odoo initial list_price apply failed after card create', [
+                'product_id' => $product->id,
+                'source_record_id' => $record->id,
+                'exception' => $exception::class,
+            ]);
+        }
 
         return $product;
     }

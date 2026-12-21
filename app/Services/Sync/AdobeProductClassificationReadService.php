@@ -236,12 +236,19 @@ final class AdobeProductClassificationReadService
 
         if ($trustedLinks !== []) {
             $observedIds = [];
+            $platformCreatedRemoteGaps = 0;
 
             foreach ($trustedLinks as $link) {
                 $remote = $remoteItemsByIdentifier->get((string) $link->external_record_discriminator);
                 $providerSetId = $remote?->external_attribute_set_id;
 
                 if (! is_int($providerSetId) && ! ctype_digit((string) $providerSetId)) {
+                    if ($link->hasPlatformCreatedTrust()) {
+                        $platformCreatedRemoteGaps++;
+
+                        continue;
+                    }
+
                     $attributeBlockers[] = 'trusted_remote_attribute_set_unresolved';
 
                     continue;
@@ -277,30 +284,32 @@ final class AdobeProductClassificationReadService
                         $advisories[] = 'product_type_default_differs_from_observed_remote';
                     }
                 }
+            } elseif (
+                $attributeBlockers === []
+                && $observedIds === []
+                && $platformCreatedRemoteGaps > 0
+            ) {
+                [$effectiveSet, $attributeSetSource, $attributeBlockers] = $this->resolveConfiguredAttributeSet(
+                    $override,
+                    $overrideSet,
+                    $categoryDefaultSet,
+                    $categoryMapping,
+                    $default,
+                    $defaultSet,
+                    $attributeBlockers,
+                    attributeSetSourceOverride: 'platform_created_confirmed',
+                );
             }
         } elseif ($attributeBlockers === []) {
-            if ($override !== null) {
-                if ($overrideSet instanceof AdobeProductAttributeSet && $overrideSet->missing_since === null) {
-                    $effectiveSet = $overrideSet;
-                    $attributeSetSource = 'product_override';
-                } else {
-                    $attributeBlockers[] = 'product_attribute_set_override_unavailable';
-                }
-            } elseif ($categoryDefaultSet instanceof AdobeProductAttributeSet && $categoryDefaultSet->missing_since === null) {
-                $effectiveSet = $categoryDefaultSet;
-                $attributeSetSource = 'category_mapping_default';
-            } elseif ($categoryMapping?->adobe_product_attribute_set_id !== null) {
-                $attributeBlockers[] = 'category_mapping_attribute_set_unavailable';
-            } elseif ($default !== null) {
-                if ($defaultSet instanceof AdobeProductAttributeSet && $defaultSet->missing_since === null) {
-                    $effectiveSet = $defaultSet;
-                    $attributeSetSource = 'product_type_default';
-                } else {
-                    $attributeBlockers[] = 'product_type_attribute_set_default_unavailable';
-                }
-            } else {
-                $attributeBlockers[] = 'attribute_set_unresolved';
-            }
+            [$effectiveSet, $attributeSetSource, $attributeBlockers] = $this->resolveConfiguredAttributeSet(
+                $override,
+                $overrideSet,
+                $categoryDefaultSet,
+                $categoryMapping,
+                $default,
+                $defaultSet,
+                $attributeBlockers,
+            );
         }
 
         $blockers = array_values(array_unique(array_merge($categoryBlockers, $attributeBlockers)));
@@ -320,6 +329,49 @@ final class AdobeProductClassificationReadService
             blockers: $blockers,
             advisories: $advisories,
         );
+    }
+
+    /**
+     * @param  list<string>  $attributeBlockers
+     * @return array{0: ?AdobeProductAttributeSet, 1: string, 2: list<string>}
+     */
+    private function resolveConfiguredAttributeSet(
+        ?AdobeProductAttributeSetOverride $override,
+        ?AdobeProductAttributeSet $overrideSet,
+        ?AdobeProductAttributeSet $categoryDefaultSet,
+        ?ConnectorCategoryMapping $categoryMapping,
+        ?AdobeProductTypeAttributeSetDefault $default,
+        ?AdobeProductAttributeSet $defaultSet,
+        array $attributeBlockers,
+        ?string $attributeSetSourceOverride = null,
+    ): array {
+        $effectiveSet = null;
+        $attributeSetSource = 'unresolved';
+
+        if ($override !== null) {
+            if ($overrideSet instanceof AdobeProductAttributeSet && $overrideSet->missing_since === null) {
+                $effectiveSet = $overrideSet;
+                $attributeSetSource = $attributeSetSourceOverride ?? 'product_override';
+            } else {
+                $attributeBlockers[] = 'product_attribute_set_override_unavailable';
+            }
+        } elseif ($categoryDefaultSet instanceof AdobeProductAttributeSet && $categoryDefaultSet->missing_since === null) {
+            $effectiveSet = $categoryDefaultSet;
+            $attributeSetSource = $attributeSetSourceOverride ?? 'category_mapping_default';
+        } elseif ($categoryMapping?->adobe_product_attribute_set_id !== null) {
+            $attributeBlockers[] = 'category_mapping_attribute_set_unavailable';
+        } elseif ($default !== null) {
+            if ($defaultSet instanceof AdobeProductAttributeSet && $defaultSet->missing_since === null) {
+                $effectiveSet = $defaultSet;
+                $attributeSetSource = $attributeSetSourceOverride ?? 'product_type_default';
+            } else {
+                $attributeBlockers[] = 'product_type_attribute_set_default_unavailable';
+            }
+        } else {
+            $attributeBlockers[] = 'attribute_set_unresolved';
+        }
+
+        return [$effectiveSet, $attributeSetSource, $attributeBlockers];
     }
 
     /**

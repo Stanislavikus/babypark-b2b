@@ -35,6 +35,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 
 class OdooNewProductsQueue extends Page implements HasTable
@@ -99,6 +100,18 @@ class OdooNewProductsQueue extends Page implements HasTable
         $this->resetTable();
     }
 
+    #[On('odoo-intake-changed')]
+    public function onOdooIntakeChanged(): void
+    {
+        $this->refreshOdooHealth();
+    }
+
+    private function afterIntakeMutation(): void
+    {
+        $this->refreshOdooHealth();
+        $this->dispatch('odoo-intake-changed');
+    }
+
     public function table(Table $table): Table
     {
         $workspace = app(WorkspaceContext::class)->current();
@@ -116,6 +129,8 @@ class OdooNewProductsQueue extends Page implements HasTable
             ->columns($this->tableColumns($source))
             ->recordActions($this->recordActions($workspace, $source, $canManage))
             ->bulkActions($this->bulkActions($source, $workspace, $canManage))
+            ->emptyStateHeading(__('odoo.queue.empty_state.heading'))
+            ->emptyStateDescription(__('odoo.queue.empty_state.description'))
             ->selectCurrentPageOnly()
             ->selectable($canManage)
             ->paginated([25, 50, 100]);
@@ -170,10 +185,12 @@ class OdooNewProductsQueue extends Page implements HasTable
                 ->label(__('odoo.queue.columns.category'))
                 ->formatStateUsing(function ($state): string {
                     if (is_array($state) && isset($state['name'])) {
-                        return (string) $state['name'];
+                        $name = trim((string) $state['name']);
+
+                        return $name !== '' ? $name : '—';
                     }
 
-                    return '';
+                    return '—';
                 }),
             TextColumn::make('source_snapshot.create_date')
                 ->label(__('odoo.queue.columns.created_in_odoo')),
@@ -256,6 +273,7 @@ class OdooNewProductsQueue extends Page implements HasTable
                     try {
                         $queue->createCard($user, $workspace, $source, $record, $data);
                         Notification::make()->title(__('odoo.queue.notifications.created'))->success()->send();
+                        $this->afterIntakeMutation();
                     } catch (\Throwable $throwable) {
                         OdooUiExceptionMapper::notify($this, $throwable);
                     }
@@ -462,6 +480,7 @@ class OdooNewProductsQueue extends Page implements HasTable
                     }
 
                     $notification->send();
+                    $this->afterIntakeMutation();
                 })
                 ->deselectRecordsAfterCompletion();
         }

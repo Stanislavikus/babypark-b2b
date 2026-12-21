@@ -45,6 +45,22 @@ final class OdooManualReadDispatchService
         OdooReadJob::dispatch((string) $dataSource->id, null);
     }
 
+    public function dispatchFromStart(User $user, Workspace $workspace, DataSource $dataSource, OdooSourceReadFromStartService $fromStart): void
+    {
+        $this->access->assertCanManage($user, $workspace);
+
+        if (! $dataSource->is_active || $this->hasActiveCursorLock($dataSource)) {
+            throw new OdooIntakeValidationException(__('odoo.health.read_now.blocked'));
+        }
+
+        if (! Cache::add($this->rateLimitKey($dataSource), true, now()->addMinute())) {
+            throw new OdooIntakeValidationException(__('odoo.health.read_now.rate_limited'));
+        }
+
+        $fromStart->resetTemplateReadCursors($dataSource);
+        OdooReadJob::dispatch((string) $dataSource->id, null);
+    }
+
     private function hasActiveCursorLock(DataSource $dataSource): bool
     {
         foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $scope) {

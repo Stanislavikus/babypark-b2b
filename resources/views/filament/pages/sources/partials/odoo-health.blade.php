@@ -21,6 +21,14 @@
             <x-filament::button size="sm" color="gray" wire:click="dispatchReadNow">
                 {{ __('odoo.health.read_now.action') }}
             </x-filament::button>
+            <x-filament::button
+                size="sm"
+                color="gray"
+                wire:click="dispatchReadFromStart"
+                wire:confirm="{{ __('odoo.health.read_from_start.confirm') }}"
+            >
+                {{ __('odoo.health.read_from_start.action') }}
+            </x-filament::button>
         @endif
     </div>
 

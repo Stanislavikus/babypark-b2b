@@ -883,6 +883,8 @@
     "product_channels.workbench.transfer.disabled.nothing_ready": "Нет готовых товаров для передачи.",
     "product_channels.workbench.transfer.notifications.started": "Передача начата.",
     "product_channels.workbench.transfer.notifications.blocked": "Передачу сейчас нельзя начать.",
+    "product_channels.workbench.transfer.notifications.blocked_stale": "Запустите «Проверить готовность» и повторите.",
+    "product_channels.workbench.transfer.notifications.blocked_active_run": "Идёт проверка или передача. Дождитесь завершения.",
     "product_channels.channel.products_heading": "Товары для Magento",
     "product_channels.channel.products_description": "Здесь показаны товары из вашего каталога, выбранные для этого канала.",
     "product_channels.columns.image": "Фото",

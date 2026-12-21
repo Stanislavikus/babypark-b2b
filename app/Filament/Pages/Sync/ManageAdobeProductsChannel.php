@@ -267,6 +267,16 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         };
     }
 
+    public function transferBlockedNotificationMessage(?ProductChannelTransferDisabledReason $reason): string
+    {
+        return match ($reason) {
+            ProductChannelTransferDisabledReason::Stale,
+            ProductChannelTransferDisabledReason::NotChecked => __('product_channels.workbench.transfer.notifications.blocked_stale'),
+            ProductChannelTransferDisabledReason::ActiveRun => __('product_channels.workbench.transfer.notifications.blocked_active_run'),
+            default => __('product_channels.workbench.transfer.notifications.blocked'),
+        };
+    }
+
     public function readinessCheckDisabledTooltip(): ?string
     {
         if ($this->readinessCanStartPreview && ! $this->readinessPollActive) {
@@ -322,12 +332,11 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         if (! $workbench->canTransfer) {
             $reason = ProductChannelTransferDisabledReason::tryFrom((string) $workbench->transferDisabledReason?->value);
-            $body = $this->transferDisabledTooltip();
 
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
-                ->body($body !== null && $body !== '' ? $body : null)
+                ->title($this->transferBlockedNotificationMessage($reason))
+                ->body($this->transferDisabledTooltip())
                 ->send();
             $this->refreshChannelState($user);
 
@@ -342,12 +351,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 ->title(__('product_channels.workbench.transfer.notifications.started'))
                 ->send();
         } elseif ($result === AdobeProductsExportRunStartResult::Blocked) {
-            $body = $this->transferDisabledTooltip();
+            $reason = ProductChannelTransferDisabledReason::tryFrom((string) $this->readinessTransferDisabledReason);
 
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
-                ->body($body !== null && $body !== '' ? $body : null)
+                ->title($this->transferBlockedNotificationMessage($reason))
+                ->body($this->transferDisabledTooltip())
                 ->send();
         }
 
@@ -374,7 +383,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         if ($this->configurationId === null || $this->readinessDisplayedRunId === null) {
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->title($this->transferBlockedNotificationMessage(ProductChannelTransferDisabledReason::NotChecked))
                 ->send();
 
             return;
