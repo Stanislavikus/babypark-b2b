@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sources\Odoo\Write\OdooPushStatusScheduler;
 use App\Support\Sync\AdobeProductEffectiveClassification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -151,7 +152,9 @@ final class ProductMagentoClassificationEditor
         $accountId = trim((string) ($data['account_id'] ?? ''));
         $account = $this->selectedAccount($product, $accountId);
 
-        DB::transaction(function () use ($actor, $workspace, $product, $account, $data): void {
+        $categoriesChanged = false;
+
+        DB::transaction(function () use ($actor, $workspace, $product, $account, $data, &$categoriesChanged): void {
             if (($data['category_mode'] ?? null) === 'override') {
                 $this->mutationService->replaceProductCategoryOverrides(
                     $actor,
@@ -160,6 +163,7 @@ final class ProductMagentoClassificationEditor
                     $product,
                     $data['category_ids'] ?? [],
                 );
+                $categoriesChanged = true;
             } elseif (($data['category_mode'] ?? null) === 'automatic') {
                 $this->mutationService->resetProductCategoryOverrides(
                     $actor,
@@ -167,6 +171,7 @@ final class ProductMagentoClassificationEditor
                     $account,
                     $product,
                 );
+                $categoriesChanged = true;
             } else {
                 throw new AuthorizationException('Invalid Magento category mode.');
             }
@@ -212,6 +217,10 @@ final class ProductMagentoClassificationEditor
                 throw new AuthorizationException('Invalid Magento Attribute Set mode.');
             }
         });
+
+        if ($categoriesChanged) {
+            app(OdooPushStatusScheduler::class)->scheduleIfEligible($product);
+        }
 
         return $this->readService->resolve($account, $product->fresh());
     }

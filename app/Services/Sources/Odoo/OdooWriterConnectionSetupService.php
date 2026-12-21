@@ -176,7 +176,7 @@ final class OdooWriterConnectionSetupService
         $odooDb = isset($settings['odoo_db']) && is_string($settings['odoo_db']) ? $settings['odoo_db'] : null;
 
         try {
-            $decoded = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_NAME, [
+            $call = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_NAME, [
                 'ids' => [],
                 'request_id' => $requestId,
                 'name' => '',
@@ -187,7 +187,7 @@ final class OdooWriterConnectionSetupService
             return false;
         }
 
-        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_NAME, $decoded);
+        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_NAME, $call->decoded);
 
         return in_array($normalized->outcome, [
             OdooWriteNormalizedOutcome::Applied,

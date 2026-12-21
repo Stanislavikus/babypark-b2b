@@ -36,6 +36,11 @@ return new class extends Migration
                 'swop_ws_srec_op_created_index',
             );
 
+            $table->unique(
+                ['source_record_id', 'operation', 'state_version'],
+                'swop_srec_op_state_ver_unique',
+            );
+
             $table->foreign(
                 ['workspace_id', 'data_source_id'],
                 'swop_ws_ds_fk',

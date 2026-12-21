@@ -4,17 +4,12 @@ namespace App\Services\Sources\Odoo\Write;
 
 use App\Enums\SourceWriteOperationStatus;
 use App\Enums\SourceWriteOperationType;
-use App\Filament\Resources\ProductResource;
 use App\Models\Product;
 use App\Models\SourceRecord;
-use App\Models\SourceWriteOperation;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
-use App\Services\Sources\Odoo\Exceptions\OdooForbiddenException;
 use App\Services\Sources\Odoo\OdooConnectorAccess;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 final class OdooStatusWriteBackService
@@ -29,12 +24,29 @@ final class OdooStatusWriteBackService
         private readonly OdooWriteResponseNormalizer $normalizer,
         private readonly OdooWriteOperationRepository $operations,
         private readonly OdooWritePayloadHasher $hasher,
-        private readonly OdooWriteAuthDisabler $authDisabler,
+        private readonly OdooWriteBackFailureFinalizer $failureFinalizer,
+        private readonly OdooWriteBackSaasUrlResolver $saasUrlResolver,
     ) {}
+
+    public function pushAutomated(Product $product, bool $dryRun = false): OdooWriteBackPushResult
+    {
+        $workspace = Workspace::query()->find($product->workspace_id);
+        if ($workspace === null) {
+            return OdooWriteBackPushResult::skipped('workspace_mismatch');
+        }
+
+        return $this->pushInternal(null, $workspace, $product, $dryRun);
+    }
 
     public function push(User $actor, Workspace $workspace, Product $product, bool $dryRun = false): OdooWriteBackPushResult
     {
         $this->access->assertCanManage($actor, $workspace);
+
+        return $this->pushInternal($actor, $workspace, $product, $dryRun);
+    }
+
+    private function pushInternal(?User $actor, Workspace $workspace, Product $product, bool $dryRun): OdooWriteBackPushResult
+    {
 
         if ((string) $product->workspace_id !== (string) $workspace->id) {
             return OdooWriteBackPushResult::skipped('workspace_mismatch');
@@ -63,9 +75,8 @@ final class OdooStatusWriteBackService
             ? 'in_magento'
             : 'saas_draft';
 
-        try {
-            $saasUrl = ProductResource::getUrl('view', ['record' => $product], panel: 'admin', absolute: true);
-        } catch (\Throwable) {
+        $saasUrl = $this->saasUrlResolver->absoluteProductViewUrl($product);
+        if ($saasUrl === null || $saasUrl === '') {
             return OdooWriteBackPushResult::skipped('saas_url_unresolvable');
         }
 
@@ -103,24 +114,23 @@ final class OdooStatusWriteBackService
 
         $writeSettings->assertWriterAccount($dataSource, $writer);
 
-        $stateVersion = $this->operations->nextStateVersion($sourceRecord);
         $requestId = (string) Str::uuid();
 
-        $journal = $this->operations->createPending([
+        $journal = $this->operations->createPendingStatusWithNextStateVersion($sourceRecord, [
             'workspace_id' => $workspace->id,
             'data_source_id' => $dataSource->id,
             'source_record_id' => $sourceRecord->id,
             'product_id' => $product->id,
             'external_id' => $sourceRecord->external_id,
-            'operation' => SourceWriteOperationType::SetStatus,
             'payload_hash' => $payloadHash,
             'intended_value' => $magentoCategories !== '' ? $magentoCategories : null,
             'state' => $state,
-            'state_version' => $stateVersion,
         ], $requestId);
 
+        $stateVersion = (int) $journal->state_version;
+
         try {
-            $decoded = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_STATUS, [
+            $call = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_STATUS, [
                 'ids' => [(int) $sourceRecord->external_id],
                 'request_id' => $requestId,
                 'state' => $state,
@@ -128,18 +138,14 @@ final class OdooStatusWriteBackService
                 'magento_categories' => $magentoCategories,
                 'saas_url' => $saasUrl,
             ], $writeSettings->odooDatabase);
-        } catch (OdooAuthException|OdooForbiddenException $exception) {
-            $this->authDisabler->disableWrite($dataSource, $exception instanceof OdooAuthException ? 'auth' : 'forbidden');
-            $this->finalize($journal, SourceWriteOperationStatus::Failed, reason: 'auth', httpStatus: $exception instanceof OdooAuthException ? 401 : 403);
-
-            return OdooWriteBackPushResult::completed($journal->fresh());
-        } catch (\Throwable) {
-            $this->finalize($journal, SourceWriteOperationStatus::Failed, reason: 'transport');
+        } catch (\Throwable $throwable) {
+            $attempts = $throwable instanceof OdooWriteCallException ? $throwable->attempts : 1;
+            $this->failureFinalizer->finalizeFromThrowable($journal, $dataSource, $throwable, $attempts);
 
             return OdooWriteBackPushResult::completed($journal->fresh());
         }
 
-        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_STATUS, $decoded);
+        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_STATUS, $call->decoded);
         $status = match ($normalized->outcome) {
             OdooWriteNormalizedOutcome::Applied => SourceWriteOperationStatus::Applied,
             OdooWriteNormalizedOutcome::Unchanged => SourceWriteOperationStatus::Unchanged,
@@ -149,31 +155,15 @@ final class OdooStatusWriteBackService
             OdooWriteNormalizedOutcome::FailedProtocol => SourceWriteOperationStatus::Failed,
         };
 
-        $this->finalize(
+        $this->failureFinalizer->save(
             $journal,
             $status,
             reason: $normalized->reason,
+            attempts: $call->attempts,
+            httpStatus: $call->httpStatus,
             appliedValue: $normalized->appliedValue ?? ($magentoCategories !== '' ? $magentoCategories : ''),
         );
 
         return OdooWriteBackPushResult::completed($journal->fresh());
-    }
-
-    private function finalize(
-        SourceWriteOperation $journal,
-        SourceWriteOperationStatus $status,
-        ?string $reason = null,
-        ?string $appliedValue = null,
-        ?int $httpStatus = null,
-    ): void {
-        $journal->fill([
-            'status' => $status,
-            'reason' => $reason,
-            'applied_value' => $appliedValue,
-            'http_status' => $httpStatus,
-            'attempts' => $journal->attempts + 1,
-            'completed_at' => Carbon::now(),
-        ]);
-        $journal->save();
     }
 }

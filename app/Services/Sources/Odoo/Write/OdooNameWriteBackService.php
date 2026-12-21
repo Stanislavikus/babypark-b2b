@@ -6,14 +6,10 @@ use App\Enums\SourceWriteOperationStatus;
 use App\Enums\SourceWriteOperationType;
 use App\Models\Product;
 use App\Models\SourceRecord;
-use App\Models\SourceWriteOperation;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
-use App\Services\Sources\Odoo\Exceptions\OdooForbiddenException;
 use App\Services\Sources\Odoo\OdooConnectorAccess;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 final class OdooNameWriteBackService
@@ -26,7 +22,7 @@ final class OdooNameWriteBackService
         private readonly OdooWriteResponseNormalizer $normalizer,
         private readonly OdooWriteOperationRepository $operations,
         private readonly OdooWritePayloadHasher $hasher,
-        private readonly OdooWriteAuthDisabler $authDisabler,
+        private readonly OdooWriteBackFailureFinalizer $failureFinalizer,
         private readonly OdooTemplateNameRefresher $refresher,
     ) {}
 
@@ -108,25 +104,21 @@ final class OdooNameWriteBackService
         $reader = $this->contextResolver->readerAccount($dataSource);
 
         try {
-            $decoded = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_NAME, [
+            $call = $this->writeClient->call($writer, OdooWriteClient::METHOD_SET_NAME, [
                 'ids' => [(int) $sourceRecord->external_id],
                 'name' => $intended,
                 'lang' => (string) config('odoo.write.lang'),
                 'request_id' => $requestId,
                 'expected_name' => $expectedName,
             ], $writeSettings->odooDatabase);
-        } catch (OdooAuthException|OdooForbiddenException $exception) {
-            $this->authDisabler->disableWrite($dataSource, $exception instanceof OdooAuthException ? 'auth' : 'forbidden');
-            $this->finalize($journal, SourceWriteOperationStatus::Failed, reason: 'auth', httpStatus: $exception instanceof OdooAuthException ? 401 : 403);
-
-            return OdooWriteBackPushResult::completed($journal->fresh());
-        } catch (\Throwable) {
-            $this->finalize($journal, SourceWriteOperationStatus::Failed, reason: 'transport');
+        } catch (\Throwable $throwable) {
+            $attempts = $throwable instanceof OdooWriteCallException ? $throwable->attempts : 1;
+            $this->failureFinalizer->finalizeFromThrowable($journal, $dataSource, $throwable, $attempts);
 
             return OdooWriteBackPushResult::completed($journal->fresh());
         }
 
-        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_NAME, $decoded);
+        $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_NAME, $call->decoded);
         $status = $this->mapStatus($normalized->outcome);
 
         if ($status === SourceWriteOperationStatus::RejectedStale) {
@@ -137,10 +129,12 @@ final class OdooNameWriteBackService
             if ($currentOdooName === $intended) {
                 $status = SourceWriteOperationStatus::Unchanged;
             } else {
-                $this->finalize(
+                $this->failureFinalizer->save(
                     $journal,
                     SourceWriteOperationStatus::RejectedStale,
                     reason: $normalized->reason,
+                    attempts: $call->attempts,
+                    httpStatus: $call->httpStatus,
                     appliedValue: $normalized->currentName ?? $currentOdooName,
                 );
 
@@ -148,10 +142,12 @@ final class OdooNameWriteBackService
             }
         }
 
-        $this->finalize(
+        $this->failureFinalizer->save(
             $journal,
             $status,
             reason: $normalized->reason,
+            attempts: $call->attempts,
+            httpStatus: $call->httpStatus,
             appliedValue: $normalized->appliedValue ?? ($status === SourceWriteOperationStatus::Applied ? $intended : null),
         );
 
@@ -172,23 +168,5 @@ final class OdooNameWriteBackService
             OdooWriteNormalizedOutcome::RejectedInvalid => SourceWriteOperationStatus::RejectedInvalid,
             OdooWriteNormalizedOutcome::FailedProtocol => SourceWriteOperationStatus::Failed,
         };
-    }
-
-    private function finalize(
-        SourceWriteOperation $journal,
-        SourceWriteOperationStatus $status,
-        ?string $reason = null,
-        ?string $appliedValue = null,
-        ?int $httpStatus = null,
-    ): void {
-        $journal->fill([
-            'status' => $status,
-            'reason' => $reason,
-            'applied_value' => $appliedValue,
-            'http_status' => $httpStatus,
-            'attempts' => $journal->attempts + 1,
-            'completed_at' => Carbon::now(),
-        ]);
-        $journal->save();
     }
 }

@@ -38,9 +38,22 @@ final class OdooMagentoCategoryLinesFormatter
             })
             ->all();
 
+        return self::joinCategoryLines($ids, $labels);
+    }
+
+    /**
+     * @param  list<string>  $externalCategoryIds
+     * @param  array<string, string>  $labelsByExternalId
+     */
+    public static function joinCategoryLines(array $externalCategoryIds, array $labelsByExternalId): string
+    {
+        if ($externalCategoryIds === []) {
+            return '';
+        }
+
         $lines = [];
-        foreach ($ids as $externalId) {
-            $lines[] = $labels[$externalId] ?? $externalId;
+        foreach ($externalCategoryIds as $externalId) {
+            $lines[] = $labelsByExternalId[$externalId] ?? $externalId;
         }
 
         return implode("\n", $lines);

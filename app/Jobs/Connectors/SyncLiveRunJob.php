@@ -3,6 +3,7 @@
 namespace App\Jobs\Connectors;
 
 use App\Enums\SyncDataDomain;
+use App\Enums\SyncLiveOutcome;
 use App\Enums\SyncRunMode;
 use App\Enums\SyncRunStatus;
 use App\Enums\SyncSemanticOperation;
@@ -10,6 +11,7 @@ use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
 use App\Models\SyncRunItem;
+use App\Services\Sources\Odoo\Write\OdooPushStatusScheduler;
 use App\Support\Sync\Exceptions\SyncConfigurationNotFoundException;
 use App\Support\Sync\Live\ConnectorLiveRuntimeReadinessResolver;
 use App\Support\Sync\Live\SyncLiveConnectorCapabilityResolver;
@@ -256,6 +258,11 @@ class SyncLiveRunJob implements Interruptible, ShouldQueue
                     ),
                 ]);
             });
+
+            if ($result->outcome === SyncLiveOutcome::Synchronized) {
+                app(OdooPushStatusScheduler::class)
+                    ->scheduleIfEligible((int) $aggregate->productId);
+            }
         }
 
         $completed = DB::transaction(function (): bool {

@@ -12,7 +12,43 @@ use Illuminate\Support\Str;
 
 final class OdooWriteOperationRepository
 {
-    public function nextStateVersion(SourceRecord $sourceRecord): int
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createPendingStatusWithNextStateVersion(
+        SourceRecord $sourceRecord,
+        array $attributes,
+        string $requestId,
+    ): SourceWriteOperation {
+        return DB::transaction(function () use ($sourceRecord, $attributes, $requestId): SourceWriteOperation {
+            SourceRecord::withoutWorkspaceScope()
+                ->whereKey($sourceRecord->id)
+                ->where('workspace_id', $sourceRecord->workspace_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $max = SourceWriteOperation::withoutWorkspaceScope()
+                ->where('workspace_id', $sourceRecord->workspace_id)
+                ->where('source_record_id', $sourceRecord->id)
+                ->where('operation', SourceWriteOperationType::SetStatus)
+                ->max('state_version');
+
+            $stateVersion = ((int) $max) + 1;
+
+            return SourceWriteOperation::withoutWorkspaceScope()->create([
+                ...$attributes,
+                'id' => (string) Str::uuid(),
+                'request_id' => $requestId,
+                'operation' => SourceWriteOperationType::SetStatus,
+                'state_version' => $stateVersion,
+                'status' => SourceWriteOperationStatus::Pending,
+                'attempts' => 0,
+                'requested_at' => Carbon::now(),
+            ]);
+        });
+    }
+
+    public function peekNextStateVersion(SourceRecord $sourceRecord): int
     {
         return (int) DB::transaction(function () use ($sourceRecord): int {
             SourceRecord::withoutWorkspaceScope()

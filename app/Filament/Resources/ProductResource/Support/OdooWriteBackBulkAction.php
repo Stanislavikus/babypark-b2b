@@ -15,6 +15,8 @@ use Illuminate\Support\Collection;
 
 final class OdooWriteBackBulkAction
 {
+    public const MAX_SELECTED_RECORDS = 20;
+
     public static function make(): BulkAction
     {
         return BulkAction::make('odoo_write_back')
@@ -39,12 +41,11 @@ final class OdooWriteBackBulkAction
             ->modalDescription(function (Collection $records): string {
                 $preview = self::preview($records);
 
-                return sprintf(
-                    'Буде надіслано назв: %d, статусів: %d, пропущено: %d',
-                    $preview['names'],
-                    $preview['statuses'],
-                    $preview['skipped'],
-                );
+                return __('odoo.products.bulk.preview', [
+                    'names' => $preview['names'],
+                    'statuses' => $preview['statuses'],
+                    'skipped' => $preview['skipped'],
+                ]);
             })
             ->action(function (Collection $records): void {
                 $user = auth()->user();
@@ -53,7 +54,7 @@ final class OdooWriteBackBulkAction
                 $workspace = app(WorkspaceContext::class)->current();
                 $service = app(OdooProductWriteBackService::class);
 
-                $limited = $records->take(20);
+                $limited = $records->take(self::MAX_SELECTED_RECORDS);
                 $appliedNames = 0;
                 $appliedStatuses = 0;
                 $skipped = 0;
@@ -76,8 +77,12 @@ final class OdooWriteBackBulkAction
                 }
 
                 Notification::make()
-                    ->title('Передача в Odoo завершена')
-                    ->body("Назви: {$appliedNames}, статуси: {$appliedStatuses}, пропусків: {$skipped}")
+                    ->title(__('odoo.products.bulk.finished_title'))
+                    ->body(__('odoo.products.bulk.finished_body', [
+                        'names' => $appliedNames,
+                        'statuses' => $appliedStatuses,
+                        'skipped' => $skipped,
+                    ]))
                     ->success()
                     ->send();
             });
@@ -101,7 +106,7 @@ final class OdooWriteBackBulkAction
         $statuses = 0;
         $skipped = 0;
 
-        foreach ($records->take(20) as $record) {
+        foreach ($records->take(self::MAX_SELECTED_RECORDS) as $record) {
             if (! $record instanceof Product) {
                 continue;
             }

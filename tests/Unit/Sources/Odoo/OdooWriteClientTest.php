@@ -7,8 +7,8 @@ use App\Enums\ConnectorDirection;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorDefinition;
 use App\Models\Workspace;
-use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
 use App\Services\Sources\Odoo\OdooJson2Client;
+use App\Services\Sources\Odoo\Write\OdooWriteCallException;
 use App\Services\Sources\Odoo\Write\OdooWriteClient;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use Database\Seeders\WorkspaceSeeder;
@@ -58,7 +58,9 @@ final class OdooWriteClientTest extends TestCase
                 'expected_name' => '',
             ]);
             $this->fail('Expected auth exception.');
-        } catch (OdooAuthException $exception) {
+        } catch (OdooWriteCallException $exception) {
+            $this->assertSame('auth', $exception->failureReason);
+            $this->assertSame(1, $exception->attempts);
             $this->assertStringNotContainsString(self::TRAP_API_KEY, $exception->getMessage());
         }
     }

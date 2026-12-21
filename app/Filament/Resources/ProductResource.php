@@ -43,12 +43,14 @@ use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Pricing\MasterOfferMutationService;
 use App\Services\Pricing\MasterOfferReadService;
 use App\Services\Pricing\ProductPricingSummary;
+use App\Services\Sources\Odoo\Write\OdooProductWriteBackReadModel;
 use App\Services\Sync\ProductChannelReadinessReadService;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductMagentoClassificationEditor;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\AdminAvailabilityPresenter;
 use App\Support\Catalog\ProductListDataStateSummary;
+use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Fields\FieldLimits;
 use App\Support\Fields\ProductFieldValidation;
 use App\Support\Media\Exceptions\MediaIngestException;
@@ -839,6 +841,32 @@ class ProductResource extends Resource
                         ->badge()
                         ->placeholder('—'),
                 ])->columns(2),
+
+                Section::make(__('odoo.product.section_title'))
+                    ->visible(function (?Product $record): bool {
+                        if ($record === null) {
+                            return false;
+                        }
+
+                        $user = auth()->user();
+                        $workspace = app(WorkspaceContext::class)->current();
+
+                        return $user instanceof User
+                            && app(ConnectorAuthorization::class)->canManage($user, $workspace)
+                            && app(OdooProductWriteBackReadModel::class)->isVisible($record);
+                    })
+                    ->schema([
+                        TextEntry::make('odoo_write_back_panel')
+                            ->hiddenLabel()
+                            ->html()
+                            ->getStateUsing(function (Product $record): HtmlString {
+                                $model = app(OdooProductWriteBackReadModel::class)->forProduct($record);
+
+                                return new HtmlString(view('filament.products.odoo-write-back-panel', [
+                                    'model' => $model,
+                                ])->render());
+                            }),
+                    ]),
 
                 Section::make('Медіа')->schema([
                     TextEntry::make('photo_preview')

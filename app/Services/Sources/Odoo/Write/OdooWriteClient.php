@@ -5,6 +5,7 @@ namespace App\Services\Sources\Odoo\Write;
 use App\Models\ConnectorAccount;
 use App\Services\Sources\Odoo\Exceptions\OdooAuthException;
 use App\Services\Sources\Odoo\Exceptions\OdooBadRequestException;
+use App\Services\Sources\Odoo\Exceptions\OdooClientException;
 use App\Services\Sources\Odoo\Exceptions\OdooForbiddenException;
 use App\Services\Sources\Odoo\Exceptions\OdooNotFoundException;
 use App\Services\Sources\Odoo\Exceptions\OdooProtocolException;
@@ -41,31 +42,55 @@ final class OdooWriteClient
 
     /**
      * @param  array<string, mixed>  $body
-     * @return array<int|string, mixed>
      */
     public function call(
         ConnectorAccount $account,
         string $method,
         #[\SensitiveParameter] array $body,
         ?string $odooDatabase = null,
-    ): array {
+    ): OdooWriteClientCallResult {
         $this->assertAllowed($method, $body);
 
-        $attempt = 0;
+        $retryIndex = 0;
         $delays = self::RETRY_DELAYS;
+        $attempts = 0;
 
         while (true) {
+            $attempts++;
+
             try {
-                return $this->sendOnce($account, $method, $body, $odooDatabase);
+                $decoded = $this->sendOnce($account, $method, $body, $odooDatabase);
+
+                return new OdooWriteClientCallResult(
+                    decoded: $decoded,
+                    attempts: $attempts,
+                );
             } catch (OdooTransientException $exception) {
-                if ($attempt >= count($delays)) {
-                    throw $exception;
+                if ($retryIndex >= count($delays)) {
+                    throw new OdooWriteCallException(
+                        attempts: $attempts,
+                        failureReason: 'transport',
+                        message: $exception->getMessage(),
+                        previous: $exception,
+                    );
                 }
 
-                $sleep = $exception->retryAfterSeconds ?? $delays[$attempt];
+                $sleep = $exception->retryAfterSeconds ?? $delays[$retryIndex];
                 $sleep = min(max($sleep, 1), 10);
-                $attempt++;
+                $retryIndex++;
                 sleep($sleep);
+            } catch (OdooWriteCallException $exception) {
+                throw $exception;
+            } catch (OdooClientException $exception) {
+                $classified = (new OdooWriteFailureClassifier)->classify($exception);
+
+                throw new OdooWriteCallException(
+                    attempts: $attempts,
+                    failureReason: $classified['reason'],
+                    message: $exception->getMessage(),
+                    httpStatus: $classified['http_status'],
+                    previous: $exception,
+                );
             }
         }
     }
