@@ -4,10 +4,12 @@ namespace Tests\Integration\MySql;
 
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\UserRole;
+use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\User;
+use App\Models\Workspace;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Records\SourceRecordInput;
 use App\Services\Sources\Records\SourceRecordUpserter;
@@ -53,53 +55,97 @@ final class OdooTemplateLinkConcurrencyTest extends TestCase
         );
         $this->assignRoleToMembership($membership, $role);
 
-        $product = Product::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspace->id,
-            'name' => 'Shared target',
-            'sku' => 'SHARED',
-            'is_active' => true,
-            'lifecycle_status' => ProductLifecycleStatus::Draft,
-        ]);
-
-        ProductVariant::withoutWorkspaceScope()->create([
-            'product_id' => $product->id,
-            'sku' => 'SHARED-V',
-            'is_active' => true,
-        ]);
-
         $upserter = app(SourceRecordUpserter::class);
+        $worker = base_path('tests/Support/OdooTemplateLinkConcurrencyWorker.php');
 
-        foreach (['race-1', 'race-2'] as $externalId) {
-            $upserter->upsert($source, SourceRecordInput::make(
-                externalModel: OdooProductReader::SCOPE_TEMPLATE,
-                externalId: $externalId,
-                externalUid: null,
-                parentExternalId: null,
-                sku: 'SKU-'.$externalId,
-                barcode: null,
-                active: true,
-                updatedAt: CarbonImmutable::parse('2026-12-01 10:00:00'),
-                significantFields: ['name' => $externalId, 'variant_count' => 1],
-                snapshot: ['name' => $externalId, 'variant_count' => 1, 'active' => true],
-            ));
+        for ($round = 0; $round < 5; $round++) {
+            $product = Product::withoutWorkspaceScope()->create([
+                'workspace_id' => $workspace->id,
+                'name' => 'Shared target round '.$round,
+                'sku' => 'SHARED-R'.$round,
+                'is_active' => true,
+                'lifecycle_status' => ProductLifecycleStatus::Draft,
+            ]);
+
+            ProductVariant::withoutWorkspaceScope()->create([
+                'product_id' => $product->id,
+                'sku' => 'SHARED-V-R'.$round,
+                'is_active' => true,
+            ]);
+
+            $externalIds = ['race-'.$round.'-a', 'race-'.$round.'-b'];
+
+            foreach ($externalIds as $externalId) {
+                $upserter->upsert($source, SourceRecordInput::make(
+                    externalModel: OdooProductReader::SCOPE_TEMPLATE,
+                    externalId: $externalId,
+                    externalUid: null,
+                    parentExternalId: null,
+                    sku: 'SKU-'.$externalId,
+                    barcode: null,
+                    active: true,
+                    updatedAt: CarbonImmutable::parse('2026-12-01 10:00:00'),
+                    significantFields: ['name' => $externalId, 'variant_count' => 1],
+                    snapshot: ['name' => $externalId, 'variant_count' => 1, 'active' => true],
+                ));
+            }
+
+            $records = SourceRecord::withoutWorkspaceScope()
+                ->whereIn('external_id', $externalIds)
+                ->orderBy('external_id')
+                ->get();
+
+            $outcomes = $this->runParallelTemplateLinks(
+                $worker,
+                $workspace,
+                $actor,
+                $source,
+                $product,
+                $records->all(),
+            );
+
+            $summary = 'round='.$round.' outcomes='.json_encode($outcomes, JSON_UNESCAPED_UNICODE);
+
+            $okCount = count(array_filter($outcomes, static fn (string $value): bool => $value === 'ok'));
+            $linkedCount = count(array_filter($outcomes, static fn (string $value): bool => str_starts_with($value, 'linked:')));
+            $errorCount = count(array_filter($outcomes, static fn (string $value): bool => str_starts_with($value, 'error:')));
+
+            $this->assertSame(1, $okCount, $summary);
+            $this->assertSame(1, $linkedCount, $summary);
+            $this->assertSame(0, $errorCount, $summary);
+            $this->assertSame(
+                1,
+                SourceRecord::withoutWorkspaceScope()
+                    ->whereIn('external_id', $externalIds)
+                    ->whereNotNull('product_id')
+                    ->count(),
+                $summary,
+            );
         }
+    }
 
-        $first = SourceRecord::withoutWorkspaceScope()->where('external_id', 'race-1')->firstOrFail();
-        $second = SourceRecord::withoutWorkspaceScope()->where('external_id', 'race-2')->firstOrFail();
-
+    /**
+     * @param  list<SourceRecord>  $records
+     * @return list<string>
+     */
+    private function runParallelTemplateLinks(
+        string $worker,
+        Workspace $workspace,
+        User $actor,
+        DataSource $source,
+        Product $product,
+        array $records,
+    ): array {
         $ipcDir = sys_get_temp_dir().'/odoo-link-race-'.uniqid('', true);
         if (! mkdir($ipcDir) && ! is_dir($ipcDir)) {
             $this->fail('Could not create IPC directory.');
         }
 
-        $worker = base_path('tests/Support/OdooTemplateLinkConcurrencyWorker.php');
-
         $processes = [];
 
-        foreach ([$first, $second] as $record) {
+        foreach ($records as $record) {
             $resultFile = $ipcDir.'/result-'.$record->external_id;
             $processes[] = [
-                'record' => $record,
                 'result' => $resultFile,
                 'process' => new Process([
                     PHP_BINARY,
@@ -124,17 +170,6 @@ final class OdooTemplateLinkConcurrencyTest extends TestCase
             $outcomes[] = trim((string) file_get_contents($entry['result']));
         }
 
-        $okCount = count(array_filter($outcomes, static fn (string $value): bool => $value === 'ok'));
-        $linkedCount = count(array_filter($outcomes, static fn (string $value): bool => str_starts_with($value, 'linked:')));
-
-        $this->assertSame(1, $okCount);
-        $this->assertSame(1, $linkedCount);
-        $this->assertSame(
-            1,
-            SourceRecord::withoutWorkspaceScope()
-                ->whereIn('external_id', ['race-1', 'race-2'])
-                ->whereNotNull('product_id')
-                ->count(),
-        );
+        return $outcomes;
     }
 }

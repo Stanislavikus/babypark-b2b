@@ -1217,6 +1217,7 @@
     "odoo.intake.errors.record_missing": "Запис :id не знайдено",
     "odoo.intake.errors.archived_in_odoo": "Товар архівовано в Odoo",
     "odoo.intake.errors.already_linked": "Цей товар уже пов’язано з іншим записом Odoo",
+    "odoo.intake.errors.concurrent_retry": "Одночасна зміна іншим оператором. Повторіть дію.",
     "odoo.intake.errors.not_queued": "Запис не в черзі на обробку",
     "odoo.intake.errors.family_variant_issues": "Варіанти сімейства мають конфлікт або без SKU: :list",
     "odoo.intake.default_product_name": "Новий товар з Odoo",

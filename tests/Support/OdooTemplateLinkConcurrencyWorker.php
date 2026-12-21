@@ -44,5 +44,6 @@ try {
 } catch (OdooIntakeValidationException $exception) {
     file_put_contents($resultPath, 'linked:'.$exception->getMessage());
 } catch (Throwable $exception) {
-    file_put_contents($resultPath, 'error:'.$exception::class);
+    $message = mb_substr($exception->getMessage(), 0, 300);
+    file_put_contents($resultPath, 'error:'.$exception::class.'|'.$message);
 }

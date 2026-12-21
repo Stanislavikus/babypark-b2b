@@ -14,6 +14,7 @@ use App\Services\Catalog\MasterProductDraftCreator;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeAlreadyProcessedException;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeValidationException;
 use App\Services\Sources\Records\SourceRecordConflictDetector;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -243,12 +244,29 @@ final class OdooIntakeQueueService
 
                 $this->assertPlatformTargetAvailable($workspace, $dataSource, $locked, null, (string) $variant->id);
                 $this->linkVariantOnlyRecord($locked, $variant);
-            });
+            }, 3);
         } catch (UniqueConstraintViolationException) {
             throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
+        } catch (QueryException $exception) {
+            $translated = self::translateConcurrencyException($exception);
+
+            if ($translated !== null) {
+                throw $translated;
+            }
+
+            throw $exception;
         }
 
         $this->reapplyConflictsForRecord($workspace, $dataSource, $record);
+    }
+
+    public static function translateConcurrencyException(QueryException $exception): ?OdooIntakeValidationException
+    {
+        if ((int) ($exception->errorInfo[1] ?? 0) === 1213) {
+            return new OdooIntakeValidationException(__('odoo.intake.errors.concurrent_retry'));
+        }
+
+        return null;
     }
 
     /**
