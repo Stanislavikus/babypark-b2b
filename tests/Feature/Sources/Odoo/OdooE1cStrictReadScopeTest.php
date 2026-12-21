@@ -73,7 +73,7 @@ final class OdooE1cStrictReadScopeTest extends TestCase
                 'uom_id' => [1, 'U'],
                 'type' => 'product',
                 'list_price' => 1,
-                'product_variant_count' => 1,
+                'product_variant_count' => 2,
                 'bp_prep_state' => $prep,
             ];
 
@@ -245,7 +245,12 @@ final class OdooE1cStrictReadScopeTest extends TestCase
     {
         $catalog = $this->catalogFixture();
         $this->bindStrictTransport($catalog);
-        $source = $this->scopedSource(['odoo_ids' => [1, 2, 3]]);
+        $source = $this->scopedSource([
+            'odoo_ids' => [1, 2, 3],
+            'only_with_prep_state' => false,
+        ], ['missing_threshold' => 2]);
+
+        app(OdooProductReader::class)->run($source, OdooProductReader::SCOPE_TEMPLATE, false);
 
         $upserter = app(SourceRecordUpserter::class);
         $upserter->upsert($source, SourceRecordInput::make(
@@ -261,7 +266,15 @@ final class OdooE1cStrictReadScopeTest extends TestCase
             snapshot: ['name' => 'Outside', 'prep_state' => 'prep', 'create_date' => '2026-12-01 09:00:00'],
         ));
 
-        app(OdooReconciler::class)->run($source, false);
+        $catalog['templates'] = array_values(array_filter(
+            $catalog['templates'],
+            fn (array $row): bool => $row['id'] !== 3,
+        ));
+        $this->bindStrictTransport($catalog);
+
+        for ($i = 0; $i < 3; $i++) {
+            app(OdooReconciler::class)->run($source, false);
+        }
 
         $outside = SourceRecord::withoutWorkspaceScope()->where('external_id', '99')->firstOrFail();
         $this->assertSame(0, (int) $outside->missing_streak);
@@ -270,12 +283,10 @@ final class OdooE1cStrictReadScopeTest extends TestCase
         $inside = SourceRecord::withoutWorkspaceScope()
             ->where('data_source_id', $source->id)
             ->where('external_id', '3')
-            ->first();
+            ->firstOrFail();
 
-        if ($inside !== null) {
-            $inside->refresh();
-            $this->assertGreaterThanOrEqual(1, (int) $inside->missing_streak);
-        }
+        $this->assertGreaterThanOrEqual(2, (int) $inside->missing_streak);
+        $this->assertSame(SourceRecordState::Missing, $inside->source_state);
     }
 
     #[Test]

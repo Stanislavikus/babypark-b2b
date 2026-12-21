@@ -155,6 +155,11 @@ final readonly class OdooReadScope
         return $this->mergeWithPaginationDomain([['id', '>', $lastId]], $variantScope);
     }
 
+    public function hasRestrictions(): bool
+    {
+        return $this->onlyWithPrepState || $this->odooIds !== [];
+    }
+
     public function isEligibleForMissingDetection(SourceRecord $record): bool
     {
         if ($this->odooIds !== []) {

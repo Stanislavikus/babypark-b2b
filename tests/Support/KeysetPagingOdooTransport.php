@@ -108,8 +108,29 @@ final class KeysetPagingOdooTransport extends FakeOdooTransport
             );
         }
 
-        if ($method === 'read') {
-            return new ConnectorHttpResult(statusCode: 200, headers: [], body: '[]');
+        if ($method === 'read' && isset($this->catalogsByModel[$model])) {
+            $ids = $payload['ids'] ?? [];
+            if (! is_array($ids)) {
+                $ids = [];
+            }
+
+            $idSet = array_fill_keys(array_map(intval(...), $ids), true);
+            $catalog = $this->catalogsByModel[$model];
+            $rows = array_values(array_filter(
+                $catalog,
+                fn (array $row): bool => isset($idSet[(int) ($row['id'] ?? 0)]),
+            ));
+
+            $fields = is_array($payload['fields'] ?? null) ? $payload['fields'] : null;
+            if ($fields !== null) {
+                $rows = array_map(fn (array $row): array => $this->projectFields($row, $fields), $rows);
+            }
+
+            return new ConnectorHttpResult(
+                statusCode: 200,
+                headers: [],
+                body: json_encode($rows, JSON_THROW_ON_ERROR),
+            );
         }
 
         return new ConnectorHttpResult(statusCode: 200, headers: [], body: '[]');

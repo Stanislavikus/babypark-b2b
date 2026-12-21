@@ -154,6 +154,26 @@ final class OdooReadScopeTest extends TestCase
     }
 
     #[Test]
+    public function has_restrictions_is_true_for_prep_or_odoo_ids_only(): void
+    {
+        $prep = OdooReadScope::fromDataSourceSettings([
+            'read_scope' => ['only_with_prep_state' => true],
+        ], ['prep_state' => 'bp_prep_state']);
+
+        $ids = OdooReadScope::fromDataSourceSettings([
+            'read_scope' => ['odoo_ids' => [1]],
+        ], []);
+
+        $capOnly = OdooReadScope::fromDataSourceSettings([
+            'read_scope' => ['max_templates' => 10],
+        ], []);
+
+        $this->assertTrue($prep->hasRestrictions());
+        $this->assertTrue($ids->hasRestrictions());
+        $this->assertFalse($capOnly->hasRestrictions());
+    }
+
+    #[Test]
     public function legacy_bare_leaf_domain_is_invalid_on_strict_stub(): void
     {
         $this->expectException(\InvalidArgumentException::class);
