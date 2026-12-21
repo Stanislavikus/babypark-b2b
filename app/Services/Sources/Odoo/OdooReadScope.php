@@ -5,6 +5,13 @@ namespace App\Services\Sources\Odoo;
 use App\Models\SourceRecord;
 use InvalidArgumentException;
 
+/**
+ * Limits which Odoo product records are fetched during incremental read and night reconcile.
+ *
+ * Note: {@see self::$maxTemplates} caps stored product.template rows only; product.product rows
+ * still follow the same read_scope filters and may include variants whose templates sit above the cap.
+ * For exact slices (1/10/100/1000 cards) use {@see self::$odooIds}.
+ */
 final readonly class OdooReadScope
 {
     private const int MAX_ODOO_IDS = 1000;
@@ -137,7 +144,7 @@ final readonly class OdooReadScope
             return $scopeDomain;
         }
 
-        return $this->combineAnd([$scopeDomain, $paginationDomain]);
+        return array_merge(['&'], $scopeDomain, $paginationDomain);
     }
 
     /**
@@ -145,9 +152,7 @@ final readonly class OdooReadScope
      */
     public function buildReconcileListingDomain(int $lastId, bool $variantScope): array
     {
-        $pagination = [['id', '>', $lastId]];
-
-        return $this->mergeWithPaginationDomain($pagination, $variantScope);
+        return $this->mergeWithPaginationDomain([['id', '>', $lastId]], $variantScope);
     }
 
     public function isEligibleForMissingDetection(SourceRecord $record): bool
@@ -209,47 +214,47 @@ final readonly class OdooReadScope
      */
     private function buildScopeDomain(bool $variantScope): array
     {
-        $parts = [];
+        $triplets = [];
 
         if ($this->onlyWithPrepState && $this->prepStateOdooField !== null) {
             $field = $variantScope
                 ? 'product_tmpl_id.'.$this->prepStateOdooField
                 : $this->prepStateOdooField;
 
-            $parts[] = [$field, '!=', false];
+            $triplets[] = [$field, '!=', false];
         }
 
         if ($this->odooIds !== []) {
-            $parts[] = $variantScope
+            $triplets[] = $variantScope
                 ? ['product_tmpl_id', 'in', $this->odooIds]
                 : ['id', 'in', $this->odooIds];
         }
 
-        return $this->combineAnd($parts);
+        return $this->expressionFromTriplets($triplets);
     }
 
     /**
-     * @param  list<array<int, mixed>>  $parts
+     * @param  list<array<int, mixed>>  $triplets
      * @return array<int, mixed>
      */
-    private function combineAnd(array $parts): array
+    private function expressionFromTriplets(array $triplets): array
     {
-        $parts = array_values(array_filter($parts, fn ($part): bool => $part !== []));
+        $triplets = array_values(array_filter($triplets, fn (array $part): bool => $part !== []));
 
-        if ($parts === []) {
+        if ($triplets === []) {
             return [];
         }
 
-        if (count($parts) === 1) {
-            return $parts[0];
+        if (count($triplets) === 1) {
+            return [$triplets[0]];
         }
 
-        $domain = array_shift($parts);
-        foreach ($parts as $part) {
-            $domain = ['&', $domain, $part];
+        $expression = $triplets[0];
+        for ($i = 1; $i < count($triplets); $i++) {
+            $expression = array_merge(['&'], [$expression], [$triplets[$i]]);
         }
 
-        return $domain;
+        return $expression;
     }
 
     /**

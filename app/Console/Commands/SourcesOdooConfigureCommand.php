@@ -13,7 +13,7 @@ final class SourcesOdooConfigureCommand extends Command
 {
     protected $signature = 'sources:odoo-configure {data_source} {--field-map=} {--read-scope=} {--show}';
 
-    protected $description = 'Validate and merge Odoo data source field_map and read_scope settings.';
+    protected $description = 'Validate and merge Odoo field_map and read_scope (max_templates caps templates only; use odoo_ids for exact slices).';
 
     public function handle(): int
     {

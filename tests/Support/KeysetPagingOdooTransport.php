@@ -6,6 +6,7 @@ use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
 use App\Support\Connectors\Transport\ConnectorTransportException;
 use App\Support\Connectors\Transport\TransportFailureReason;
+use Tests\Support\Odoo\StrictOdooDomain;
 
 final class KeysetPagingOdooTransport extends FakeOdooTransport
 {
@@ -56,27 +57,49 @@ final class KeysetPagingOdooTransport extends FakeOdooTransport
         $method = $matches[2];
         $payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
 
-        if ($method === 'search_read' && isset($this->catalogsByModel[$model])) {
-            $this->searchReadCounts[$model] = ($this->searchReadCounts[$model] ?? 0) + 1;
-            $attempt = $this->searchReadCounts[$model];
+        if (($method === 'search_read' || $method === 'search_count') && isset($this->catalogsByModel[$model])) {
+            if ($method === 'search_read') {
+                $this->searchReadCounts[$model] = ($this->searchReadCounts[$model] ?? 0) + 1;
+                $attempt = $this->searchReadCounts[$model];
 
-            $failOnAttempt = $this->failSearchReadOnAttempt[$model] ?? null;
-            if ($failOnAttempt === $attempt) {
-                $once = array_key_exists($model, $this->failSearchReadConsumed);
-                if ($once && $this->failSearchReadConsumed[$model]) {
-                    // One-shot failure already used for this model.
-                } else {
-                    if ($once) {
-                        $this->failSearchReadConsumed[$model] = true;
+                $failOnAttempt = $this->failSearchReadOnAttempt[$model] ?? null;
+                if ($failOnAttempt === $attempt) {
+                    $once = array_key_exists($model, $this->failSearchReadConsumed);
+                    if (! ($once && $this->failSearchReadConsumed[$model])) {
+                        if ($once) {
+                            $this->failSearchReadConsumed[$model] = true;
+                        }
+
+                        return new ConnectorHttpResult(statusCode: 400, headers: [], body: '{"error":"forced test failure"}');
                     }
-
-                    return new ConnectorHttpResult(statusCode: 400, headers: [], body: '{"error":"forced test failure"}');
                 }
             }
 
             $domain = is_array($payload['domain'] ?? null) ? $payload['domain'] : [];
-            $limit = is_int($payload['limit'] ?? null) ? $payload['limit'] : 200;
-            $rows = $this->sliceCatalog($this->catalogsByModel[$model], $domain, $limit);
+
+            try {
+                StrictOdooDomain::assertValid($domain);
+            } catch (\InvalidArgumentException) {
+                return new ConnectorHttpResult(statusCode: 500, headers: [], body: '{"error":"invalid domain"}');
+            }
+
+            $limit = is_int($payload['limit'] ?? null) ? $payload['limit'] : PHP_INT_MAX;
+            $order = is_string($payload['order'] ?? null) ? $payload['order'] : 'id asc';
+            $fields = is_array($payload['fields'] ?? null) ? $payload['fields'] : null;
+
+            $rows = $this->filterCatalog($this->catalogsByModel[$model], $domain, $order, $limit, $model);
+
+            if ($method === 'search_count') {
+                return new ConnectorHttpResult(
+                    statusCode: 200,
+                    headers: [],
+                    body: json_encode(count($rows), JSON_THROW_ON_ERROR),
+                );
+            }
+
+            if ($fields !== null) {
+                $rows = array_map(fn (array $row): array => $this->projectFields($row, $fields), $rows);
+            }
 
             return new ConnectorHttpResult(
                 statusCode: 200,
@@ -97,68 +120,83 @@ final class KeysetPagingOdooTransport extends FakeOdooTransport
      * @param  array<int, mixed>  $domain
      * @return list<array<string, mixed>>
      */
-    private function sliceCatalog(array $catalog, array $domain, int $limit): array
+    private function filterCatalog(array $catalog, array $domain, string $order, int $limit, string $model): array
     {
-        $sorted = $catalog;
-        usort($sorted, function (array $a, array $b): int {
-            $writeCompare = strcmp((string) ($a['write_date'] ?? ''), (string) ($b['write_date'] ?? ''));
-
-            if ($writeCompare !== 0) {
-                return $writeCompare;
+        $templatesById = [];
+        if ($model === 'product.product') {
+            $templateCatalog = $this->catalogsByModel['product.template'] ?? [];
+            foreach ($templateCatalog as $template) {
+                if (isset($template['id']) && is_int($template['id'])) {
+                    $templatesById[$template['id']] = $template;
+                }
             }
-
-            return ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
-        });
+        }
 
         $filtered = array_values(array_filter(
-            $sorted,
-            fn (array $row): bool => $this->rowMatchesDomain($row, $domain),
+            $catalog,
+            fn (array $row): bool => StrictOdooDomain::evaluate($domain, $row, $templatesById),
         ));
 
-        return array_slice($filtered, 0, $limit);
+        $sorted = $this->sortRows($filtered, $order);
+
+        return array_slice($sorted, 0, $limit);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function sortRows(array $rows, string $order): array
+    {
+        $parts = array_map(trim(...), explode(',', $order));
+        $specs = [];
+        foreach ($parts as $part) {
+            $segments = preg_split('/\s+/', $part) ?: [];
+            if ($segments === []) {
+                continue;
+            }
+
+            $field = $segments[0];
+            $direction = strtolower($segments[1] ?? 'asc');
+            $specs[] = [$field, $direction];
+        }
+
+        usort($rows, function (array $a, array $b) use ($specs): int {
+            foreach ($specs as [$field, $direction]) {
+                $cmp = strcmp((string) ($a[$field] ?? ''), (string) ($b[$field] ?? ''));
+                if ($field === 'id') {
+                    $cmp = ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
+                }
+
+                if ($cmp !== 0) {
+                    return $direction === 'desc' ? -$cmp : $cmp;
+                }
+            }
+
+            return 0;
+        });
+
+        return $rows;
     }
 
     /**
      * @param  array<string, mixed>  $row
-     * @param  array<int, mixed>  $domain
+     * @param  list<string>  $fields
+     * @return array<string, mixed>
      */
-    private function rowMatchesDomain(array $row, array $domain): bool
+    private function projectFields(array $row, array $fields): array
     {
-        if ($domain === []) {
-            return true;
+        $projected = [];
+        foreach ($fields as $field) {
+            if (is_string($field) && array_key_exists($field, $row)) {
+                $projected[$field] = $row[$field];
+            }
         }
 
-        if (count($domain) === 3 && is_string($domain[0]) && $domain[0] === 'write_date' && $domain[1] === '>=') {
-            return strcmp((string) ($row['write_date'] ?? ''), (string) $domain[2]) >= 0;
+        if (isset($row['id'])) {
+            $projected['id'] = $row['id'];
         }
 
-        if (count($domain) === 3 && $domain[0] === 'id' && $domain[1] === '>') {
-            return ((int) ($row['id'] ?? 0)) > (int) $domain[2];
-        }
-
-        if (($domain[0] ?? null) === '|' && count($domain) === 5 && ($domain[2] ?? null) === '&') {
-            $writeDate = (string) ($row['write_date'] ?? '');
-            $id = (int) ($row['id'] ?? 0);
-            $greaterWrite = $domain[1];
-            $eqWrite = $domain[3];
-            $eqId = $domain[4];
-
-            $matchesGreater = is_array($greaterWrite)
-                && ($greaterWrite[0] ?? null) === 'write_date'
-                && ($greaterWrite[1] ?? null) === '>'
-                && $writeDate > (string) $greaterWrite[2];
-
-            $matchesEqual = is_array($eqWrite) && is_array($eqId)
-                && ($eqWrite[0] ?? null) === 'write_date'
-                && ($eqWrite[1] ?? null) === '='
-                && ($eqId[0] ?? null) === 'id'
-                && ($eqId[1] ?? null) === '>'
-                && $writeDate === (string) ($eqWrite[2] ?? '')
-                && $id > (int) ($eqId[2] ?? 0);
-
-            return $matchesGreater || $matchesEqual;
-        }
-
-        return false;
+        return $projected;
     }
 }
