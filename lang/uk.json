@@ -1178,7 +1178,6 @@
     "odoo.health.read_from_start.action": "Перечитати з початку",
     "odoo.health.read_from_start.confirm": "Скинути курсор читання шаблонів і прочитати каталог з початку в межах read_scope?",
     "odoo.health.read_from_start.queued": "Читання з початку поставлено в чергу",
-    "odoo.initial_price.list_price_vat_assumption": "Значення list_price з Odoo зберігається як ціна без ПДВ (до уточнення з боку Odoo).",
     "odoo.queue.empty_state.heading": "Немає записів у черзі",
     "odoo.queue.empty_state.description": "Нові товари з Odoo з’являться тут після читання джерела.",
     "odoo.health.banners.read_scope_limit_reached": "Досягнуто межу області читання шаблонів — подальше продовження не планується",
