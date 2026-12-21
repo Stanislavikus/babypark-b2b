@@ -15,6 +15,88 @@ final class MasterProductDraftCreator
 {
     public function create(Workspace $workspace, array $input): Product
     {
+        $parsed = $this->parseInput($workspace, $input);
+
+        return DB::transaction(function () use ($workspace, $parsed): Product {
+            $lockedWorkspace = $this->lockWorkspace($workspace, $parsed['brand_id']);
+            $product = $this->insertProduct($lockedWorkspace, $parsed);
+
+            ProductVariant::withoutWorkspaceScope()->create([
+                'workspace_id' => $lockedWorkspace->id,
+                'product_id' => $product->id,
+                'onec_guid' => null,
+                'sku' => $parsed['sku'],
+                'barcode_ean' => $parsed['ean'],
+                'attributes' => [],
+                'is_active' => true,
+            ]);
+
+            return $product->fresh(['variants', 'productType']);
+        });
+    }
+
+    /**
+     * @param  list<array{sku?: ?string, barcode_ean?: ?string, attributes?: array<string, string>}>  $variants
+     * @return array{product: Product, variants: list<ProductVariant>}
+     */
+    public function createWithVariants(Workspace $workspace, array $input, array $variants): array
+    {
+        if ($variants === []) {
+            $product = $this->create($workspace, $input);
+
+            return [
+                'product' => $product,
+                'variants' => $product->variants->all(),
+            ];
+        }
+
+        $parsed = $this->parseInput($workspace, $input);
+
+        return DB::transaction(function () use ($workspace, $parsed, $variants): array {
+            $lockedWorkspace = $this->lockWorkspace($workspace, $parsed['brand_id']);
+            $product = $this->insertProduct($lockedWorkspace, $parsed);
+
+            $createdVariants = [];
+
+            foreach ($variants as $variantInput) {
+                $variantSku = $this->nullableTrimmedString($variantInput['sku'] ?? null);
+                $variantEan = $this->nullableTrimmedString($variantInput['barcode_ean'] ?? null);
+                $attributes = is_array($variantInput['attributes'] ?? null) ? $variantInput['attributes'] : [];
+
+                $createdVariants[] = ProductVariant::withoutWorkspaceScope()->create([
+                    'workspace_id' => $lockedWorkspace->id,
+                    'product_id' => $product->id,
+                    'onec_guid' => null,
+                    'sku' => $variantSku,
+                    'barcode_ean' => $variantEan,
+                    'attributes' => $attributes,
+                    'is_active' => true,
+                ]);
+            }
+
+            return [
+                'product' => $product->fresh(['variants', 'productType']),
+                'variants' => $createdVariants,
+            ];
+        });
+    }
+
+    /**
+     * @return array{
+     *     name: string,
+     *     sku: ?string,
+     *     ean: ?string,
+     *     brand_id: ?string,
+     *     category_id: mixed,
+     *     merchant_type: ?string,
+     *     description: ?string,
+     *     url: ?string,
+     *     lifecycle: ProductLifecycleStatus,
+     *     physical: array<string, mixed>,
+     * }
+     */
+    private function parseInput(Workspace $workspace, array $input): array
+    {
         $name = trim((string) ($input['name'] ?? ''));
 
         if ($name === '') {
@@ -77,65 +159,74 @@ final class MasterProductDraftCreator
             }
         }
 
-        return DB::transaction(function () use (
-            $workspace,
-            $name,
-            $sku,
-            $ean,
-            $brandId,
-            $categoryId,
-            $merchantType,
-            $description,
-            $url,
-            $lifecycle,
-            $physical,
-        ): Product {
-            $lockedWorkspace = Workspace::query()
-                ->whereKey($workspace->id)
+        return [
+            'name' => $name,
+            'sku' => $sku,
+            'ean' => $ean,
+            'brand_id' => $brandId,
+            'category_id' => $categoryId,
+            'merchant_type' => $merchantType,
+            'description' => $description,
+            'url' => $url,
+            'lifecycle' => $lifecycle,
+            'physical' => $physical,
+        ];
+    }
+
+    private function lockWorkspace(Workspace $workspace, ?string $brandId): Workspace
+    {
+        $lockedWorkspace = Workspace::query()
+            ->whereKey($workspace->id)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if ($brandId !== null) {
+            $lockedBrand = Brand::withoutWorkspaceScope()
+                ->where('workspace_id', $lockedWorkspace->id)
+                ->whereKey($brandId)
+                ->where('is_active', true)
                 ->lockForUpdate()
-                ->firstOrFail();
+                ->first();
 
-            if ($brandId !== null) {
-                $lockedBrand = Brand::withoutWorkspaceScope()
-                    ->where('workspace_id', $lockedWorkspace->id)
-                    ->whereKey($brandId)
-                    ->where('is_active', true)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $lockedBrand instanceof Brand) {
-                    throw new InvalidArgumentException('Product brand must be an active Brand in the active workspace.');
-                }
+            if (! $lockedBrand instanceof Brand) {
+                throw new InvalidArgumentException('Product brand must be an active Brand in the active workspace.');
             }
+        }
 
-            $product = Product::withoutWorkspaceScope()->create([
-                'workspace_id' => $lockedWorkspace->id,
-                'onec_guid' => null,
-                'sku' => $sku,
-                'barcode_ean' => $ean,
-                'name' => $name,
-                'category_id' => $categoryId,
-                'brand_id' => $brandId,
-                'merchant_type' => $merchantType,
-                'description' => $description,
-                'url' => $url,
-                ...$physical,
-                'is_active' => $lifecycle->compatibilityIsActive(),
-                'lifecycle_status' => $lifecycle,
-            ]);
+        return $lockedWorkspace;
+    }
 
-            ProductVariant::withoutWorkspaceScope()->create([
-                'workspace_id' => $lockedWorkspace->id,
-                'product_id' => $product->id,
-                'onec_guid' => null,
-                'sku' => $sku,
-                'barcode_ean' => $ean,
-                'attributes' => [],
-                'is_active' => true,
-            ]);
-
-            return $product->fresh(['variants', 'productType']);
-        });
+    /**
+     * @param  array{
+     *     name: string,
+     *     sku: ?string,
+     *     ean: ?string,
+     *     brand_id: ?string,
+     *     category_id: mixed,
+     *     merchant_type: ?string,
+     *     description: ?string,
+     *     url: ?string,
+     *     lifecycle: ProductLifecycleStatus,
+     *     physical: array<string, mixed>,
+     * }  $parsed
+     */
+    private function insertProduct(Workspace $lockedWorkspace, array $parsed): Product
+    {
+        return Product::withoutWorkspaceScope()->create([
+            'workspace_id' => $lockedWorkspace->id,
+            'onec_guid' => null,
+            'sku' => $parsed['sku'],
+            'barcode_ean' => $parsed['ean'],
+            'name' => $parsed['name'],
+            'category_id' => $parsed['category_id'],
+            'brand_id' => $parsed['brand_id'],
+            'merchant_type' => $parsed['merchant_type'],
+            'description' => $parsed['description'],
+            'url' => $parsed['url'],
+            ...$parsed['physical'],
+            'is_active' => $parsed['lifecycle']->compatibilityIsActive(),
+            'lifecycle_status' => $parsed['lifecycle'],
+        ]);
     }
 
     private function nullableTrimmedString(mixed $value): ?string

@@ -4,6 +4,7 @@ namespace Tests\Feature\Sync;
 
 use App\Enums\AttributeDataType;
 use App\Enums\ConnectorAccountConnectionStatus;
+use App\Enums\DataSourceType;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
@@ -16,6 +17,7 @@ use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
 use App\Jobs\Connectors\SyncLiveRunJob;
 use App\Models\ConnectorAccount;
+use App\Models\DataSource;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -415,6 +417,41 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         $this->assertSame(1, $summary->transferable);
         $this->assertSame(1, $summary->skippedInactive);
         $this->assertSame(0, $summary->skippedNeedsTrust);
+    }
+
+    #[Test]
+    public function odoo_sourced_inactive_product_is_excluded_from_magento_disable_count(): void
+    {
+        $account = $this->channelAccount();
+        $configuration = $this->createProductsExportConfiguration($account);
+        $product = $this->createProductWithVariant('B1-ODOO-INACTIVE');
+        $odooSource = DataSource::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'code' => 'odoo-e1b-test',
+            'type' => DataSourceType::Odoo,
+            'name' => 'Odoo',
+            'is_active' => true,
+            'settings' => [],
+        ]);
+        Product::withoutWorkspaceScope()->whereKey($product->id)->update([
+            'is_active' => false,
+            'data_source_id' => $odooSource->id,
+        ]);
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$product->id]);
+        $product->pivot_outcome = 'ready';
+        $preview = $this->createCompletedPreviewRun($configuration, [$product]);
+
+        $summary = app(ProductChannelTransferEligibilityService::class)->summarize(
+            $this->actor,
+            $this->workspace,
+            $account,
+            $configuration->id,
+            $preview->id,
+            [(string) $product->id],
+        );
+
+        $this->assertSame(1, $summary->transferable);
+        $this->assertSame(0, $summary->skippedInactive);
     }
 
     #[Test]

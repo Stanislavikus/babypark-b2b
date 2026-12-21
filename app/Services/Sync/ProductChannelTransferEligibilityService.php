@@ -10,6 +10,7 @@ use App\Models\SyncRun;
 use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
 use App\Services\Sync\EntityTrust\AdobeProductEntityTrustLinkReadinessProjector;
 use App\Support\Sync\ProductChannel\ProductChannelTransferEligibilitySummary;
 
@@ -17,6 +18,7 @@ final class ProductChannelTransferEligibilityService
 {
     public function __construct(
         private readonly AdobeProductEntityTrustLinkReadinessProjector $entityTrustProjector,
+        private readonly ProductExportFieldOwnershipResolver $fieldOwnershipResolver,
     ) {}
 
     /**
@@ -117,14 +119,23 @@ final class ProductChannelTransferEligibilityService
         $skippedInactive = 0;
 
         if ($transferable !== []) {
-            $skippedInactive = Product::withoutWorkspaceScope()
+            $candidates = Product::withoutWorkspaceScope()
                 ->where('workspace_id', $workspace->id)
                 ->whereIn('id', $transferable)
                 ->where(function ($query): void {
                     $query->where('is_active', false)
                         ->orWhere('lifecycle_status', 'draft');
                 })
-                ->count();
+                ->with('dataSource')
+                ->get();
+
+            foreach ($candidates as $product) {
+                if (! $this->fieldOwnershipResolver->platformWrites($product, 'status')) {
+                    continue;
+                }
+
+                $skippedInactive++;
+            }
         }
 
         return new ProductChannelTransferEligibilitySummary(

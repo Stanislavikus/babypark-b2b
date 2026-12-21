@@ -167,4 +167,112 @@ final class OdooSourceHealth
 
         return $warnings;
     }
+
+    public function queuedUnlinkedCount(DataSource $dataSource): int
+    {
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('intake_state', SourceRecordIntakeState::Queued)
+            ->whereNull('product_id')
+            ->whereNull('product_variant_id')
+            ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
+            ->count();
+    }
+
+    public function dismissedCount(DataSource $dataSource): int
+    {
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('intake_state', SourceRecordIntakeState::Dismissed)
+            ->count();
+    }
+
+    public function openConflictCount(DataSource $dataSource): int
+    {
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->whereNotNull('conflict_code')
+            ->where('intake_state', SourceRecordIntakeState::Queued)
+            ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
+            ->whereNull('product_id')
+            ->whereNull('product_variant_id')
+            ->count();
+    }
+
+    public function chipStatus(DataSource $dataSource, OdooSourceHealthReport $report): string
+    {
+        if (! (bool) ($dataSource->settings['reading_verified'] ?? false)) {
+            return 'never_started';
+        }
+
+        if (! $dataSource->is_active) {
+            return 'paused';
+        }
+
+        foreach ($report->scopes as $scopeHealth) {
+            $state = $scopeHealth['state'] ?? 'ok';
+
+            if ($state === 'auth_failed' || $state === 'error' || $state === 'forbidden' || $state === 'reconcile_shrink_suspected') {
+                return 'error';
+            }
+        }
+
+        return 'ok';
+    }
+
+    public function nextScheduledReadAt(DataSource $dataSource): ?CarbonImmutable
+    {
+        $settings = is_array($dataSource->settings) ? $dataSource->settings : [];
+        $interval = $settings['read_interval_minutes'] ?? 30;
+
+        if (! is_int($interval) || $interval < 1) {
+            $interval = 30;
+        }
+
+        $latest = null;
+
+        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $scope) {
+            $row = SourceSyncCursor::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('scope', $scope)
+                ->first();
+
+            $success = $row?->last_success_at;
+
+            if ($success !== null && ($latest === null || $success->gt($latest))) {
+                $latest = $success;
+            }
+        }
+
+        if ($latest === null) {
+            return null;
+        }
+
+        return CarbonImmutable::parse($latest)->addMinutes($interval);
+    }
+
+    public function lastSuccessfulReadAt(DataSource $dataSource): ?CarbonImmutable
+    {
+        $latest = null;
+
+        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT] as $scope) {
+            $row = SourceSyncCursor::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->where('scope', $scope)
+                ->first();
+
+            $success = $row?->last_success_at;
+
+            if ($success !== null && ($latest === null || $success->gt($latest))) {
+                $latest = $success;
+            }
+        }
+
+        return $latest !== null ? CarbonImmutable::parse($latest) : null;
+    }
 }
