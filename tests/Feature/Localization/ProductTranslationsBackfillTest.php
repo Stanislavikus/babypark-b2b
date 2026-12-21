@@ -14,7 +14,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\CreatesLocalizedProductFixtures;
 use Tests\TestCase;
 
-final class ProductTranslationsBackfillTest extends TestCase
+class ProductTranslationsBackfillTest extends TestCase
 {
     use CreatesLocalizedProductFixtures;
     use RefreshDatabase;
@@ -44,7 +44,14 @@ final class ProductTranslationsBackfillTest extends TestCase
     {
         $raw = DB::table('products')->where('id', $id)->value($field.'_translations');
 
-        return $raw === null ? ['__null__' => true] : json_decode($raw, true);
+        if ($raw === null) {
+            return ['__null__' => true];
+        }
+
+        $map = (array) json_decode($raw, true);
+        ksort($map, SORT_STRING); // key order of a JSON object is the database's business
+
+        return $map;
     }
 
     /** @return list<array<string, mixed>> */

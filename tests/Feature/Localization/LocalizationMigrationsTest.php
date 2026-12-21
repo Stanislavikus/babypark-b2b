@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\CreatesLocalizedProductFixtures;
 use Tests\TestCase;
 
 /**
@@ -16,6 +17,8 @@ use Tests\TestCase;
  */
 final class LocalizationMigrationsTest extends TestCase
 {
+    use CreatesLocalizedProductFixtures;
+
     private const WORKSPACES = 'migrations/2026_12_21_100000_add_content_locales_to_workspaces_table.php';
 
     private const PROVENANCE = 'migrations/2026_12_21_100100_create_product_localized_value_provenance_table.php';
@@ -146,9 +149,9 @@ final class LocalizationMigrationsTest extends TestCase
         $this->assertSame(['uk' => 'SEO desc'], json_decode($row($full)->meta_description_translations, true));
 
         $this->assertSame(['uk' => 'Лише назва'], json_decode($row($nameOnly)->name_translations, true));
-        $this->assertSame('{}', $row($nameOnly)->description_translations);
-        $this->assertSame('{}', $row($nameOnly)->meta_title_translations);
-        $this->assertSame('{}', $row($nameOnly)->meta_description_translations);
+        $this->assertSameJsonObject([], $row($nameOnly)->description_translations);
+        $this->assertSameJsonObject([], $row($nameOnly)->meta_title_translations);
+        $this->assertSameJsonObject([], $row($nameOnly)->meta_description_translations);
 
         $this->assertSame(['ru' => 'Коляска RU'], json_decode($row($inSecond)->name_translations, true));
         $this->assertSame(['ru' => '<p>Описание</p>'], json_decode($row($inSecond)->description_translations, true));

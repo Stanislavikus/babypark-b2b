@@ -52,6 +52,25 @@ final class TranslationStateResolverTest extends TestCase
     }
 
     #[Test]
+    public function the_state_does_not_depend_on_the_key_order_of_the_translation_object(): void
+    {
+        $provenance = ['source_locale' => 'uk', 'source_hash' => TextFingerprint::hash('Коляска')];
+        $orders = [['uk', 'ru', 'de'], ['uk', 'de', 'ru'], ['ru', 'uk', 'de'], ['ru', 'de', 'uk'], ['de', 'uk', 'ru'], ['de', 'ru', 'uk']];
+
+        foreach ($orders as $order) {
+            $texts = ['uk' => 'Коляска', 'ru' => 'Коляска RU', 'de' => 'Kinderwagen'];
+            $current = array_replace(array_flip($order), $texts);
+            $changedSource = array_replace(array_flip($order), $texts, ['uk' => 'Коляска нова']);
+            $label = implode(',', $order);
+
+            $this->assertSame(TranslationState::Current, $this->resolver()->resolve($current, 'ru', $provenance), $label);
+            $this->assertSame(TranslationState::Outdated, $this->resolver()->resolve($changedSource, 'ru', $provenance), $label);
+            $this->assertSame(TranslationState::Current, $this->resolver()->resolve($changedSource, 'de', null), $label);
+            $this->assertSame(TranslationState::Missing, $this->resolver()->resolve($current, 'en', $provenance), $label);
+        }
+    }
+
+    #[Test]
     public function whitespace_only_changes_of_the_source_do_not_make_a_value_outdated(): void
     {
         $provenance = ['source_locale' => 'uk', 'source_hash' => TextFingerprint::hash('Коляска дитяча')];

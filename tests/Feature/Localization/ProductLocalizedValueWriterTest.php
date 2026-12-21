@@ -21,7 +21,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\CreatesLocalizedProductFixtures;
 use Tests\TestCase;
 
-final class ProductLocalizedValueWriterTest extends TestCase
+class ProductLocalizedValueWriterTest extends TestCase
 {
     use CreatesLocalizedProductFixtures;
     use RefreshDatabase;
@@ -57,7 +57,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->writer()->set($product, LocalizedProductField::Name, 'de', 'Kinderwagen', LocalizedValueOrigin::Manual);
 
         $this->assertSame(LocalizedValueWriteResult::Created, $result->status);
-        $this->assertSame(
+        $this->assertSameMap(
             ['uk' => 'Коляска', 'ru' => 'Коляска RU', 'de' => 'Kinderwagen'],
             $this->storedTranslations($product, 'name'),
         );
@@ -71,7 +71,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->assertRejected(LocalizedValueException::UNSUPPORTED_LOCALE, fn () => $this->writer()->set($product, 'name', 'ua', 'X', LocalizedValueOrigin::Manual));
         $this->assertRejected(LocalizedValueException::UNSUPPORTED_LOCALE, fn () => $this->writer()->set($product, 'name', 'uk_UA', 'X', LocalizedValueOrigin::Manual));
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
         $this->assertSame(1, $this->provenanceCount($product));
     }
 
@@ -82,7 +82,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $this->assertRejected(LocalizedValueException::LOCALE_NOT_ENABLED, fn () => $this->writer()->set($product, 'name', 'de', 'Kinderwagen', LocalizedValueOrigin::Manual));
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
     }
 
     #[Test]
@@ -96,7 +96,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->writer()->set($product, 'name', 'ru', '', LocalizedValueOrigin::Manual);
         $this->writer()->set($product, 'name', 'en', "  \n\t ", LocalizedValueOrigin::Manual);
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
         $this->assertNull($this->provenanceRow($product, 'name', 'ru'));
         $this->assertNull($this->provenanceRow($product, 'name', 'en'));
     }
@@ -111,7 +111,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $this->writer()->set($product->fresh(), 'name', 'de', 'Kinderwagen', LocalizedValueOrigin::Manual);
 
-        $this->assertSame(['uk' => 'Коляска', 'de' => 'Kinderwagen'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска', 'de' => 'Kinderwagen'], $this->storedTranslations($product, 'name'));
     }
 
     #[Test]
@@ -121,10 +121,12 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $row = DB::table('products')->where('id', $product->id)->first();
 
-        $this->assertSame('{"uk":"Коляска"}', $row->name_translations);
-        $this->assertSame('{}', $row->description_translations);
-        $this->assertSame('{}', $row->meta_title_translations);
-        $this->assertSame('{}', $row->meta_description_translations);
+        // MySQL normalises the stored text of a JSON column (`{"uk": "…"}`), so the shape is checked on
+        // the decoded value: always a JSON OBJECT (never NULL, never `[]`), with exactly these keys.
+        $this->assertSameJsonObject(['uk' => 'Коляска'], $row->name_translations);
+        $this->assertSameJsonObject([], $row->description_translations);
+        $this->assertSameJsonObject([], $row->meta_title_translations);
+        $this->assertSameJsonObject([], $row->meta_description_translations);
     }
 
     // ---------------------------------------------------------------
@@ -162,7 +164,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $result = $this->writer()->set($product, 'description', 'ru', '<p>Описание</p>', LocalizedValueOrigin::Manual);
 
         $this->assertTrue($result->projectionChanged);
-        $this->assertSame(['ru' => '<p>Описание</p>'], $this->storedTranslations($product, 'description'));
+        $this->assertSameMap(['ru' => '<p>Описание</p>'], $this->storedTranslations($product, 'description'));
         $this->assertSame('<p>Описание</p>', $this->storedProjection($product, 'description'));
     }
 
@@ -176,7 +178,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $this->assertSame(LocalizedValueWriteResult::Deleted, $result->status);
         $this->assertTrue($result->projectionChanged);
-        $this->assertSame(['ru' => 'Коляска RU'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['ru' => 'Коляска RU'], $this->storedTranslations($product, 'name'));
         $this->assertSame('Коляска RU', $this->storedProjection($product, 'name'));
         $this->assertNull($this->provenanceRow($product, 'name', 'uk'));
     }
@@ -189,7 +191,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->assertRejected(LocalizedValueException::PROJECTION_WOULD_BE_EMPTY, fn () => $this->writer()->clear($product, 'name', 'uk'));
         $this->assertRejected(LocalizedValueException::PROJECTION_WOULD_BE_EMPTY, fn () => $this->writer()->set($product, 'name', 'uk', '   ', LocalizedValueOrigin::Manual));
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
         $this->assertSame('Коляска', $this->storedProjection($product, 'name'));
         $this->assertNotNull($this->provenanceRow($product, 'name', 'uk'));
     }
@@ -201,7 +203,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $this->writer()->clear($product, 'meta_title', 'uk');
 
-        $this->assertSame([], $this->storedTranslations($product, 'meta_title'));
+        $this->assertSameMap([], $this->storedTranslations($product, 'meta_title'));
         $this->assertNull($this->storedProjection($product, 'meta_title'));
     }
 
@@ -237,7 +239,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
             // expected
         }
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
         $this->assertSame('Коляска', $this->storedProjection($product, 'name'));
     }
 
@@ -257,11 +259,11 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->writer()->set($first, 'name', 'ru', 'Русский', LocalizedValueOrigin::Manual);
         $this->writer()->set($second, 'name', 'en', 'English', LocalizedValueOrigin::Manual);
 
-        $this->assertSame(
+        $this->assertSameMap(
             ['uk' => 'Коляска', 'ru' => 'Русский', 'en' => 'English'],
             $this->storedTranslations($product, 'name'),
         );
-        $this->assertSame(['uk' => 'Коляска', 'ru' => 'Русский', 'en' => 'English'], $second->name_translations);
+        $this->assertSameMap(['uk' => 'Коляска', 'ru' => 'Русский', 'en' => 'English'], $second->name_translations);
         $this->assertSame(1, $this->provenanceCountFor($product, 'name', 'ru'));
         $this->assertSame(1, $this->provenanceCountFor($product, 'name', 'en'));
     }
@@ -284,7 +286,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
 
         $this->writer()->set($stale, 'name', 'ru', 'Русский', LocalizedValueOrigin::Manual);
 
-        $this->assertSame(['uk' => 'Коляска', 'ru' => 'Русский', 'de' => 'Von woanders'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска', 'ru' => 'Русский', 'de' => 'Von woanders'], $this->storedTranslations($product, 'name'));
     }
 
     // ---------------------------------------------------------------
@@ -348,7 +350,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->assertRejected(LocalizedValueException::INVALID_SOURCE_LOCALE, fn () => $this->writer()->set($product, 'name', 'ru', 'X', LocalizedValueOrigin::Manual, sourceLocale: 'ru'));
         $this->assertRejected(LocalizedValueException::UNSUPPORTED_LOCALE, fn () => $this->writer()->set($product, 'name', 'ru', 'X', LocalizedValueOrigin::Manual, sourceLocale: 'xx'));
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
     }
 
     #[Test]
@@ -420,7 +422,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $this->assertRejected(LocalizedValueException::WORKSPACE_MISMATCH, fn () => $this->writer()->set($product, 'name', 'ru', 'Русский', LocalizedValueOrigin::Manual, workspaceId: $other->id));
         $this->assertRejected(LocalizedValueException::WORKSPACE_MISMATCH, fn () => $this->writer()->clear($product, 'name', 'uk', workspaceId: $other->id));
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
         $this->assertSame(0, ProductLocalizedValueProvenance::withoutWorkspaceScope()->where('workspace_id', $other->id)->count());
     }
 
@@ -518,10 +520,10 @@ final class ProductLocalizedValueWriterTest extends TestCase
             'meta_description' => 'SEO description',
         ]);
 
-        $this->assertSame(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
-        $this->assertSame(['uk' => '<p>Опис</p>'], $this->storedTranslations($product, 'description'));
-        $this->assertSame(['uk' => 'SEO title'], $this->storedTranslations($product, 'meta_title'));
-        $this->assertSame(['uk' => 'SEO description'], $this->storedTranslations($product, 'meta_description'));
+        $this->assertSameMap(['uk' => 'Коляска'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => '<p>Опис</p>'], $this->storedTranslations($product, 'description'));
+        $this->assertSameMap(['uk' => 'SEO title'], $this->storedTranslations($product, 'meta_title'));
+        $this->assertSameMap(['uk' => 'SEO description'], $this->storedTranslations($product, 'meta_description'));
 
         foreach (LocalizedProductField::values() as $field) {
             $row = $this->provenanceRow($product, $field, 'uk');
@@ -541,7 +543,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $product->name = 'Переписана назва';
         $product->save();
 
-        $this->assertSame(['uk' => 'Переписана назва', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Переписана назва', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
         $this->assertSame('Переписана назва', $this->storedProjection($product, 'name'));
         $this->assertSame(LocalizedValueOrigin::Manual, $this->provenanceRow($product, 'name', 'uk')->origin);
     }
@@ -557,7 +559,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $stale->name = 'З застарілої копії';
         $stale->save();
 
-        $this->assertSame(['uk' => 'З застарілої копії', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'З застарілої копії', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
     }
 
     #[Test]
@@ -569,7 +571,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $product->description = null;
         $product->save();
 
-        $this->assertSame(['ru' => '<p>Описание</p>'], $this->storedTranslations($product, 'description'));
+        $this->assertSameMap(['ru' => '<p>Описание</p>'], $this->storedTranslations($product, 'description'));
         $this->assertNull($this->provenanceRow($product, 'description', 'uk'));
         // The projection falls back to the first non-empty locale, as for any other write.
         $this->assertSame('<p>Описание</p>', $this->storedProjection($product, 'description'));
@@ -578,7 +580,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $other->description = null;
         $other->save();
 
-        $this->assertSame([], $this->storedTranslations($other, 'description'));
+        $this->assertSameMap([], $this->storedTranslations($other, 'description'));
         $this->assertNull($this->storedProjection($other, 'description'));
     }
 
@@ -592,7 +594,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $product->unit = 'кг';
         $product->save();
 
-        $this->assertSame(['uk' => 'Коляска', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Коляска', 'ru' => 'Русский'], $this->storedTranslations($product, 'name'));
         $this->assertEquals($before, DB::table('product_localized_value_provenance')->orderBy('id')->get()->toArray());
     }
 
@@ -656,7 +658,7 @@ final class ProductLocalizedValueWriterTest extends TestCase
         $product->name = 'Після помилки';
         $product->save();
 
-        $this->assertSame(['uk' => 'Після помилки'], $this->storedTranslations($product, 'name'));
+        $this->assertSameMap(['uk' => 'Після помилки'], $this->storedTranslations($product, 'name'));
     }
 
     #[Test]

@@ -33,8 +33,12 @@ use Tests\TestCase;
  * Classification of every getLocale() in ProductWorkspaceFieldEditor and ProductCompletenessService:
  *  - content   -> read/write key of a stored value, completeness  => ContentLocaleResolver
  *  - interface -> labels the user reads                           => unchanged
+ *
+ * The interface language is part of what each test sets up: every test calls app()->setLocale()
+ * itself and never relies on the ambient value (APP_LOCALE of the environment can be any language).
+ * tearDown() puts the configured language back.
  */
-final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
+class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
 {
     use CreatesLocalizedProductFixtures;
     use RefreshDatabase;
@@ -130,10 +134,14 @@ final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
         );
     }
 
+    /** @return array<string, mixed> key-sorted: the database decides the key order of a JSON object */
     private function storedMap(Product $product, FieldBinding $binding): array
     {
-        return ProductFieldValue::withoutWorkspaceScope()
+        $map = (array) ProductFieldValue::withoutWorkspaceScope()
             ->where('product_id', $product->id)->where('field_binding_id', $binding->id)->sole()->value_jsonb;
+        ksort($map, SORT_STRING);
+
+        return $map;
     }
 
     #[Test]
@@ -163,7 +171,7 @@ final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
         $counts = $editor->apply($product, $state);
 
         $this->assertSame(1, $counts['changed']);
-        $this->assertSame(['uk' => 'Нове значення', 'ru' => 'Рус'], $this->storedMap($product, $binding));
+        $this->assertSameMap(['uk' => 'Нове значення', 'ru' => 'Рус'], $this->storedMap($product, $binding));
     }
 
     #[Test]
@@ -180,7 +188,7 @@ final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
         app()->setLocale('en');
         $editor->apply($product, $state);
 
-        $this->assertSame(['uk' => 'Збережено'], $this->storedMap($product, $binding));
+        $this->assertSameMap(['uk' => 'Збережено'], $this->storedMap($product, $binding));
     }
 
     #[Test]
@@ -196,7 +204,7 @@ final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
 
         $state['values']['product'][$binding->id] = 'Оновлено';
         $editor->apply($product, $state);
-        $this->assertSame(['uk' => 'Укр', 'ru' => 'Оновлено'], $this->storedMap($product, $binding));
+        $this->assertSameMap(['uk' => 'Укр', 'ru' => 'Оновлено'], $this->storedMap($product, $binding));
     }
 
     #[Test]
@@ -261,6 +269,9 @@ final class ContentLocaleIsNotInterfaceLocaleTest extends TestCase
     {
         [$workspace, $product, $binding] = $this->fixture(useDefaultWorkspace: true);
         $this->storeValue($workspace, $product, $binding, ['ru' => 'Тільки російською']);
+        // The ambient interface language is set explicitly (it is neither of the two label languages
+        // asked for below), whatever APP_LOCALE of the environment is.
+        app()->setLocale('en');
         $service = app(ProductListDataStateService::class);
 
         $ukrainian = $service->summarizeForProducts(collect([$product]), 'uk')[$product->id];

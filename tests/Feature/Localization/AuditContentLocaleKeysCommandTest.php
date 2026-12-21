@@ -23,7 +23,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\CreatesLocalizedProductFixtures;
 use Tests\TestCase;
 
-final class AuditContentLocaleKeysCommandTest extends TestCase
+class AuditContentLocaleKeysCommandTest extends TestCase
 {
     use CreatesLocalizedProductFixtures;
     use RefreshDatabase;
@@ -119,10 +119,13 @@ final class AuditContentLocaleKeysCommandTest extends TestCase
 
     private int $lastExit = 0;
 
-    /** @return array<string, mixed> */
+    /** @return array<string, mixed> key-sorted: the database decides the key order of a JSON object */
     private function map(ProductFieldValue|VariantFieldValue $row): array
     {
-        return (array) $row->fresh()->value_jsonb;
+        $map = (array) $row->fresh()->value_jsonb;
+        ksort($map, SORT_STRING);
+
+        return $map;
     }
 
     private function dump(): string
@@ -180,11 +183,11 @@ final class AuditContentLocaleKeysCommandTest extends TestCase
 
         $output = $this->audit(['--apply-map' => 'en:uk']);
 
-        $this->assertSame(['uk' => 'Only English'], $this->map($onlyEn));
-        $this->assertSame(['uk' => 'English'], $this->map($emptyUk));
-        $this->assertSame(['en' => 'English', 'uk' => 'Ukrainian'], $this->map($conflict), 'A conflicting row is left exactly as it was.');
-        $this->assertSame(['uk' => 'Variant English'], $this->map($variant));
-        $this->assertSame(['uk' => 'Already fine', 'ru' => 'Рус'], $this->map($untouched));
+        $this->assertSameMap(['uk' => 'Only English'], $this->map($onlyEn));
+        $this->assertSameMap(['uk' => 'English'], $this->map($emptyUk));
+        $this->assertSameMap(['en' => 'English', 'uk' => 'Ukrainian'], $this->map($conflict), 'A conflicting row is left exactly as it was.');
+        $this->assertSameMap(['uk' => 'Variant English'], $this->map($variant));
+        $this->assertSameMap(['uk' => 'Already fine', 'ru' => 'Рус'], $this->map($untouched));
         $this->assertStringContainsString('1 conflict(s)', $output);
         $this->assertStringContainsString((string) $conflict->id, $output);
         $this->assertMatchesRegularExpression('/\|\s*en:uk\s*\|\s*3\s*\|/', $output);
@@ -214,7 +217,7 @@ final class AuditContentLocaleKeysCommandTest extends TestCase
         $output = $this->audit(['--apply-map' => 'en:uk', '--dry-run' => true]);
 
         $this->assertSame($before, $this->dump());
-        $this->assertSame(['en' => 'English'], $this->map($row));
+        $this->assertSameMap(['en' => 'English'], $this->map($row));
         $this->assertStringContainsString('DRY RUN', $output);
         $this->assertMatchesRegularExpression('/\|\s*en:uk\s*\|\s*1\s*\|/', $output);
         $this->assertStringContainsString('1 conflict(s)', $output);
@@ -229,9 +232,9 @@ final class AuditContentLocaleKeysCommandTest extends TestCase
 
         $this->audit(['--apply-map' => 'ua:uk,uk_UA:uk']);
 
-        $this->assertSame(['uk' => 'Українською'], $this->map($ua));
-        $this->assertSame(['uk' => 'З локалі'], $this->map($ukUa));
-        $this->assertSame(['en' => 'Stays'], $this->map($other), 'Only the keys named in the map are touched.');
+        $this->assertSameMap(['uk' => 'Українською'], $this->map($ua));
+        $this->assertSameMap(['uk' => 'З локалі'], $this->map($ukUa));
+        $this->assertSameMap(['en' => 'Stays'], $this->map($other), 'Only the keys named in the map are touched.');
     }
 
     #[Test]
@@ -246,7 +249,7 @@ final class AuditContentLocaleKeysCommandTest extends TestCase
             $this->assertSame($before, $this->dump(), $map);
         }
 
-        $this->assertSame(['en' => 'English'], $this->map($row));
+        $this->assertSameMap(['en' => 'English'], $this->map($row));
     }
 
     #[Test]
