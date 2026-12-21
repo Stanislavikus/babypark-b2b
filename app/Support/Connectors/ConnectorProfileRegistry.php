@@ -26,6 +26,14 @@ class ConnectorProfileRegistry
         $this->profiles = $this->parseProfiles($profilesConfig ?? config('connectors.profiles', []));
     }
 
+    /**
+     * @return list<string>
+     */
+    public function registeredProfileCodes(): array
+    {
+        return array_keys($this->profiles);
+    }
+
     public function profileDefinition(string $profileCode): ConnectorProfileDefinition
     {
         if (! isset($this->profiles[$profileCode])) {

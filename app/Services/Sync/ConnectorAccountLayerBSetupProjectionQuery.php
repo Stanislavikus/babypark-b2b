@@ -5,9 +5,14 @@ namespace App\Services\Sync;
 use App\Models\ConnectorAccount;
 use App\Support\Connectors\ConnectorAccountLayerBSetupEligibilityProjection;
 use App\Support\Connectors\ConnectorAccountLayerBSetupProjection;
+use App\Support\Connectors\ConnectorProfileRegistry;
 
 final class ConnectorAccountLayerBSetupProjectionQuery
 {
+    public function __construct(
+        private readonly ConnectorProfileRegistry $profileRegistry,
+    ) {}
+
     public function resolve(string $workspaceId, string $connectorAccountId): ?ConnectorAccountLayerBSetupProjection
     {
         $account = ConnectorAccount::withoutWorkspaceScope()
@@ -62,9 +67,16 @@ final class ConnectorAccountLayerBSetupProjectionQuery
      */
     public function listEligibilityForWorkspace(string $workspaceId): array
     {
+        $registeredProfileCodes = $this->profileRegistry->registeredProfileCodes();
+
+        if ($registeredProfileCodes === []) {
+            return [];
+        }
+
         return ConnectorAccount::withoutWorkspaceScope()
             ->select(ConnectorAccountLayerBSetupEligibilityProjection::selectColumns())
             ->where('workspace_id', $workspaceId)
+            ->whereIn('auth_profile', $registeredProfileCodes)
             ->with('connectorDefinition:id,name,code')
             ->orderBy('name')
             ->get()

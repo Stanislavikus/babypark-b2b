@@ -24,6 +24,17 @@ use Tests\TestCase;
 class ConnectorProfileRegistryTest extends TestCase
 {
     #[Test]
+    public function registered_profile_codes_lists_configured_profiles(): void
+    {
+        $registry = app(ConnectorProfileRegistry::class);
+
+        $this->assertSame(
+            ['adobe_commerce_paas_oauth1_integration'],
+            $registry->registeredProfileCodes(),
+        );
+    }
+
+    #[Test]
     public function resolves_known_enabled_profile_to_definition_and_adapter(): void
     {
         $registry = app(ConnectorProfileRegistry::class);

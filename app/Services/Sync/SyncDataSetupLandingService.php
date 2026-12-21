@@ -104,9 +104,13 @@ final class SyncDataSetupLandingService
         $targets = [];
 
         foreach ($this->projectionQuery->listEligibilityForWorkspace($workspace->id) as $eligibilityProjection) {
-            $setupVisible = $canSetup && $this->targetEligibility->isEligible($eligibilityProjection);
-            $previewVisible = $canPreview && $this->targetEligibility->isPreviewEligible($eligibilityProjection);
-            $liveVisible = $canLive && $this->targetEligibility->isLiveEligible($eligibilityProjection);
+            try {
+                $setupVisible = $canSetup && $this->targetEligibility->isEligible($eligibilityProjection);
+                $previewVisible = $canPreview && $this->targetEligibility->isPreviewEligible($eligibilityProjection);
+                $liveVisible = $canLive && $this->targetEligibility->isLiveEligible($eligibilityProjection);
+            } catch (ConnectorProfileNotFoundException) {
+                continue;
+            }
 
             if (! $setupVisible && ! $previewVisible && ! $liveVisible) {
                 continue;
