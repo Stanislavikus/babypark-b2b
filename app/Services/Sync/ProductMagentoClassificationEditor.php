@@ -152,9 +152,9 @@ final class ProductMagentoClassificationEditor
         $accountId = trim((string) ($data['account_id'] ?? ''));
         $account = $this->selectedAccount($product, $accountId);
 
-        $categoriesChanged = false;
+        $categoryIdsBefore = $this->effectiveCategoryIds($account, $product);
 
-        DB::transaction(function () use ($actor, $workspace, $product, $account, $data, &$categoriesChanged): void {
+        DB::transaction(function () use ($actor, $workspace, $product, $account, $data): void {
             if (($data['category_mode'] ?? null) === 'override') {
                 $this->mutationService->replaceProductCategoryOverrides(
                     $actor,
@@ -163,7 +163,6 @@ final class ProductMagentoClassificationEditor
                     $product,
                     $data['category_ids'] ?? [],
                 );
-                $categoriesChanged = true;
             } elseif (($data['category_mode'] ?? null) === 'automatic') {
                 $this->mutationService->resetProductCategoryOverrides(
                     $actor,
@@ -171,7 +170,6 @@ final class ProductMagentoClassificationEditor
                     $account,
                     $product,
                 );
-                $categoriesChanged = true;
             } else {
                 throw new AuthorizationException('Invalid Magento category mode.');
             }
@@ -218,11 +216,24 @@ final class ProductMagentoClassificationEditor
             }
         });
 
-        if ($categoriesChanged) {
+        // Odoo status write-back is scheduled only when the effective Magento categories really changed.
+        // scheduleIfEligible() never throws, so a write-back problem cannot undo this save.
+        if ($categoryIdsBefore !== $this->effectiveCategoryIds($account, $product)) {
             app(OdooPushStatusScheduler::class)->scheduleIfEligible($product);
         }
 
         return $this->readService->resolve($account, $product->fresh());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function effectiveCategoryIds(ConnectorAccount $account, Product $product): array
+    {
+        return array_values(array_map(
+            static fn ($id): string => (string) $id,
+            $this->readService->resolve($account, $product->fresh() ?? $product)->externalCategoryIds,
+        ));
     }
 
     private function selectedAccount(Product $product, string $accountId): ConnectorAccount

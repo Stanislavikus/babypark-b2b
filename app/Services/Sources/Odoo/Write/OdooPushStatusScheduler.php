@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
+use Throwable;
 
 final class OdooPushStatusScheduler
 {
@@ -16,7 +17,20 @@ final class OdooPushStatusScheduler
         private readonly OdooWriteBackGate $gate,
     ) {}
 
+    /**
+     * Never throws: Odoo status write-back must not break Magento export or classification saves.
+     * Any Throwable is reported and swallowed here so every call site stays unchanged.
+     */
     public function scheduleIfEligible(int|Product $product): void
+    {
+        try {
+            $this->schedule($product);
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function schedule(int|Product $product): void
     {
         $product = $product instanceof Product
             ? $product

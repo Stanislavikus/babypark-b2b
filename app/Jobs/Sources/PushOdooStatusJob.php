@@ -41,8 +41,9 @@ final class PushOdooStatusJob implements ShouldBeUnique, ShouldQueue
 
         try {
             $statusWriter->pushAutomated($product);
-        } catch (Throwable) {
-            // Isolated from Magento export / classification flows.
+        } catch (Throwable $exception) {
+            // Isolated from Magento export / classification flows: reported, never rethrown, no extra retries.
+            report($exception);
         }
     }
 }
