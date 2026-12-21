@@ -197,9 +197,16 @@ class OdooNewProductsQueue extends Page implements HasTable
                 ->disabled(fn (SourceRecord $record): bool => $record->conflict_code !== null)
                 ->tooltip(fn (SourceRecord $record): ?string => $record->conflict_code !== null ? __('odoo.intake.errors.conflict_blocks_create') : null)
                 ->form([
-                    TextInput::make('name')->required()->default(fn (SourceRecord $record): string => (string) ($record->source_snapshot['name'] ?? '')),
-                    TextInput::make('sku')->default(fn (SourceRecord $record): ?string => $record->sku),
-                    TextInput::make('barcode_ean')->default(fn (SourceRecord $record): ?string => $record->barcode),
+                    TextInput::make('name')
+                        ->label(__('odoo.queue.fields.name'))
+                        ->required()
+                        ->default(fn (SourceRecord $record): string => (string) ($record->source_snapshot['name'] ?? '')),
+                    TextInput::make('sku')
+                        ->label(__('odoo.queue.fields.sku'))
+                        ->default(fn (SourceRecord $record): ?string => $record->sku),
+                    TextInput::make('barcode_ean')
+                        ->label(__('odoo.queue.fields.barcode_ean'))
+                        ->default(fn (SourceRecord $record): ?string => $record->barcode),
                     Select::make('category_id')
                         ->label(__('odoo.queue.fields.platform_category'))
                         ->searchable()
@@ -283,7 +290,7 @@ class OdooNewProductsQueue extends Page implements HasTable
                                 ->all();
                         }),
                     Placeholder::make('family_hint')
-                        ->label('')
+                        ->hiddenLabel()
                         ->content(__('odoo.queue.link.family_variants_hint'))
                         ->visible(fn (SourceRecord $record): bool => (int) ($record->source_snapshot['variant_count'] ?? 1) > 1),
                 ])
@@ -381,6 +388,8 @@ class OdooNewProductsQueue extends Page implements HasTable
             $actions[] = BulkAction::make('bulk_create')
                 ->label(__('odoo.queue.actions.bulk_create'))
                 ->requiresConfirmation()
+                ->modalHeading(__('odoo.queue.bulk_create.modal_heading'))
+                ->modalSubmitActionLabel(__('odoo.queue.bulk_create.modal_submit'))
                 ->modalDescription(function (Collection $records): string {
                     $total = $records->count();
                     $conflicts = $records->filter(fn (SourceRecord $r): bool => $r->conflict_code !== null)->count();
@@ -432,6 +441,8 @@ class OdooNewProductsQueue extends Page implements HasTable
             $actions[] = BulkAction::make('bulk_add_to_queue')
                 ->label(__('odoo.queue.actions.bulk_add_to_queue'))
                 ->requiresConfirmation()
+                ->modalHeading(__('odoo.queue.bulk_add_to_queue.modal_heading'))
+                ->modalSubmitActionLabel(__('odoo.queue.bulk_add_to_queue.modal_submit'))
                 ->action(function (Collection $records) use ($source, $workspace): void {
                     $user = Auth::user();
                     if (! $user instanceof User) {

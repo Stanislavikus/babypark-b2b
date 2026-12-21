@@ -81,7 +81,9 @@ final class OdooConnectionSetupService
             $accountSettings = is_array($account->settings) ? $account->settings : [];
             $accountSettings['odoo_db'] = $odooDatabase !== null && $odooDatabase !== '' ? $odooDatabase : null;
             $accountSettings['key_expires_at'] = $expires->toDateString();
-            $accountSettings['company_ids'] = $companyIds ?? [];
+            if ($companyIds !== null) {
+                $accountSettings['company_ids'] = $companyIds;
+            }
 
             $account->fill([
                 'name' => $displayName,
