@@ -259,10 +259,10 @@ class MasterProductWorkspaceFieldEditingTest extends TestCase
             ->where('product_id', $product->id)
             ->where('field_binding_id', $bindings['localized']->id)
             ->sole();
-        $this->assertSame(
-            'Локалізоване значення',
-            $localized->value_jsonb[app()->getLocale()] ?? null,
-        );
+        // The value is stored under the workspace's primary CONTENT locale, not under the
+        // interface locale (the test app runs in "en").
+        $this->assertNotSame('uk', app()->getLocale());
+        $this->assertSame(['uk' => 'Локалізоване значення'], $localized->value_jsonb);
     }
 
     #[Test]

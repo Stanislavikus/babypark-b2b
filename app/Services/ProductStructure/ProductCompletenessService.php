@@ -15,6 +15,7 @@ use App\Models\ProductTypeGroupPlacement;
 use App\Models\ProductVariant;
 use App\Models\VariantFieldValue;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Support\ProductStructure\ProductCompletenessGroupProjection;
 use App\Support\ProductStructure\ProductCompletenessProjection;
 use Illuminate\Support\Collection;
@@ -24,11 +25,16 @@ final class ProductCompletenessService
     public function __construct(
         private readonly GovernedDynamicFieldValueWriter $dynamicValueWriter,
         private readonly ProductStructureStoredValueReader $storedValueReader,
+        private readonly ContentLocaleResolver $contentLocales,
     ) {}
 
+    /**
+     * @param  ?string  $locale  CONTENT locale whose localized values count as filled; null = the
+     *                           workspace's primary content locale (never the interface language)
+     */
     public function project(Product $product, ?string $locale = null): ProductCompletenessProjection
     {
-        $locale ??= app()->getLocale();
+        $locale ??= $this->contentLocales->primary((string) $product->workspace_id);
         $product = Product::withoutWorkspaceScope()
             ->whereKey($product->id)
             ->where('workspace_id', $product->workspace_id)
@@ -91,7 +97,6 @@ final class ProductCompletenessService
      */
     public function projectMany(iterable $products, ?string $locale = null): array
     {
-        $locale ??= app()->getLocale();
         $collection = collect($products)->values();
 
         if ($collection->isEmpty()) {
@@ -104,6 +109,7 @@ final class ProductCompletenessService
         }
 
         $workspaceId = (string) $workspaceIds->first();
+        $locale ??= $this->contentLocales->primary($workspaceId);
         $productIds = $collection->pluck('id')->map(fn ($id): int => (int) $id)->all();
         $typeIds = $collection->pluck('product_type_id')->filter()->map(fn ($id): string => (string) $id)->unique()->values()->all();
 

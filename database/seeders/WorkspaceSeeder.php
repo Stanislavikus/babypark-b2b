@@ -21,9 +21,12 @@ class WorkspaceSeeder extends Seeder
             return;
         }
 
+        // The default (Babypark) workspace mirrors the production backfill: all supported
+        // content locales are enabled (docs/03-DOMAIN_MODEL.md → "Multilingual product content" §1).
         Workspace::query()->create([
             'name' => 'Babypark',
             'is_default' => true,
+            'content_locales' => array_values((array) config('content_locales.locales', [])),
         ]);
     }
 }

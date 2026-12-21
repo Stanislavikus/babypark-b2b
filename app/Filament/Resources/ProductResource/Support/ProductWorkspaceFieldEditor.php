@@ -19,6 +19,7 @@ use App\Models\ProductVariantAxis;
 use App\Models\VariantFieldValue;
 use App\Services\Fields\FieldValueWriteResult;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Services\ProductStructure\ProductOptionalGroupStateResolver;
 use App\Support\Fields\FieldLimits;
 use Filament\Forms\Components\DatePicker;
@@ -53,6 +54,7 @@ final class ProductWorkspaceFieldEditor
     public function __construct(
         private readonly GovernedDynamicFieldValueWriter $writer,
         private readonly ProductOptionalGroupStateResolver $optionalGroupStateResolver,
+        private readonly ContentLocaleResolver $contentLocales,
     ) {}
 
     public function hasEditableFields(Product $product): bool
@@ -267,7 +269,12 @@ final class ProductWorkspaceFieldEditor
      */
     private function projection(Product $product): array
     {
-        $locale = app()->getLocale();
+        // Two different things that used to share one variable:
+        //  - interface locale: language of the labels the user reads (group titles);
+        //  - content locale: the key under which a stored value is read and written. It comes from
+        //    the workspace's content settings and never from the interface language.
+        $interfaceLocale = app()->getLocale();
+        $contentLocale = $this->contentLocales->primary((string) $product->workspace_id);
         $productType = ProductType::withoutWorkspaceScope()
             ->where('workspace_id', $product->workspace_id)
             ->whereKey($product->product_type_id)
@@ -327,7 +334,7 @@ final class ProductWorkspaceFieldEditor
 
             $groups[] = [
                 'label' => (string) (
-                    $groupPlacement->attributeGroup?->localized_labels[$locale]
+                    $groupPlacement->attributeGroup?->localized_labels[$interfaceLocale]
                     ?? $groupPlacement->attributeGroup?->localized_labels['uk']
                     ?? $groupPlacement->attributeGroup?->localized_labels['en']
                     ?? $groupPlacement->attributeGroup?->code
@@ -372,7 +379,7 @@ final class ProductWorkspaceFieldEditor
 
         return [
             'product_type' => $productType,
-            'locale' => $locale,
+            'locale' => $contentLocale,
             'variants' => $variants,
             'groups' => $groups,
             'coordinates' => $coordinates,

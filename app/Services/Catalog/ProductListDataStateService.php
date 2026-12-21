@@ -18,6 +18,9 @@ final class ProductListDataStateService
 
     /**
      * @param  Collection<int, Product>  $products
+     * @param  string  $locale  INTERFACE language of the field labels in the summary. It is not passed on
+     *                          to the completeness check: which stored values count as filled is decided
+     *                          by the workspace's primary content locale.
      * @return array<int, ProductListDataStateSummary>
      */
     public function summarizeForProducts(Collection $products, string $locale = 'uk'): array
@@ -32,7 +35,7 @@ final class ProductListDataStateService
         }
 
         $mediaByProductId = $this->productMediaReadService->orderedUrlsByProductId($products);
-        $structureByProductId = $this->productCompletenessService->projectMany($products, $locale);
+        $structureByProductId = $this->productCompletenessService->projectMany($products);
         $bindingLabels = $this->bindingLabelsForProjections($structureByProductId, $locale);
 
         $summaries = [];
