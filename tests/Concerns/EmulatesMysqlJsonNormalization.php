@@ -23,6 +23,12 @@ trait EmulatesMysqlJsonNormalization
 {
     protected function emulateMysqlJsonNormalization(): void
     {
+        // The triggers are SQLite SQL. On MySQL the database normalises JSON itself, and the parent
+        // test classes already run there for real, so the emulating copies add nothing.
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-only emulation of MySQL JSON normalization; MySQL does this natively.');
+        }
+
         $targets = [
             'products' => ['name_translations', 'description_translations', 'meta_title_translations', 'meta_description_translations'],
             'product_field_values' => ['value_jsonb'],
