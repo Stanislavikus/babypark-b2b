@@ -32,7 +32,7 @@ class ManageOdooBrands extends Page
     /** @var array<string, mixed>|null */
     public ?array $data = [];
 
-    /** @var list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string}>|null */
+    /** @var list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string, not_brand: bool}>|null */
     private ?array $rows = null;
 
     /** @var array<string, string>|null */
@@ -83,9 +83,11 @@ class ManageOdooBrands extends Page
                 ->searchable()
                 ->getSearchResultsUsing(fn (string $search): array => $this->searchBrands($row['name'], $search))
                 ->options(fn (): array => $this->searchBrands($row['name'], ''))
-                ->getOptionLabelUsing(fn (?string $value): ?string => $value === OdooBrandMappingService::CREATE
-                    ? __('odoo.brands.create_option', ['name' => $row['name']])
-                    : ($this->brandOptions()[$value] ?? $value));
+                ->getOptionLabelUsing(fn (?string $value): ?string => match ($value) {
+                    OdooBrandMappingService::CREATE => __('odoo.brands.create_option', ['name' => $row['name']]),
+                    OdooBrandMappingService::NOT_BRAND => __('odoo.brands.not_brand_option'),
+                    default => $this->brandOptions()[$value] ?? $value,
+                });
         }
 
         return $schema
@@ -157,7 +159,7 @@ class ManageOdooBrands extends Page
             && app(OdooBrandMappingService::class)->canManage($user, app(WorkspaceContext::class)->current());
     }
 
-    /** @return list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string}> */
+    /** @return list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string, not_brand: bool}> */
     public function rows(): array
     {
         $source = self::source();
@@ -170,7 +172,9 @@ class ManageOdooBrands extends Page
         $state = [];
 
         foreach ($this->rows() as $row) {
-            $state['b'.$row['external_id']] = $row['brand_id'] ?? $row['suggested_brand_id'];
+            $state['b'.$row['external_id']] = $row['not_brand']
+                ? OdooBrandMappingService::NOT_BRAND
+                : ($row['brand_id'] ?? $row['suggested_brand_id']);
         }
 
         $this->form->fill(['brands' => $state]);
@@ -186,6 +190,7 @@ class ManageOdooBrands extends Page
         }
 
         $status = match (true) {
+            $row['not_brand'] => __('odoo.brands.status.not_brand'),
             $row['brand_id'] !== null => __('odoo.brands.status.confirmed'),
             $row['suggested_brand_id'] !== null => __('odoo.brands.status.suggested'),
             default => __('odoo.brands.status.missing'),
@@ -203,7 +208,10 @@ class ManageOdooBrands extends Page
             static fn (string $name): bool => $needle === '' || str_contains(mb_strtolower($name), $needle),
         );
 
-        return [OdooBrandMappingService::CREATE => __('odoo.brands.create_option', ['name' => $odooName])]
+        return [
+            OdooBrandMappingService::CREATE => __('odoo.brands.create_option', ['name' => $odooName]),
+            OdooBrandMappingService::NOT_BRAND => __('odoo.brands.not_brand_option'),
+        ]
             + array_slice($found, 0, 50, true);
     }
 

@@ -69,6 +69,7 @@ final class OdooBrandMappingTest extends TestCase
             'products' => 2,
             'brand_id' => null,
             'suggested_brand_id' => (string) $chicco->id,
+            'not_brand' => false,
         ]], $this->service()->rows($this->source));
         $this->assertSame(0, $this->service()->fillProducts($this->source));
         $this->assertNull($product->fresh()->brand_id);
@@ -141,6 +142,57 @@ final class OdooBrandMappingTest extends TestCase
         $this->assertSame(0, $this->service()->fillProducts($this->source));
         $this->assertNull($this->service()->brandIdFor($record));
         $this->assertNull($product->fresh()->brand_id);
+    }
+
+    #[Test]
+    public function a_value_that_is_not_a_brand_is_never_created_or_given_to_products(): void
+    {
+        $this->brandFixture($this->source->workspace, 'Старый');
+        $discontinued = $this->product();
+        $old = $this->product();
+        $new = $this->product();
+        $this->record(1, 767, 'Снято', $discontinued);
+        $this->record(2, 383, 'Старый', $old);
+        $this->record(3, 7, 'Medivon', $new);
+
+        Livewire::actingAs($this->manager)
+            ->test(ManageOdooBrands::class)
+            ->set('data.brands.b767', OdooBrandMappingService::NOT_BRAND)
+            ->set('data.brands.b383', OdooBrandMappingService::NOT_BRAND)
+            ->callAction('createMissing')
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertNotified(__('odoo.brands.notifications.saved', ['saved' => 3, 'filled' => 1]))
+            ->assertSet('data.brands.b767', OdooBrandMappingService::NOT_BRAND)
+            ->assertSee(__('odoo.brands.status.not_brand'))
+            ->assertDontSee(__('odoo.brands.status.suggested'))
+            ->callAction('createMissing')
+            ->call('save')
+            ->assertNotified(__('odoo.brands.notifications.saved', ['saved' => 0, 'filled' => 0]));
+
+        $this->assertFalse(Brand::withoutWorkspaceScope()->where('name', 'Снято')->exists());
+        $this->assertNull($discontinued->fresh()->brand_id);
+        $this->assertNull($old->fresh()->brand_id);
+        $this->assertSame('Medivon', $new->fresh()->brand->name);
+        $this->assertNull($this->service()->brandIdFor($this->record(4, 767, 'Снято')));
+    }
+
+    #[Test]
+    public function a_renamed_value_has_to_be_decided_again(): void
+    {
+        $workspace = $this->source->workspace;
+        $record = $this->record(1, 239, 'Модный');
+        $this->service()->confirm($this->manager, $workspace, $this->source, ['239' => OdooBrandMappingService::NOT_BRAND]);
+        $this->assertTrue($this->service()->rows($this->source)[0]['not_brand']);
+
+        $record->update(['source_snapshot' => ['brand' => 'Модный карапуз'] + $record->source_snapshot]);
+        $this->assertFalse($this->service()->rows($this->source)[0]['not_brand']);
+
+        $this->service()->confirm($this->manager, $workspace, $this->source, ['239' => OdooBrandMappingService::CREATE]);
+        $this->assertSame('Модный карапуз', SourceBrandMapping::withoutWorkspaceScope()->sole()->brand->name);
+
+        $this->service()->confirm($this->manager, $workspace, $this->source, ['239' => null]);
+        $this->assertSame(0, SourceBrandMapping::withoutWorkspaceScope()->count());
     }
 
     #[Test]

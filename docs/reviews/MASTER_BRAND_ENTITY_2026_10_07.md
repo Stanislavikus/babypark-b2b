@@ -217,7 +217,8 @@ Akeneo and Sales Layer connectors add unknown values to a Magento list during th
 Here the merchant confirms them first, because an added value is visible to the whole store.
 
 - «Додати відсутні бренди» on the option page of a field mapped to Brand lists active Brands that
-  have neither a mapping nor an equal name in Magento. Brands with active Products are preselected,
+  have neither a mapping nor an equal name in Magento. Brands with Products that are not archived are preselected
+  (drafts are transferred too),
   up to 25 per request. Transfers never add options.
 - Permissions are those of E13a (remote Magento actions) plus `manage_sync_mappings`.
 - Under the account operation lock the current options are read first, both Admin and store view
@@ -232,3 +233,15 @@ Here the merchant confirms them first, because an added value is visible to the 
   is chosen while this action runs.
 - Existing options are never renamed, reordered or deleted. Only Brand is in scope; other list
   fields need their own decision.
+
+## Amendment 2026-12-22 (3) — source values that are not brands [Proposed, effective on merge with owner OK]
+
+Source catalogues keep service notes («Снято») and common words («Комбинезон») in the brand field.
+Google Merchant Center gives the same rule: send a brand only when it is known, otherwise leave it empty.
+
+- For each source brand the merchant can choose «Не бренд». It is stored in `source_brand_mappings`
+  as a row without `brand_id`. Such a value is never suggested, never created by «Create all missing» and
+  never given to a Product, so it cannot reach a channel.
+- The decision belongs to the name it was made for. If the source renames that record, the value is
+  shown as undecided again.
+- Products that already have a Brand are not changed. The platform has no word list: the merchant decides.

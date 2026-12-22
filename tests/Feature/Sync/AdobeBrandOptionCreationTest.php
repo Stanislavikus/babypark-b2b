@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Sync;
 
+use App\Enums\ProductLifecycleStatus;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
@@ -378,18 +379,25 @@ final class AdobeBrandOptionCreationTest extends TestCase
         $unused = $this->brandFixture($this->workspace, 'Unused');
         $this->brandFixture($this->workspace, 'Chicco');
         $this->brandFixture($this->workspace, 'Closed', active: false);
-        Product::withoutWorkspaceScope()->create([
-            'workspace_id' => $this->workspace->id,
-            'onec_guid' => (string) Str::uuid(),
-            'sku' => 'M-1',
-            'name' => 'Product',
-            'brand_id' => $medivon->id,
-            'is_active' => true,
-        ]);
+
+        // A draft is sent to the channel too, an archived product is not.
+        foreach ([[$medivon, ProductLifecycleStatus::Draft], [$unused, ProductLifecycleStatus::Archived]] as [$brand, $status]) {
+            Product::withoutWorkspaceScope()->create([
+                'workspace_id' => $this->workspace->id,
+                'onec_guid' => (string) Str::uuid(),
+                'sku' => 'M-'.$status->value,
+                'name' => 'Product',
+                'brand_id' => $brand->id,
+                'lifecycle_status' => $status,
+            ]);
+        }
 
         $this->assertSame(
-            [(string) $medivon->id, (string) $unused->id],
-            array_keys(app(AdobeBrandOptionCreationService::class)->missingBrands($this->carseats, ['Chicco'])),
+            [(string) $medivon->id => 1, (string) $unused->id => 0],
+            array_map(
+                static fn (array $brand): int => $brand['products'],
+                app(AdobeBrandOptionCreationService::class)->missingBrands($this->carseats, ['Chicco']),
+            ),
         );
 
         Livewire::actingAs($this->staff)
