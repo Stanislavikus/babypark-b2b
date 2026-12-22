@@ -11,5 +11,9 @@
                 <x-filament::button type="submit">{{ __('odoo.brands.actions.save') }}</x-filament::button>
             @endif
         </form>
+
+        @if ($this->hasProductsWithNotBrands())
+            {{ $this->table }}
+        @endif
     @endif
 </x-filament-panels::page>

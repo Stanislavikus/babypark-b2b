@@ -178,6 +178,34 @@ final class OdooBrandMappingTest extends TestCase
     }
 
     #[Test]
+    public function products_that_still_have_a_not_brand_are_listed_and_not_changed(): void
+    {
+        $workspace = $this->source->workspace;
+        $wrongBrand = $this->brandFixture($workspace, 'снято');
+        $rightBrand = $this->brandFixture($workspace, 'Верес');
+        $wrong = $this->product((string) $wrongBrand->id);
+        $notLinked = $this->product((string) $wrongBrand->id);
+        $corrected = $this->product((string) $rightBrand->id);
+        $this->record(1, 767, 'Снято', $wrong);
+        $this->record(2, 767, 'Снято', $corrected);
+
+        Livewire::actingAs($this->manager)
+            ->test(ManageOdooBrands::class)
+            ->assertDontSee(__('odoo.brands.wrong_products.heading'))
+            ->set('data.brands.b767', OdooBrandMappingService::NOT_BRAND)
+            ->call('save')
+            ->assertSee(__('odoo.brands.wrong_products.heading'))
+            ->assertCanSeeTableRecords([$wrong, $notLinked])
+            ->assertCanNotSeeTableRecords([$corrected])
+            ->set('data.brands.b767', null)
+            ->call('save')
+            ->assertDontSee(__('odoo.brands.wrong_products.heading'));
+
+        $this->assertSame((string) $wrongBrand->id, $wrong->fresh()->brand_id);
+        $this->assertSame((string) $rightBrand->id, $corrected->fresh()->brand_id);
+    }
+
+    #[Test]
     public function a_renamed_value_has_to_be_decided_again(): void
     {
         $workspace = $this->source->workspace;

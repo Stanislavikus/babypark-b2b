@@ -13,6 +13,7 @@ use App\Services\Catalog\BrandManager;
 use App\Services\Sources\Odoo\Exceptions\OdooAccessDeniedException;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspacePermissions;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -168,6 +169,32 @@ final class OdooBrandMappingService
         return $brandId !== null && Brand::withoutWorkspaceScope()->whereKey($brandId)->where('is_active', true)->exists()
             ? (string) $brandId
             : null;
+    }
+
+    /**
+     * Products that still carry a brand named like a value marked as not a brand. Read only: nothing is cleared here.
+     *
+     * @return Builder<Product>
+     */
+    public function productsWithNotBrands(DataSource $source): Builder
+    {
+        $names = [];
+
+        foreach ($this->rows($source) as $row) {
+            if ($row['not_brand']) {
+                $names[$this->comparable($row['name'])] = true;
+            }
+        }
+
+        $brandIds = $names === [] ? [] : Brand::withoutWorkspaceScope()
+            ->where('workspace_id', $source->workspace_id)
+            ->get(['id', 'name'])
+            ->filter(fn (Brand $brand): bool => isset($names[$this->comparable((string) $brand->name)]))
+            ->modelKeys();
+
+        return Product::withoutWorkspaceScope()
+            ->where('workspace_id', $source->workspace_id)
+            ->whereIn('brand_id', $brandIds);
     }
 
     /** Fills linked products that have no brand yet. */

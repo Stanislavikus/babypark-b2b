@@ -245,3 +245,5 @@ Google Merchant Center gives the same rule: send a brand only when it is known, 
 - The decision belongs to the name it was made for. If the source renames that record, the value is
   shown as undecided again.
 - Products that already have a Brand are not changed. The platform has no word list: the merchant decides.
+- The Odoo brands page lists the products whose Brand has the same name as a value marked «Не бренд», whatever
+  their status or origin. The list only shows them: the merchant corrects or removes the Brand in the product.
