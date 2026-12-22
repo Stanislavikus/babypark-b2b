@@ -20,7 +20,7 @@ final class BudgetedAiGateway implements AiGateway
             ->where('workspace_id', $call->model->workspace_id)
             ->findOrFail($call->model->ai_connection_id);
 
-        $entry = $this->budget->reserve($call, $connection);
+        [$entry, $pricedModel] = $this->budget->reserve($call, $connection);
         $startedAt = hrtime(true);
 
         try {
@@ -42,7 +42,7 @@ final class BudgetedAiGateway implements AiGateway
             throw $failure;
         }
 
-        $cost = AiCost::of($call->model, $response['input_tokens'], $response['output_tokens']);
+        $cost = AiCost::of($pricedModel, $response['input_tokens'], $response['output_tokens']);
         $valid = $response['data'] !== null;
 
         $this->close($entry, $startedAt, [

@@ -16,13 +16,18 @@ use Illuminate\Support\Facades\DB;
  */
 final class AiBudgetGuard
 {
-    /** @throws AiCallFailed when the call must not be sent */
-    public function reserve(AiCall $call, AiConnection $connection): AiUsageEntry
+    /**
+     * @return array{AiUsageEntry, AiModel} the reserved row and the model as priced under the lock,
+     *                                      so the real cost is settled with the same prices as the estimate
+     *
+     * @throws AiCallFailed when the call must not be sent
+     */
+    public function reserve(AiCall $call, AiConnection $connection): array
     {
         $workspaceId = (string) $call->model->workspace_id;
         self::ensureSettings($workspaceId);
 
-        [$entry, $failure] = DB::transaction(function () use ($call, $connection, $workspaceId): array {
+        [$entry, $model, $failure] = DB::transaction(function () use ($call, $connection, $workspaceId): array {
             $settings = AiWorkspaceSettings::withoutWorkspaceScope()
                 ->where('workspace_id', $workspaceId)
                 ->lockForUpdate()
@@ -57,14 +62,14 @@ final class AiBudgetGuard
                 'request_hash' => $call->requestHash(),
             ]);
 
-            return [$entry, $failure];
+            return [$entry, $model, $failure];
         });
 
         if ($failure !== null) {
             throw new AiCallFailed($failure);
         }
 
-        return $entry;
+        return [$entry, $model];
     }
 
     /** Reserved rows count at their estimate. */

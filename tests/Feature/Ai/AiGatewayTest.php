@@ -46,6 +46,23 @@ final class AiGatewayTest extends AiTestCase
     }
 
     #[Test]
+    public function a_price_changed_after_the_call_was_built_is_used_for_the_real_cost(): void
+    {
+        $this->budget('10');
+        Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer())]);
+        $call = $this->aiCall($this->aiModel());
+        AiModel::withoutWorkspaceScope()->findOrFail($call->model->id)->update([
+            'input_price_per_mtok' => '4',
+            'output_price_per_mtok' => '20',
+        ]);
+
+        $result = app(AiGateway::class)->run($call);
+
+        $this->assertSame('0.001400', $result->costUsd);
+        $this->assertSame('0.001400', (string) AiUsageEntry::withoutWorkspaceScope()->sole()->cost_usd);
+    }
+
+    #[Test]
     public function gemini_receives_the_connection_key_and_its_thinking_tokens_are_paid(): void
     {
         $this->budget('10');

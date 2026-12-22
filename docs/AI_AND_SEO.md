@@ -7,15 +7,14 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Part | Runs in | Configured in | State (2026-12-22) |
 |---|---|---|---|
 | AI connections, models, budget, usage | Platform | «Налаштування» → «ШІ та SEO» | SEO-1a, this branch |
-| AI configurations, proposals and their human acceptance | Platform | «ШІ та SEO» | SEO-1b, next |
+| AI configurations, proposals and their human acceptance | Platform | «ШІ та SEO» | SEO-1b, starts after the audit of the existing SEO scripts is approved |
 | Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Not built: no field definitions, no transfer |
 | Keywords and search volumes | Platform | «ШІ та SEO» | Later |
-| XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Amasty SEO Toolkit | Not installed; the purchased edition must be confirmed |
+| XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
 
 There is no separate developer tab. Settings are in the section above and this table is the registry.
 
-Rule for the storefront suite: product texts belong to the platform, so templates that overwrite filled metadata stay off.
-Only one SEO suite is installed, because two suites compete for the same canonical tags and URL rewrites.
+Technical storefront SEO, Amasty included, is a separate Magento project. The platform does not depend on it.
 
 ## AI core
 
