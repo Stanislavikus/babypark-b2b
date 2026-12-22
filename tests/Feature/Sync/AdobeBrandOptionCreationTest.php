@@ -263,8 +263,8 @@ final class AdobeBrandOptionCreationTest extends TestCase
 
         $result = $this->create(
             $this->brandFixture($this->workspace, 'Medivon'),
-            $this->brandFixture($this->workspace, 'Thule'),
-            $this->brandFixture($this->workspace, 'Thule '),
+            $this->brandFixture($this->workspace, 'Baby Safe'),
+            $this->brandFixture($this->workspace, 'Baby  Safe'),
         );
 
         $this->assertSame('several_equal_options', $result->refused['Medivon']);
