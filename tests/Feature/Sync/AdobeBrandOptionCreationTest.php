@@ -96,6 +96,9 @@ final class AdobeBrandOptionCreationTest extends TestCase
 
     private bool $optionsReadable = true;
 
+    /** Runs while the new pair is being checked against Magento. */
+    private ?\Closure $whileMapping = null;
+
     private RecordingConnectorHttpTransport $transport;
 
     protected function setUp(): void
@@ -213,12 +216,64 @@ final class AdobeBrandOptionCreationTest extends TestCase
         $this->assertCount(1, $this->writes());
     }
 
+    #[Test]
+    public function a_request_magento_may_still_finish_is_not_sent_again(): void
+    {
+        $medivon = $this->brandFixture($this->workspace, 'Medivon');
+        $this->postLosesAnswer = true;
+        $this->postSaves = false;
+
+        $this->assertSame(['Medivon' => 'result_unknown'], $this->create($medivon)->refused);
+        $this->assertSame(ChannelOptionCreation::SENT, ChannelOptionCreation::withoutWorkspaceScope()->sole()->status);
+        $this->assertSame(['Medivon' => 'result_unknown'], $this->create($medivon)->refused);
+        $this->assertCount(1, $this->writes());
+
+        // Magento finished late: the value is mapped, not added twice.
+        $late = $this->options;
+        $this->options['1001'] = 'Medivon';
+        $this->assertSame(['Medivon'], $this->create($medivon)->found);
+        $this->assertCount(1, $this->writes());
+        $this->assertFalse(ChannelOptionCreation::withoutWorkspaceScope()->where('status', ChannelOptionCreation::SENT)->exists());
+
+        // Another value never appeared, so it can be sent again after the waiting time.
+        $this->options = $late;
+        $overmax = $this->brandFixture($this->workspace, 'Overmax');
+        $this->create($overmax);
+        $this->travel(AdobeBrandOptionCreationService::UNRESOLVED_MINUTES + 1)->minutes();
+        $this->postLosesAnswer = false;
+        $this->postSaves = true;
+        $this->assertSame(['Overmax'], $this->create($overmax)->created);
+        $this->assertCount(3, $this->writes());
+    }
+
+    #[Test]
+    public function a_pair_the_merchant_chooses_meanwhile_is_not_replaced(): void
+    {
+        $medivon = $this->brandFixture($this->workspace, 'Medivon');
+        $this->whileMapping = function () use ($medivon): void {
+            foreach ([$this->carseats, $this->strollers] as $mapping) {
+                FieldOptionMapping::withoutWorkspaceScope()->firstOrCreate([
+                    'workspace_id' => $this->workspace->id,
+                    'field_mapping_id' => $mapping->id,
+                    'internal_option_key' => $medivon->id,
+                ], ['external_option_value' => '994']);
+            }
+        };
+
+        $result = $this->create($medivon);
+
+        $this->assertSame(['Medivon'], $result->created);
+        $this->assertSame(0, $result->mapped);
+        $this->assertSame(['994'], $this->carseats->optionMappings()->pluck('external_option_value')->all());
+        $this->assertSame(['994'], $this->strollers->optionMappings()->pluck('external_option_value')->all());
+    }
+
     /** @return array<string, array{int, string, int}> */
     public static function refusals(): array
     {
         return [
             'no access stops the batch' => [401, 'magento_no_access', 1],
-            'server error stops the batch' => [503, 'magento_unavailable', 1],
+            'server error stops the batch' => [503, 'result_unknown', 1],
             'one rejected value does not stop others' => [400, 'magento_rejected', 2],
         ];
     }
@@ -240,7 +295,7 @@ final class AdobeBrandOptionCreationTest extends TestCase
         $this->assertCount($writes, $this->writes());
         $this->assertSame(0, FieldOptionMapping::withoutWorkspaceScope()->count());
         $this->assertSame(
-            [ChannelOptionCreation::FAILED],
+            [$reason === 'result_unknown' ? ChannelOptionCreation::SENT : ChannelOptionCreation::FAILED],
             ChannelOptionCreation::withoutWorkspaceScope()->distinct()->pluck('status')->all(),
         );
     }
@@ -461,6 +516,8 @@ final class AdobeBrandOptionCreationTest extends TestCase
             }
 
             if (str_contains($path, '/attribute-sets/')) {
+                ($this->whileMapping ?? static fn () => null)();
+
                 return $this->magentoReply([[
                     'attribute_id' => 83,
                     'attribute_code' => 'manufacturer',

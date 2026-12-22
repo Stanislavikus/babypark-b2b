@@ -17,6 +17,7 @@ use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\Command\AdobeAttributeOptionClient;
 use App\Support\Connectors\ConnectorAccountOperationLock;
+use App\Support\Sync\Exceptions\FieldOptionMappingConflictException;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -33,6 +34,9 @@ use RuntimeException;
 final class AdobeBrandOptionCreationService
 {
     public const int MAX_BRANDS = 25;
+
+    /** Magento may still finish a request after we stopped waiting, so the same value is not sent again meanwhile. */
+    public const int UNRESOLVED_MINUTES = 15;
 
     public function __construct(
         private readonly AdobeProductRemoteDeleteAuthorizationService $remoteAuthorization,
@@ -166,6 +170,7 @@ final class AdobeBrandOptionCreationService
         $sent = [];
         $sentNames = [];
         $stopped = false;
+        $unresolved = $this->unresolvedAttempts($account, $fieldKey);
 
         foreach ($brands as $brand) {
             $matches = $this->matches($brand->name, $adminLabels, $storeLabels);
@@ -179,6 +184,11 @@ final class AdobeBrandOptionCreationService
             if ($matches !== []) {
                 $found[(string) $brand->id] = $matches[0];
                 $this->journal($actor, $account, $fieldKey, $brand, ChannelOptionCreation::FOUND, $matches[0]);
+                $unresolved->get($this->normalize($brand->name))?->each->update([
+                    'status' => ChannelOptionCreation::CREATED,
+                    'reason' => null,
+                    'external_option_value' => $matches[0],
+                ]);
 
                 continue;
             }
@@ -189,11 +199,23 @@ final class AdobeBrandOptionCreationService
                 continue;
             }
 
+            $attempts = $unresolved->get($this->normalize($brand->name));
+
+            if ($attempts?->contains(static fn (ChannelOptionCreation $attempt): bool => $attempt->created_at
+                ->gt(now()->subMinutes(self::UNRESOLVED_MINUTES)))) {
+                $refused[$brand->name] = 'result_unknown';
+
+                continue;
+            }
+
             if ($stopped) {
                 $refused[$brand->name] = 'magento_unavailable';
 
                 continue;
             }
+
+            // Magento had enough time and still does not show the value.
+            $attempts?->each->update(['status' => ChannelOptionCreation::FAILED]);
 
             // Recorded before the request, so an interrupted write is never invisible.
             $entry = $this->journal($actor, $account, $fieldKey, $brand, ChannelOptionCreation::SENT);
@@ -226,12 +248,13 @@ final class AdobeBrandOptionCreationService
                     $adminLabels === null => 'result_unknown',
                     $matches !== [] => 'several_equal_options',
                     in_array($entry->http_status, [401, 403], true) => 'magento_no_access',
-                    $entry->http_status === null, $entry->http_status === 429, $entry->http_status >= 500 => 'magento_unavailable',
+                    $entry->http_status === null, $entry->http_status >= 500 => 'result_unknown',
+                    $entry->http_status === 429 => 'magento_unavailable',
                     default => 'magento_rejected',
                 };
                 $refused[$entry->label] = $reason;
                 $entry->update([
-                    'status' => $adminLabels === null ? ChannelOptionCreation::SENT : ChannelOptionCreation::FAILED,
+                    'status' => $reason === 'result_unknown' ? ChannelOptionCreation::SENT : ChannelOptionCreation::FAILED,
                     'reason' => $reason,
                 ]);
             }
@@ -241,6 +264,18 @@ final class AdobeBrandOptionCreationService
         $this->optionContext->invalidateCachedCatalogsForAccount($account->workspace_id, $account->id);
 
         return [$created, $found, $refused];
+    }
+
+    /** @return Collection<string, Collection<int, ChannelOptionCreation>> attempts without a known result, by name */
+    private function unresolvedAttempts(ConnectorAccount $account, string $fieldKey): Collection
+    {
+        return ChannelOptionCreation::withoutWorkspaceScope()
+            ->where('workspace_id', $account->workspace_id)
+            ->where('connector_account_id', $account->id)
+            ->where('external_field_key', $fieldKey)
+            ->where('status', ChannelOptionCreation::SENT)
+            ->get()
+            ->groupBy(fn (ChannelOptionCreation $attempt): string => $this->normalize($attempt->label));
     }
 
     /**
@@ -339,8 +374,11 @@ final class AdobeBrandOptionCreationService
                         $target->id,
                         $brandId,
                         $optionId,
+                        keepExisting: true,
                     );
                     $mapped++;
+                } catch (FieldOptionMappingConflictException) {
+                    // The merchant chose a pair meanwhile; it stays.
                 } catch (RuntimeException|InvalidArgumentException $exception) {
                     // The option exists in Magento now; the pair can still be confirmed by hand on the page.
                     report($exception);

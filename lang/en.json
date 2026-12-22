@@ -1404,7 +1404,7 @@
     "sync_option_mappings.create_brands.refused.magento_unavailable": "“:name”: the store did not answer, try again later.",
     "sync_option_mappings.create_brands.refused.magento_no_access": "“:name”: the store key may not change attributes.",
     "sync_option_mappings.create_brands.refused.magento_rejected": "“:name”: the store did not accept the value.",
-    "sync_option_mappings.create_brands.refused.result_unknown": "“:name”: the result is not confirmed. Repeat the action later, no duplicate will appear.",
+    "sync_option_mappings.create_brands.refused.result_unknown": "“:name”: the result is not confirmed. Repeat the action in 15 minutes, no duplicate will appear.",
     "sync_option_mappings.create_brands.refused.several_equal_options": "“:name”: the store has several equal values, map one by hand.",
     "sync_option_mappings.create_brands.refused.several_equal_brands": "“:name”: several brands on the platform have the same name.",
     "sync_option_mappings.create_brands.refused.account_busy": "“:name”: another transfer is running, try again later."

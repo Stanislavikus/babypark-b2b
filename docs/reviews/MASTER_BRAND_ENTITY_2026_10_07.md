@@ -225,7 +225,10 @@ Here the merchant confirms them first, because an added value is visible to the 
 - Each write is recorded in `channel_option_creations` before it is sent. The result is decided
   only by reading the options again, never by the write answer, so a lost answer cannot produce a
   duplicate. No answer, no access, throttling or a server error stops further writes.
+- Magento may finish a request after a timeout or a server error. If the value is not visible yet, the
+  result stays unknown and the same name is not sent again for 15 minutes; the next attempt reads the list first.
 - A confirmed option is mapped in every attribute set of the same configuration that maps this
-  field to Brand. A pair chosen by the merchant is never replaced.
+  field to Brand. A pair chosen by the merchant is never replaced, also when it
+  is chosen while this action runs.
 - Existing options are never renamed, reordered or deleted. Only Brand is in scope; other list
   fields need their own decision.

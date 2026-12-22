@@ -1565,7 +1565,7 @@
     "sync_option_mappings.create_brands.refused.magento_unavailable": "«:name»: магазин не дав відповіді, спробуйте пізніше.",
     "sync_option_mappings.create_brands.refused.magento_no_access": "«:name»: у ключа магазину немає права змінювати атрибути.",
     "sync_option_mappings.create_brands.refused.magento_rejected": "«:name»: магазин не прийняв значення.",
-    "sync_option_mappings.create_brands.refused.result_unknown": "«:name»: результат не підтверджено. Повторіть дію пізніше, дубль не з’явиться.",
+    "sync_option_mappings.create_brands.refused.result_unknown": "«:name»: результат не підтверджено. Повторіть дію через 15 хвилин, дубль не з’явиться.",
     "sync_option_mappings.create_brands.refused.several_equal_options": "«:name»: у магазині кілька однакових значень, зіставте вручну.",
     "sync_option_mappings.create_brands.refused.several_equal_brands": "«:name»: на платформі кілька брендів з однаковою назвою.",
     "sync_option_mappings.create_brands.refused.account_busy": "«:name»: зараз триває інша передача, спробуйте пізніше."

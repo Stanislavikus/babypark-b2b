@@ -23,12 +23,14 @@ final class FieldOptionMappingMutationService
         private readonly FieldDefinitionInternalOptionValidator $internalOptionValidator,
     ) {}
 
+    /** @param  bool  $keepExisting  refuse instead of replacing a pair that is already confirmed */
     public function confirm(
         ConnectorAccount $account,
         string $syncConfigurationId,
         string $fieldMappingId,
         string $internalOptionKey,
         string $externalOptionValue,
+        bool $keepExisting = false,
     ): SyncConfiguration {
         $configuration = $this->resolveConfiguration($account, $syncConfigurationId);
         $mapping = $this->bindingValidator->assertOwnedMapping($configuration, $fieldMappingId);
@@ -57,7 +59,7 @@ final class FieldOptionMappingMutationService
         return $this->mutationCoordinator->mutateLocked(
             $account,
             $syncConfigurationId,
-            function (SyncConfiguration $lockedConfiguration) use ($context, $mapping, $internalOptionKey, $externalOptionValue): void {
+            function (SyncConfiguration $lockedConfiguration) use ($context, $mapping, $internalOptionKey, $externalOptionValue, $keepExisting): void {
                 $this->assertMutationContextStillCurrent($lockedConfiguration, $context);
                 $ownedMapping = $this->bindingValidator->assertOwnedMapping($lockedConfiguration, $mapping->id);
                 $this->internalOptionValidator->validate($ownedMapping, $internalOptionKey);
@@ -68,6 +70,10 @@ final class FieldOptionMappingMutationService
                     ->first();
 
                 if ($existing !== null) {
+                    if ($keepExisting) {
+                        throw FieldOptionMappingConflictException::internalOptionAlreadyMapped($internalOptionKey);
+                    }
+
                     $existing->delete();
                 }
 
