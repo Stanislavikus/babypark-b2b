@@ -78,7 +78,7 @@ class ManageOdooBrands extends Page
         foreach ($this->rows() as $row) {
             $fields[] = Select::make('brands.b'.$row['external_id'])
                 ->label($row['name'])
-                ->helperText($this->rowHint($row))
+                ->helperText(fn (): string => $this->rowHint($row['external_id']))
                 ->placeholder(__('odoo.brands.placeholder'))
                 ->searchable()
                 ->getSearchResultsUsing(fn (string $search): array => $this->searchBrands($row['name'], $search))
@@ -176,9 +176,15 @@ class ManageOdooBrands extends Page
         $this->form->fill(['brands' => $state]);
     }
 
-    /** @param  array{products: int, brand_id: ?string, suggested_brand_id: ?string}  $row */
-    private function rowHint(array $row): string
+    /** Read when rendered, so the status is right after saving in the same request too. */
+    private function rowHint(string $externalId): string
     {
+        $row = array_column($this->rows(), null, 'external_id')[$externalId] ?? null;
+
+        if ($row === null) {
+            return '';
+        }
+
         $status = match (true) {
             $row['brand_id'] !== null => __('odoo.brands.status.confirmed'),
             $row['suggested_brand_id'] !== null => __('odoo.brands.status.suggested'),

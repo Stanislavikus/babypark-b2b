@@ -91,10 +91,15 @@ final class OdooBrandMappingTest extends TestCase
             ->test(ManageOdooBrands::class)
             ->assertSet('data.brands.b113', (string) $chicco->id)
             ->assertSet('data.brands.b7', null)
+            ->assertSee(__('odoo.brands.status.suggested'))
+            ->assertSee(__('odoo.brands.status.missing'))
             ->callAction('createMissing')
             ->call('save')
             ->assertHasNoErrors()
-            ->assertNotified(__('odoo.brands.notifications.saved', ['saved' => 2, 'filled' => 2]));
+            ->assertNotified(__('odoo.brands.notifications.saved', ['saved' => 2, 'filled' => 2]))
+            ->assertSee(__('odoo.brands.status.confirmed'))
+            ->assertDontSee(__('odoo.brands.status.suggested'))
+            ->assertDontSee(__('odoo.brands.status.missing'));
 
         $medivon = Brand::withoutWorkspaceScope()->where('name', 'Medivon')->sole();
         $this->assertSame((string) $chicco->id, $withoutBrand->fresh()->brand_id);
