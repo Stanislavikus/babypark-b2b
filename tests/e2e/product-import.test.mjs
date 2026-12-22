@@ -127,7 +127,8 @@ async function uploadAndInspect(page, filePath, fileName) {
   page.on('response', r => note('response', r.request(), r.status()));
   page.on('requestfailed', r => note('failed', r, r.failure()?.errorText));
   page.on('console', m => { if (m.type() === 'error') console.log('UPLOAD_DIAG console', m.text().slice(0, 300)); });
-  await page.locator('input[type="file"]').first().setInputFiles(filePath);
+  console.log('UPLOAD_DIAG pond ready before attach:', await page.locator('input.filepond--browser').count());
+  await page.locator('input.filepond--browser').first().setInputFiles(filePath);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspectButton = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });

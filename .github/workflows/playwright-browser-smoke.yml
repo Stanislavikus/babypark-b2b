@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         server: [builtin, fpm]
-        attempt: [1, 2, 3, 4]
+        attempt: [1, 2, 3, 4, 5]
     services:
       mysql:
         image: mysql:8.0
@@ -101,6 +101,7 @@ jobs:
           test -s test-results/browser-smoke/fixture.json
 
       - name: Diagnose server
+        timeout-minutes: 14
         env:
           SERVER_KIND: ${{ matrix.server }}
         run: |
@@ -109,7 +110,7 @@ jobs:
           sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p
           ulimit -c unlimited
           if [ "$SERVER_KIND" = builtin ]; then
-            (PHP_CLI_SERVER_WORKERS=1 php -S 127.0.0.1:18767 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/server.log 2>&1; echo "SERVER_EXIT_CODE=$? at $(date -u +%T)" > /tmp/server-exit) &
+            (cd public && php -S 127.0.0.1:18767 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/server.log 2>&1; echo "SERVER_EXIT_CODE=$? at $(date -u +%T)" > /tmp/server-exit) &
           else
             cat > /tmp/fpm/fpm.conf <<CONF
           [global]
@@ -118,7 +119,7 @@ jobs:
           [www]
           listen = /tmp/fpm/php.sock
           pm = static
-          pm.max_children = 4
+          pm.max_children = 1
           clear_env = no
           catch_workers_output = yes
           rlimit_core = unlimited
@@ -172,4 +173,5 @@ jobs:
             echo "=== CORE $core"
             sudo gdb -batch -ex 'info registers rip' -ex 'bt 25' "$(command -v php)" "$core" 2>&1 | tail -40
           done
+          pkill -f 'php -S' || true; pkill nginx || true; pkill php-fpm || true
           exit $RESULT
