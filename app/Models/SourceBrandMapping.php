@@ -7,7 +7,10 @@ use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** Merchant-confirmed correspondence between a brand of a data source and a Master Brand. */
+/**
+ * Merchant decision about a brand value of a data source: its Master Brand, or no Brand at all
+ * when the value is not a brand (a service note, a common word).
+ */
 final class SourceBrandMapping extends Model
 {
     use BelongsToWorkspace;

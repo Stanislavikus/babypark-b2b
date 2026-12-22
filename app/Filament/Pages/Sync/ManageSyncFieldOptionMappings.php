@@ -7,6 +7,7 @@ use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sync\AdobeBrandOptionCreationService;
 use App\Services\Sync\FieldOptionMappingAuthorizationService;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
@@ -73,6 +74,8 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
 
     public bool $externalChoicesResolvable = false;
 
+    public bool $canCreateBrandOptions = false;
+
     #[Url(as: 'search')]
     public ?string $search = '';
 
@@ -84,6 +87,9 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
 
     /** @var array<string, array{internal_label: string, external_value: string, external_label: string}>|null */
     private ?array $exactMatchesCache = null;
+
+    /** @var array<string, array{name: string, products: int}>|null */
+    private ?array $missingBrandsCache = null;
 
     /** @var list<array<string, mixed>> */
     public array $displayRows = [];
@@ -265,7 +271,124 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
                 ->action(function (array $data): void {
                     $this->confirmExactMatches(array_map(strval(...), $data['internal_option_keys'] ?? []));
                 }),
+            Action::make('createMissingBrands')
+                ->label(__('sync_option_mappings.create_brands.label', ['platform' => $this->platformName]))
+                ->icon('heroicon-o-plus-circle')
+                ->visible(fn (): bool => $this->canMutate && $this->canCreateBrandOptions)
+                ->modalHeading(__('sync_option_mappings.create_brands.heading', ['platform' => $this->platformName]))
+                ->modalDescription(__('sync_option_mappings.create_brands.description', ['field' => $this->externalFieldLabel]))
+                ->modalSubmitActionLabel(__('sync_option_mappings.create_brands.submit'))
+                ->fillForm(fn (): array => ['brand_ids' => $this->suggestedBrandIds()])
+                ->schema([
+                    CheckboxList::make('brand_ids')
+                        ->label(__('sync_option_mappings.create_brands.field'))
+                        ->options(fn (): array => array_map(
+                            static fn (array $brand): string => $brand['name'],
+                            $this->missingBrands(),
+                        ))
+                        ->descriptions(fn (): array => array_map(
+                            static fn (array $brand): string => __('sync_option_mappings.create_brands.products', ['count' => $brand['products']]),
+                            $this->missingBrands(),
+                        ))
+                        ->helperText(fn (): ?string => $this->missingBrands() === []
+                            ? __('sync_option_mappings.create_brands.none')
+                            : null)
+                        ->bulkToggleable()
+                        ->maxItems(AdobeBrandOptionCreationService::MAX_BRANDS)
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    $this->createMissingBrands(array_map(strval(...), $data['brand_ids'] ?? []));
+                }),
         ];
+    }
+
+    /** @return list<string> Brands that have products, within the limit of one request */
+    private function suggestedBrandIds(): array
+    {
+        $used = array_filter($this->missingBrands(), static fn (array $brand): bool => $brand['products'] > 0);
+
+        return array_slice(array_keys($used), 0, AdobeBrandOptionCreationService::MAX_BRANDS);
+    }
+
+    /** @return array<string, array{name: string, products: int}> */
+    private function missingBrands(): array
+    {
+        if ($this->missingBrandsCache !== null) {
+            return $this->missingBrandsCache;
+        }
+
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $readModel = app(FieldOptionMappingAuthorizationService::class)->projectReadModel(
+            $user,
+            $this->resolveMappingWorkspace()->id,
+            $this->accountId,
+            $this->configurationId,
+            $this->fieldMappingId,
+        );
+
+        return $this->missingBrandsCache = app(AdobeBrandOptionCreationService::class)->missingBrands(
+            $this->fieldMapping(),
+            array_map(static fn ($choice): string => $choice->presentationLabel(), $readModel->externalChoices),
+        );
+    }
+
+    /** @param  list<string>  $brandIds */
+    private function createMissingBrands(array $brandIds): void
+    {
+        abort_unless($this->canMutate && $this->canCreateBrandOptions, 403);
+
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $workspace = $this->resolveMappingWorkspace();
+
+        try {
+            $result = app(AdobeBrandOptionCreationService::class)->create(
+                $user,
+                $workspace,
+                $this->resolveAccount($this->accountId, $workspace),
+                $this->fieldMapping(),
+                $brandIds,
+            );
+        } catch (AuthorizationException) {
+            abort(403);
+        }
+
+        $lines = [];
+
+        if ($result->found !== []) {
+            $lines[] = __('sync_option_mappings.create_brands.found', ['names' => implode(', ', $result->found)]);
+        }
+
+        foreach ($result->refused as $name => $reason) {
+            $lines[] = __('sync_option_mappings.create_brands.refused.'.$reason, ['name' => $name]);
+        }
+
+        if ($result->mapped > 0) {
+            $lines[] = __('sync_option_mappings.create_brands.next_step');
+        }
+
+        $notification = Notification::make()
+            ->title(__('sync_option_mappings.create_brands.done', ['count' => count($result->created)]))
+            ->body(implode(' ', array_map(e(...), $lines)));
+        $result->refused === [] ? $notification->success() : $notification->warning()->persistent();
+        $notification->send();
+
+        $this->missingBrandsCache = null;
+        $this->exactMatchesCache = null;
+        $this->refreshReadModel();
+    }
+
+    private function fieldMapping(): FieldMapping
+    {
+        return FieldMapping::withoutWorkspaceScope()
+            ->where('workspace_id', $this->resolveMappingWorkspace()->id)
+            ->where('sync_configuration_id', $this->configurationId)
+            ->whereKey($this->fieldMappingId)
+            ->firstOrFail();
     }
 
     /** @param  list<string>  $internalOptionKeys */
@@ -522,6 +645,12 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
         $this->externalFieldLabel = $readModel->externalFieldLabel;
         $this->externalChoicesResolvable = $readModel->externalChoicesResolvable;
         $this->mappingScopeLabel = $this->resolveMappingScopeLabel();
+        $this->canCreateBrandOptions = app(AdobeBrandOptionCreationService::class)->canCreate(
+            $user,
+            $workspace,
+            $this->resolveAccount($this->accountId, $workspace),
+            $this->fieldMapping(),
+        );
 
         $this->refreshDisplayRows($readModel);
     }
