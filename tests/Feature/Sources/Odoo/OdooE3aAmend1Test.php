@@ -28,6 +28,7 @@ use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\InteractsWithWorkspaceRbac;
@@ -177,6 +178,26 @@ final class OdooE3aAmend1Test extends TestCase
         $result = app(OdooNameWriteBackService::class)->push($membership->user, $other, $fixture['product']);
         $this->assertSame('skipped', $result->kind);
         $this->assertSame('workspace_mismatch', $result->skipReason);
+    }
+
+    #[Test]
+    public function real_resolver_builds_absolute_admin_product_url_for_status_write(): void
+    {
+        $fixture = $this->writeReadyFixture(withAdobeAccount: true);
+        URL::forceRootUrl('https://platform.example');
+        URL::forceScheme('https');
+
+        $expected = 'https://platform.example/admin/products/'.$fixture['product']->getKey();
+        $this->assertSame(
+            $expected,
+            app(OdooWriteBackSaasUrlResolver::class)->absoluteProductViewUrl($fixture['product']),
+        );
+
+        $result = app(OdooStatusWriteBackService::class)
+            ->push($fixture['user'], $fixture['workspace'], $fixture['product'], dryRun: true);
+
+        $this->assertSame('dry_run', $result->kind);
+        $this->assertSame($expected, json_decode((string) $result->message, true)['saas_url']);
     }
 
     #[Test]
