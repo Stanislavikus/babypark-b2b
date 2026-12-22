@@ -106,9 +106,7 @@ final class OdooWriteResponseNormalizer
         $status = mb_strtolower(trim((string) $row['status']));
         $reason = isset($row['reason']) && is_string($row['reason']) ? $row['reason'] : null;
         $currentName = isset($row['current_name']) && is_string($row['current_name']) ? $row['current_name'] : null;
-        $appliedValue = isset($row['applied_value']) && is_string($row['applied_value'])
-            ? $row['applied_value']
-            : (isset($row['name']) && is_string($row['name']) ? $row['name'] : null);
+        $appliedValue = isset($row['applied_name']) && is_string($row['applied_name']) ? $row['applied_name'] : null;
 
         return match ($status) {
             'applied' => new OdooWriteNormalizeResult(
@@ -147,9 +145,6 @@ final class OdooWriteResponseNormalizer
 
     private function normalizeProposedReason(?string $reason): ?string
     {
-        return match ($reason) {
-            'not_in_preparation', 'locked', 'already_applied' => $reason,
-            default => $reason,
-        };
+        return $reason;
     }
 }

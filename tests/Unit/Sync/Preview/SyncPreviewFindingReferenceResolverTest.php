@@ -205,6 +205,7 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
             SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration,
+            SyncPreviewFindingCode::PriceOwnedBySource,
             SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => [
                 'code' => $code->value,
                 'subject' => 'product-1',

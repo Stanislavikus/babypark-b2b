@@ -55,9 +55,9 @@ final class OdooWriteBackBulkAction
                 $service = app(OdooProductWriteBackService::class);
 
                 $limited = $records->take(self::MAX_SELECTED_RECORDS);
-                $appliedNames = 0;
-                $appliedStatuses = 0;
+                $accepted = ['name' => 0, 'status' => 0];
                 $skipped = 0;
+                $attention = 0;
 
                 foreach ($limited as $record) {
                     if (! $record instanceof Product) {
@@ -65,13 +65,13 @@ final class OdooWriteBackBulkAction
                     }
 
                     $pair = $service->pushAll($user, $workspace, $record, dryRun: false);
-                    foreach ($pair as $result) {
+                    foreach ($pair as $part => $result) {
                         if ($result->kind === 'skipped') {
                             $skipped++;
-                        } elseif ($result->operation?->operation->value === 'set_name') {
-                            $appliedNames++;
-                        } elseif ($result->operation?->operation->value === 'set_status') {
-                            $appliedStatuses++;
+                        } elseif ($result->isAccepted()) {
+                            $accepted[$part]++;
+                        } else {
+                            $attention++;
                         }
                     }
                 }
@@ -79,11 +79,12 @@ final class OdooWriteBackBulkAction
                 Notification::make()
                     ->title(__('odoo.products.bulk.finished_title'))
                     ->body(__('odoo.products.bulk.finished_body', [
-                        'names' => $appliedNames,
-                        'statuses' => $appliedStatuses,
+                        'names' => $accepted['name'],
+                        'statuses' => $accepted['status'],
                         'skipped' => $skipped,
+                        'attention' => $attention,
                     ]))
-                    ->success()
+                    ->status($attention === 0 ? 'success' : 'warning')
                     ->send();
             });
     }
@@ -112,11 +113,12 @@ final class OdooWriteBackBulkAction
             }
 
             $pair = $service->pushAll($user, $workspace, $record, dryRun: true);
-            foreach ($pair as $result) {
+            foreach ($pair as $part => $result) {
                 if ($result->kind === 'skipped') {
                     $skipped++;
-                } elseif ($result->kind === 'dry_run') {
+                } elseif ($part === 'name') {
                     $names++;
+                } else {
                     $statuses++;
                 }
             }

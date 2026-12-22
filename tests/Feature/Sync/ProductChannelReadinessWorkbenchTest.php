@@ -694,7 +694,29 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->callAction('addProducts', ['product_ids' => [$extra->id]])
             ->call('startMagentoTransfer')
-            ->assertNotified(__('product_channels.workbench.transfer.notifications.blocked'));
+            ->assertNotified(__('product_channels.workbench.transfer.notifications.blocked_stale'));
+    }
+
+    #[Test]
+    public function transfer_blocked_notification_messages_differ_by_reason(): void
+    {
+        $component = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $this->channelAccount()->id]);
+
+        $page = $component->instance();
+
+        $this->assertSame(
+            __('product_channels.workbench.transfer.notifications.blocked_stale'),
+            $page->transferBlockedNotificationMessage(ProductChannelTransferDisabledReason::Stale),
+        );
+        $this->assertSame(
+            __('product_channels.workbench.transfer.notifications.blocked_active_run'),
+            $page->transferBlockedNotificationMessage(ProductChannelTransferDisabledReason::ActiveRun),
+        );
+        $this->assertSame(
+            __('product_channels.workbench.transfer.notifications.blocked'),
+            $page->transferBlockedNotificationMessage(ProductChannelTransferDisabledReason::SetupBarrier),
+        );
     }
 
     private function channelAccount(): ConnectorAccount

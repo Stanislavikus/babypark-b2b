@@ -20,6 +20,8 @@ use InvalidArgumentException;
 
 final class OdooWriterConnectionSetupService
 {
+    private const string PROBE_CONFIRMED_REASON = 'one_id_per_call';
+
     public function __construct(
         private readonly OdooConnectorAccess $access,
         private readonly OdooWriteClient $writeClient,
@@ -169,6 +171,10 @@ final class OdooWriterConnectionSetupService
         ];
     }
 
+    /**
+     * Calls the write method without any card id. Odoo authorises the key first and only then
+     * answers "one id per call", so a valid key is confirmed without touching a product.
+     */
     public function probeWriter(ConnectorAccount $writer): bool
     {
         $requestId = (string) Str::uuid();
@@ -189,9 +195,7 @@ final class OdooWriterConnectionSetupService
 
         $normalized = $this->normalizer->normalize(OdooWriteClient::METHOD_SET_NAME, $call->decoded);
 
-        return in_array($normalized->outcome, [
-            OdooWriteNormalizedOutcome::Applied,
-            OdooWriteNormalizedOutcome::Unchanged,
-        ], true);
+        return $normalized->outcome === OdooWriteNormalizedOutcome::RejectedInvalid
+            && $normalized->reason === self::PROBE_CONFIRMED_REASON;
     }
 }

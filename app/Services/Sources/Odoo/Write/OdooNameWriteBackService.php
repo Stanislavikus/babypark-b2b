@@ -67,16 +67,6 @@ final class OdooNameWriteBackService
         $payload = ['name' => $intended, 'lang' => (string) config('odoo.write.lang')];
         $payloadHash = $this->hasher->hash($payload);
 
-        $lastHash = $this->operations->lastSuccessfulHash(
-            (string) $workspace->id,
-            (string) $sourceRecord->id,
-            SourceWriteOperationType::SetName,
-        );
-
-        if ($lastHash === $payloadHash) {
-            return OdooWriteBackPushResult::skipped('unchanged_payload');
-        }
-
         if ($dryRun) {
             return new OdooWriteBackPushResult('dry_run', message: $intended);
         }

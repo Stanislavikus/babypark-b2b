@@ -13,6 +13,7 @@ enum SyncPreviewFindingCode: string
     case MissingSku = 'missing_sku';
     case MissingName = 'missing_name';
     case PriceUnavailable = 'price_unavailable';
+    case PriceOwnedBySource = 'price_owned_by_source';
     case PriceConfigurationError = 'price_configuration_error';
     case AttributeSetUnconfigured = 'attribute_set_unconfigured';
     case AttributeSetInvalid = 'attribute_set_invalid';

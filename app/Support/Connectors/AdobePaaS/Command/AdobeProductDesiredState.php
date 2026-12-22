@@ -24,5 +24,6 @@ final readonly class AdobeProductDesiredState
         public array $customAttributeClearIntents = [],
         public ?float $weight = null,
         public bool $writeStatus = true,
+        public bool $forceMagentoCreateDisabledStatus = false,
     ) {}
 }

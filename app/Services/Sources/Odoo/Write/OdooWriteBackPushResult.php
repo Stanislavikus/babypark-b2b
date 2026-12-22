@@ -29,4 +29,13 @@ final readonly class OdooWriteBackPushResult
             message: $operation->reason,
         );
     }
+
+    /** Odoo now holds the value the platform wanted to send. */
+    public function isAccepted(): bool
+    {
+        return in_array($this->status, [
+            SourceWriteOperationStatus::Applied,
+            SourceWriteOperationStatus::Unchanged,
+        ], true);
+    }
 }

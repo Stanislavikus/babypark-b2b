@@ -654,6 +654,69 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $this->assertTrue($result->hasFindingCode('missing_required_field_mapping'));
     }
 
+    #[Test]
+    public function odoo_source_owned_price_without_platform_price_is_ready_and_uses_technical_create_price(): void
+    {
+        config(['adobe.magento_create_technical_price' => 0.0]);
+
+        $aggregate = $this->odooSimpleAggregateWithoutPlatformPrice(platformPrice: null);
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'kgs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('price_owned_by_source'));
+        $this->assertSame(0.0, $result->operations[0]->context['resolved_price']['effective_net_price']);
+        $this->assertSame('UAH', $result->operations[0]->context['resolved_price']['currency']);
+        $this->assertTrue($result->operations[0]->context['export_force_magento_create_disabled_status']);
+        $this->assertFalse($result->operations[0]->context['export_write_status']);
+    }
+
+    #[Test]
+    public function odoo_source_owned_price_ignores_platform_resolved_price_for_export_payload(): void
+    {
+        config(['adobe.magento_create_technical_price' => 0.0]);
+
+        $aggregate = $this->odooSimpleAggregateWithoutPlatformPrice(platformPrice: $this->makeResolvedPrice());
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'kgs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertSame(0.0, $result->operations[0]->context['resolved_price']['effective_net_price']);
+    }
+
+    #[Test]
+    public function platform_manual_product_without_price_still_emits_price_unavailable(): void
+    {
+        $aggregate = new ProductExecutionAggregate(
+            productId: 'product-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Simple Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
+                    ],
+                    resolvedPrice: null,
+                    priceResolutionStatus: PriceResolutionStatus::Unavailable->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+        );
+
+        $result = $this->planner->evaluate($aggregate, $this->snapshotWithCoreMappings(), $this->metadataFixture());
+
+        $this->assertTrue($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('price_unavailable'));
+    }
+
     public function frozen_product_classification_outranks_legacy_global_attribute_set(): void
     {
         $aggregate = $this->simpleAggregate();
@@ -830,6 +893,34 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
             imageInput: $this->emptyImageInput(),
             grossWeightKg: $grossWeightKg,
             netWeightKg: $netWeightKg,
+        );
+    }
+
+    private function odooSimpleAggregateWithoutPlatformPrice(?ResolvedPrice $platformPrice): ProductExecutionAggregate
+    {
+        return new ProductExecutionAggregate(
+            productId: 'product-odoo-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Odoo Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-ODOO-1'),
+                    ],
+                    resolvedPrice: $platformPrice,
+                    priceResolutionStatus: $platformPrice === null
+                        ? PriceResolutionStatus::Unavailable->value
+                        : PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+            dataSourceId: 'ds-odoo',
+            dataSourceType: DataSourceType::Odoo,
+            dataSourceSettings: ['connector_account_id' => 'acc-1'],
         );
     }
 

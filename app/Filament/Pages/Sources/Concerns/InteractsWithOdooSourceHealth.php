@@ -9,6 +9,7 @@ use App\Services\Sources\Odoo\OdooManualReadDispatchService;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooReconciler;
 use App\Services\Sources\Odoo\OdooSourceHealth;
+use App\Services\Sources\Odoo\OdooSourceReadFromStartService;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
@@ -19,6 +20,32 @@ use Illuminate\Support\Facades\Auth;
 trait InteractsWithOdooSourceHealth
 {
     public ?array $healthView = null;
+
+    public function dispatchReadFromStart(
+        OdooManualReadDispatchService $dispatch,
+        OdooDataSourceLocator $locator,
+        OdooSourceReadFromStartService $fromStart,
+    ): void {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+
+        if ($source === null) {
+            return;
+        }
+
+        try {
+            $dispatch->dispatchFromStart($user, $workspace, $source, $fromStart);
+            Notification::make()->title(__('odoo.health.read_from_start.queued'))->success()->send();
+            $this->refreshOdooHealth();
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+        }
+    }
 
     public function dispatchReadNow(OdooManualReadDispatchService $dispatch, OdooDataSourceLocator $locator): void
     {

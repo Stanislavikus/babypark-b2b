@@ -40,6 +40,21 @@ final class OdooWriteOperationPresenter
         return __($key) !== $key ? __($key) : $reason;
     }
 
+    public function resultLabel(OdooWriteBackPushResult $result): string
+    {
+        if ($result->operation !== null) {
+            $reason = $result->operation->status === SourceWriteOperationStatus::Proposed
+                ? $this->proposedReasonLabel($result->operation->reason)
+                : $this->reasonLabel($result->operation->reason);
+
+            return implode('. ', array_filter([$this->statusLabel($result->operation), $reason]));
+        }
+
+        $key = 'odoo.product.skipped.'.$result->skipReason;
+
+        return __($key) !== $key ? __($key) : (string) ($result->skipReason ?? $result->kind);
+    }
+
     public function proposedReasonLabel(?string $reason): ?string
     {
         if ($reason === null || $reason === '') {

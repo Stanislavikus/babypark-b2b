@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
 use App\Services\Sources\Odoo\Write\OdooStatusWriteBackService;
+use App\Services\Sources\Odoo\Write\OdooWriteOperationPresenter;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Notifications\Notification;
 
@@ -41,8 +42,8 @@ trait InteractsWithOdooWriteBackRetries
 
         Notification::make()
             ->title(__('odoo.product.notifications.retry_finished'))
-            ->body($result->skipReason ?? ($result->status?->value ?? $result->kind))
-            ->success()
+            ->body(app(OdooWriteOperationPresenter::class)->resultLabel($result))
+            ->status($result->isAccepted() ? 'success' : 'warning')
             ->send();
     }
 }

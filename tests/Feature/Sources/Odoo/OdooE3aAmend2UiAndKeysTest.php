@@ -265,7 +265,7 @@ final class OdooE3aAmend2UiAndKeysTest extends TestCase
         $readerId = (string) $ready['reader']->id;
 
         // replace the WRITE key through the real setup service (probe goes out with the new write key)
-        $this->odooTransport->pushJson(200, ['result' => ['status' => 'unchanged']]);
+        $this->odooTransport->pushJson(200, $this->probeConfirmedReply());
         $result = app(OdooWriterConnectionSetupService::class)->saveAndVerifyWriteKey(
             $this->manager,
             $this->workspace,
@@ -290,6 +290,67 @@ final class OdooE3aAmend2UiAndKeysTest extends TestCase
         $this->assertSame('ok', $check->status);
         $this->assertSame('bearer '.self::READER_KEY_1, $this->lastAuthorizationHeader());
         $this->assertStringNotContainsString(self::WRITER_KEY_2, $this->lastAuthorizationHeader());
+    }
+
+    #[Test]
+    public function only_the_one_id_per_call_reply_confirms_the_write_key(): void
+    {
+        $ready = $this->createOdooWriteReadySource([42]);
+        $setup = app(OdooWriterConnectionSetupService::class);
+
+        $this->odooTransport->pushJson(200, $this->probeConfirmedReply());
+        $this->assertTrue($setup->probeWriter($ready['writer']));
+
+        $this->odooTransport->pushJson(200, ['status' => 'rejected_invalid', 'reason' => 'name_empty']);
+        $this->assertFalse($setup->probeWriter($ready['writer']));
+
+        $this->odooTransport->pushJson(403, []);
+        $this->assertFalse($setup->probeWriter($ready['writer']), 'the read key is refused by Odoo');
+    }
+
+    #[Test]
+    public function name_is_sent_again_after_it_was_changed_back_in_odoo(): void
+    {
+        [$product, $record] = $this->linkedProduct();
+
+        $this->odooTransport->pushJson(200, ['id' => 42, 'status' => 'applied', 'reason' => null, 'applied_name' => 'Нова назва SaaS', 'replayed' => false]);
+        $this->odooTransport->pushJson(200, ['result' => [$this->odooTemplateRow('Нова назва SaaS')]]);
+        app(OdooNameWriteBackService::class)->push($this->manager, $this->workspace, $product);
+
+        $operation = SourceWriteOperation::withoutWorkspaceScope()->firstOrFail();
+        $this->assertSame(SourceWriteOperationStatus::Applied, $operation->status);
+        $this->assertSame('Нова назва SaaS', $operation->applied_value);
+
+        $record->refresh();
+        $record->source_snapshot = [...$record->source_snapshot, 'name' => 'Назва оператора'];
+        $record->save();
+
+        $this->odooTransport->pushJson(200, ['id' => 42, 'status' => 'proposed', 'reason' => 'already_applied', 'applied_name' => 'Назва оператора', 'replayed' => false]);
+        $result = app(OdooNameWriteBackService::class)->push($this->manager, $this->workspace, $product->fresh());
+
+        $this->assertSame(SourceWriteOperationStatus::Proposed, $result->status);
+        $this->assertSame('already_applied', $result->operation?->reason);
+    }
+
+    #[Test]
+    public function write_back_interface_is_translated_for_every_locale(): void
+    {
+        $sources = implode("\n", array_map(static fn (string $path): string => (string) file_get_contents(base_path($path)), [
+            'app/Services/Sources/Odoo/Write/OdooWriteOperationPresenter.php',
+            'app/Filament/Resources/ProductResource/Support/OdooWriteBackBulkAction.php',
+            'app/Filament/Resources/ProductResource/Pages/Concerns/InteractsWithOdooWriteBackRetries.php',
+            'resources/views/filament/products/odoo-write-back-panel.blade.php',
+        ]));
+        preg_match_all("/__\\('(odoo\\.[a-z_.]+)'/", $sources, $matches);
+        $this->assertGreaterThan(20, count(array_unique($matches[1])));
+
+        foreach (['uk', 'ru', 'en'] as $locale) {
+            $lines = json_decode((string) file_get_contents(lang_path($locale.'.json')), true, flags: JSON_THROW_ON_ERROR);
+
+            foreach (array_unique($matches[1]) as $key) {
+                $this->assertArrayHasKey($key, $lines, $locale.': '.$key);
+            }
+        }
     }
 
     #[Test]
@@ -452,6 +513,12 @@ final class OdooE3aAmend2UiAndKeysTest extends TestCase
             'requested_at' => now()->subHours(3)->addMinutes($minutesAfterStart),
             'completed_at' => $status === SourceWriteOperationStatus::Pending ? null : now()->subHours(3)->addMinutes($minutesAfterStart),
         ]);
+    }
+
+    /** Real reply of the Odoo module to a valid write key called without a card id (22.12.2026). */
+    private function probeConfirmedReply(): array
+    {
+        return ['id' => null, 'request_id' => null, 'status' => 'rejected_invalid', 'reason' => 'one_id_per_call'];
     }
 
     private function lastAuthorizationHeader(): string
