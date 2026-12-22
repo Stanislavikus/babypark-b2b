@@ -777,11 +777,15 @@ final class AdobeProductExportSemanticPlanner
                 'external_is_required' => $attributeMetadata?->isRequired,
             ];
 
-            if ($mapped->dataType === AttributeDataType::Select && ! $mapped->isMultiValue) {
+            // A Brand is text for a text attribute, but a Magento select needs an explicitly mapped option.
+            $usesOptionMapping = ($mapped->dataType === AttributeDataType::Select && ! $mapped->isMultiValue)
+                || ($mapped->optionKey !== null && $attributeMetadata?->frontendInput === 'select');
+
+            if ($usesOptionMapping) {
                 if ($this->isEmptyMappedValue($mapped->value)) {
                     $entry['external_value'] = null;
                 } else {
-                    $internalKey = is_string($mapped->value) ? $mapped->value : (string) $mapped->value;
+                    $internalKey = $mapped->optionKey ?? (string) $mapped->value;
                     $externalOptionValue = $this->resolveExternalOptionValue(
                         is_array($optionMappings) ? $optionMappings : [],
                         $internalKey,

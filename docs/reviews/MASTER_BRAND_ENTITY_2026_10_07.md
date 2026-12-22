@@ -192,3 +192,20 @@ No provider Brand mapping/identity table is created in this campaign.
 > **BrandRelationIsWorkspaceIsolated** — cross-workspace Product→Brand links are impossible at database and service boundaries.
 >
 > **NewBrandAssignmentRequiresActiveBrand** — new Product→Brand assignment is authorized only while the exact same-workspace Brand is active, rechecked under the governed transaction lock.
+
+## Amendment 2026-12-22 — explicit Brand correspondence [Proposed, effective on merge with owner OK]
+
+This implements the «later explicit authority decision» named above. Brand identity stays the
+UUID, and equal names are only a suggestion that the merchant confirms.
+
+- **Source → Brand.** `source_brand_mappings` stores one merchant-confirmed pair per data
+  source: external brand id (for Odoo `brand_odoo_id`) → `brand_id`. A new Brand is created
+  only when the merchant chooses it. A confirmed pair sets the Brand of new cards and fills
+  linked Products without a Brand. It never replaces a Brand that is set, never changes a
+  1C-owned Product and never assigns an inactive Brand.
+- **Brand → channel.** The merchant maps the `brand` field to a channel field by hand, for
+  example Magento `manufacturer`. No channel field is treated as Brand by its name.
+  For a text field the Brand name is sent. For a Magento `select` the existing field option
+  mapping is used, with the Brand UUID as `internal_option_key`; a Brand without a mapped option gives
+  `missing_option_mapping`, and its name is never sent as an option value.
+- The connector does not create Magento options and does not add attributes to attribute sets.

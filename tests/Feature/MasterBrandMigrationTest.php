@@ -27,6 +27,9 @@ final class MasterBrandMigrationTest extends TestCase
         Artisan::call('migrate:fresh');
         $this->seed(FieldDefinitionSeeder::class);
 
+        // source_brand_mappings references brands: roll back first.
+        (require database_path('migrations/2026_12_22_170000_create_source_brand_mappings_table.php'))->down();
+
         $this->migration = require database_path(
             'migrations/2026_10_07_160000_master_brand_entity.php'
         );

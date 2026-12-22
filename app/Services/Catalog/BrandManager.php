@@ -161,6 +161,36 @@ final class BrandManager
         });
     }
 
+    /**
+     * Applies a merchant-confirmed source correspondence. Only fills an empty Brand: a Brand that is
+     * already set, a 1C-owned Product and an inactive Brand are left as they are.
+     */
+    public function fillEmptyFromSource(Workspace $workspace, int $productId, string $brandId): bool
+    {
+        return DB::transaction(function () use ($workspace, $productId, $brandId): bool {
+            Workspace::query()->whereKey($workspace->id)->lockForUpdate()->firstOrFail();
+
+            $brand = Brand::withoutWorkspaceScope()
+                ->where('workspace_id', $workspace->id)
+                ->whereKey($brandId)
+                ->where('is_active', true)
+                ->lockForUpdate()
+                ->first();
+            $product = Product::withoutWorkspaceScope()
+                ->where('workspace_id', $workspace->id)
+                ->whereKey($productId)
+                ->whereNull('brand_id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($brand === null || $product === null || $this->isSourceOwned($product)) {
+                return false;
+            }
+
+            return $product->update(['brand_id' => $brand->id]);
+        });
+    }
+
     /** @return array<string, string> */
     public function selectableOptions(string $workspaceId, ?string $currentBrandId = null): array
     {

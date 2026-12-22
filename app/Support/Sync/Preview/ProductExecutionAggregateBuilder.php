@@ -292,7 +292,14 @@ class ProductExecutionAggregateBuilder
             isRequired: (bool) $binding->is_required,
             isMultiValue: (bool) $definition->is_multi_value,
             value: $value,
+            optionKey: $value !== null && $this->isBrandRelation($binding) ? (string) $product->brand_id : null,
         );
+    }
+
+    private function isBrandRelation(FieldBinding $binding): bool
+    {
+        return $binding->fieldDefinition?->code === 'brand'
+            && $binding->storage_path === 'products.brand_id';
     }
 
     private function resolveColumnValue(
@@ -326,9 +333,7 @@ class ProductExecutionAggregateBuilder
         Product $product,
         ?ProductVariant $variant,
     ): mixed {
-        if ($binding->fieldDefinition?->code === 'brand'
-            && $binding->storage_path === 'products.brand_id'
-        ) {
+        if ($this->isBrandRelation($binding)) {
             if ($product->brand_id === null || $product->brand === null) {
                 return null;
             }

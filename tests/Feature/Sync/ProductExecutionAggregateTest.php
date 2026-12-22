@@ -136,6 +136,7 @@ class ProductExecutionAggregateTest extends TestCase
 
         $this->assertSame('CYBEX', $aggregate->productValues[$brandBinding->id]->value);
         $this->assertNotSame((string) $brand->id, $aggregate->productValues[$brandBinding->id]->value);
+        $this->assertSame((string) $brand->id, $aggregate->productValues[$brandBinding->id]->optionKey);
     }
 
     #[Test]

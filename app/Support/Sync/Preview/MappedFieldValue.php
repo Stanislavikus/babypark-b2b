@@ -15,5 +15,7 @@ final readonly class MappedFieldValue
         public bool $isRequired,
         public bool $isMultiValue,
         public mixed $value,
+        /** Identity used for option mapping when the value itself is only a label (e.g. Brand UUID). */
+        public ?string $optionKey = null,
     ) {}
 }

@@ -51,6 +51,21 @@ final class AuthoritativeExternalOptionChoiceResolver
             ->exists();
     }
 
+    /** True for a single-choice field, even if its option list was still empty at the last discovery. */
+    public function isSingleChoiceField(ConnectorAccount $account, string $externalFieldKey): bool
+    {
+        $snapshot = $this->snapshotResolver->resolveSnapshot($account);
+
+        return $snapshot !== null
+            && ConnectorSchemaSnapshotField::withoutWorkspaceScope()
+                ->where('workspace_id', $account->workspace_id)
+                ->where('snapshot_id', $snapshot->id)
+                ->where('external_field_key', $externalFieldKey)
+                ->where('normalized_data_type', 'select')
+                ->where('is_multi_value', false)
+                ->exists();
+    }
+
     public function labelForValue(ConnectorAccount $account, string $externalFieldKey, string $value): ?string
     {
         foreach ($this->resolveChoices($account, $externalFieldKey) as $choice) {
