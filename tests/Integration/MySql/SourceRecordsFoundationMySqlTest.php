@@ -40,6 +40,11 @@ final class SourceRecordsFoundationMySqlTest extends TestCase
         $this->assertTrue(Schema::hasTable('source_records'));
         $this->assertTrue(Schema::hasTable('source_sync_cursors'));
 
+        // source_write_operations (E-3a) references source_records: roll back in reverse order.
+        Artisan::call('migrate:rollback', [
+            '--path' => 'database/migrations/2026_12_21_190000_create_source_write_operations_table.php',
+        ]);
+
         Artisan::call('migrate:rollback', [
             '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
         ]);
@@ -51,8 +56,13 @@ final class SourceRecordsFoundationMySqlTest extends TestCase
             '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
         ]);
 
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_21_190000_create_source_write_operations_table.php',
+        ]);
+
         $this->assertTrue(Schema::hasTable('source_records'));
         $this->assertTrue(Schema::hasTable('source_sync_cursors'));
+        $this->assertTrue(Schema::hasTable('source_write_operations'));
     }
 
     #[Test]

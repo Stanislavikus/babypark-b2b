@@ -1307,5 +1307,14 @@
     "magento_structure.validation.master_category_invalid": "Некорректная категория Master.",
     "magento_structure.validation.master_category_required": "Выберите категорию Master.",
     "magento_structure.validation.magento_category_missing": "Категория Magento не найдена.",
-    "magento_structure.validation.attribute_set_unavailable": "Набор атрибутов отсутствует или устарел."
+    "magento_structure.validation.attribute_set_unavailable": "Набор атрибутов отсутствует или устарел.",
+    "odoo.product.reasons.name_changed_in_odoo": "Название изменили в Odoo",
+    "odoo.product.reasons.older_state_version": "В Odoo уже более новый статус",
+    "odoo.product.reasons.saas_url_not_allowed": "Odoo не разрешает адрес этой платформы",
+    "odoo.product.reasons.name_too_long": "Название длиннее 255 символов",
+    "odoo.product.skipped.unchanged_local": "Название уже совпадает с Odoo",
+    "odoo.product.skipped.unchanged_payload": "Эти данные уже отправлены",
+    "odoo.product.skipped.prep_state": "Карточка в Odoo не «На подготовке»",
+    "odoo.product.skipped.write_disabled": "Запись в Odoo выключена",
+    "odoo.product.skipped.outside_write_scope": "Карточка не входит в разрешённые для записи"
 }

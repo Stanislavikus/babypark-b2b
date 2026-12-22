@@ -29,6 +29,14 @@
         </div>
     </form>
 
+    @if ($dataSourceId)
+        <div class="mt-6 flex flex-wrap gap-3">
+            <x-filament::button type="button" color="gray" wire:click="saveAndVerifyWriteKey">
+                {{ __('odoo.write.actions.verify_write') }}
+            </x-filament::button>
+        </div>
+    @endif
+
     @if ($replacingKey)
         <div class="mt-6 space-y-3 rounded-lg border p-4 dark:border-gray-700">
             <x-filament::input.wrapper>

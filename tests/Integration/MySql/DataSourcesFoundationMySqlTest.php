@@ -38,6 +38,11 @@ final class DataSourcesFoundationMySqlTest extends TestCase
         $this->assertTrue(Schema::hasTable('source_sync_cursors'));
         $this->assertTrue(Schema::hasColumn('products', 'data_source_id'));
 
+        // source_write_operations (E-3a) references source_records and data_sources: roll back first.
+        Artisan::call('migrate:rollback', [
+            '--path' => 'database/migrations/2026_12_21_190000_create_source_write_operations_table.php',
+        ]);
+
         Artisan::call('migrate:rollback', [
             '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
         ]);
@@ -62,10 +67,15 @@ final class DataSourcesFoundationMySqlTest extends TestCase
             '--path' => 'database/migrations/2026_12_18_220000_create_source_records_foundation.php',
         ]);
 
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_21_190000_create_source_write_operations_table.php',
+        ]);
+
         $this->assertTrue(Schema::hasTable('data_sources'));
         $this->assertTrue(Schema::hasColumn('products', 'data_source_id'));
         $this->assertTrue(Schema::hasTable('source_records'));
         $this->assertTrue(Schema::hasTable('source_sync_cursors'));
+        $this->assertTrue(Schema::hasTable('source_write_operations'));
     }
 
     #[Test]
