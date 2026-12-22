@@ -35,7 +35,7 @@ final class FieldOptionMappingEligibilityResolver
         return $this->isEligibleBindingAndDefinition($binding, $definition);
     }
 
-    /** Brand needs option mapping only when the channel field is itself a list of options. */
+    /** Brand needs option mapping only when the channel field is a single-choice list. */
     private function isEligibleBrandMapping(FieldMapping $mapping, FieldBinding $binding, FieldDefinition $definition): bool
     {
         if ($binding->status !== AttributeStatus::Active || $definition->status !== AttributeStatus::Active) {
@@ -46,7 +46,7 @@ final class FieldOptionMappingEligibilityResolver
         $account = $mapping->syncConfiguration?->connectorAccount;
 
         return $account !== null
-            && $this->externalOptionChoiceResolver->resolveChoices($account, (string) $mapping->external_field_key) !== [];
+            && $this->externalOptionChoiceResolver->isSingleChoiceField($account, (string) $mapping->external_field_key);
     }
 
     public function isEligibleBinding(FieldBinding $binding): bool

@@ -9,6 +9,7 @@ use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageSyncFieldOptionMappings;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
+use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
@@ -264,6 +265,25 @@ final class SetScopedFieldOptionMappingA2Test extends TestCase
             $other->name,
             '198',
         );
+    }
+
+    #[Test]
+    public function brand_options_added_in_magento_after_discovery_can_be_mapped(): void
+    {
+        [$account, $configuration, $mapping] = $this->dualSetScopedFixture();
+        $mapping->forceFill(['field_binding_id' => $this->productBinding('brand')->id])->save();
+        $this->brandFixture($this->workspace, 'Pink');
+        ConnectorSchemaSnapshotField::withoutWorkspaceScope()
+            ->where('external_field_key', 'c_carseats_color')
+            ->firstOrFail()
+            ->forceFill(['normalized_payload' => (object) ['options' => []]])
+            ->save();
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldOptionMappings::class, $this->optionPageParameters($account, $configuration, $mapping))
+            ->assertSuccessful()
+            ->assertSet('externalChoicesResolvable', true)
+            ->assertSee('Pink');
     }
 
     #[Test]
