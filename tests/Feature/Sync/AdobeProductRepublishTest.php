@@ -101,13 +101,16 @@ final class AdobeProductRepublishTest extends TestCase
     public function a_deleted_product_is_released_with_its_categories_and_an_audit_record(): void
     {
         [$product, $link] = $this->linkedProduct('GONE-1', '77');
-        AdobeProductCategoryAssignment::withoutWorkspaceScope()->create([
+        $assignment = AdobeProductCategoryAssignment::withoutWorkspaceScope()->create([
             'workspace_id' => $this->workspace->id,
             'connector_account_id' => $this->account->id,
             'external_record_link_id' => $link->id,
             'external_category_id' => '12',
             'state' => AdobeProductCategoryAssignmentState::cases()[0],
+            'anchor_entity_id' => '77',
+            'attempt_dispatched_at' => now(),
         ]);
+        $assignmentRow = $assignment->fresh()->getAttributes();
 
         $result = $this->prepare($product);
 
@@ -122,7 +125,7 @@ final class AdobeProductRepublishTest extends TestCase
         $this->assertSame($this->staff->id, $item->run->initiated_by_user_id);
         $this->assertSame(AdobeProductRepublishService::OPERATION, $item->findings[0]['code']);
         $this->assertSame('GONE-1', $item->findings[0]['subject']);
-        $this->assertSame('12', $item->findings[0]['context']['released_categories']);
+        $this->assertSame([$assignmentRow], json_decode($item->findings[0]['context']['released_categories'], true));
         $released = json_decode($item->findings[0]['context']['released_link'], true);
         $this->assertSame($link->id, $released['id']);
         $this->assertSame('77', $released['external_record_discriminator']);

@@ -261,10 +261,14 @@ final class AdobeProductRepublishService
                         'subject' => $link->external_identifier,
                         'context' => [
                             'released_link' => json_encode($link->getAttributes(), JSON_THROW_ON_ERROR),
-                            'released_categories' => $assignments
-                                ->where('external_record_link_id', $link->id)
-                                ->pluck('external_category_id')
-                                ->implode(','),
+                            'released_categories' => json_encode(
+                                $assignments
+                                    ->where('external_record_link_id', $link->id)
+                                    ->map(static fn (AdobeProductCategoryAssignment $assignment): array => $assignment->getAttributes())
+                                    ->values()
+                                    ->all(),
+                                JSON_THROW_ON_ERROR,
+                            ),
                         ],
                     ])->all(),
                 ]);
