@@ -7285,6 +7285,27 @@ Behavior:
 
 Deactivate/unpublish semantics in the E13 table above are unchanged.
 
+##### E13b. Explicit «send again» after remote deletion [Proposed 2026-12-22, amends E13a]
+
+A Product deleted in Magento stays linked to the old `entity_id`, so a normal transfer
+answers `linked_remote_product_missing` and never recreates it. The merchant may release
+that link with an explicit action («Підготувати до повторної передачі»), for one Product
+or for up to 50 selected Products. Practice reference: Celigo NetSuite–Shopify, where a
+deleted item is exported again only after its stored link is removed by hand.
+
+- Permissions are those of E13a. Nothing is written to Magento by this action.
+- Under the account operation lock, each link of the Product and its variants is read
+  fresh. A link is released only when the SKU is trusted known-missing **and** no Magento
+  product has the trusted `entity_id` (a renamed SKU is not a deletion).
+- Any untrusted answer, a foreign `entity_id` on the SKU, or an untrusted link leaves the
+  whole Product unchanged. Links whose Magento product still exists are kept.
+- Released `external_record_links` rows and their `adobe_product_category_assignments`
+  are removed. Their full content is kept for audit in a `SyncRunItem` finding
+  `remote_republish_prepared` in the same transaction. This replaces the E13a rule that
+  rows are retained, only for this action.
+- The next transfer creates a new Magento product and a new platform-created link. Trust
+  is never moved by SKU. Transfers themselves never release links or recreate products.
+
 **Semantic separation (frozen — Stage 3-0):**
 
 - **Active execution input:** active/sellable variants used for normal Product
