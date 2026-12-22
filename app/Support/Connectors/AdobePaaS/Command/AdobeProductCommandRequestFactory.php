@@ -245,6 +245,38 @@ final class AdobeProductCommandRequestFactory
         );
     }
 
+    public function buildGetAttributeOptions(
+        AdobePaaSRequestContext $context,
+        string $attributeCode,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        return $this->buildSignedRequest(
+            'GET',
+            $context,
+            '/V1/products/attributes/'.rawurlencode($attributeCode).'/options',
+            null,
+            $signingContext,
+        );
+    }
+
+    public function buildPostAttributeOption(
+        AdobePaaSRequestContext $context,
+        string $attributeCode,
+        string $label,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        return $this->buildSignedRequest(
+            'POST',
+            $context,
+            '/V1/products/attributes/'.rawurlencode($attributeCode).'/options',
+            json_encode(
+                ['option' => ['label' => $label, 'sort_order' => 0, 'is_default' => false]],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
+            ),
+            $signingContext,
+        );
+    }
+
     public function buildGetMediaEntry(
         AdobePaaSRequestContext $context,
         string $sku,

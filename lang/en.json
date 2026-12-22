@@ -1390,5 +1390,22 @@
     "sync_option_mappings.exact.field": "Pairs found",
     "sync_option_mappings.exact.none": "There are no new equal names.",
     "sync_option_mappings.exact.submit": "Confirm selected",
-    "sync_option_mappings.exact.done": "Values matched: :count"
+    "sync_option_mappings.exact.done": "Values matched: :count",
+    "sync_option_mappings.create_brands.label": "Add missing brands to :platform",
+    "sync_option_mappings.create_brands.heading": "Add missing brands to :platform?",
+    "sync_option_mappings.create_brands.description": "The selected brands are added to the “:field” list in the store and mapped at once for every attribute set where this field already sends the brand. Existing values are not changed or deleted.",
+    "sync_option_mappings.create_brands.field": "Brands the store does not have",
+    "sync_option_mappings.create_brands.products": "Active products: :count",
+    "sync_option_mappings.create_brands.none": "All active brands are already in the store or mapped.",
+    "sync_option_mappings.create_brands.submit": "Add selected",
+    "sync_option_mappings.create_brands.done": "Brands added: :count",
+    "sync_option_mappings.create_brands.found": "Already in the store, only mapped: :names.",
+    "sync_option_mappings.create_brands.next_step": "Refresh the readiness check and send the products.",
+    "sync_option_mappings.create_brands.refused.magento_unavailable": "“:name”: the store did not answer, try again later.",
+    "sync_option_mappings.create_brands.refused.magento_no_access": "“:name”: the store key may not change attributes.",
+    "sync_option_mappings.create_brands.refused.magento_rejected": "“:name”: the store did not accept the value.",
+    "sync_option_mappings.create_brands.refused.result_unknown": "“:name”: the result is not confirmed. Repeat the action in 15 minutes, no duplicate will appear.",
+    "sync_option_mappings.create_brands.refused.several_equal_options": "“:name”: the store has several equal values, map one by hand.",
+    "sync_option_mappings.create_brands.refused.several_equal_brands": "“:name”: several brands on the platform have the same name.",
+    "sync_option_mappings.create_brands.refused.account_busy": "“:name”: another transfer is running, try again later."
 }
