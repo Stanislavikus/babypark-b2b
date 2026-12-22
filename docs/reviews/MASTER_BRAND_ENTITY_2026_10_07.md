@@ -208,4 +208,24 @@ UUID, and equal names are only a suggestion that the merchant confirms.
   For a text field the Brand name is sent. For a Magento `select` the existing field option
   mapping is used, with the Brand UUID as `internal_option_key`; a Brand without a mapped option gives
   `missing_option_mapping`, and its name is never sent as an option value.
-- The connector does not create Magento options and does not add attributes to attribute sets.
+- The connector does not add attributes to attribute sets. It adds a missing option only by the
+  explicit action below.
+
+## Amendment 2026-12-22 (2) — add missing Brands to Magento [Proposed, effective on merge with owner OK]
+
+Akeneo and Sales Layer connectors add unknown values to a Magento list during the transfer.
+Here the merchant confirms them first, because an added value is visible to the whole store.
+
+- «Додати відсутні бренди» on the option page of a field mapped to Brand lists active Brands that
+  have neither a mapping nor an equal name in Magento. Brands with active Products are preselected,
+  up to 25 per request. Transfers never add options.
+- Permissions are those of E13a (remote Magento actions) plus `manage_sync_mappings`.
+- Under the account operation lock the current options are read first, both Admin and store view
+  labels. One option with the same name is mapped and nothing is written; several are left to the merchant.
+- Each write is recorded in `channel_option_creations` before it is sent. The result is decided
+  only by reading the options again, never by the write answer, so a lost answer cannot produce a
+  duplicate. No answer, no access, throttling or a server error stops further writes.
+- A confirmed option is mapped in every attribute set of the same configuration that maps this
+  field to Brand. A pair chosen by the merchant is never replaced.
+- Existing options are never renamed, reordered or deleted. Only Brand is in scope; other list
+  fields need their own decision.
