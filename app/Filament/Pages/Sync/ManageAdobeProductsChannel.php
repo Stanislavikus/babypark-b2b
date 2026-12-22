@@ -18,6 +18,7 @@ use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\SyncRunItem;
 use App\Models\User;
+use App\Services\Connectors\ProductExportFieldOwnershipResolver;
 use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteMerchantService;
@@ -267,6 +268,16 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         };
     }
 
+    public function transferBlockedNotificationMessage(?ProductChannelTransferDisabledReason $reason): string
+    {
+        return match ($reason) {
+            ProductChannelTransferDisabledReason::Stale,
+            ProductChannelTransferDisabledReason::NotChecked => __('product_channels.workbench.transfer.notifications.blocked_stale'),
+            ProductChannelTransferDisabledReason::ActiveRun => __('product_channels.workbench.transfer.notifications.blocked_active_run'),
+            default => __('product_channels.workbench.transfer.notifications.blocked'),
+        };
+    }
+
     public function readinessCheckDisabledTooltip(): ?string
     {
         if ($this->readinessCanStartPreview && ! $this->readinessPollActive) {
@@ -322,12 +333,11 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         if (! $workbench->canTransfer) {
             $reason = ProductChannelTransferDisabledReason::tryFrom((string) $workbench->transferDisabledReason?->value);
-            $body = $this->transferDisabledTooltip();
 
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
-                ->body($body !== null && $body !== '' ? $body : null)
+                ->title($this->transferBlockedNotificationMessage($reason))
+                ->body($this->transferDisabledTooltip())
                 ->send();
             $this->refreshChannelState($user);
 
@@ -342,12 +352,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                 ->title(__('product_channels.workbench.transfer.notifications.started'))
                 ->send();
         } elseif ($result === AdobeProductsExportRunStartResult::Blocked) {
-            $body = $this->transferDisabledTooltip();
+            $reason = ProductChannelTransferDisabledReason::tryFrom((string) $this->readinessTransferDisabledReason);
 
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
-                ->body($body !== null && $body !== '' ? $body : null)
+                ->title($this->transferBlockedNotificationMessage($reason))
+                ->body($this->transferDisabledTooltip())
                 ->send();
         }
 
@@ -374,7 +384,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         if ($this->configurationId === null || $this->readinessDisplayedRunId === null) {
             Notification::make()
                 ->warning()
-                ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                ->title($this->transferBlockedNotificationMessage(ProductChannelTransferDisabledReason::NotChecked))
                 ->send();
 
             return;
@@ -1585,13 +1595,44 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $selectedIds,
         );
 
-        return __('product_channels.workbench.transfer.selected.confirm_body', [
+        $body = __('product_channels.workbench.transfer.selected.confirm_body', [
             'selected' => $summary->selected,
             'ready' => $summary->transferable,
             'trust' => $summary->skippedNeedsTrust,
             'inactive' => $summary->skippedInactive,
             'skipped' => $summary->skippedNotReady,
         ]);
+
+        if ($this->selectedProductsIncludeSourceOwnedExportPrice($selectedIds)) {
+            $body .= ' '.__('product_channels.workbench.transfer.selected.price_owned_by_source_note');
+        }
+
+        return $body;
+    }
+
+    /**
+     * @param  list<int|string>  $productIds
+     */
+    private function selectedProductsIncludeSourceOwnedExportPrice(array $productIds): bool
+    {
+        if ($productIds === []) {
+            return false;
+        }
+
+        $resolver = app(ProductExportFieldOwnershipResolver::class);
+
+        $products = Product::withoutWorkspaceScope()
+            ->whereIn('id', $productIds)
+            ->with('dataSource')
+            ->get();
+
+        foreach ($products as $product) {
+            if (! $resolver->platformWrites($product, 'price')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, Action> */

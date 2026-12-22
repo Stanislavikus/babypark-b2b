@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\DataSourceType;
 use App\Enums\MediaRole;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
@@ -789,7 +790,7 @@ class ProductResource extends Resource
     {
         return $schema
             ->components([
-                Section::make('Основне (з 1С)')->schema([
+                Section::make(fn (?Product $record): string => self::primaryIdentitySectionLabel($record))->schema([
                     TextEntry::make('sku')->label('Артикул'),
                     TextEntry::make('variant_ean')
                         ->label('EAN')
@@ -2066,6 +2067,23 @@ class ProductResource extends Resource
         }
 
         return ManageAdobeProductsChannel::getUrl(['account' => $accountId]);
+    }
+
+    public static function primaryIdentitySectionLabel(?Product $record): string
+    {
+        if ($record !== null && filled($record->onec_guid)) {
+            return __('products.sections.primary_onec');
+        }
+
+        if ($record !== null && $record->data_source_id !== null) {
+            $record->loadMissing('dataSource');
+
+            if ($record->dataSource?->type === DataSourceType::Odoo) {
+                return __('products.sections.primary_odoo');
+            }
+        }
+
+        return __('products.sections.primary');
     }
 
     private static function isSourceOwned(?Product $record): bool

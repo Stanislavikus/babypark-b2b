@@ -151,6 +151,38 @@ final class SourceCursorStore
         }, self::TRANSACTION_ATTEMPTS);
     }
 
+    public function resetReadPagination(DataSource $dataSource, string $scope): void
+    {
+        DB::transaction(function () use ($dataSource, $scope): void {
+            $this->ensureRowExists($dataSource, $scope);
+            $row = $this->lockScopedRow($dataSource, $scope);
+
+            if ($row === null) {
+                return;
+            }
+
+            if (
+                $row->lock_token !== null
+                && $row->locked_until !== null
+                && $row->locked_until->isFuture()
+            ) {
+                return;
+            }
+
+            $row->fill([
+                'cursor' => null,
+                'lock_token' => null,
+                'locked_until' => null,
+            ]);
+
+            if ($row->state !== SourceSyncCursorState::AuthFailed) {
+                $row->state = SourceSyncCursorState::Idle;
+            }
+
+            $row->save();
+        }, self::TRANSACTION_ATTEMPTS);
+    }
+
     public function resume(DataSource $dataSource, string $scope): void
     {
         DB::transaction(function () use ($dataSource, $scope): void {

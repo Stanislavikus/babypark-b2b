@@ -7,6 +7,7 @@ use App\Enums\SourceSyncCursorState;
 use App\Jobs\Sources\OdooReadJob;
 use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
+use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooReconciler;
@@ -375,7 +376,11 @@ final class OdooAmend1SupplementTest extends TestCase
             'last_error_message' => 'test',
         ]);
 
-        (new OdooReadJob((string) $source->id))->handle(app(OdooProductReader::class), app(OdooCategoryReader::class));
+        (new OdooReadJob((string) $source->id))->handle(
+            app(OdooProductReader::class),
+            app(OdooCategoryReader::class),
+            app(OdooAutoIntakeService::class),
+        );
 
         $this->assertSame([], $this->odooTransport->recorded);
     }

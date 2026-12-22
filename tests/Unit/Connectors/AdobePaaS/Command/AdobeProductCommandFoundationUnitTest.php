@@ -59,6 +59,52 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
     }
 
     #[Test]
+    public function post_body_uses_technical_price_and_disabled_status_when_source_owns_price(): void
+    {
+        config(['adobe.magento_create_technical_price' => 0.0]);
+
+        $result = AdobeProductCommandTestFixtures::semanticResult([
+            'resolved_price' => [
+                'effective_net_price' => 0.0,
+                'gross_price' => 0.0,
+                'currency' => 'UAH',
+                'vat_rate' => 0.0,
+                'source' => 'source_owned_magento_create_technical_price',
+            ],
+            'export_write_status' => false,
+            'export_force_magento_create_disabled_status' => true,
+            'status' => 1,
+        ]);
+
+        $desired = $this->compiler->compileFromSemanticResult($result);
+        $factory = new AdobeProductCommandRequestFactory(new OAuth1RequestSigner);
+        $httpContext = new AdobePaaSRequestContext(
+            baseUrl: 'https://shop.example.com',
+            storeCode: 'default',
+            credentials: new OAuth1Credentials('ck', 'cs', 'at', 'ts'),
+        );
+        $signingContext = new OAuth1SigningContext('nonce', 1_700_000_000);
+
+        $createPayload = json_decode(
+            (string) $factory->buildPost($httpContext, $desired, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertEquals(0.0, (float) $createPayload['product']['price']);
+        $this->assertSame(2, $createPayload['product']['status']);
+
+        $updatePayload = json_decode(
+            (string) $factory->buildPut($httpContext, $desired, $signingContext)->getBody(),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertArrayNotHasKey('price', $updatePayload['product']);
+        $this->assertArrayNotHasKey('status', $updatePayload['product']);
+    }
+
+    #[Test]
     public function compiler_uses_effective_net_price_not_gross_price(): void
     {
         $result = AdobeProductCommandTestFixtures::semanticResult([

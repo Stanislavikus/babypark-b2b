@@ -120,6 +120,7 @@ final class AdobeProductDesiredStateCompiler
         }
 
         [$customAttributes, $clearedCustomAttributeKeys, $customAttributeClearIntents] = $this->compileCustomAttributeIntent($context);
+        $forceCreateDisabledStatus = (bool) ($context['export_force_magento_create_disabled_status'] ?? false);
 
         return new AdobeProductDesiredState(
             productVariantId: $variantId,
@@ -136,6 +137,7 @@ final class AdobeProductDesiredStateCompiler
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
             writeStatus: $writeStatus,
+            forceMagentoCreateDisabledStatus: $forceCreateDisabledStatus,
         );
     }
 
@@ -208,6 +210,7 @@ final class AdobeProductDesiredStateCompiler
             array_keys($customAttributes),
         ));
         sort($clearedCustomAttributeKeys);
+        $forceCreateDisabledStatus = (bool) ($context['export_force_magento_create_disabled_status'] ?? false);
 
         return new AdobeProductDesiredState(
             productVariantId: $variantId,
@@ -224,6 +227,7 @@ final class AdobeProductDesiredStateCompiler
             clearedCustomAttributeKeys: $clearedCustomAttributeKeys,
             customAttributeClearIntents: $customAttributeClearIntents,
             writeStatus: $writeStatus,
+            forceMagentoCreateDisabledStatus: $forceCreateDisabledStatus,
         );
     }
 

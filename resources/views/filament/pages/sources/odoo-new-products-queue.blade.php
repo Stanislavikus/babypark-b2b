@@ -3,6 +3,10 @@
         @include('filament.pages.sources.partials.odoo-health', ['health' => $healthView])
     @endif
 
+    @if ($line = $this->autoIntakeStatsLine())
+        <p class="mb-3 text-sm text-gray-600 dark:text-gray-400">{{ $line }}</p>
+    @endif
+
     <div class="mb-4 flex flex-wrap gap-2">
         @foreach ([
             \App\Services\Sources\Odoo\OdooIntakeQueueQuery::TAB_NEW => 'odoo.queue.tabs.new',
