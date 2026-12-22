@@ -17,6 +17,7 @@ use App\Models\Workspace;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\Sync\CreateSyncConfigurationInput;
 use App\Services\Sync\FieldOptionMappingAuthorizationService;
+use App\Services\Sync\FieldOptionMappingEligibilityResolver;
 use App\Services\Sync\SyncConfigurationService;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeFieldOptionMappingOptionContext;
@@ -44,6 +45,7 @@ use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use ReflectionMethod;
 use Tests\Concerns\ConfiguresSyncSupportProfiles;
+use Tests\Concerns\CreatesBrandFixtures;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithFieldMappingFixtures;
 use Tests\Concerns\InteractsWithWorkspaceRbac;
@@ -53,6 +55,7 @@ use Tests\TestCase;
 final class SetScopedFieldOptionMappingA2Test extends TestCase
 {
     use ConfiguresSyncSupportProfiles;
+    use CreatesBrandFixtures;
     use CreatesConnectorAccountFixtures;
     use InteractsWithFieldMappingFixtures;
     use InteractsWithWorkspaceRbac;
@@ -226,6 +229,53 @@ final class SetScopedFieldOptionMappingA2Test extends TestCase
                 'externalOptionValue' => '',
             ])
             ->assertActionDataSet(['external_option_value' => '197']);
+    }
+
+    #[Test]
+    public function brands_are_mapped_to_a_magento_list_by_identity_after_confirmation(): void
+    {
+        [$account, $configuration, $mapping] = $this->dualSetScopedFixture();
+        $mapping->forceFill(['field_binding_id' => $this->productBinding('brand')->id])->save();
+        $pink = $this->brandFixture($this->workspace, 'PINK');
+        $other = $this->brandFixture($this->workspace, 'Medivon');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageSyncFieldOptionMappings::class, $this->optionPageParameters($account, $configuration, $mapping))
+            ->assertSee('PINK')
+            ->assertSee('Medivon')
+            ->mountAction('confirmExactMatches')
+            ->assertActionDataSet(['internal_option_keys' => [$pink->id]])
+            ->callMountedAction()
+            ->assertHasNoActionErrors()
+            ->assertNotified(__('sync_option_mappings.exact.done', ['count' => 1]));
+
+        $this->assertSame(
+            [(string) $pink->id => '197'],
+            $mapping->optionMappings()->pluck('external_option_value', 'internal_option_key')->all(),
+        );
+
+        $this->expectException(FieldMappingValidationException::class);
+        app(FieldOptionMappingAuthorizationService::class)->confirm(
+            $this->actor,
+            $account->workspace_id,
+            $account->id,
+            $configuration->id,
+            $mapping->id,
+            $other->name,
+            '198',
+        );
+    }
+
+    #[Test]
+    public function brand_mapped_to_a_field_without_options_has_no_option_page(): void
+    {
+        [, , $mapping] = $this->dualSetScopedFixture();
+        $mapping->forceFill([
+            'field_binding_id' => $this->productBinding('brand')->id,
+            'external_field_key' => 'brand_text',
+        ])->save();
+
+        $this->assertFalse(app(FieldOptionMappingEligibilityResolver::class)->isEligibleMapping($mapping->fresh()));
     }
 
     /**

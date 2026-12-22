@@ -2,10 +2,54 @@
 
 namespace App\Services\Sync;
 
+use App\Models\Brand;
+use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Models\FieldMapping;
 
 final class FieldDefinitionOptionCatalog
 {
+    /**
+     * Options of the mapped platform field: Brand entities for the Brand field (keyed by their UUID),
+     * the field's own option list otherwise.
+     *
+     * @return array<string, string> option key => label
+     */
+    public function optionsForMapping(FieldMapping $mapping, ?string $locale = null): array
+    {
+        $mapping->loadMissing('fieldBinding.fieldDefinition');
+
+        $binding = $mapping->fieldBinding;
+        $definition = $binding?->fieldDefinition;
+
+        if ($binding === null || $definition === null) {
+            return [];
+        }
+
+        if ($this->isBrandBinding($binding)) {
+            return Brand::withoutWorkspaceScope()
+                ->where('workspace_id', $mapping->workspace_id)
+                ->orderBy('name')
+                ->orderBy('id')
+                ->pluck('name', 'id')
+                ->all();
+        }
+
+        $options = [];
+
+        foreach ($this->currentOptionCodes($definition) as $code) {
+            $options[$code] = $this->localizedOptionLabel($definition, $code, $locale);
+        }
+
+        return $options;
+    }
+
+    public function isBrandBinding(FieldBinding $binding): bool
+    {
+        return $binding->fieldDefinition?->code === 'brand'
+            && $binding->storage_path === 'products.brand_id';
+    }
+
     /**
      * @return list<string>
      */

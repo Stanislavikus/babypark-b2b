@@ -8,11 +8,13 @@ use App\Enums\FieldObjectType;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
+use App\Services\Connectors\AuthoritativeExternalOptionChoiceResolver;
 
 final class FieldOptionMappingEligibilityResolver
 {
     public function __construct(
         private readonly FieldDefinitionOptionCatalog $optionCatalog,
+        private readonly AuthoritativeExternalOptionChoiceResolver $externalOptionChoiceResolver,
     ) {}
 
     public function isEligibleMapping(FieldMapping $mapping): bool
@@ -26,7 +28,25 @@ final class FieldOptionMappingEligibilityResolver
             return false;
         }
 
+        if ($this->optionCatalog->isBrandBinding($binding)) {
+            return $this->isEligibleBrandMapping($mapping, $binding, $definition);
+        }
+
         return $this->isEligibleBindingAndDefinition($binding, $definition);
+    }
+
+    /** Brand needs option mapping only when the channel field is itself a list of options. */
+    private function isEligibleBrandMapping(FieldMapping $mapping, FieldBinding $binding, FieldDefinition $definition): bool
+    {
+        if ($binding->status !== AttributeStatus::Active || $definition->status !== AttributeStatus::Active) {
+            return false;
+        }
+
+        $mapping->loadMissing('syncConfiguration.connectorAccount');
+        $account = $mapping->syncConfiguration?->connectorAccount;
+
+        return $account !== null
+            && $this->externalOptionChoiceResolver->resolveChoices($account, (string) $mapping->external_field_key) !== [];
     }
 
     public function isEligibleBinding(FieldBinding $binding): bool

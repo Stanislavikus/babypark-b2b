@@ -26,6 +26,7 @@ use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -80,6 +81,9 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
 
     /** @var array<string, string>|null */
     public ?array $changeMappingDialogOptionChoices = null;
+
+    /** @var array<string, array{internal_label: string, external_value: string, external_label: string}>|null */
+    private ?array $exactMatchesCache = null;
 
     /** @var list<array<string, mixed>> */
     public array $displayRows = [];
@@ -231,6 +235,132 @@ class ManageSyncFieldOptionMappings extends Page implements HasActions, HasSchem
         }
 
         $this->refreshReadModel();
+    }
+
+    /** @return array<Action> */
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('confirmExactMatches')
+                ->label(__('sync_option_mappings.exact.label'))
+                ->icon('heroicon-o-check-circle')
+                ->visible(fn (): bool => $this->canMutate && $this->externalChoicesResolvable)
+                ->modalHeading(__('sync_option_mappings.exact.heading'))
+                ->modalDescription(__('sync_option_mappings.exact.description'))
+                ->modalSubmitActionLabel(__('sync_option_mappings.exact.submit'))
+                ->fillForm(fn (): array => ['internal_option_keys' => array_keys($this->exactMatches())])
+                ->schema([
+                    CheckboxList::make('internal_option_keys')
+                        ->label(__('sync_option_mappings.exact.field'))
+                        ->options(fn (): array => array_map(
+                            static fn (array $match): string => $match['internal_label'].' → '.$match['external_label'],
+                            $this->exactMatches(),
+                        ))
+                        ->helperText(fn (): ?string => $this->exactMatches() === []
+                            ? __('sync_option_mappings.exact.none')
+                            : null)
+                        ->bulkToggleable()
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    $this->confirmExactMatches(array_map(strval(...), $data['internal_option_keys'] ?? []));
+                }),
+        ];
+    }
+
+    /** @param  list<string>  $internalOptionKeys */
+    private function confirmExactMatches(array $internalOptionKeys): void
+    {
+        abort_unless($this->canMutate && $this->externalChoicesResolvable, 403);
+
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $matches = $this->exactMatches();
+        $confirmed = 0;
+
+        try {
+            foreach ($internalOptionKeys as $internalOptionKey) {
+                if (! isset($matches[$internalOptionKey])) {
+                    continue;
+                }
+
+                app(FieldOptionMappingAuthorizationService::class)->confirm(
+                    $user,
+                    $this->resolveMappingWorkspace()->id,
+                    $this->accountId,
+                    $this->configurationId,
+                    $this->fieldMappingId,
+                    $internalOptionKey,
+                    $matches[$internalOptionKey]['external_value'],
+                );
+                $confirmed++;
+            }
+
+            Notification::make()
+                ->title(__('sync_option_mappings.exact.done', ['count' => $confirmed]))
+                ->success()
+                ->send();
+        } catch (AuthorizationException) {
+            abort(403);
+        } catch (FieldOptionMappingConflictException|FieldMappingValidationException|FieldOptionMappingStaleMutationException $exception) {
+            $this->notifyFailure($exception);
+        }
+
+        $this->refreshReadModel();
+    }
+
+    /**
+     * Unmapped values whose label equals exactly one channel label. Only offered: the merchant confirms.
+     *
+     * @return array<string, array{internal_label: string, external_value: string, external_label: string}>
+     */
+    private function exactMatches(): array
+    {
+        return $this->exactMatchesCache ??= $this->resolveExactMatches();
+    }
+
+    /** @return array<string, array{internal_label: string, external_value: string, external_label: string}> */
+    private function resolveExactMatches(): array
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $readModel = app(FieldOptionMappingAuthorizationService::class)->projectReadModel(
+            $user,
+            $this->resolveMappingWorkspace()->id,
+            $this->accountId,
+            $this->configurationId,
+            $this->fieldMappingId,
+        );
+        $external = [];
+        $internal = [];
+
+        foreach ($readModel->externalChoices as $choice) {
+            $external[mb_strtolower(trim($choice->presentationLabel()))][] = $choice;
+        }
+
+        foreach ($readModel->normalRows as $row) {
+            $internal[mb_strtolower(trim($row->internalLabel))][] = $row;
+        }
+
+        $matches = [];
+
+        foreach ($internal as $label => $rows) {
+            if (count($rows) !== 1
+                || count($external[$label] ?? []) !== 1
+                || $rows[0]->semanticState !== FieldOptionMappingRowState::UNMAPPED) {
+                continue;
+            }
+
+            $matches[$rows[0]->internalOptionKey] = [
+                'internal_label' => $rows[0]->internalLabel,
+                'external_value' => (string) $external[$label][0]->value,
+                'external_label' => $external[$label][0]->presentationLabel(),
+            ];
+        }
+
+        return $matches;
     }
 
     public function changeMappingAction(): Action
