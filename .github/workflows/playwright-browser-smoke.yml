@@ -19,8 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [builtin, fpm]
-        attempt: [1, 2, 3, 4, 5]
+        server: [builtin]
+        jit: ['on', 'off']
+        attempt: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       mysql:
         image: mysql:8.0
@@ -66,6 +67,7 @@ jobs:
           php-version: '8.3'
           extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_mysql, bcmath, intl, gd
           coverage: none
+          ini-values: ${{ matrix.jit == 'off' && 'opcache.jit=disable, opcache.jit_buffer_size=0' || 'date.timezone=UTC' }}
 
       - name: Install PHP dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
@@ -105,12 +107,12 @@ jobs:
         env:
           SERVER_KIND: ${{ matrix.server }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           mkdir -p /tmp/cores /tmp/fpm
           sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p
           ulimit -c unlimited
           if [ "$SERVER_KIND" = builtin ]; then
-            (cd public && php -S 127.0.0.1:18767 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/server.log 2>&1; echo "SERVER_EXIT_CODE=$? at $(date -u +%T)" > /tmp/server-exit) &
+            (cd public && ulimit -c unlimited; php -S 127.0.0.1:18767 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/server.log 2>&1; echo "SERVER_EXIT_CODE=$? at $(date -u +%T)" > /tmp/server-exit) &
           else
             cat > /tmp/fpm/fpm.conf <<CONF
           [global]
@@ -159,6 +161,7 @@ jobs:
             [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18767/admin/login)" = 200 ] && echo READY && break
             sleep 1
           done
+          echo '<?php echo json_encode(opcache_get_status(false)["jit"] ?? null);' > public/jit.php; echo "JIT_STATE $(curl -s http://127.0.0.1:18767/jit.php)"
           node --test --test-concurrency=1 tests/e2e/*.test.mjs; RESULT=$?
           echo "=== DIAG result=$RESULT server=$SERVER_KIND"
           cat /tmp/server-exit 2>/dev/null || echo "server still running"
