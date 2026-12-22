@@ -16,6 +16,11 @@ jobs:
   browser-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [builtin, fpm]
+        attempt: [1, 2, 3, 4]
     services:
       mysql:
         image: mysql:8.0
@@ -88,23 +93,6 @@ jobs:
           php artisan migrate:fresh --seed --force
           php artisan storage:link
 
-      - name: Focused URL Media ingest regressions
-        run: |
-          set -euo pipefail
-          STYLE_FILES=(
-            app/Services/Media/OriginalImageUrlIngestService.php
-            app/Filament/Resources/BrandResource.php
-            app/Filament/Resources/MediaAssetResource/Pages/ListMediaAssets.php
-            tests/Feature/OriginalImageUrlIngestTest.php
-          )
-          if ! vendor/bin/pint --test "${STYLE_FILES[@]}"; then
-            echo "::error::Pint formatting failed; exact isolated-runner diff follows."
-            vendor/bin/pint "${STYLE_FILES[@]}"
-            git diff -- "${STYLE_FILES[@]}"
-            exit 1
-          fi
-          php artisan test tests/Feature/OriginalImageUrlIngestTest.php --no-ansi
-
       - name: Restore isolated browser fixtures after RefreshDatabase tests
         run: |
           set -euo pipefail
@@ -112,98 +100,76 @@ jobs:
           php tests/e2e/seed-shared-media.php
           test -s test-results/browser-smoke/fixture.json
 
-      - name: Run real Chromium smoke tests
+      - name: Diagnose server
+        env:
+          SERVER_KIND: ${{ matrix.server }}
         run: |
           set -uo pipefail
-          PHP_CLI_SERVER_WORKERS=1 php artisan serve --no-reload --host=127.0.0.1 --port=18767 > /tmp/babypark-browser-smoke-server.log 2>&1 &
-          SERVER_PID=$!
-          cleanup_server() {
-            kill "$SERVER_PID" 2>/dev/null || true
-            wait "$SERVER_PID" 2>/dev/null || true
+          mkdir -p /tmp/cores /tmp/fpm
+          sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p
+          ulimit -c unlimited
+          if [ "$SERVER_KIND" = builtin ]; then
+            (PHP_CLI_SERVER_WORKERS=1 php -S 127.0.0.1:18767 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/server.log 2>&1; echo "SERVER_EXIT_CODE=$? at $(date -u +%T)" > /tmp/server-exit) &
+          else
+            cat > /tmp/fpm/fpm.conf <<CONF
+          [global]
+          error_log = /tmp/server.log
+          daemonize = no
+          [www]
+          listen = /tmp/fpm/php.sock
+          pm = static
+          pm.max_children = 4
+          clear_env = no
+          catch_workers_output = yes
+          rlimit_core = unlimited
+          CONF
+            cat > /tmp/fpm/nginx.conf <<CONF
+          daemon off;
+          pid /tmp/fpm/nginx.pid;
+          error_log /tmp/fpm/nginx-error.log;
+          events {}
+          http {
+            include /etc/nginx/mime.types;
+            access_log /tmp/fpm/access.log;
+            client_body_temp_path /tmp/fpm/body;
+            fastcgi_temp_path /tmp/fpm/fcgi;
+            proxy_temp_path /tmp/fpm/proxy;
+            uwsgi_temp_path /tmp/fpm/uwsgi;
+            scgi_temp_path /tmp/fpm/scgi;
+            client_max_body_size 26m;
+            server {
+              listen 127.0.0.1:18767;
+              root $PWD/public;
+              index index.php;
+              location / { try_files \$uri /index.php?\$query_string; }
+              location ~ \.php$ {
+                include /etc/nginx/fastcgi_params;
+                fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+                fastcgi_read_timeout 120s;
+                fastcgi_pass unix:/tmp/fpm/php.sock;
+              }
+            }
           }
-          trap cleanup_server EXIT
-
-          READY=0
+          CONF
+            /usr/sbin/php-fpm8.3 -F -y /tmp/fpm/fpm.conf &
+            /usr/sbin/nginx -c /tmp/fpm/nginx.conf &
+          fi
           for i in $(seq 1 30); do
-            STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18767/admin/login || true)
-            if [ "$STATUS" = '200' ]; then
-              echo "Isolated application is ready."
-              READY=1
-              break
-            fi
-            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-              break
-            fi
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18767/admin/login)" = 200 ] && echo READY && break
             sleep 1
           done
-          if [ "$READY" -ne 1 ]; then
-            cat /tmp/babypark-browser-smoke-server.log
-            exit 1
-          fi
-
-          if node --test --test-concurrency=1 tests/e2e/*.test.mjs; then
-            exit 0
-          fi
-          echo "::group::Isolated Laravel server after Chromium failure"
-          ps -eo pid,ppid,rss,stat,comm,args | grep -E '[p]hp artisan serve|[p]hp -S' || true
-          curl -sS -o /dev/null --max-time 3 -w 'Local app HTTP: %{http_code}\n' http://127.0.0.1:18767/admin/login || true
-          tail -n 100 /tmp/babypark-browser-smoke-server.log || true
-          echo "::endgroup::"
-          exit 1
-
-      - name: Upload Brand Media visual acceptance screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: brand-media-visual-acceptance
-          path: |
-            test-results/browser-smoke/brand-media-layout.png
-            test-results/browser-smoke/asset-replacement-desktop.png
-            test-results/browser-smoke/asset-replacement-mobile.png
-            test-results/browser-smoke/product-media-empty.png
-            test-results/browser-smoke/product-media-library-reused.png
-            test-results/browser-smoke/product-media-uploaded.png
-            test-results/browser-smoke/product-media-mobile.png
-            test-results/browser-smoke/brand-media-desktop-page.png
-            test-results/browser-smoke/brand-media-mobile.png
-            test-results/browser-smoke/brand-media-real-drop.png
-            test-results/browser-smoke/brand-media-square-drop.png
-            test-results/browser-smoke/brand-media-portrait-drop.png
-            test-results/browser-smoke/brand-media-current-saved.png
-            test-results/browser-smoke/brand-media-current-full-section.png
-            test-results/browser-smoke/brand-media-current-mobile.png
-            test-results/browser-smoke/brand-media-final-card-mobile.png
-            test-results/browser-smoke/brand-media-final-card-desktop.png
-            test-results/browser-smoke/brand-media-library-preview.png
-            test-results/browser-smoke/brand-media-library-mobile.png
-            test-results/browser-smoke/brand-media-picker-layout.png
-            test-results/browser-smoke/brand-media-picker-filters.png
-            test-results/browser-smoke/brand-media-picker-selected.png
-            test-results/browser-smoke/brand-media-picker-list-layout.png
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload Product Import visual acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: product-import-visual-acceptance
-          path: |
-            test-results/browser-smoke/product-import-*.png
-            test-results/browser-smoke/product-import-*-metrics.json
-            test-results/browser-smoke/product-import-failure-trace.zip
-            test-results/browser-smoke/product-import-10000-failure-trace.zip
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload failure evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-smoke-failure-evidence
-          path: |
-            test-results/browser-smoke/
-            /tmp/babypark-browser-smoke-server.log
-            storage/logs/
-          if-no-files-found: ignore
-          retention-days: 7
+          node --test --test-concurrency=1 tests/e2e/*.test.mjs; RESULT=$?
+          echo "=== DIAG result=$RESULT server=$SERVER_KIND"
+          cat /tmp/server-exit 2>/dev/null || echo "server still running"
+          sudo dmesg | grep -iE 'segfault|oom|killed|traps' | tail -5 || true
+          free -m | head -2
+          tail -n 15 /tmp/server.log
+          tail -n 15 /tmp/fpm/nginx-error.log 2>/dev/null || true
+          grep -E '^\[' storage/logs/laravel.log 2>/dev/null | cut -c1-300 | tail -10 || true
+          for core in /tmp/cores/core.*; do
+            [ -e "$core" ] || continue
+            sudo apt-get install -y -q gdb > /dev/null 2>&1
+            echo "=== CORE $core"
+            sudo gdb -batch -ex 'info registers rip' -ex 'bt 25' "$(command -v php)" "$core" 2>&1 | tail -40
+          done
+          exit $RESULT

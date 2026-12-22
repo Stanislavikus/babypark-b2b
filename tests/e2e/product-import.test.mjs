@@ -121,6 +121,12 @@ async function previousWizardStep(page) {
 }
 
 async function uploadAndInspect(page, filePath, fileName) {
+  const t0 = Date.now();
+  const note = (kind, request, extra) => { if (request.method() === 'POST') console.log('UPLOAD_DIAG', Date.now() - t0, kind, new URL(request.url()).pathname, extra ?? ''); };
+  page.on('request', r => note('request', r));
+  page.on('response', r => note('response', r.request(), r.status()));
+  page.on('requestfailed', r => note('failed', r, r.failure()?.errorText));
+  page.on('console', m => { if (m.type() === 'error') console.log('UPLOAD_DIAG console', m.text().slice(0, 300)); });
   await page.locator('input[type="file"]').first().setInputFiles(filePath);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
