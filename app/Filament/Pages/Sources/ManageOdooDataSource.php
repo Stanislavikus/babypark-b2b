@@ -134,9 +134,11 @@ class ManageOdooDataSource extends Page implements HasForms
                             ->required()
                             ->helperText(__('odoo.connection.hints.key_expires')),
                         Toggle::make('reading_enabled')
+                            ->live()
                             ->label(__('odoo.connection.fields.reading_enabled'))
                             ->disabled(fn (): bool => ! $this->readingVerified()),
                         Toggle::make('auto_intake_enabled')
+                            ->live()
                             ->label(__('odoo.connection.fields.auto_intake_enabled'))
                             ->helperText(__('odoo.connection.hints.auto_intake'))
                             ->disabled(fn (): bool => $this->dataSourceId === null),

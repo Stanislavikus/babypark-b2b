@@ -2,14 +2,24 @@
 
 namespace App\Services\Sources\Odoo;
 
+use App\Enums\SourceRecordState;
 use App\Models\DataSource;
 use App\Models\SourceRecord;
+use App\Models\User;
+use App\Models\Workspace;
 use Carbon\CarbonImmutable;
+use Generator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 final class OdooAutoIntakeService
 {
+    private const int LOCK_SECONDS = 900;
+
+    private const int RUN_TIME_BUDGET_SECONDS = 20;
+
+    private const int SCAN_CHUNK = 200;
+
     public function __construct(
         private readonly OdooIntakeQueueQuery $queueQuery,
         private readonly OdooIntakeQueueService $intakeQueueService,
@@ -22,7 +32,7 @@ final class OdooAutoIntakeService
      */
     public function runForSource(DataSource $source, bool $dryRun = false): array
     {
-        $lock = Cache::lock('odoo-auto-intake:'.(string) $source->id, 900);
+        $lock = Cache::lock('odoo-auto-intake:'.(string) $source->id, self::LOCK_SECONDS);
 
         if (! $lock->get()) {
             return $this->emptyResult(ran: false);
@@ -70,19 +80,17 @@ final class OdooAutoIntakeService
             ];
         }
 
-        $recordIds = $this->eligibleNewRecordIds($source, $odooSettings, $autoIntake->maxPerRun);
+        if ($dryRun) {
+            $eligible = 0;
 
-        if ($recordIds === []) {
-            if (! $dryRun) {
-                $this->persistRunStats($source, $autoIntake, created: 0, errors: 0);
+            foreach ($this->eligibleNewRecordIds($source, $odooSettings) as $_) {
+                if (++$eligible >= $autoIntake->maxPerRun) {
+                    break;
+                }
             }
 
-            return $this->emptyResult(ran: true);
-        }
-
-        if ($dryRun) {
             return [
-                'created' => count($recordIds),
+                'created' => $eligible,
                 'skipped' => 0,
                 'failed' => 0,
                 'errors' => [],
@@ -96,19 +104,13 @@ final class OdooAutoIntakeService
             return [
                 'created' => 0,
                 'skipped' => 0,
-                'failed' => count($recordIds),
+                'failed' => 0,
                 'errors' => [__('odoo.auto_intake.errors.access_denied')],
                 'ran' => false,
             ];
         }
 
-        $result = $this->intakeQueueService->bulkCreateCards(
-            $actor,
-            $workspace,
-            $source,
-            $recordIds,
-            [],
-        );
+        $result = $this->createCards($actor, $workspace, $source, $odooSettings, $autoIntake->maxPerRun);
 
         $this->persistRunStats(
             $source,
@@ -117,13 +119,44 @@ final class OdooAutoIntakeService
             errors: $result['failed'],
         );
 
-        return [
-            'created' => $result['created'],
-            'skipped' => $result['skipped'],
-            'failed' => $result['failed'],
-            'errors' => $result['errors'],
-            'ran' => true,
-        ];
+        return [...$result, 'ran' => true];
+    }
+
+    /**
+     * Walks the queue until the run limit of created cards is reached, so records that cannot
+     * become a card (incomplete family, conflict) never block healthy records behind them.
+     *
+     * @return array{created: int, skipped: int, failed: int, errors: list<string>}
+     */
+    private function createCards(
+        User $actor,
+        Workspace $workspace,
+        DataSource $source,
+        OdooSourceSettings $odooSettings,
+        int $maxPerRun,
+    ): array {
+        $total = ['created' => 0, 'skipped' => 0, 'failed' => 0, 'errors' => []];
+        $deadline = now()->addSeconds(self::RUN_TIME_BUDGET_SECONDS);
+        $candidates = $this->eligibleNewRecordIds($source, $odooSettings);
+
+        while ($candidates->valid() && $total['created'] < $maxPerRun && now()->lessThan($deadline)) {
+            $batchSize = min($maxPerRun - $total['created'], OdooIntakeQueueService::BULK_LIMIT);
+            $batch = [];
+
+            while ($candidates->valid() && count($batch) < $batchSize) {
+                $batch[] = $candidates->current();
+                $candidates->next();
+            }
+
+            $result = $this->intakeQueueService->bulkCreateCards($actor, $workspace, $source, $batch, []);
+
+            $total['created'] += $result['created'];
+            $total['skipped'] += $result['skipped'];
+            $total['failed'] += $result['failed'];
+            $total['errors'] = array_slice([...$total['errors'], ...$result['errors']], 0, 5);
+        }
+
+        return $total;
     }
 
     public function setEnabled(DataSource $source, bool $enabled): DataSource
@@ -148,36 +181,21 @@ final class OdooAutoIntakeService
     }
 
     /**
-     * @return list<string>
+     * @return Generator<int, string>
      */
-    private function eligibleNewRecordIds(DataSource $source, OdooSourceSettings $odooSettings, int $maxPerRun): array
+    private function eligibleNewRecordIds(DataSource $source, OdooSourceSettings $odooSettings): Generator
     {
-        $ids = [];
-        $readScope = $odooSettings->readScope;
-
         $candidates = $this->queueQuery->base($source, OdooIntakeQueueQuery::TAB_NEW)
-            ->orderBy('id')
-            ->limit($maxPerRun * 10)
-            ->get();
+            ->whereNull('conflict_code')
+            ->whereNotIn('source_state', [SourceRecordState::Missing, SourceRecordState::Archived])
+            ->lazyById(self::SCAN_CHUNK);
 
         /** @var SourceRecord $record */
         foreach ($candidates as $record) {
-            if ($record->conflict_code !== null) {
-                continue;
-            }
-
-            if (! $readScope->isEligibleForMissingDetection($record)) {
-                continue;
-            }
-
-            $ids[] = (string) $record->id;
-
-            if (count($ids) >= $maxPerRun) {
-                break;
+            if ($odooSettings->readScope->isEligibleForMissingDetection($record)) {
+                yield (string) $record->id;
             }
         }
-
-        return $ids;
     }
 
     /**

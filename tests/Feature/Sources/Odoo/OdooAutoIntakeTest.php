@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Sources\Odoo;
 
+use App\Enums\SourceRecordState;
 use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\SourceRecord;
@@ -9,6 +10,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooAutoIntakeSettings;
+use App\Services\Sources\Odoo\OdooIntakeQueueService;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Records\SourceRecordInput;
 use App\Services\Sources\Records\SourceRecordUpserter;
@@ -211,5 +213,57 @@ final class OdooAutoIntakeTest extends TestCase
 
         $this->assertFalse($result['ran']);
         $this->assertNotEmpty($result['errors']);
+    }
+
+    #[Test]
+    public function uncreatable_records_do_not_starve_later_products(): void
+    {
+        $source = $this->odooSource([
+            'auto_intake' => ['enabled' => true, 'max_per_run' => 2],
+        ]);
+
+        $this->managerUser($source->workspace);
+
+        $records = [
+            $this->queueTemplate($source, '1001'),
+            $this->queueTemplate($source, '1002'),
+            $this->queueTemplate($source, '1003'),
+            $this->queueTemplate($source, '1004'),
+            $this->queueTemplate($source, '1005'),
+        ];
+        usort($records, static fn (SourceRecord $a, SourceRecord $b): int => strcmp((string) $a->id, (string) $b->id));
+
+        $records[0]->forceFill(['source_state' => SourceRecordState::Archived])->save();
+        $records[1]->forceFill(['source_state' => SourceRecordState::Archived])->save();
+
+        // Families whose variants have not been read yet.
+        foreach ([$records[2], $records[3]] as $family) {
+            $family->forceFill(['source_snapshot' => [...$family->source_snapshot, 'variant_count' => 3]])->save();
+        }
+
+        $result = app(OdooAutoIntakeService::class)->runForSource($source->fresh());
+
+        $this->assertSame(1, $result['created']);
+        $this->assertSame(2, $result['skipped']);
+        $this->assertNotNull($records[4]->fresh()->product_id);
+    }
+
+    #[Test]
+    public function run_limit_above_the_bulk_limit_is_split_into_batches(): void
+    {
+        $source = $this->odooSource([
+            'auto_intake' => ['enabled' => true, 'max_per_run' => 200],
+        ]);
+
+        $this->managerUser($source->workspace);
+
+        for ($i = 1; $i <= OdooIntakeQueueService::BULK_LIMIT + 1; $i++) {
+            $this->queueTemplate($source, (string) (2000 + $i));
+        }
+
+        $result = app(OdooAutoIntakeService::class)->runForSource($source->fresh());
+
+        $this->assertSame(OdooIntakeQueueService::BULK_LIMIT + 1, $result['created']);
+        $this->assertSame([], $result['errors']);
     }
 }
