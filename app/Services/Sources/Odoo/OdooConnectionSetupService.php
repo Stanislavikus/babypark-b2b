@@ -28,7 +28,7 @@ final class OdooConnectionSetupService
 
     /**
      * @param  list<int>|null  $companyIds
-     * @return array{data_source: DataSource, account: ConnectorAccount, check: OdooConnectionCheckResult}
+     * @return array{data_source: DataSource, account: ConnectorAccount, check: OdooConnectionCheckResult, kept_previous: bool}
      */
     public function saveAndVerify(
         User $user,
@@ -62,6 +62,18 @@ final class OdooConnectionSetupService
                 'status' => ConnectorDefinitionStatus::Draft,
             ],
         );
+
+        $replacement = $this->checkReplacement(
+            $workspace,
+            $normalizedUrl,
+            $apiKey,
+            $odooDatabase,
+            $existingAccountId,
+        );
+
+        if ($replacement !== null && $replacement['check']->status !== 'ok') {
+            return $replacement;
+        }
 
         $previousActive = null;
 
@@ -128,7 +140,7 @@ final class OdooConnectionSetupService
             ];
         });
 
-        $check = $this->connectionChecker->check($saved['account']);
+        $check = $replacement['check'] ?? $this->connectionChecker->check($saved['account']);
 
         $dataSource = DB::transaction(function () use ($saved, $check, $previousActive): DataSource {
             $locked = DataSource::withoutWorkspaceScope()
@@ -165,6 +177,58 @@ final class OdooConnectionSetupService
             'data_source' => $dataSource->fresh(),
             'account' => $saved['account']->fresh(),
             'check' => $check,
+            'kept_previous' => false,
+        ];
+    }
+
+    /**
+     * A working connection is replaced only after Odoo accepts the new one. Until then nothing is
+     * saved, so a key pasted into the wrong field cannot stop reading.
+     *
+     * @return array{data_source: DataSource, account: ConnectorAccount, check: OdooConnectionCheckResult, kept_previous: bool}|null
+     */
+    private function checkReplacement(
+        Workspace $workspace,
+        string $baseUrl,
+        #[\SensitiveParameter] ?string $apiKey,
+        ?string $odooDatabase,
+        ?string $existingAccountId,
+    ): ?array {
+        if ($existingAccountId === null || $existingAccountId === '') {
+            return null;
+        }
+
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->whereKey($existingAccountId)
+            ->where('workspace_id', $workspace->id)
+            ->first();
+        $dataSource = $this->dataSourceLocator->forWorkspace($workspace);
+
+        if ($account === null || $dataSource === null || ! ($dataSource->settings['reading_verified'] ?? false)) {
+            return null;
+        }
+
+        $settings = is_array($account->settings) ? $account->settings : [];
+        $newDatabase = filled($odooDatabase) ? $odooDatabase : null;
+        $newKey = filled($apiKey) ? $apiKey : ($account->credentials['api_key'] ?? null);
+
+        if ($newKey === ($account->credentials['api_key'] ?? null)
+            && $baseUrl === $account->base_url
+            && $newDatabase === ($settings['odoo_db'] ?? null)
+        ) {
+            return null;
+        }
+
+        $trial = $account->replicate();
+        $trial->base_url = $baseUrl;
+        $trial->settings = [...$settings, 'odoo_db' => $newDatabase];
+        $trial->credentials = ['api_key' => $newKey];
+
+        return [
+            'data_source' => $dataSource,
+            'account' => $account,
+            'check' => $this->connectionChecker->check($trial),
+            'kept_previous' => true,
         ];
     }
 

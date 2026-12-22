@@ -18,6 +18,7 @@ use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooConnectionCheckMessages;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
+use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -30,6 +31,7 @@ use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
 class ManageOdooDataSource extends Page implements HasForms
@@ -123,7 +125,9 @@ class ManageOdooDataSource extends Page implements HasForms
     {
         return $schema
             ->components([
-                Section::make(__('odoo.connection.sections.connection'))
+                Section::make(__('odoo.connection.sections.reading'))
+                    ->key('reading')
+                    ->description(__('odoo.connection.sections.reading_description'))
                     ->schema([
                         TextInput::make('name')
                             ->label(__('odoo.connection.fields.name'))
@@ -135,38 +139,56 @@ class ManageOdooDataSource extends Page implements HasForms
                         TextInput::make('odoo_db')
                             ->label(__('odoo.connection.fields.odoo_db')),
                         TextInput::make('api_key')
-                            ->label(__('odoo.connection.fields.api_key'))
+                            ->label(__('odoo.connection.fields.read_api_key'))
                             ->password()
                             ->revealable(false)
+                            ->placeholder(fn (): ?string => $this->hasSavedKey(false) ? __('odoo.connection.hints.key_saved') : null)
+                            ->helperText(fn (): ?string => $this->hasSavedKey(false) ? __('odoo.connection.hints.key_replace') : null)
                             ->dehydrated(true),
                         DatePicker::make('key_expires_at')
-                            ->label(__('odoo.connection.fields.key_expires_at'))
+                            ->label(__('odoo.connection.fields.read_key_expires_at'))
                             ->required()
                             ->helperText(__('odoo.connection.hints.key_expires')),
                         Toggle::make('reading_enabled')
                             ->live()
                             ->label(__('odoo.connection.fields.reading_enabled'))
+                            ->helperText(fn (): ?string => $this->readingVerified() ? null : __('odoo.connection.hints.verify_first'))
                             ->disabled(fn (): bool => ! $this->readingVerified()),
                         Toggle::make('auto_intake_enabled')
                             ->live()
                             ->label(__('odoo.connection.fields.auto_intake_enabled'))
                             ->helperText(__('odoo.connection.hints.auto_intake'))
                             ->disabled(fn (): bool => $this->dataSourceId === null),
+                    ])
+                    ->footerActions([
+                        Action::make('verifyReading')
+                            ->label(__('odoo.connection.actions.verify_reading'))
+                            ->action(fn () => app()->call([$this, 'saveAndVerify'])),
                     ]),
                 Section::make(__('odoo.write.section_title'))
+                    ->key('writing')
+                    ->description(__('odoo.write.section_description'))
                     ->schema([
                         TextInput::make('write_api_key')
                             ->label(__('odoo.write.fields.api_key'))
                             ->password()
                             ->revealable(false)
+                            ->placeholder(fn (): ?string => $this->hasSavedKey(true) ? __('odoo.connection.hints.key_saved') : null)
+                            ->helperText(fn (): ?string => $this->hasSavedKey(true) ? __('odoo.connection.hints.key_replace') : null)
                             ->dehydrated(true),
                         DatePicker::make('write_key_expires_at')
                             ->label(__('odoo.write.fields.key_expires_at'))
-                            ->helperText(__('odoo.connection.hints.key_expires')),
+                            ->helperText(__('odoo.write.hints.key_expires')),
                         Toggle::make('write_enabled')
                             ->live()
                             ->label(__('odoo.write.fields.write_enabled'))
+                            ->helperText(fn (): ?string => $this->writingVerified() ? null : __('odoo.write.hints.verify_first'))
                             ->disabled(fn (): bool => ! $this->writingVerified()),
+                    ])
+                    ->footerActions([
+                        Action::make('verifyWriting')
+                            ->label(__('odoo.write.actions.verify_write'))
+                            ->action(fn () => app()->call([$this, 'saveAndVerifyWriteKey'])),
                     ])
                     ->visible(fn (): bool => $this->dataSourceId !== null),
             ])
@@ -209,6 +231,18 @@ class ManageOdooDataSource extends Page implements HasForms
 
         $this->dataSourceId = (string) $result['data_source']->id;
         $this->checkMessage = OdooConnectionCheckMessages::forResult($result['check']);
+
+        if ($result['kept_previous']) {
+            $this->data['api_key'] = null;
+            Notification::make()
+                ->title(__('odoo.connection.notifications.key_replace_failed'))
+                ->body($this->checkMessage)
+                ->danger()
+                ->send();
+
+            return;
+        }
+
         $this->form->fill([
             ...$state,
             'api_key' => null,
@@ -332,7 +366,23 @@ class ManageOdooDataSource extends Page implements HasForms
             return;
         }
 
-        $state = $this->form->getState();
+        // Only the write fields are read here, so a gap in the reading section never blocks this step.
+        $apiKey = trim((string) ($this->data['write_api_key'] ?? ''));
+        $expiresAt = trim((string) ($this->data['write_key_expires_at'] ?? ''));
+        $errors = [];
+
+        if ($apiKey === '' && ! $this->hasSavedKey(true)) {
+            $errors['data.write_api_key'] = __('odoo.write.validation.api_key_required');
+        }
+
+        if ($expiresAt === '') {
+            $errors['data.write_key_expires_at'] = __('odoo.write.validation.key_expires_required');
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
         $readerId = OdooSourceSettings::from($source)->connectorAccountId;
         $reader = ConnectorAccount::withoutWorkspaceScope()->findOrFail($readerId);
 
@@ -342,8 +392,8 @@ class ManageOdooDataSource extends Page implements HasForms
                 $workspace,
                 $source,
                 $reader,
-                filled($state['write_api_key'] ?? null) ? (string) $state['write_api_key'] : null,
-                (string) ($state['write_key_expires_at'] ?? ''),
+                $apiKey !== '' ? $apiKey : null,
+                $expiresAt,
             );
         } catch (\Throwable $throwable) {
             OdooUiExceptionMapper::notify($this, $throwable);
@@ -351,16 +401,16 @@ class ManageOdooDataSource extends Page implements HasForms
             return;
         }
 
-        $this->form->fill([
-            ...$state,
-            'write_api_key' => null,
-            'write_enabled' => (bool) ($result['data_source']->settings['write_enabled'] ?? false),
-        ]);
+        $this->resetValidation(['data.write_api_key', 'data.write_key_expires_at']);
+        $this->data['write_api_key'] = null;
+        $this->data['write_enabled'] = (bool) ($result['data_source']->settings['write_enabled'] ?? false);
 
         Notification::make()
-            ->title($result['ok']
-                ? __('odoo.write.notifications.verified')
-                : __('odoo.write.notifications.verify_failed'))
+            ->title(match (true) {
+                $result['ok'] => __('odoo.write.notifications.verified'),
+                $result['kept_previous'] => __('odoo.write.notifications.key_kept'),
+                default => __('odoo.write.notifications.verify_failed'),
+            })
             ->{$result['ok'] ? 'success' : 'danger'}()
             ->send();
     }
@@ -384,6 +434,24 @@ class ManageOdooDataSource extends Page implements HasForms
             OdooUiExceptionMapper::notify($this, $throwable);
             $this->data['write_enabled'] = OdooWriteSourceSettings::from($source)->writeEnabled;
         }
+    }
+
+    private function hasSavedKey(bool $write): bool
+    {
+        $source = $this->dataSourceId !== null
+            ? DataSource::withoutWorkspaceScope()->find($this->dataSourceId)
+            : null;
+
+        if ($source === null) {
+            return false;
+        }
+
+        $accountId = $write
+            ? OdooWriteSourceSettings::from($source)->writeConnectorAccountId
+            : OdooSourceSettings::from($source)->connectorAccountId;
+
+        return $accountId !== null
+            && filled(ConnectorAccount::withoutWorkspaceScope()->find($accountId)?->credentials['api_key'] ?? null);
     }
 
     private function readingVerified(): bool
