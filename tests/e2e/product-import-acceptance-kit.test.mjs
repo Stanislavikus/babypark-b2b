@@ -144,7 +144,8 @@ async function ensureUnmapped(page, sourceLabelPattern) {
 }
 
 async function uploadAndInspect(page, path, name) {
-  await page.locator('input[type="file"]').first().setInputFiles(path);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(path);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspect = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
@@ -155,7 +156,8 @@ async function uploadAndInspect(page, path, name) {
 }
 
 async function uploadFormulaAndExpectRejection(page, path) {
-  await page.locator('input[type="file"]').first().setInputFiles(path);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(path);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspect = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
@@ -243,7 +245,7 @@ async function finishPreview(page, profileName = null) {
   }
   await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').last().check();
   await page.getByRole('button', { name: 'Підтвердити попередній перегляд', exact: true }).click();
-  await page.getByText(/Попередній перегляд завершено/, { exact: false }).waitFor({ state: 'visible', timeout: 20_000 });
+  await page.getByText(/Попередній перегляд завершено/, { exact: false }).first().waitFor({ state: 'visible', timeout: 20_000 });
   assert.match(await page.locator('body').innerText(), /Каталог не змінено/);
 }
 

@@ -126,7 +126,8 @@ async function previousWizardStep(page) {
 }
 
 async function upload(page, filePath) {
-  await page.locator('input[type="file"]').first().setInputFiles(filePath);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(filePath);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
 }
@@ -262,7 +263,7 @@ test('Product Import invalidates stale mappings and preserves edits when advanci
     await page.getByLabel('Назва профілю').last().fill(profileName);
     await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').last().check();
     await page.getByRole('button', { name: 'Підтвердити попередній перегляд', exact: true }).click();
-    await page.getByText(/Попередній перегляд завершено/).waitFor({ state: 'visible', timeout: 20_000 });
+    await page.getByText(/Попередній перегляд завершено/).first().waitFor({ state: 'visible', timeout: 20_000 });
 
     await page.goto(importUrl, { waitUntil: 'domcontentloaded' });
     await selectOption(page, 'Профіль постачальника', new RegExp(profileName));
