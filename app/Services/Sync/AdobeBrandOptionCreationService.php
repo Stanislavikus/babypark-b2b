@@ -2,6 +2,7 @@
 
 namespace App\Services\Sync;
 
+use App\Enums\ProductLifecycleStatus;
 use App\Models\AdobeProductAttributeLineage;
 use App\Models\AdobeProductAttributeOptionLineage;
 use App\Models\Brand;
@@ -76,7 +77,8 @@ final class AdobeBrandOptionCreationService
             ->all();
         $products = Product::withoutWorkspaceScope()
             ->where('workspace_id', $mapping->workspace_id)
-            ->where('is_active', true)
+            // Drafts are sent to the channel too, only archived products are not.
+            ->where('lifecycle_status', '!=', ProductLifecycleStatus::Archived->value)
             ->whereNotNull('brand_id')
             ->selectRaw('brand_id, count(*) as aggregate')
             ->groupBy('brand_id')

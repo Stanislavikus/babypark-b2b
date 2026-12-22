@@ -24,6 +24,9 @@ final class OdooBrandMappingService
 {
     public const string CREATE = 'create';
 
+    /** The value is not a brand: never suggested, created or given to products. */
+    public const string NOT_BRAND = 'not_brand';
+
     public function __construct(
         private readonly OdooConnectorAccess $access,
         private readonly WorkspaceAuthorization $authorization,
@@ -37,7 +40,7 @@ final class OdooBrandMappingService
     }
 
     /**
-     * @return list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string}>
+     * @return list<array{external_id: string, name: string, products: int, brand_id: ?string, suggested_brand_id: ?string, not_brand: bool}>
      */
     public function rows(DataSource $source): array
     {
@@ -57,6 +60,7 @@ final class OdooBrandMappingService
             ->get(['id', 'source_snapshot'])
             ->keyBy('id');
         $mappings = $this->mappings($source);
+        $notBrands = $this->notBrands($source);
         $brandsByName = [];
 
         foreach ($this->activeBrands($source) as $brand) {
@@ -73,13 +77,17 @@ final class OdooBrandMappingService
                 continue;
             }
 
-            $sameName = $brandsByName[$this->comparable($name)] ?? [];
+            // The decision was about that name. A renamed source value has to be looked at again.
+            $notBrand = isset($notBrands[$externalId])
+                && $this->comparable($notBrands[$externalId]) === $this->comparable(mb_substr($name, 0, 255));
+            $sameName = $notBrand ? [] : ($brandsByName[$this->comparable($name)] ?? []);
             $rows[] = [
                 'external_id' => $externalId,
                 'name' => $name,
                 'products' => (int) $group->products,
                 'brand_id' => $mappings[$externalId] ?? null,
                 'suggested_brand_id' => count($sameName) === 1 ? $sameName[0] : null,
+                'not_brand' => $notBrand,
             ];
         }
 
@@ -89,7 +97,7 @@ final class OdooBrandMappingService
     }
 
     /**
-     * @param  array<array-key, ?string>  $choices  Odoo brand id => Brand UUID, self::CREATE or null to remove the pair
+     * @param  array<array-key, ?string>  $choices  Odoo brand id => Brand UUID, self::CREATE, self::NOT_BRAND or null to remove the decision
      * @return array{saved: int, filled: int}
      */
     public function confirm(User $actor, Workspace $workspace, DataSource $source, array $choices): array
@@ -106,7 +114,7 @@ final class OdooBrandMappingService
             foreach ($choices as $externalId => $choice) {
                 $row = $rows[(string) $externalId] ?? null;
 
-                if ($row === null || (string) $choice === (string) $row['brand_id']) {
+                if ($row === null || (string) $choice === ($row['not_brand'] ? self::NOT_BRAND : (string) $row['brand_id'])) {
                     continue;
                 }
 
@@ -123,9 +131,11 @@ final class OdooBrandMappingService
                     continue;
                 }
 
-                $brandId = $choice === self::CREATE
-                    ? (string) $this->brandManager->create($actor, $workspace, $row['name'])->id
-                    : $this->activeBrandId($workspace, (string) $choice, (string) $externalId);
+                $brandId = match ($choice) {
+                    self::CREATE => (string) $this->brandManager->create($actor, $workspace, $row['name'])->id,
+                    self::NOT_BRAND => null,
+                    default => $this->activeBrandId($workspace, (string) $choice, (string) $externalId),
+                };
 
                 SourceBrandMapping::withoutWorkspaceScope()->updateOrCreate($key, [
                     'external_name' => mb_substr($row['name'], 0, 255),
@@ -201,7 +211,19 @@ final class OdooBrandMappingService
         return SourceBrandMapping::withoutWorkspaceScope()
             ->where('workspace_id', $source->workspace_id)
             ->where('data_source_id', $source->id)
+            ->whereNotNull('brand_id')
             ->pluck('brand_id', 'external_id')
+            ->all();
+    }
+
+    /** @return array<array-key, string> Odoo brand id => name at the time of the decision */
+    private function notBrands(DataSource $source): array
+    {
+        return SourceBrandMapping::withoutWorkspaceScope()
+            ->where('workspace_id', $source->workspace_id)
+            ->where('data_source_id', $source->id)
+            ->whereNull('brand_id')
+            ->pluck('external_name', 'external_id')
             ->all();
     }
 
