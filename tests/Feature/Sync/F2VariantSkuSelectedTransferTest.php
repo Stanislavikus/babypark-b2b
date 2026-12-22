@@ -513,7 +513,7 @@ class F2VariantSkuSelectedTransferTest extends TestCase
             ->assertNotified(
                 Notification::make()
                     ->warning()
-                    ->title(__('product_channels.workbench.transfer.notifications.blocked'))
+                    ->title(__('product_channels.workbench.transfer.notifications.blocked_stale'))
                     ->body(__('product_channels.workbench.transfer.disabled.stale')),
             );
     }

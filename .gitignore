@@ -31,3 +31,7 @@ yarn-error.log
 
 # Trae generated preview artifacts
 .trae-html-share-packages/
+
+# Test run logs (never commit)
+phpunit-*.log
+*.phpunit.log

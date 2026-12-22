@@ -107,6 +107,11 @@ final class AdobeProductExportSemanticPlanner
         }
 
         $exportWriteStatus = $this->fieldOwnershipResolver->platformWritesForAggregate($aggregate, 'status');
+        $exportPlatformWritesPrice = $this->fieldOwnershipResolver->platformWritesForAggregate($aggregate, 'price');
+
+        if (! $exportPlatformWritesPrice) {
+            $exportWriteStatus = false;
+        }
 
         if ($exportWriteStatus && $statusBindingId === null) {
             $findings[] = $this->finding('missing_required_field_mapping', subject: 'status');
@@ -182,6 +187,8 @@ final class AdobeProductExportSemanticPlanner
                 $metadata,
                 $resolvedShippingWeight,
                 $exportWriteStatus,
+                $exportPlatformWritesPrice,
+                $storeCommerceConfig,
             );
 
             $findings = array_merge($findings, $configurableResult['findings']);
@@ -202,6 +209,8 @@ final class AdobeProductExportSemanticPlanner
             $metadata,
             $resolvedShippingWeight,
             $exportWriteStatus,
+            $exportPlatformWritesPrice,
+            $storeCommerceConfig,
         );
         $findings = array_merge($findings, $simpleResult['findings']);
 
@@ -288,6 +297,8 @@ final class AdobeProductExportSemanticPlanner
         ?AdobeProductExportExecutionMetadata $metadata,
         ?float $resolvedShippingWeight,
         bool $exportWriteStatus,
+        bool $exportPlatformWritesPrice,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig,
     ): array {
         $findings = [];
         $operations = [];
@@ -299,8 +310,13 @@ final class AdobeProductExportSemanticPlanner
 
         $findings = array_merge(
             $findings,
-            $this->evaluateVariantCommon($variantSlice, $skuBindingId),
+            $this->evaluateVariantCommon($aggregate, $variantSlice, $skuBindingId),
             $this->evaluateRequiredVariantMappedValues($variantSlice),
+        );
+
+        $findings = array_merge(
+            $findings,
+            $this->evaluateSourceOwnedPriceAdvisories($aggregate, $exportPlatformWritesPrice),
         );
 
         $projectedProduct = $this->projectMappedValues(
@@ -342,9 +358,15 @@ final class AdobeProductExportSemanticPlanner
                 'visibility_numeric' => self::VISIBILITY_CATALOG_SEARCH_NUMERIC,
                 'status' => $adobeStatus,
                 'export_write_status' => $exportWriteStatus,
+                'export_force_magento_create_disabled_status' => ! $exportPlatformWritesPrice,
                 'mapped_product_values' => $projectedProduct['projected'],
                 'mapped_variant_values' => $projectedVariant['projected'],
-                'resolved_price' => $this->serializeResolvedPrice($variantSlice->resolvedPrice),
+                'resolved_price' => $this->resolveExportResolvedPricePayload(
+                    $aggregate,
+                    $variantSlice,
+                    $exportPlatformWritesPrice,
+                    $storeCommerceConfig,
+                ),
             ], $this->shippingWeightContext($resolvedShippingWeight)),
         );
 
@@ -364,6 +386,8 @@ final class AdobeProductExportSemanticPlanner
         ?AdobeProductExportExecutionMetadata $metadata,
         ?float $resolvedShippingWeight,
         bool $exportWriteStatus,
+        bool $exportPlatformWritesPrice,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig,
     ): array {
         $findings = [];
         $operations = [];
@@ -475,7 +499,7 @@ final class AdobeProductExportSemanticPlanner
 
             $findings = array_merge(
                 $findings,
-                $this->evaluateVariantCommon($variantSlice, $skuBindingId),
+                $this->evaluateVariantCommon($aggregate, $variantSlice, $skuBindingId),
                 $this->evaluateRequiredVariantMappedValues($variantSlice, $dimensionBindingIds),
             );
 
@@ -499,6 +523,11 @@ final class AdobeProductExportSemanticPlanner
                 $combinationCounts[$combinationKey] = ($combinationCounts[$combinationKey] ?? 0) + 1;
             }
         }
+
+        $findings = array_merge(
+            $findings,
+            $this->evaluateSourceOwnedPriceAdvisories($aggregate, $exportPlatformWritesPrice),
+        );
 
         if ($this->hasFindingCode($findings, 'missing_mapped_variant_value')) {
             $findings[] = $this->finding('configurable_variants_incomplete', subject: $aggregate->productId);
@@ -545,6 +574,7 @@ final class AdobeProductExportSemanticPlanner
                 'visibility_numeric' => self::VISIBILITY_CATALOG_SEARCH_NUMERIC,
                 'status' => $adobeStatus,
                 'export_write_status' => $exportWriteStatus,
+                'export_force_magento_create_disabled_status' => ! $exportPlatformWritesPrice,
                 'mapped_product_values' => $projectedProduct['projected'],
             ],
         );
@@ -615,11 +645,17 @@ final class AdobeProductExportSemanticPlanner
                     'visibility_numeric' => self::VISIBILITY_NOT_VISIBLE_NUMERIC,
                     'status' => $adobeStatus,
                     'export_write_status' => $exportWriteStatus,
+                    'export_force_magento_create_disabled_status' => ! $exportPlatformWritesPrice,
                     'name' => is_string($name) ? $name : (is_scalar($name) ? (string) $name : null),
                     'mapped_product_values' => AdobeProductRoutingFieldPolicy::withoutRoutingValues($projectedProduct['projected']),
                     'mapped_variant_values' => $projectedVariant['projected'],
                     'resolved_configurable_values' => $resolvedConfigurableByVariant[$variantSlice->variantId] ?? [],
-                    'resolved_price' => $this->serializeResolvedPrice($variantSlice->resolvedPrice),
+                    'resolved_price' => $this->resolveExportResolvedPricePayload(
+                        $aggregate,
+                        $variantSlice,
+                        $exportPlatformWritesPrice,
+                        $storeCommerceConfig,
+                    ),
                 ], $this->shippingWeightContext($resolvedShippingWeight)),
             );
 
@@ -857,6 +893,7 @@ final class AdobeProductExportSemanticPlanner
      * @return list<AdobeProductExportSemanticFinding>
      */
     private function evaluateVariantCommon(
+        ProductExecutionAggregate $aggregate,
         ProductVariantExecutionSlice $variantSlice,
         ?string $skuBindingId,
     ): array {
@@ -870,13 +907,60 @@ final class AdobeProductExportSemanticPlanner
             }
         }
 
-        if ($variantSlice->priceResolutionStatus === 'unavailable') {
+        $platformWritesPrice = $this->fieldOwnershipResolver->platformWritesForAggregate($aggregate, 'price');
+
+        if ($variantSlice->priceResolutionStatus === 'unavailable' && $platformWritesPrice) {
             $findings[] = $this->finding('price_unavailable', subject: $variantSlice->variantId);
         } elseif ($variantSlice->priceResolutionStatus === 'configuration_error') {
             $findings[] = $this->finding('price_configuration_error', subject: $variantSlice->variantId);
         }
 
         return $findings;
+    }
+
+    /**
+     * @return list<AdobeProductExportSemanticFinding>
+     */
+    private function evaluateSourceOwnedPriceAdvisories(
+        ProductExecutionAggregate $aggregate,
+        bool $exportPlatformWritesPrice,
+    ): array {
+        if ($exportPlatformWritesPrice) {
+            return [];
+        }
+
+        return [
+            $this->finding(
+                'price_owned_by_source',
+                subject: $aggregate->productId,
+                isBlocking: false,
+            ),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveExportResolvedPricePayload(
+        ProductExecutionAggregate $aggregate,
+        ProductVariantExecutionSlice $variantSlice,
+        bool $exportPlatformWritesPrice,
+        ?AdobeStoreCommerceConfig $storeCommerceConfig,
+    ): ?array {
+        if (! $exportPlatformWritesPrice) {
+            $currency = $storeCommerceConfig?->baseCurrency ?? 'UAH';
+            $technical = (float) config('adobe.magento_create_technical_price', 0.0);
+
+            return [
+                'effective_net_price' => $technical,
+                'gross_price' => $technical,
+                'currency' => $currency,
+                'vat_rate' => 0.0,
+                'source' => 'source_owned_magento_create_technical_price',
+            ];
+        }
+
+        return $this->serializeResolvedPrice($variantSlice->resolvedPrice);
     }
 
     private function resolveAdobeStatus(ProductExecutionAggregate $aggregate, ?string $statusBindingId): ?int
