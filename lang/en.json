@@ -1326,5 +1326,14 @@
     "magento_structure.validation.master_category_invalid": "Master category is invalid.",
     "magento_structure.validation.master_category_required": "Select a Master category.",
     "magento_structure.validation.magento_category_missing": "Magento category was not found.",
-    "magento_structure.validation.attribute_set_unavailable": "Attribute set is missing or stale."
+    "magento_structure.validation.attribute_set_unavailable": "Attribute set is missing or stale.",
+    "odoo.product.reasons.name_changed_in_odoo": "The name was changed in Odoo",
+    "odoo.product.reasons.older_state_version": "Odoo already has a newer status",
+    "odoo.product.reasons.saas_url_not_allowed": "Odoo does not allow this platform address",
+    "odoo.product.reasons.name_too_long": "The name is longer than 255 characters",
+    "odoo.product.skipped.unchanged_local": "The name already matches Odoo",
+    "odoo.product.skipped.unchanged_payload": "This data was already sent",
+    "odoo.product.skipped.prep_state": "The Odoo card is not in preparation",
+    "odoo.product.skipped.write_disabled": "Writing to Odoo is off",
+    "odoo.product.skipped.outside_write_scope": "The card is outside the allowed write scope"
 }

@@ -6,10 +6,15 @@ use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SourceRecord;
+use App\Services\Sources\Odoo\Write\OdooWriteBackEchoSuppressor;
 use App\Services\Sources\Records\SourceRecordInput;
 
 final class OdooSourceRecordUpsertPreparer
 {
+    public function __construct(
+        private readonly OdooWriteBackEchoSuppressor $echoSuppressor,
+    ) {}
+
     public function prepare(DataSource $dataSource, SourceRecordInput $input): SourceRecordInput
     {
         $existing = SourceRecord::withoutWorkspaceScope()
@@ -22,6 +27,8 @@ final class OdooSourceRecordUpsertPreparer
         if ($existing === null) {
             return $input;
         }
+
+        $input = $this->echoSuppressor->apply($existing, $input);
 
         $platformSku = $this->linkedPlatformSku($existing);
 
