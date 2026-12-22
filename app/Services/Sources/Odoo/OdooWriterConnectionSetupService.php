@@ -54,7 +54,7 @@ final class OdooWriterConnectionSetupService
     }
 
     /**
-     * @return array{data_source: DataSource, account: ConnectorAccount, ok: bool}
+     * @return array{data_source: DataSource, account: ConnectorAccount, ok: bool, kept_previous: bool}
      */
     public function saveAndVerifyWriteKey(
         User $user,
@@ -71,6 +71,30 @@ final class OdooWriterConnectionSetupService
         }
 
         $expires = CarbonImmutable::parse($keyExpiresAt)->startOfDay();
+
+        $probed = null;
+        $workingWriter = $this->workingWriter($workspace, $dataSource);
+        if ($workingWriter !== null && filled($apiKey) && $apiKey !== ($workingWriter->credentials['api_key'] ?? null)) {
+            $trial = $workingWriter->replicate();
+            $trial->base_url = $readerAccount->base_url;
+            $trial->settings = [
+                ...(is_array($workingWriter->settings) ? $workingWriter->settings : []),
+                'odoo_db' => is_array($readerAccount->settings) ? ($readerAccount->settings['odoo_db'] ?? null) : null,
+            ];
+            $trial->credentials = ['api_key' => $apiKey];
+
+            $probed = $this->probeWriter($trial);
+
+            if (! $probed) {
+                return [
+                    'data_source' => $dataSource,
+                    'account' => $workingWriter,
+                    'ok' => false,
+                    'kept_previous' => true,
+                ];
+            }
+        }
+
         $definition = ConnectorDefinition::query()->firstOrCreate(
             ['code' => 'odoo'],
             [
@@ -145,7 +169,7 @@ final class OdooWriterConnectionSetupService
             ];
         });
 
-        $ok = $this->probeWriter($saved['account']);
+        $ok = $probed ?? $this->probeWriter($saved['account']);
 
         $dataSource = DB::transaction(function () use ($saved, $ok): DataSource {
             $locked = DataSource::withoutWorkspaceScope()
@@ -168,7 +192,23 @@ final class OdooWriterConnectionSetupService
             'data_source' => $dataSource,
             'account' => $saved['account'],
             'ok' => $ok,
+            'kept_previous' => false,
         ];
+    }
+
+    private function workingWriter(Workspace $workspace, DataSource $dataSource): ?ConnectorAccount
+    {
+        $settings = is_array($dataSource->settings) ? $dataSource->settings : [];
+        $writerId = $settings['write_connector_account_id'] ?? null;
+
+        if (! ($settings['writing_verified'] ?? false) || ! is_string($writerId) || $writerId === '') {
+            return null;
+        }
+
+        return ConnectorAccount::withoutWorkspaceScope()
+            ->whereKey($writerId)
+            ->where('workspace_id', $workspace->id)
+            ->first();
     }
 
     /**

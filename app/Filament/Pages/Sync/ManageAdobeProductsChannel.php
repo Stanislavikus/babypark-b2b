@@ -23,6 +23,7 @@ use App\Services\Sync\AdobeProductExportSetupAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteAuthorizationService;
 use App\Services\Sync\AdobeProductRemoteDeleteMerchantService;
 use App\Services\Sync\AdobeProductRemoteDeletePreview;
+use App\Services\Sync\AdobeProductRepublishService;
 use App\Services\Sync\AdobeProductsExportLiveAuthorizationService;
 use App\Services\Sync\AdobeProductsExportPreviewAuthorizationService;
 use App\Services\Sync\AdobeProductsExportRunStarter;
@@ -644,6 +645,21 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                                 : $this->getSelectedTableRecords();
 
                             $this->bulkResetMagentoClassificationToRule($selected);
+                        }),
+                    BulkAction::make('prepareRepublishBulk')
+                        ->label(__('product_channels.workbench.republish.label'))
+                        ->icon('heroicon-o-arrow-uturn-up')
+                        ->color('gray')
+                        ->visible(fn (): bool => $this->canExecuteRemoteMagentoActions)
+                        ->requiresConfirmation()
+                        ->modalHeading(__('product_channels.workbench.republish.heading'))
+                        ->modalDescription(__('product_channels.workbench.republish.description'))
+                        ->modalSubmitActionLabel(__('product_channels.workbench.republish.submit'))
+                        ->deselectRecordsAfterCompletion()
+                        ->action(function (Collection $records): void {
+                            $this->prepareRepublish($records->isNotEmpty()
+                                ? $records
+                                : $this->getSelectedTableRecords());
                         }),
                     BulkAction::make('removeFromChannelBulk')
                         ->label(__('product_channels.actions.remove'))
@@ -1643,6 +1659,16 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         }
 
         return [
+            'prepare_republish' => Action::make('prepare_republish')
+                ->label(__('product_channels.workbench.republish.label'))
+                ->color('gray')
+                ->requiresConfirmation()
+                ->modalHeading(__('product_channels.workbench.republish.heading'))
+                ->modalDescription(__('product_channels.workbench.republish.description'))
+                ->modalSubmitActionLabel(__('product_channels.workbench.republish.submit'))
+                ->action(function () use ($record): void {
+                    $this->prepareRepublish(new Collection([$record]));
+                }),
             'remote_disable_in_magento' => Action::make('remote_disable_in_magento')
                 ->label(__('product_channels.workbench.remote_delete.disable.label'))
                 ->color('gray')
@@ -1732,6 +1758,57 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $this->accountId,
             $record,
         );
+    }
+
+    /** @param  Collection<int, Product>  $records */
+    private function prepareRepublish(Collection $records): void
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        $workspace = $this->resolveSyncDataSetupLandingWorkspace();
+        $account = ConnectorAccount::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('id', $this->accountId)
+            ->firstOrFail();
+
+        if ($records->count() > AdobeProductRepublishService::MAX_PRODUCTS) {
+            Notification::make()
+                ->title(__('product_channels.workbench.republish.too_many', [
+                    'max' => AdobeProductRepublishService::MAX_PRODUCTS,
+                ]))
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $result = app(AdobeProductRepublishService::class)->prepare(
+            $user,
+            $workspace,
+            $account,
+            $records->map(static fn (Product $product): int => (int) $product->id)->values()->all(),
+        );
+
+        $lines = [];
+
+        if ($result->stillInMagento !== []) {
+            $lines[] = __('product_channels.workbench.republish.still_present', ['count' => count($result->stillInMagento)]);
+        }
+
+        foreach (array_count_values($result->refused) as $reason => $count) {
+            $lines[] = __('product_channels.workbench.republish.refused.'.$reason, ['count' => $count]);
+        }
+
+        if ($result->prepared !== []) {
+            $lines[] = __('product_channels.workbench.republish.next_step');
+        }
+
+        $notification = Notification::make()
+            ->title(__('product_channels.workbench.republish.done', ['count' => count($result->prepared)]))
+            ->body(implode(' ', $lines))
+            ->persistent();
+
+        ($result->prepared !== [] ? $notification->success() : $notification->warning())->send();
     }
 
     private function executeRemoteDisable(Product $record): void
