@@ -208,6 +208,16 @@ async function searchRow(page, sku) {
   return row;
 }
 
+async function waitForGridIdle(page) {
+  await page.waitForFunction(() => {
+    const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
+    return state?.initialDataLoaded
+      && !state.gridIsBusy()
+      && !state.refreshPending
+      && !state.refreshFlushScheduled;
+  }, null, { timeout: 20_000 });
+}
+
 async function editCell(page, sku, field, value) {
   const row = await searchRow(page, sku);
   await page.waitForLoadState('networkidle');
@@ -303,6 +313,10 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
     await page.getByText('Вихідні значення збережено окремо', { exact: false })
       .waitFor({ state: 'visible' });
 
+    // Entering this step queues a silent background refresh after the first load.
+    // Changing the page size while it is in flight makes Tabulator drop the older
+    // response with the same warning this test reserves for interrupted edits.
+    await waitForGridIdle(page);
     await page.locator('.tabulator-page-size').selectOption('25');
     await page.waitForFunction(() => {
       const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
