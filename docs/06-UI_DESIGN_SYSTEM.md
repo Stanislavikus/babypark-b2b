@@ -387,6 +387,19 @@ Video tips must not be part of primary task completion.
 
 They may exist in Help / learning resources and as secondary optional links.
 
+## Contextual page help — Інструкція (proposal, 2026-12-23)
+
+**Goal.** A first-time operator can complete the task on any page using the help on that page, without coaching. This is a platform requirement for existing and future pages. This proposal does not claim that runtime support or content exists.
+
+- Provide one consistent, keyboard-accessible `Інструкція` entry in the shared header, including mobile. Resolve the current page, active tab, modal or wizard step and the user's role and language. Distinguish list, create, edit and read-only views. Keep help reachable inside a modal.
+- Open a side panel (full screen on small displays) without submitting, navigating away or losing edits, filters, selection or scroll. Return focus to the trigger on close. Never execute business actions from a demonstration.
+- Start with the purpose, prerequisites and shortest numbered path to success. Explain every visible action, icon and menu item, its consequences, disabled states, required and optional fields, formats, units and realistic synthetic examples. Include how to verify the result, correct a mistake, handle exceptions and know when to escalate.
+- Use annotated screenshots with equivalent text. Offer short captioned video by task, with a transcript, where motion helps. No autoplay or mandatory viewing. Use only role-appropriate examples. Access to articles and media must respect tenant and permission boundaries even on direct access.
+- Plan coverage now. **Only author, capture and publish instructions after both workflow and design receive owner approval.** Until publication, show an honest pending state with an available support path. Never expose drafts or a misleading generic tutorial. Review affected material when actions, fields, permissions or layout change. Withdraw obsolete guidance until revalidated.
+- Acceptance includes a coverage inventory by page, state and role, desktop and mobile checks, preservation of unsaved input, and a first-time operator completing the task and recovering from a common error using only the published guidance.
+
+Implementation requires a separate integration-first evaluation and approval. No storage model, vendor, or new permissions are selected here.
+
 ## Table-First Operational Workspace
 
 The primary operational UI pattern is table-first.
