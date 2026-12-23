@@ -133,6 +133,7 @@ final class ProductNamesTest extends AiTestCase
         yield 'commercial name' => ['Коляска Cybex Priam – Petrol Blue', ['Синій'], [], 'Коляска Cybex Priam, Petrol Blue', ['color_unknown']];
         yield 'commercial name of two words without a dash' => ['Коляска Cybex Priam Grey Lime', ['Синій'], [], 'Коляска Cybex Priam, Grey Lime', ['color_unknown']];
         yield 'after the article number' => ['Коляска Cybex Priam MD-01 SHEA, 4006381333931', [], ['MD-01', '4006381333931'], 'Коляска Cybex Priam, SHEA', ['color_unknown']];
+        yield 'sizes and months between dashes' => ['Коляска Cybex Priam - чорний - M – 9-12 місяці', [], [], 'Коляска Cybex Priam, чорна, розмір M, 9-12 місяців', []];
         yield 'dark shade' => ['Коляска Cybex Priam MD-01 DARK BROWN', ['Коричневий'], ['MD-01'], 'Коляска Cybex Priam, темно-коричнева', []];
     }
 
@@ -227,6 +228,10 @@ final class ProductNamesTest extends AiTestCase
         SourceRecord::query()->create([
             'workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'external_model' => 'product', 'external_id' => '1', 'product_id' => $product->id,
             'source_snapshot' => ['name' => 'Коляска Priam, синя', 'origin_supplier_name' => 'Коляска Cybex Priam PR-7 Shea', 'origin_supplier_code' => 'PR-7'],
+        ]);
+        SourceRecord::query()->create([
+            'workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'external_model' => 'variant', 'external_id' => '2', 'parent_external_id' => '1',
+            'product_id' => $product->id, 'first_seen_at' => now()->subYear(), 'source_snapshot' => ['origin_supplier_name' => 'Назва варіанта'],
         ]);
         app(ProductLocalizedValueWriter::class)->set($product, LocalizedProductField::Name, 'ru', 'Коляска Прiам', LocalizedValueOrigin::Manual);
 

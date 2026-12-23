@@ -14,7 +14,7 @@ final class NameParser
         'кг|kg' => ['uk' => 'кг', 'ru' => 'кг', 'en' => 'kg', 'de' => 'kg'],
         'мл|ml' => ['uk' => 'мл', 'ru' => 'мл', 'en' => 'ml', 'de' => 'ml'],
         'шт|pcs|stk' => ['uk' => 'шт', 'ru' => 'шт', 'en' => 'pcs', 'de' => 'Stk.'],
-        'місяців|міс|месяцев|мес|months|monate' => ['uk' => 'місяців', 'ru' => 'месяцев', 'en' => 'months', 'de' => 'Monate'],
+        'місяців|місяці|міс|месяцев|месяца|мес|months|monate' => ['uk' => 'місяців', 'ru' => 'месяцев', 'en' => 'months', 'de' => 'Monate'],
         'г|гр|g' => ['uk' => 'г', 'ru' => 'г', 'en' => 'g', 'de' => 'g'],
         'л|l' => ['uk' => 'л', 'ru' => 'л', 'en' => 'l', 'de' => 'l'],
     ];
@@ -229,6 +229,6 @@ final class NameParser
             }
         }
 
-        return [$best === null ? null : implode(' ', $runs[$best]), $extra];
+        return [$best === null ? null : rtrim(implode(' ', $runs[$best]), '-'), $extra];
     }
 }

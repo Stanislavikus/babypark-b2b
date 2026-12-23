@@ -77,7 +77,8 @@ final class NameCatalog
         $result = [];
         $records = SourceRecord::query()
             ->whereIn('product_id', $products)
-            ->whereNull('product_variant_id')
+            // A record with a parent describes one variant.
+            ->whereNull('parent_external_id')
             ->orderBy('first_seen_at')->orderBy('id')
             ->get(['id', 'product_id', 'source_snapshot']);
         foreach ($records as $record) {
