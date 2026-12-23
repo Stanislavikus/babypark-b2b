@@ -29,6 +29,8 @@ class User extends Authenticatable implements FilamentUser
         'is_active',
     ];
 
+    protected $attributes = ['is_platform_owner' => false];
+
     protected $hidden = [
         'password',
         'remember_token',
@@ -41,6 +43,7 @@ class User extends Authenticatable implements FilamentUser
             'password' => 'hashed',
             'role' => UserRole::class,
             'is_active' => 'boolean',
+            'is_platform_owner' => 'boolean',
             'vacation_until' => 'date',
         ];
     }

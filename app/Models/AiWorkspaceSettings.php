@@ -13,7 +13,7 @@ class AiWorkspaceSettings extends Model
 
     protected $table = 'ai_workspace_settings';
 
-    protected $fillable = ['workspace_id', 'is_enabled', 'budget_total_usd', 'settings'];
+    protected $fillable = ['workspace_id', 'is_enabled', 'budget_total_usd', 'platform_limit_usd', 'settings'];
 
     protected $attributes = ['is_enabled' => false];
 
@@ -22,6 +22,7 @@ class AiWorkspaceSettings extends Model
         return [
             'is_enabled' => 'boolean',
             'budget_total_usd' => 'decimal:4',
+            'platform_limit_usd' => 'decimal:4',
             'settings' => 'array',
         ];
     }

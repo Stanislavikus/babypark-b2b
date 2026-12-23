@@ -16,9 +16,7 @@ final class BudgetedAiGateway implements AiGateway
 
     public function run(AiCall $call): AiResult
     {
-        $connection = AiConnection::withoutWorkspaceScope()
-            ->where('workspace_id', $call->model->workspace_id)
-            ->findOrFail($call->model->ai_connection_id);
+        $connection = AiConnection::usableBy($call->workspaceId)->findOrFail($call->model->ai_connection_id);
 
         [$entry, $pricedModel] = $this->budget->reserve($call, $connection);
         $startedAt = hrtime(true);

@@ -42,6 +42,7 @@ class ConnectorFoundationFilamentTest extends TestCase
             'role' => UserRole::Admin,
             'is_active' => true,
         ]);
+        $this->admin->forceFill(['is_platform_owner' => true])->save();
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
         $this->governance = app(ConnectorDefinitionGovernanceService::class);

@@ -34,6 +34,7 @@ class FieldMatrixPageTest extends TestCase
             'role' => UserRole::Admin,
             'is_active' => true,
         ]);
+        $this->platformAdmin->forceFill(['is_platform_owner' => true])->save();
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }

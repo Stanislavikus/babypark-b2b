@@ -2,14 +2,13 @@
 
 namespace App\Models;
 
-use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/** A model and its price belong to the owner of the connection, so they are stored once for all workspaces using it. */
 class AiModel extends Model
 {
-    use BelongsToWorkspace;
     use HasUuids;
 
     public const SOURCE_API = 'api_list';
@@ -21,7 +20,7 @@ class AiModel extends Model
     public const PRICE_MANUAL = 'manual';
 
     protected $fillable = [
-        'workspace_id',
+        'owner_key',
         'ai_connection_id',
         'model_id',
         'display_name',

@@ -1,8 +1,8 @@
 <?php
 
 /*
-| Our layer over the Laravel AI SDK. Keys, models and working prices are workspace data
-| (ai_connections, ai_models), never configuration. `config/ai.php` belongs to the SDK and
+| Our layer over the Laravel AI SDK. Keys, models and working prices are data of the
+| connection owner (ai_connections, ai_models), never configuration. `config/ai.php` belongs to the SDK and
 | its environment keys are not used by the platform.
 */
 
@@ -10,21 +10,44 @@ return [
     // A driver is added here only after its key, usage and error handling are covered by tests.
     'drivers' => [
         'anthropic' => [
+            'kind' => 'model',
             'label' => 'Anthropic (Claude)',
             'keys_url' => 'https://platform.claude.com/settings/keys',
             'models_url' => 'https://api.anthropic.com/v1/models',
         ],
         'gemini' => [
+            'kind' => 'model',
             'label' => 'Google (Gemini)',
             'keys_url' => 'https://aistudio.google.com/apikey',
             'models_url' => 'https://generativelanguage.googleapis.com/v1beta/models',
+        ],
+        'openai' => [
+            'kind' => 'model',
+            'label' => 'OpenAI (GPT)',
+            'keys_url' => 'https://platform.openai.com/api-keys',
+            'models_url' => 'https://api.openai.com/v1/models',
+        ],
+        // Search data, not language models. The access check must be free of charge.
+        'dataforseo' => [
+            'kind' => 'data',
+            'label' => 'DataForSEO',
+            'keys_url' => 'https://app.dataforseo.com/api-access',
+            'credentials' => ['login', 'password'],
+            'account_url' => 'https://api.dataforseo.com/v3/appendix/user_data',
+        ],
+        // Has no documented free request, so its key is stored without a check.
+        'serper' => [
+            'kind' => 'data',
+            'label' => 'Serper',
+            'keys_url' => 'https://serper.dev/api-keys',
+            'account_url' => null,
         ],
     ],
 
     /*
     | USD per 1M tokens [input, output], standard tier. A hint offered in the price form; the source of truth
     | is `ai_models`. Checked 2026-12-22: platform.claude.com/docs/en/about-claude/pricing,
-    | ai.google.dev/gemini-api/docs/pricing.
+    | ai.google.dev/gemini-api/docs/pricing. OpenAI checked 2026-12-23: developers.openai.com/api/docs/pricing.
     */
     'default_price_hints' => [
         'claude-haiku-5-5' => ['0.10', '0.50'],
@@ -34,6 +57,9 @@ return [
         'gemini-3.5-flash' => ['1.50', '9'],
         'gemini-2.5-flash-lite' => ['0.10', '0.40'],
         'gemini-2.5-flash' => ['0.30', '2.50'],
+        'gpt-6-luna' => ['0.10', '0.50'],
+        'gpt-6.1-terra' => ['1', '5'],
+        'gpt-6.2-sol' => ['2', '10'],
     ],
 
     'limits' => [
