@@ -64,6 +64,9 @@ class ManageKeywords extends Page
     /** @var array<string, mixed>|null */
     public ?array $data = [];
 
+    /** @var array<string, mixed> what was read in this request; every field asks for the same rights and versions */
+    private array $read = [];
+
     public static function canAccess(): bool
     {
         return ManageAi::canAccess();
@@ -183,7 +186,7 @@ class ManageKeywords extends Page
     /** @return array<string, string> only the levels this person may change */
     protected function levels(): array
     {
-        return array_filter([
+        return $this->read['levels'] ??= array_filter([
             self::LEVEL_WORKSPACE => $this->versions()->canManage($this->user(), self::workspace())
                 ? __('ai.keywords.level_workspace', ['name' => self::workspace()->name]) : null,
             self::LEVEL_PLATFORM => $this->versions()->canManage($this->user(), null) ? __('ai.keywords.level_platform') : null,
@@ -200,7 +203,7 @@ class ManageKeywords extends Page
 
     protected function version(AiProcessVersionStatus $status): ?AiProcessVersion
     {
-        return $this->versions()->find($this->levelWorkspace(), $status);
+        return $this->once('version.'.$status->value, fn (): ?AiProcessVersion => $this->versions()->find($this->levelWorkspace(), $status));
     }
 
     /** @return Collection<int, AiProcessVersion> */
@@ -212,7 +215,7 @@ class ManageKeywords extends Page
     /** @return array<string, mixed> settings of the screen, saved or not */
     protected function edited(): array
     {
-        $base = $this->versions()->base($this->levelWorkspace());
+        $base = $this->base();
         $editable = array_filter($this->data ?? [], fn (string $key): bool => ! $this->isLocked($key), ARRAY_FILTER_USE_KEY);
 
         return KeywordSettings::normalize([...$base, ...$editable]);
@@ -221,7 +224,13 @@ class ManageKeywords extends Page
     /** @return array<string, mixed> */
     protected function active(): array
     {
-        return $this->versions()->settings($this->levelWorkspace());
+        return $this->once('active', fn (): array => $this->versions()->settings($this->levelWorkspace()));
+    }
+
+    /** @return array<string, mixed> the level below the chosen one */
+    protected function base(): array
+    {
+        return $this->once('base', fn (): array => $this->versions()->base($this->levelWorkspace()));
     }
 
     /** @return array<string, array{active: string, edited: string}> settings that differ from the version in force */
@@ -345,7 +354,7 @@ class ManageKeywords extends Page
                     ->label(__('ai.keywords.actions.reset'))
                     ->visible(fn (): bool => $this->isChangedByWorkspace($key))
                     ->action(function () use ($key): void {
-                        $this->data[$key] = $this->versions()->base($this->levelWorkspace())[$key];
+                        $this->data[$key] = $this->base()[$key];
                     }),
             );
     }
@@ -358,7 +367,7 @@ class ManageKeywords extends Page
     private function isChangedByWorkspace(string $key): bool
     {
         return $this->levelWorkspace() !== null
-            && $this->edited()[$key] !== $this->versions()->base($this->levelWorkspace())[$key];
+            && $this->edited()[$key] !== $this->base()[$key];
     }
 
     private function hintOf(string $key): string
@@ -394,13 +403,34 @@ class ManageKeywords extends Page
 
     private function fillForm(): void
     {
+        $this->read = [];
         $draft = $this->version(AiProcessVersionStatus::Draft);
         $this->form->fill($this->versions()->settings($this->levelWorkspace(), $draft));
     }
 
     private function saveForm(): AiProcessVersion
     {
-        return $this->versions()->saveDraft($this->user(), $this->levelWorkspace(), $this->form->getState());
+        $draft = $this->versions()->saveDraft($this->user(), $this->levelWorkspace(), $this->form->getState());
+        $this->read = [];
+
+        return $draft;
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $read
+     * @return T
+     */
+    private function once(string $what, callable $read): mixed
+    {
+        $key = $this->level.'.'.$what;
+
+        if (! array_key_exists($key, $this->read)) {
+            $this->read[$key] = $read();
+        }
+
+        return $this->read[$key];
     }
 
     private function notify(string $message): void

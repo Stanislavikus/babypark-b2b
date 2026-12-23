@@ -33,6 +33,23 @@ final class KeywordSelectorTest extends TestCase
     }
 
     #[Test]
+    public function a_source_that_is_off_does_not_hide_the_phrase_of_another_source(): void
+    {
+        $product = new KeywordProduct(name: 'Acme Lamp', types: ['lamp'], brands: ['acme'], models: []);
+        $candidates = array_map(
+            static fn (string $source): array => ['phrase' => 'acme lamp', 'language' => 'uk', 'source' => $source],
+            [KeywordSelector::SOURCE_COMPETITORS, 'autocomplete', 'autocomplete'],
+        );
+
+        foreach ([$candidates, array_reverse($candidates)] as $order) {
+            $result = (new KeywordSelector)->select($product, $order, new DemandBook, KeywordSettings::from(['competitor_phrases' => false]));
+
+            $this->assertCount(1, $result->having(AiKeywordDecision::Selected));
+            $this->assertSame([3, 1, 1], [$result->funnel['found'], $result->funnel['unique'], $result->funnel['selected']]);
+        }
+    }
+
+    #[Test]
     #[DataProvider('decisions')]
     public function each_phrase_gets_a_decision_and_a_reason(string $product, string $phrase, string $language, AiKeywordDecision $decision, AiKeywordReason $reason): void
     {

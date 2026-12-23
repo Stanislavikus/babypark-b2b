@@ -27,8 +27,16 @@ final class KeywordSelector
             $phrase = Phrase::of($candidate['phrase']);
             $key = $candidate['language'].'|'.implode(' ', $phrase->words);
             $row = $this->judge($phrase, $candidate, $product, $demand, $settings);
-            $rows[] = isset($seen[$key]) ? $row->with(AiKeywordDecision::Removed, AiKeywordReason::Duplicate) : $row;
-            $seen[$key] = true;
+            $first = $seen[$key] ?? null;
+
+            if ($first !== null && $rows[$first]->reason === AiKeywordReason::SourceOff && $row->reason !== AiKeywordReason::SourceOff) {
+                // A source that is off must not hide the same phrase from a source that is on.
+                $rows[$first] = $rows[$first]->with(AiKeywordDecision::Removed, AiKeywordReason::Duplicate);
+                $first = null;
+            }
+
+            $seen[$key] = $first ?? count($rows);
+            $rows[] = $first === null ? $row : $row->with(AiKeywordDecision::Removed, AiKeywordReason::Duplicate);
         }
 
         $rows = $this->group($rows, $settings);

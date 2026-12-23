@@ -16,6 +16,7 @@ use App\Services\Ai\Process\ProcessVersions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Lang;
 use Livewire\Livewire;
@@ -53,6 +54,16 @@ final class ManageKeywordsTest extends AiTestCase
         }
 
         Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function fields_do_not_repeat_the_same_queries(): void
+    {
+        $page = Livewire::actingAs($this->manager)->test(ManageKeywords::class);
+        DB::enableQueryLog();
+        $page->set('data.min_demand', 100)->assertOk();
+
+        $this->assertLessThan(40, count(DB::getQueryLog()));
     }
 
     #[Test]
