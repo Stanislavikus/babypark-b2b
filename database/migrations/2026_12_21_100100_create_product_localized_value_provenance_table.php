@@ -46,7 +46,7 @@ return new class extends Migration
             $table->foreign(
                 ['workspace_id', 'product_id'],
                 'plvp_ws_product_fk',
-            )->references(['workspace_id', 'id'])->on('products')->cascadeOnDelete();
+            )->references(['workspace_id', 'id'])->on('products')->cascadeOnUpdate()->cascadeOnDelete();
         });
     }
 
