@@ -2,10 +2,18 @@
 
 namespace App\Services\Ai\Names;
 
+use App\Enums\LocalizedValueOrigin;
+
 /** What the platform knows about a product before its name is composed. */
 final readonly class NameProduct
 {
-    /** @param list<string> $colors labels of the colour field of its variants */
+    /**
+     * @param  string  $name  name shown in the shop now
+     * @param  list<string>  $colors  labels of the colour field of its variants
+     * @param  list<string>  $codes  article numbers and barcodes known for this product
+     * @param  string|null  $source  name given by the supplier, never changed by the platform
+     * @param  array<string, NameValue>  $values  language => stored name
+     */
     public function __construct(
         public string $key,
         public string $name,
@@ -13,6 +21,22 @@ final readonly class NameProduct
         public ?string $model = null,
         public array $colors = [],
         public ?string $sku = null,
-        public bool $isManual = false,
+        public array $codes = [],
+        public ?string $source = null,
+        public array $values = [],
     ) {}
+
+    /** The text a name is composed from. Null when only a name composed earlier is left: it is never taken apart again. */
+    public function original(): ?string
+    {
+        if (filled($this->source)) {
+            return $this->source;
+        }
+        $isComposed = array_any(
+            $this->values,
+            fn (NameValue $value): bool => $value->origin === LocalizedValueOrigin::AiAccepted && $value->text === $this->name,
+        );
+
+        return $isComposed ? null : $this->name;
+    }
 }

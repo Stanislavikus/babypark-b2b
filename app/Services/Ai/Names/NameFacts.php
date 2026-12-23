@@ -7,7 +7,8 @@ final readonly class NameFacts
 {
     /**
      * @param  array<string, mixed>|null  $type  dictionary row
-     * @param  array<string, mixed>|null  $color  dictionary row
+     * @param  string|null  $originalColor  colour as the supplier wrote it
+     * @param  array<string, mixed>|null  $color  dictionary row of that colour, null when it is unknown
      * @param  list<array<string, string>>  $tail  language => text
      * @param  list<string>  $extra  words no rule could place
      */
@@ -16,6 +17,7 @@ final readonly class NameFacts
         public string $firstWord,
         public ?string $brand,
         public ?string $model,
+        public ?string $originalColor,
         public ?array $color,
         public array $tail,
         public array $extra,

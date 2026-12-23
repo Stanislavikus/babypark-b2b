@@ -22,7 +22,11 @@ final class NameComposer
 
     public function compose(NameProduct $product): NameResult
     {
-        $facts = $this->parser->parse($product);
+        $original = $product->original();
+        $facts = $this->parser->parse((string) $original, $product);
+        if ($original === null) {
+            return new NameResult($product, $facts, array_fill_keys(NameSettings::languages(), null), [['problem' => AiNameProblem::NoSource, 'detail' => '']]);
+        }
         $problems = [];
         $report = static function (AiNameProblem $problem, string $detail = '') use (&$problems): void {
             $problems[] = ['problem' => $problem, 'detail' => $detail];
@@ -30,11 +34,23 @@ final class NameComposer
 
         $brand = filled($product->brand) ? $product->brand : $facts->brand;
         $model = filled($product->model) ? $product->model : $facts->model;
-        // The field counts first. Several colours belong to variants, not to the name of the whole product.
+        // Several colours belong to variants, not to the name of the whole product.
+        $severalColors = count($product->colors) > 1;
         $label = count($product->colors) === 1 ? $product->colors[0] : null;
         $fieldColor = $label === null ? null : $this->parser->color($label);
-        $color = $fieldColor ?? ($label === null && count($product->colors) === 0 ? $facts->color : null);
-        $conflict = $fieldColor !== null && $facts->color !== null && $fieldColor['id'] !== $facts->color['id'];
+        // The colour field takes part only when the shop says it can be relied on.
+        $trusted = $this->settings['trust_color_field'];
+        $color = $facts->color;
+        $ownColor = $facts->originalColor;
+        if ($severalColors) {
+            $color = $ownColor = null;
+        } elseif ($trusted && $ownColor === null) {
+            $color = $fieldColor;
+            $ownColor = $label;
+        }
+        // A commercial name in Latin letters is the same in every language.
+        $keepsSpelling = $ownColor !== null && preg_match('/\p{Cyrillic}/u', $ownColor) !== 1;
+        $differs = $facts->color !== null && $label !== null && self::filterColor($facts->color) !== self::filterColor($fieldColor);
 
         $orders = NameSettings::ordersFor($this->settings, $facts->type['id'] ?? null);
         $used = array_unique(array_merge(...array_values($orders)));
@@ -42,23 +58,36 @@ final class NameComposer
             'type' => $facts->type !== null,
             'brand' => $brand !== null,
             'model' => $model !== null,
-            'color' => $color !== null || $label !== null,
+            'color' => $color !== null || $ownColor !== null,
             'tail' => $facts->tail !== [],
             'sku' => filled($product->sku),
         ];
         foreach ($this->settings['required'] as $block) {
-            if (! $has[$block]) {
+            if (! $has[$block] && ! ($block === 'model' && ($facts->type['without_model'] ?? false))) {
                 $report(AiNameProblem::missing(AiNameBlock::from($block)), $block === 'type' ? $facts->firstWord : '');
             }
         }
         if (in_array('color', $used, true)) {
-            if ($conflict) {
-                $report(AiNameProblem::ColorConflict, self::form($facts->color, NameSettings::languages()[0], $facts->type).' / '.$label);
-            } elseif ($label !== null && $color === null) {
-                $report(AiNameProblem::ColorUntranslated, $label);
+            if ($trusted && $differs) {
+                $report(AiNameProblem::ColorConflict, $facts->originalColor.' / '.$label);
+            } elseif ($color === null && $ownColor !== null && ! $keepsSpelling) {
+                $report(AiNameProblem::ColorUntranslated, $ownColor);
             }
         }
         $blocked = $problems !== [];
+        if (in_array('color', $used, true)) {
+            if ($color === null && $keepsSpelling) {
+                $report(AiNameProblem::ColorUnknown, $ownColor);
+            }
+            if (! $trusted && $label !== null && $facts->originalColor === null) {
+                $report(AiNameProblem::ColorUnconfirmed, $label);
+            } elseif (! $trusted && $differs) {
+                $report(AiNameProblem::ColorFieldDiffers, $facts->originalColor.' / '.$label);
+            }
+        }
+        if (($facts->type['note'] ?? '') !== '') {
+            $report(AiNameProblem::TypeDisputed, self::form($facts->type, NameSettings::languages()[0]));
+        }
 
         $names = [];
         $untranslated = ['type' => [], 'color' => []];
@@ -67,7 +96,7 @@ final class NameComposer
                 'type' => $facts->type === null ? '' : self::form($facts->type, $locale),
                 'brand' => (string) $brand,
                 'model' => (string) $model,
-                'color' => $color === null ? '' : self::form($color, $locale, $facts->type),
+                'color' => $color === null ? (string) $ownColor : self::form($color, $locale, $facts->type),
                 'tail' => implode(', ', array_map(static fn (array $part): string => $part[$locale] ?? $part['en'], $facts->tail)),
                 'sku' => (string) $product->sku,
             ];
@@ -100,11 +129,20 @@ final class NameComposer
             $report(AiNameProblem::ModelFromName, $facts->model);
         }
         $extra = filled($product->model) && $facts->model !== null ? [$facts->model, ...$facts->extra] : $facts->extra;
+        if ($severalColors && $facts->originalColor !== null) {
+            $extra[] = $facts->originalColor;
+        }
         if ($extra !== []) {
             $report(AiNameProblem::ExtraWords, implode(' ', $extra));
         }
 
         return new NameResult($product, $facts, $names, $problems);
+    }
+
+    /** @param array<string, mixed>|null $row colour of the dictionary */
+    public static function filterColor(?array $row): ?string
+    {
+        return $row === null ? null : ($row['base'] ?: $row['id']);
     }
 
     /**

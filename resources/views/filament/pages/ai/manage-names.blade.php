@@ -1,4 +1,6 @@
+@use('App\Enums\AiNameAction')
 @use('App\Enums\AiNameBlock')
+@use('App\Enums\AiNameScope')
 @use('App\Enums\AiProcessVersionStatus')
 @use('App\Services\Ai\Names\NameSettings')
 @use('Illuminate\Support\Js')
@@ -15,6 +17,8 @@
         $settings = $this->edited();
         $primary = $this->primaryLanguage();
         $languages = NameSettings::languages();
+        $enabled = $this->enabledLanguages();
+        $picked = $this->chosenLanguages();
         $cell = 'px-3 py-2 text-left align-top text-sm';
         $muted = 'text-sm text-gray-600 dark:text-gray-400';
         $row = 'border-t border-gray-200 dark:border-gray-700';
@@ -23,7 +27,7 @@
     @include('filament.pages.ai.partials.process-status', ['note' => __('ai.names.preview')])
 
     <x-filament::tabs>
-        @foreach (['settings', 'dictionary', 'products', 'versions'] as $name)
+        @foreach (['settings', 'dictionary', 'products', 'translations', 'versions'] as $name)
             <x-filament::tabs.item :active="$tab === $name" wire:click="$set('tab', '{{ $name }}')">
                 {{ __('ai.names.tabs.' . $name) }}
             </x-filament::tabs.item>
@@ -31,6 +35,19 @@
     </x-filament::tabs>
 
     @if ($tab === 'dictionary')
+        @php $disputed = array_filter($settings['types'], fn (array $type): bool => $type['note'] !== ''); @endphp
+        @if ($disputed !== [])
+            <x-filament::section collapsible :heading="__('ai.names.disputed.title', ['count' => count($disputed)])" :description="__('ai.names.disputed.hint')">
+                <div class="flex flex-col text-sm">
+                    @foreach ($disputed as $type)
+                        <div class="{{ $row }} flex flex-wrap gap-x-6 gap-y-1 py-2">
+                            <span class="min-w-64 flex-1 font-medium">{{ implode(' · ', array_filter($type['words'])) }}</span>
+                            <span class="min-w-64 flex-1 {{ $muted }}">{{ $type['note'] }}</span>
+                        </div>
+                    @endforeach
+                </div>
+            </x-filament::section>
+        @endif
         @foreach (['types', 'colors'] as $dictionary)
             <x-filament::section :heading="__('ai.names.fields.' . $dictionary)" :description="__('ai.names.hints.' . $dictionary)">
                 <x-slot name="afterHeader">
@@ -43,12 +60,18 @@
                         <thead>
                             <tr>
                                 @foreach ($languages as $locale)
-                                    <th class="{{ $cell }} min-w-40 font-medium">{{ __('ai.language.' . $locale) }}</th>
+                                    <th class="{{ $cell }} min-w-56 font-medium">{{ __('ai.language.' . $locale) }}</th>
                                     @if ($dictionary === 'types' && in_array($locale, NameSettings::AGREEING, true))
                                         <th class="{{ $cell }} min-w-28 font-medium">{{ __('ai.names.gender') }}</th>
                                     @endif
                                 @endforeach
-                                <th class="{{ $cell }} min-w-40 font-medium">{{ __('ai.names.also') }}</th>
+                                <th class="{{ $cell }} min-w-64 font-medium">{{ __('ai.names.also') }}</th>
+                                @if ($dictionary === 'types')
+                                    <th class="{{ $cell }} min-w-28 font-medium">{{ __('ai.names.without_model') }}</th>
+                                    <th class="{{ $cell }} min-w-64 font-medium">{{ __('ai.names.note') }}</th>
+                                @else
+                                    <th class="{{ $cell }} min-w-40 font-medium">{{ __('ai.names.base') }}</th>
+                                @endif
                                 <th class="{{ $cell }}"></th>
                             </tr>
                         </thead>
@@ -76,15 +99,38 @@
                                     @endforeach
                                     <td class="p-1">
                                         <x-filament::input.wrapper>
-                                            <x-filament::input type="text" maxlength="120" wire:model.blur="{{ $path }}.also" :aria-label="__('ai.names.also')" />
+                                            <x-filament::input type="text" maxlength="500" wire:model.blur="{{ $path }}.also" :aria-label="__('ai.names.also')" />
                                         </x-filament::input.wrapper>
                                     </td>
+                                    @if ($dictionary === 'types')
+                                        <td class="p-1 text-center">
+                                            <x-filament::input.checkbox wire:model.live="{{ $path }}.without_model" :aria-label="__('ai.names.without_model')" />
+                                        </td>
+                                        <td class="p-1">
+                                            <x-filament::input.wrapper>
+                                                <x-filament::input type="text" maxlength="500" wire:model.blur="{{ $path }}.note" :aria-label="__('ai.names.note')" />
+                                            </x-filament::input.wrapper>
+                                        </td>
+                                    @else
+                                        <td class="p-1">
+                                            <x-filament::input.wrapper>
+                                                <x-filament::input.select wire:model.live="{{ $path }}.base" :aria-label="__('ai.names.base')">
+                                                    <option value="">{{ __('ai.names.base_self') }}</option>
+                                                    @foreach ($settings['colors'] as $base)
+                                                        @if ($base['base'] === '' && $base['id'] !== $word['id'])
+                                                            <option value="{{ $base['id'] }}">{{ explode('/', $base['words'][$primary])[0] }}</option>
+                                                        @endif
+                                                    @endforeach
+                                                </x-filament::input.select>
+                                            </x-filament::input.wrapper>
+                                        </td>
+                                    @endif
                                     <td class="p-1">
                                         <x-filament::icon-button icon="heroicon-m-trash" color="gray" :label="__('ai.names.remove')" wire:click="removeWord('{{ $dictionary }}', {{ Js::from($word['id']) }})" />
                                     </td>
                                 </tr>
                             @empty
-                                <tr class="{{ $row }}"><td class="{{ $cell }}" colspan="8">{{ __('ai.names.no_words') }}</td></tr>
+                                <tr class="{{ $row }}"><td class="{{ $cell }}" colspan="10">{{ __('ai.names.no_words') }}</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -139,8 +185,8 @@
                                 <tr class="{{ $row }}" wire:key="product-{{ $result->product->key }}">
                                     <td class="{{ $cell }}">
                                         <button type="button" class="text-left hover:underline" wire:click="showProduct({{ Js::from($result->product->key) }})">{{ $result->product->name }}</button>
-                                        @if ($result->product->isManual && $settings['keep_manual'])
-                                            <span class="block text-xs text-gray-600 dark:text-gray-400">{{ __('ai.names.manual') }}</span>
+                                        @if (filled($result->product->source) && $result->product->source !== $result->product->name)
+                                            <span class="block text-xs text-gray-600 dark:text-gray-400">{{ __('ai.names.source.supplier') }}: {{ $result->product->source }}</span>
                                         @endif
                                     </td>
                                     <td class="{{ $cell }} font-medium">{{ $result->names[$primary] ?? '' }}</td>
@@ -156,6 +202,119 @@
                 </div>
                 @if (count($shown) > static::SHOWN)
                     <p class="mt-3 {{ $muted }}">{{ __('ai.names.shown', ['count' => static::SHOWN, 'total' => count($shown)]) }}</p>
+                @endif
+            </x-filament::section>
+        @endif
+    @elseif ($tab === 'translations')
+        @if ($isPlatform)
+            <x-filament::section>{{ __('ai.names.only_shop') }}</x-filament::section>
+        @else
+            @php
+                $results = $this->results(static::CHECKED);
+                $doubtful = $this->doubtfulLanguages($results);
+                $scopeNow = $this->chosenScope();
+            @endphp
+            <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+                <x-filament::section :heading="__('ai.names.translations.choice')" :description="$selected === [] ? __('ai.names.translations.for_all', ['count' => count($results)]) : __('ai.names.translations.for_selected', ['count' => count($selected)])">
+                    <div class="flex flex-col gap-5 text-sm">
+                        <fieldset>
+                            <legend class="mb-2 font-medium">{{ __('ai.names.translations.languages') }}</legend>
+                            <div class="flex flex-wrap gap-x-5 gap-y-2">
+                                @foreach ($enabled as $locale)
+                                    <label class="flex items-center gap-2">
+                                        <x-filament::input.checkbox value="{{ $locale }}" wire:model.live="languages" />
+                                        {{ __('ai.language.' . $locale) }}
+                                    </label>
+                                @endforeach
+                            </div>
+                        </fieldset>
+                        <fieldset>
+                            <legend class="mb-2 font-medium">{{ __('ai.names.translations.scope') }}</legend>
+                            <div class="flex flex-col gap-2">
+                                @foreach (AiNameScope::cases() as $case)
+                                    <label class="flex items-center gap-2">
+                                        <x-filament::input.radio name="scope" value="{{ $case->value }}" wire:model.live="scope" />
+                                        {{ $case->label() }}
+                                    </label>
+                                @endforeach
+                            </div>
+                        </fieldset>
+                    </div>
+                </x-filament::section>
+                <x-filament::section :heading="__('ai.names.translations.plan')" :description="__('ai.names.translations.plan_hint')">
+                    <table class="w-full">
+                        <thead>
+                            <tr>
+                                <th class="{{ $cell }} font-medium">{{ __('ai.names.translations.language') }}</th>
+                                @foreach (['ready', 'check', 'blocked', 'skipped'] as $column)
+                                    <th class="{{ $cell }} font-medium">{{ __('ai.names.translations.columns.' . $column) }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($this->plan($results) as $locale => $counts)
+                                <tr class="{{ $row }}">
+                                    <td class="{{ $cell }}">{{ __('ai.language.' . $locale) }}</td>
+                                    @foreach ($counts as $count)
+                                        <td class="{{ $cell }} tabular-nums">{{ $count }}</td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </x-filament::section>
+            </div>
+
+            @if ($doubtful !== [])
+                <x-filament::section collapsible :heading="__('ai.names.doubtful.title', ['count' => count($doubtful)])" :description="__('ai.names.doubtful.hint')">
+                    <div class="flex flex-col text-sm">
+                        @foreach (array_slice($doubtful, 0, 20) as $item)
+                            <div class="{{ $row }} flex flex-wrap items-center justify-between gap-2 py-2">
+                                <button type="button" class="min-w-64 flex-1 text-left hover:underline" wire:click="showProduct({{ Js::from($item['product']) }})">{{ $item['text'] }}</button>
+                                <span class="{{ $muted }}">{{ __('ai.names.doubtful.looks', ['declared' => __('ai.language.' . $item['declared']), 'detected' => __('ai.language.' . $item['detected'])]) }}</span>
+                            </div>
+                        @endforeach
+                    </div>
+                </x-filament::section>
+            @endif
+
+            <x-filament::section>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead>
+                            <tr>
+                                <th class="{{ $cell }}"></th>
+                                <th class="{{ $cell }} min-w-56 font-medium">{{ __('ai.names.columns.now') }}</th>
+                                @foreach ($picked as $locale)
+                                    <th class="{{ $cell }} min-w-56 font-medium">{{ __('ai.language.' . $locale) }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse (array_slice($results, 0, static::SHOWN) as $result)
+                                <tr class="{{ $row }}" wire:key="translation-{{ $result->product->key }}">
+                                    <td class="{{ $cell }}">
+                                        <x-filament::input.checkbox value="{{ $result->product->key }}" wire:model.live="selected" :aria-label="$result->product->name" />
+                                    </td>
+                                    <td class="{{ $cell }}">
+                                        <button type="button" class="text-left hover:underline" wire:click="showProduct({{ Js::from($result->product->key) }})">{{ $result->product->name }}</button>
+                                    </td>
+                                    @foreach ($picked as $locale)
+                                        <td class="{{ $cell }}">
+                                            @php $action = $result->action($locale, $settings['keep_manual']); @endphp
+                                            @include('filament.pages.ai.partials.name-action', ['action' => $action])
+                                            <span class="mt-1 block">{{ $action === AiNameAction::Keep ? $result->product->values[$locale]->text : $result->names[$locale] }}</span>
+                                        </td>
+                                    @endforeach
+                                </tr>
+                            @empty
+                                <tr class="{{ $row }}"><td class="{{ $cell }}" colspan="6">{{ __('ai.names.no_products') }}</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+                @if (count($results) > static::SHOWN)
+                    <p class="mt-3 {{ $muted }}">{{ __('ai.names.shown', ['count' => static::SHOWN, 'total' => count($results)]) }}</p>
                 @endif
             </x-filament::section>
         @endif
@@ -310,6 +469,13 @@
                             <x-filament::input.checkbox wire:model.live="data.keep_manual" />
                             {{ __('ai.names.fields.keep_manual') }}
                         </label>
+                        <label class="flex items-start gap-2">
+                            <x-filament::input.checkbox class="mt-0.5" wire:model.live="data.trust_color_field" />
+                            <span>
+                                {{ __('ai.names.fields.trust_color_field') }}
+                                <span class="block {{ $muted }}">{{ __('ai.names.hints.trust_color_field') }}</span>
+                            </span>
+                        </label>
                     </div>
                 </x-filament::section>
             </div>
@@ -331,14 +497,40 @@
                         <dl>
                             @foreach ($ordered as $locale)
                                 <div class="{{ $row }} flex flex-wrap gap-x-4 gap-y-1 py-3">
-                                    <dt class="w-28 {{ $muted }}">{{ __('ai.language.' . $locale) }}</dt>
-                                    <dd class="min-w-48 flex-1 {{ $chosen->names[$locale] === null ? $muted : 'font-semibold' }}">
-                                        {{ $chosen->names[$locale] ?? __('ai.names.not_composed') }}
+                                    <dt class="w-32 {{ $muted }}">
+                                        @if ($chosen->product->values === [] || ! in_array($locale, $enabled, true))
+                                            {{ __('ai.language.' . $locale) }}
+                                        @else
+                                            <label class="flex items-center gap-2">
+                                                <x-filament::input.checkbox value="{{ $locale }}" wire:model.live="languages" />
+                                                {{ __('ai.language.' . $locale) }}
+                                            </label>
+                                        @endif
+                                    </dt>
+                                    <dd class="min-w-48 flex-1">
+                                        <span class="{{ $chosen->names[$locale] === null ? $muted : 'font-semibold' }}">{{ $chosen->names[$locale] ?? __('ai.names.not_composed') }}</span>
+                                        @if (isset($chosen->product->values[$locale]) && in_array($locale, $picked, true))
+                                            <span class="mt-1 flex flex-wrap items-center gap-2 {{ $muted }}">
+                                                @include('filament.pages.ai.partials.name-action', ['action' => $chosen->action($locale, $settings['keep_manual'])])
+                                                {{ $chosen->product->values[$locale]->text }}
+                                            </span>
+                                        @endif
                                     </dd>
                                 </div>
                             @endforeach
                         </dl>
                         @include('filament.pages.ai.partials.name-problems', ['result' => $chosen])
+                        <details>
+                            <summary class="cursor-pointer font-medium">{{ __('ai.names.facts.title') }}</summary>
+                            <dl class="mt-2">
+                                @foreach ($this->facts($chosen) as $name => $value)
+                                    <div class="{{ $row }} flex flex-wrap gap-x-4 gap-y-1 py-2">
+                                        <dt class="w-48 {{ $muted }}">{{ __('ai.names.facts.' . $name) }}</dt>
+                                        <dd class="min-w-48 flex-1">{{ $value }}</dd>
+                                    </div>
+                                @endforeach
+                            </dl>
+                        </details>
                     </div>
                 </x-filament::section>
 

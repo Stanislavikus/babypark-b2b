@@ -82,14 +82,43 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Order per language and type** (`NameSettings`): a common rule for all types, a type may have its own. Standard: Ukrainian
   and Russian type, brand, model, colour, details; German brand, type, model; English brand, model, type. Same versions
   and levels as the keywords process (`ProcessSettings`, `ProcessVersions`, `ProcessPage`).
-- **Dictionary.** The built-in standard holds common colours only. Types belong to a workspace. Brand and model are never
-  translated. A type has a gender per language, so a colour agrees with it («коляска, чорна»).
-- **Type of a product** is the dictionary word its name starts with. The Magento attribute set is too coarse for this and is
-  not used as a guess.
-- **Colour** comes from the colour field; the name is read only when the field is empty. Two different values stop the
-  name. Colours of several variants stay out of the common name.
-- **Never invented** (`AiNameProblem`): without a required field, a translation or with a contradiction there is no name.
-  A brand of the shop or a model read from the supplier name, and words outside the rule are shown for a person to check, never dropped silently.
-- `NameCatalog` reads the shop's own products, at most 500 newest at once. Writing names, with protection of names
-  corrected by hand (`keep_manual`, provenance `manual`), and saving a confirmed model are a later step.
-- Examples are in `resources/ai/demo/names.json`.
+- **Original text.** `NameProduct::original()` is the supplier name kept with the source record
+  (`source_snapshot.origin_supplier_name`). The current name of a source is not used: it can be a name the platform sent
+  there. Without a supplier name the current product name is read, but never one with provenance `ai_accepted`: a composed
+  name is not taken apart again (`no_source`). No second field for the original is added.
+- **Dictionary.** The built-in standard holds common colours only. Types belong to a workspace. A row has a system id, a
+  name shown to buyers per language and, apart from it, supplier spellings (`also`) by which it is recognised. A type may
+  have no model (`without_model`) and carries a gender per language, so a colour agrees with it («коляска, чорна»). A `note`
+  marks a disputed translation: products of the type wait until a person clears it. Brand and model are never translated.
+- **Type of a product** is a dictionary word at the start of the name; Latin words may stand before a Cyrillic type. The
+  Magento attribute set is too coarse for this and is not used as a guess.
+- **Colour has two meanings.** The supplier colour is taken exactly as written («Petrol Blue», «SHEA»). The filter colour
+  is a separate dictionary value (`base` of a shade). An unknown Latin name keeps its spelling in all languages and waits for
+  a check. The colour field is only compared with the name, unless the shop marks it as reliable (`trust_color_field`);
+  a value found only in the field never enters a name. Colours of several variants stay out of the common name.
+- **Only known numbers are dropped:** a code is removed when it equals the SKU, supplier code or barcode of the product.
+  Everything else («3D», «2») is shown as words outside the rule.
+- **Never invented** (`AiNameProblem`): without a required field or a translation, or with a contradiction, there is no name.
+  A brand of the shop or a model read from the supplier name is shown for a person to check, never dropped silently.
+- **Languages** (tab «Переклади»). The original is taken apart once; every name is composed on its own from the same facts,
+  not translated from another name. `NameResult::action()` decides per language: create, update, replace, same, keep
+  (corrected by hand), blocked. The choice of languages is one for a single product and for the list; `AiNameScope` says
+  which names are wanted.
+- **Language of a text** (`NameLanguage`) is told by letters, then by dictionary words, and is "unknown" when the text is
+  the same in several languages. It is only a check against the declared language and moves no text.
+- `NameCatalog` reads the shop's own products, at most 500 newest at once. Examples are in `resources/ai/demo/names.json`.
+
+### Before names are written (not built, needs the owner's separate approval)
+
+- The write repeats the check under a row lock: the original text, the settings version and the value of the language must
+  be the ones the person saw. A stale proposal is refused, so it never overwrites the change of another person.
+- `ProductLocalizedValueWriter` itself does not protect manual values; the name process must, per language.
+- A name in the primary language becomes `products.name`, which the manual action "send to the source" transfers. Sending
+  composed names there is a separate decision.
+
+### Owner decisions, 2026-12-23
+
+- The look of «Назви товарів» is the standard for process pages: rule on the left, result on a product on the right, tabs,
+  versions, plain states with a reason. The block constructor with rules per language and type is approved.
+- Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
+- Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.

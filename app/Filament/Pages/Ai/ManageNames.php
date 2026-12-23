@@ -2,13 +2,17 @@
 
 namespace App\Filament\Pages\Ai;
 
+use App\Enums\AiNameAction;
 use App\Enums\AiNameBlock;
+use App\Enums\AiNameScope;
 use App\Services\Ai\Names\DemoNames;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameComposer;
+use App\Services\Ai\Names\NameLanguage;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Names\NameValue;
 use App\Services\Localization\ContentLocaleResolver;
 use Illuminate\Contracts\Support\Htmlable;
 use Livewire\Attributes\Url;
@@ -33,11 +37,25 @@ class ManageNames extends ProcessPage
     #[Url]
     public string $filter = 'all';
 
+    /** @var list<string> languages chosen for one product and for the list alike */
+    public array $languages = [];
+
+    public string $scope = AiNameScope::Missing->value;
+
+    /** @var list<string> products chosen in the list of translations; none means all */
+    public array $selected = [];
+
     /** Product type whose rule is edited; empty is the common rule. */
     public string $type = '';
 
     /** @var array<string, mixed> */
     public array $data = [];
+
+    public function mount(): void
+    {
+        parent::mount();
+        $this->languages = $this->enabledLanguages();
+    }
 
     public function getTitle(): string|Htmlable
     {
@@ -169,6 +187,105 @@ class ManageNames extends ProcessPage
     protected function primaryLanguage(): string
     {
         return $this->once('primary', static fn (): string => app(ContentLocaleResolver::class)->primary(self::workspace()));
+    }
+
+    /** @return list<string> content languages of the shop */
+    protected function enabledLanguages(): array
+    {
+        return $this->once('enabled', static fn (): array => app(ContentLocaleResolver::class)->enabled(self::workspace()));
+    }
+
+    /** @return list<string> */
+    protected function chosenLanguages(): array
+    {
+        return array_values(array_intersect($this->enabledLanguages(), $this->languages));
+    }
+
+    protected function chosenScope(): AiNameScope
+    {
+        return AiNameScope::tryFrom($this->scope) ?? AiNameScope::Missing;
+    }
+
+    /**
+     * What a run would do. Nothing is written.
+     *
+     * @param  list<NameResult>  $results
+     * @return array<string, array{ready: int, check: int, blocked: int, skipped: int}> by language
+     */
+    protected function plan(array $results): array
+    {
+        $scope = $this->chosenScope();
+        $keepManual = $this->edited()['keep_manual'];
+        $chosen = array_filter($results, fn (NameResult $result): bool => $this->selected === [] || in_array($result->product->key, $this->selected, true));
+        $plan = [];
+        foreach ($this->chosenLanguages() as $locale) {
+            $plan[$locale] = ['ready' => 0, 'check' => 0, 'blocked' => 0, 'skipped' => 0];
+            foreach ($chosen as $result) {
+                $action = $result->action($locale, $keepManual);
+                $plan[$locale][match (true) {
+                    $action === AiNameAction::Blocked => 'blocked',
+                    ! $scope->includes($action) => 'skipped',
+                    default => $result->isReady() ? 'ready' : 'check',
+                }]++;
+            }
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Texts written in another language than the one they are stored under.
+     *
+     * @param  list<NameResult>  $results
+     * @return list<array{product: string, text: string, declared: string, detected: string}>
+     */
+    protected function doubtfulLanguages(array $results): array
+    {
+        $language = new NameLanguage($this->edited());
+        $found = [];
+        foreach ($results as $result) {
+            $texts = array_map(static fn (NameValue $value): string => $value->text, $result->product->values);
+            // A source gives its texts in the primary language unless it says otherwise.
+            foreach ([[$this->primaryLanguage(), (string) $result->product->source], ...array_map(null, array_keys($texts), $texts)] as [$declared, $text]) {
+                $detected = $language->detect($text);
+                if ($detected !== null && $detected !== $declared) {
+                    $found[$text.$declared] = ['product' => $result->product->key, 'text' => $text, 'declared' => $declared, 'detected' => $detected];
+                }
+            }
+        }
+
+        return array_values($found);
+    }
+
+    /** @return array<string, string> what was read from the original name and where it came from */
+    protected function facts(NameResult $result): array
+    {
+        [$product, $facts] = [$result->product, $result->facts];
+        $primary = $this->primaryLanguage();
+        $language = (new NameLanguage($this->edited()))->detect((string) $product->original());
+        $base = NameComposer::filterColor($facts->color);
+        $filterColor = array_find($this->edited()['colors'], static fn (array $row): bool => $row['id'] === $base);
+        $from = static fn (?string $field, ?string $name): string => match (true) {
+            filled($field) => $field.' ('.__('ai.names.facts.from_field').')',
+            $name !== null => $name.' ('.__('ai.names.facts.from_name').')',
+            default => __('ai.names.facts.none'),
+        };
+
+        return [
+            'original' => (string) $product->original(),
+            'stored' => __('ai.names.source.'.match (true) {
+                filled($product->source) => 'supplier',
+                $product->original() === null => 'lost',
+                default => 'current',
+            }),
+            'language' => $language === null ? __('ai.names.facts.language_unknown') : __('ai.language.'.$language),
+            'type' => $facts->type === null ? __('ai.names.facts.none') : $facts->type['found'].' → '.$facts->type['words'][$primary],
+            'brand' => $from($product->brand, $facts->brand),
+            'model' => $from($product->model, $facts->model),
+            'color' => $facts->originalColor ?? __('ai.names.facts.none'),
+            'filter_color' => $filterColor === null ? __('ai.names.facts.to_check') : trim(explode('/', $filterColor['words'][$primary])[0]),
+            'field_color' => $product->colors === [] ? __('ai.names.facts.none') : implode(', ', $product->colors),
+        ];
     }
 
     /** @return array<string, array<string, string>> group => key => name */
@@ -310,7 +427,7 @@ class ManageNames extends ProcessPage
     {
         return match ($key) {
             'required' => self::blockNames($value) ?: __('ai.keywords.none'),
-            'keep_manual' => $value ? __('ai.keywords.yes') : __('ai.keywords.no'),
+            'keep_manual', 'trust_color_field' => $value ? __('ai.keywords.yes') : __('ai.keywords.no'),
             'type_blocks' => __('ai.names.own_rules', ['count' => count($value)]),
             default => (string) $value,
         };
