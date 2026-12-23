@@ -3,10 +3,12 @@
 namespace Tests\Feature\Localization;
 
 use App\Enums\LocalizedValueOrigin;
+use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\Localization\ProductTranslationsBackfill;
 use Database\Seeders\WorkspaceSeeder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -103,6 +105,31 @@ class ProductTranslationsBackfillTest extends TestCase
         $this->assertSame(6, DB::table('product_localized_value_provenance')->where('origin', 'legacy_backfill')->count());
         $this->assertSame($russian->id, DB::table('product_localized_value_provenance')->where('product_id', $other)->value('workspace_id'));
         $this->assertSame('ru', DB::table('product_localized_value_provenance')->where('product_id', $other)->value('locale'));
+    }
+
+    #[Test]
+    public function a_translation_saved_while_the_backfill_runs_is_kept(): void
+    {
+        $workspace = Workspace::query()->where('is_default', true)->sole();
+        $id = $this->rawProduct($workspace, ['name' => 'Коляска']);
+        $this->resetTranslations();
+        $saved = false;
+
+        // The moment after the list of products is read and before the first product is filled.
+        DB::listen(function (QueryExecuted $query) use (&$saved, $id): void {
+            if (! $saved && preg_match('/^select .id. from .products./i', $query->sql) === 1) {
+                $saved = true;
+                app(ProductLocalizedValueWriter::class)->set(
+                    Product::withoutWorkspaceScope()->findOrFail($id), 'name', 'ru', 'Коляска RU', LocalizedValueOrigin::Manual,
+                );
+            }
+        });
+
+        app(ProductTranslationsBackfill::class)->run();
+
+        $this->assertTrue($saved);
+        $this->assertSame(['ru' => 'Коляска RU'], $this->decoded($id, 'name'));
+        $this->assertSame(['ru'], DB::table('product_localized_value_provenance')->where('product_id', $id)->pluck('locale')->all());
     }
 
     #[Test]

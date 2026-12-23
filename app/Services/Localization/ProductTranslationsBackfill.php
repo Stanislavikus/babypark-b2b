@@ -4,6 +4,7 @@ namespace App\Services\Localization;
 
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -51,66 +52,80 @@ final class ProductTranslationsBackfill
 
         DB::table('products')
             ->when($workspaceId !== null, static fn ($query) => $query->where('workspace_id', $workspaceId))
-            ->select($columns)
-            ->orderBy('id')
-            ->chunkById($this->chunkSize, function ($products) use (&$stats, $supported, $primaries, $now): void {
-                $provenanceRows = [];
-
+            ->select('id')
+            ->chunkById($this->chunkSize, function ($products) use (&$stats, $columns, $supported, $primaries, $now): void {
                 foreach ($products as $product) {
-                    $stats['products_scanned']++;
-
-                    $primary = $product->workspace_id !== null ? ($primaries[$product->workspace_id] ?? null) : null;
-                    $primaryUsable = is_string($primary) && in_array($primary, $supported, true);
-                    if (! $primaryUsable) {
-                        $stats['skipped_without_primary_locale']++;
+                    foreach ($this->fill((int) $product->id, $columns, $supported, $primaries, $now) as $key => $count) {
+                        $stats[$key] += $count;
                     }
-
-                    $update = [];
-
-                    foreach (LocalizedProductField::cases() as $field) {
-                        $translationsColumn = $field->translationsColumn();
-                        $existing = $this->decode($product->{$translationsColumn});
-                        $scalar = $product->{$field->projectionColumn()};
-                        $canFill = $primaryUsable
-                            && $existing === []
-                            && is_string($scalar)
-                            && trim($scalar) !== '';
-
-                        if ($canFill) {
-                            $update[$translationsColumn] = json_encode([$primary => $scalar], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-                            $stats['values_copied']++;
-                            $provenanceRows[] = [
-                                'workspace_id' => $product->workspace_id,
-                                'product_id' => $product->id,
-                                'field' => $field->value,
-                                'locale' => $primary,
-                                'origin' => LocalizedValueOrigin::LegacyBackfill->value,
-                                'created_at' => $now,
-                                'updated_at' => $now,
-                            ];
-
-                            continue;
-                        }
-
-                        if ($product->{$translationsColumn} === null) {
-                            $update[$translationsColumn] = '{}';
-                            $stats['null_columns_normalized']++;
-                        }
-                    }
-
-                    if ($update !== []) {
-                        DB::table('products')->where('id', $product->id)->update($update);
-                        $stats['products_updated']++;
-                    }
-                }
-
-                if ($provenanceRows !== []) {
-                    $stats['provenance_created'] += DB::table('product_localized_value_provenance')
-                        ->insertOrIgnore($provenanceRows);
                 }
             }, 'id');
 
         return $stats;
+    }
+
+    /**
+     * One product under the row lock ProductLocalizedValueWriter takes, so a translation saved while the backfill runs
+     * is seen here and stays.
+     *
+     * @param  list<string>  $columns
+     * @param  list<string>  $supported
+     * @param  array<string, ?string>  $primaries
+     * @return array<string, int>
+     */
+    private function fill(int $productId, array $columns, array $supported, array $primaries, CarbonInterface $now): array
+    {
+        return DB::transaction(function () use ($productId, $columns, $supported, $primaries, $now): array {
+            $product = DB::table('products')->where('id', $productId)->lockForUpdate()->first($columns);
+
+            if ($product === null) {
+                return [];
+            }
+
+            $primary = $product->workspace_id !== null ? ($primaries[$product->workspace_id] ?? null) : null;
+            $primaryUsable = is_string($primary) && in_array($primary, $supported, true);
+            $stats = ['products_scanned' => 1, 'values_copied' => 0, 'null_columns_normalized' => 0];
+            $update = $provenanceRows = [];
+
+            foreach (LocalizedProductField::cases() as $field) {
+                $translationsColumn = $field->translationsColumn();
+                $scalar = $product->{$field->projectionColumn()};
+                $canFill = $primaryUsable
+                    && $this->decode($product->{$translationsColumn}) === []
+                    && is_string($scalar)
+                    && trim($scalar) !== '';
+
+                if ($canFill) {
+                    $update[$translationsColumn] = json_encode([$primary => $scalar], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    $stats['values_copied']++;
+                    $provenanceRows[] = [
+                        'workspace_id' => $product->workspace_id,
+                        'product_id' => $product->id,
+                        'field' => $field->value,
+                        'locale' => $primary,
+                        'origin' => LocalizedValueOrigin::LegacyBackfill->value,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                } elseif ($product->{$translationsColumn} === null) {
+                    $update[$translationsColumn] = '{}';
+                    $stats['null_columns_normalized']++;
+                }
+            }
+
+            if ($update !== []) {
+                DB::table('products')->where('id', $product->id)->update($update);
+            }
+
+            return [
+                ...$stats,
+                'products_updated' => $update === [] ? 0 : 1,
+                'skipped_without_primary_locale' => $primaryUsable ? 0 : 1,
+                'provenance_created' => $provenanceRows === []
+                    ? 0
+                    : DB::table('product_localized_value_provenance')->insertOrIgnore($provenanceRows),
+            ];
+        }, 5);
     }
 
     /** @return array<string, mixed> */
