@@ -15,10 +15,7 @@ final class FieldDefinitionGovernance
 {
     public function __construct(private readonly WorkspaceAuthorization $authorization) {}
 
-    /**
-     * Transitional platform-owner gate (User.role). Replace with a dedicated
-     * platform-owner identity before the first external customer — not company Admin.
-     */
+    /** The platform owner is a person marked as such, never a company Admin role (GAP-030). */
     public static function isPlatformOwner(User $user): bool
     {
         return PlatformAdminAuthorization::canManage($user);

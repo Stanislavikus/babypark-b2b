@@ -144,7 +144,8 @@ async function ensureUnmapped(page, sourceLabelPattern) {
 }
 
 async function uploadAndInspect(page, path, name) {
-  await page.locator('input[type="file"]').first().setInputFiles(path);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(path);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspect = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
@@ -155,7 +156,8 @@ async function uploadAndInspect(page, path, name) {
 }
 
 async function uploadFormulaAndExpectRejection(page, path) {
-  await page.locator('input[type="file"]').first().setInputFiles(path);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(path);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspect = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
@@ -206,6 +208,16 @@ async function searchRow(page, sku) {
   return row;
 }
 
+async function waitForGridIdle(page) {
+  await page.waitForFunction(() => {
+    const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];
+    return state?.initialDataLoaded
+      && !state.gridIsBusy()
+      && !state.refreshPending
+      && !state.refreshFlushScheduled;
+  }, null, { timeout: 20_000 });
+}
+
 async function editCell(page, sku, field, value) {
   const row = await searchRow(page, sku);
   await page.waitForLoadState('networkidle');
@@ -243,7 +255,7 @@ async function finishPreview(page, profileName = null) {
   }
   await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').last().check();
   await page.getByRole('button', { name: 'Підтвердити попередній перегляд', exact: true }).click();
-  await page.getByText(/Попередній перегляд завершено/, { exact: false }).waitFor({ state: 'visible', timeout: 20_000 });
+  await page.getByText(/Попередній перегляд завершено/, { exact: false }).first().waitFor({ state: 'visible', timeout: 20_000 });
   assert.match(await page.locator('body').innerText(), /Каталог не змінено/);
 }
 
@@ -301,6 +313,10 @@ test('acceptance kit A: 28-row XLSX mapping, validation, draft corrections, repo
     await page.getByText('Вихідні значення збережено окремо', { exact: false })
       .waitFor({ state: 'visible' });
 
+    // Entering this step queues a silent background refresh after the first load.
+    // Changing the page size while it is in flight makes Tabulator drop the older
+    // response with the same warning this test reserves for interrupted edits.
+    await waitForGridIdle(page);
     await page.locator('.tabulator-page-size').selectOption('25');
     await page.waitForFunction(() => {
       const state = document.querySelector('.product-import-grid')?._x_dataStack?.[0];

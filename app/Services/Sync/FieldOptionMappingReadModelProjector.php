@@ -88,9 +88,8 @@ final class FieldOptionMappingReadModelProjector
             $externalLabelsByValue[$choice->value] = $choice->presentationLabel();
         }
 
-        $currentOptionCodes = $definition !== null
-            ? $this->optionCatalog->currentOptionCodes($definition)
-            : [];
+        $internalLabels = $this->optionCatalog->optionsForMapping($mapping);
+        $currentOptionCodes = array_map(strval(...), array_keys($internalLabels));
         $currentOptionCodeSet = array_fill_keys($currentOptionCodes, true);
         $persistedByInternalKey = [];
         $reservedExternalValues = [];
@@ -120,9 +119,7 @@ final class FieldOptionMappingReadModelProjector
 
         foreach ($currentOptionCodes as $internalOptionKey) {
             $persisted = $persistedByInternalKey[$internalOptionKey] ?? null;
-            $internalLabel = $definition !== null
-                ? $this->optionCatalog->localizedOptionLabel($definition, $internalOptionKey)
-                : $internalOptionKey;
+            $internalLabel = $internalLabels[$internalOptionKey];
 
             if ($persisted === null) {
                 $suggestedExternalValue = $suggestions[$internalOptionKey] ?? null;

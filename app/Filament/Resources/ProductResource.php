@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\DataSourceType;
 use App\Enums\MediaRole;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
@@ -43,12 +44,14 @@ use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Pricing\MasterOfferMutationService;
 use App\Services\Pricing\MasterOfferReadService;
 use App\Services\Pricing\ProductPricingSummary;
+use App\Services\Sources\Odoo\Write\OdooProductWriteBackReadModel;
 use App\Services\Sync\ProductChannelReadinessReadService;
 use App\Services\Sync\ProductChannelSelectionService;
 use App\Services\Sync\ProductMagentoClassificationEditor;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\AdminAvailabilityPresenter;
 use App\Support\Catalog\ProductListDataStateSummary;
+use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Fields\FieldLimits;
 use App\Support\Fields\ProductFieldValidation;
 use App\Support\Media\Exceptions\MediaIngestException;
@@ -789,7 +792,7 @@ class ProductResource extends Resource
     {
         return $schema
             ->components([
-                Section::make('Основне (з 1С)')->schema([
+                Section::make(fn (?Product $record): string => self::primaryIdentitySectionLabel($record))->schema([
                     TextEntry::make('sku')->label('Артикул'),
                     TextEntry::make('variant_ean')
                         ->label('EAN')
@@ -839,6 +842,32 @@ class ProductResource extends Resource
                         ->badge()
                         ->placeholder('—'),
                 ])->columns(2),
+
+                Section::make(__('odoo.product.section_title'))
+                    ->visible(function (?Product $record): bool {
+                        if ($record === null) {
+                            return false;
+                        }
+
+                        $user = auth()->user();
+                        $workspace = app(WorkspaceContext::class)->current();
+
+                        return $user instanceof User
+                            && app(ConnectorAuthorization::class)->canManage($user, $workspace)
+                            && app(OdooProductWriteBackReadModel::class)->isVisible($record);
+                    })
+                    ->schema([
+                        TextEntry::make('odoo_write_back_panel')
+                            ->hiddenLabel()
+                            ->html()
+                            ->getStateUsing(function (Product $record): HtmlString {
+                                $model = app(OdooProductWriteBackReadModel::class)->forProduct($record);
+
+                                return new HtmlString(view('filament.products.odoo-write-back-panel', [
+                                    'model' => $model,
+                                ])->render());
+                            }),
+                    ]),
 
                 Section::make('Медіа')->schema([
                     TextEntry::make('photo_preview')
@@ -2066,6 +2095,23 @@ class ProductResource extends Resource
         }
 
         return ManageAdobeProductsChannel::getUrl(['account' => $accountId]);
+    }
+
+    public static function primaryIdentitySectionLabel(?Product $record): string
+    {
+        if ($record !== null && filled($record->onec_guid)) {
+            return __('products.sections.primary_onec');
+        }
+
+        if ($record !== null && $record->data_source_id !== null) {
+            $record->loadMissing('dataSource');
+
+            if ($record->dataSource?->type === DataSourceType::Odoo) {
+                return __('products.sections.primary_odoo');
+            }
+        }
+
+        return __('products.sections.primary');
     }
 
     private static function isSourceOwned(?Product $record): bool

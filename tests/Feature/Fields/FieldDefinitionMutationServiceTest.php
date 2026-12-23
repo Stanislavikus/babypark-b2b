@@ -617,6 +617,7 @@ class FieldDefinitionMutationServiceTest extends TestCase
     {
         return User::factory()->create([
             'role' => UserRole::Admin,
+            'is_platform_owner' => true,
             'is_active' => true,
         ]);
     }

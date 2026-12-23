@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sources\Odoo\Write\OdooPushStatusScheduler;
 use App\Support\Sync\AdobeProductEffectiveClassification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -151,6 +152,8 @@ final class ProductMagentoClassificationEditor
         $accountId = trim((string) ($data['account_id'] ?? ''));
         $account = $this->selectedAccount($product, $accountId);
 
+        $categoryIdsBefore = $this->effectiveCategoryIds($account, $product);
+
         DB::transaction(function () use ($actor, $workspace, $product, $account, $data): void {
             if (($data['category_mode'] ?? null) === 'override') {
                 $this->mutationService->replaceProductCategoryOverrides(
@@ -213,7 +216,24 @@ final class ProductMagentoClassificationEditor
             }
         });
 
+        // Odoo status write-back is scheduled only when the effective Magento categories really changed.
+        // scheduleIfEligible() never throws, so a write-back problem cannot undo this save.
+        if ($categoryIdsBefore !== $this->effectiveCategoryIds($account, $product)) {
+            app(OdooPushStatusScheduler::class)->scheduleIfEligible($product);
+        }
+
         return $this->readService->resolve($account, $product->fresh());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function effectiveCategoryIds(ConnectorAccount $account, Product $product): array
+    {
+        return array_values(array_map(
+            static fn ($id): string => (string) $id,
+            $this->readService->resolve($account, $product->fresh() ?? $product)->externalCategoryIds,
+        ));
     }
 
     private function selectedAccount(Product $product, string $accountId): ConnectorAccount

@@ -28,6 +28,7 @@ final class OdooIntakeQueueService
         private readonly MasterProductDraftCreator $draftCreator,
         private readonly SourceRecordConflictDetector $conflictDetector,
         private readonly OdooConnectorAccess $access,
+        private readonly OdooBrandMappingService $brandMapping,
     ) {}
 
     public function dismiss(User $user, Workspace $workspace, DataSource $dataSource, SourceRecord $record, ?string $reason = null): SourceRecord
@@ -145,6 +146,7 @@ final class OdooIntakeQueueService
                     'sku' => $input['sku'] ?? ($variantCount === 1 ? $locked->sku : null),
                     'barcode_ean' => $input['barcode_ean'] ?? ($variantCount === 1 ? $locked->barcode : null),
                     'category_id' => $input['category_id'] ?? null,
+                    'brand_id' => $this->brandMapping->brandIdFor($locked),
                 ];
 
                 if ($variantsPayload === []) {

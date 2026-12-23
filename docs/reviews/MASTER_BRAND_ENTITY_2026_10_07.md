@@ -192,3 +192,56 @@ No provider Brand mapping/identity table is created in this campaign.
 > **BrandRelationIsWorkspaceIsolated** — cross-workspace Product→Brand links are impossible at database and service boundaries.
 >
 > **NewBrandAssignmentRequiresActiveBrand** — new Product→Brand assignment is authorized only while the exact same-workspace Brand is active, rechecked under the governed transaction lock.
+
+## Amendment 2026-12-22 — explicit Brand correspondence [Proposed, effective on merge with owner OK]
+
+This implements the «later explicit authority decision» named above. Brand identity stays the
+UUID, and equal names are only a suggestion that the merchant confirms.
+
+- **Source → Brand.** `source_brand_mappings` stores one merchant-confirmed pair per data
+  source: external brand id (for Odoo `brand_odoo_id`) → `brand_id`. A new Brand is created
+  only when the merchant chooses it. A confirmed pair sets the Brand of new cards and fills
+  linked Products without a Brand. It never replaces a Brand that is set, never changes a
+  1C-owned Product and never assigns an inactive Brand.
+- **Brand → channel.** The merchant maps the `brand` field to a channel field by hand, for
+  example Magento `manufacturer`. No channel field is treated as Brand by its name.
+  For a text field the Brand name is sent. For a Magento `select` the existing field option
+  mapping is used, with the Brand UUID as `internal_option_key`; a Brand without a mapped option gives
+  `missing_option_mapping`, and its name is never sent as an option value.
+- The connector does not add attributes to attribute sets. It adds a missing option only by the
+  explicit action below.
+
+## Amendment 2026-12-22 (2) — add missing Brands to Magento [Proposed, effective on merge with owner OK]
+
+Akeneo and Sales Layer connectors add unknown values to a Magento list during the transfer.
+Here the merchant confirms them first, because an added value is visible to the whole store.
+
+- «Додати відсутні бренди» on the option page of a field mapped to Brand lists active Brands that
+  have neither a mapping nor an equal name in Magento. Brands with Products that are not archived are preselected
+  (drafts are transferred too),
+  up to 25 per request. Transfers never add options.
+- Permissions are those of E13a (remote Magento actions) plus `manage_sync_mappings`.
+- Under the account operation lock the current options are read first, both Admin and store view
+  labels. One option with the same name is mapped and nothing is written; several are left to the merchant.
+- Each write is recorded in `channel_option_creations` before it is sent. The result is decided
+  only by reading the options again, never by the write answer, so a lost answer cannot produce a
+  duplicate. No answer, no access, throttling or a server error stops further writes.
+- Magento may finish a request after a timeout or a server error. If the value is not visible yet, the
+  result stays unknown and the same name is not sent again for 15 minutes; the next attempt reads the list first.
+- A confirmed option is mapped in every attribute set of the same configuration that maps this
+  field to Brand. A pair chosen by the merchant is never replaced, also when it
+  is chosen while this action runs.
+- Existing options are never renamed, reordered or deleted. Only Brand is in scope; other list
+  fields need their own decision.
+
+## Amendment 2026-12-22 (3) — source values that are not brands [Proposed, effective on merge with owner OK]
+
+Source catalogues keep service notes («Снято») and common words («Комбинезон») in the brand field.
+Google Merchant Center gives the same rule: send a brand only when it is known, otherwise leave it empty.
+
+- For each source brand the merchant can choose «Не бренд». It is stored in `source_brand_mappings`
+  as a row without `brand_id`. Such a value is never suggested, never created by «Create all missing» and
+  never given to a Product, so it cannot reach a channel.
+- The decision belongs to the name it was made for. If the source renames that record, the value is
+  shown as undecided again.
+- Products that already have a Brand are not changed. The platform has no word list: the merchant decides.

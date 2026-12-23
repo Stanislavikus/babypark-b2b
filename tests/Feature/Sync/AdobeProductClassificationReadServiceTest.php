@@ -366,7 +366,7 @@ class AdobeProductClassificationReadServiceTest extends TestCase
     }
 
     #[Test]
-    public function trusted_subject_missing_from_current_remote_snapshot_blocks_fallback(): void
+    public function merchant_confirmed_subject_missing_from_remote_snapshot_blocks_fallback(): void
     {
         $workspace = $this->defaultWorkspace();
         $account = $this->createConnectorAccount($workspace);
@@ -386,6 +386,38 @@ class AdobeProductClassificationReadServiceTest extends TestCase
         $this->assertContains('trusted_remote_attribute_set_unresolved', $result->blockers);
         $this->assertTrue($result->hasTrustedRemoteSubject);
         $this->assertFalse($result->isReady());
+    }
+
+    #[Test]
+    public function platform_created_subject_missing_from_remote_snapshot_uses_configured_attribute_set(): void
+    {
+        $workspace = $this->defaultWorkspace();
+        $account = $this->createConnectorAccount($workspace);
+        $category = $this->category($workspace, 'Strollers');
+        $product = $this->product($workspace, $category);
+        $variant = $this->variant($product, 'SIMPLE-777');
+        $fallbackSet = $this->attributeSet($account, 9, 'Fallback');
+        $this->configureDefaults($workspace, $account, $product, $category, $fallbackSet);
+
+        ExternalRecordLink::withoutWorkspaceScope()->create([
+            'workspace_id' => $workspace->id,
+            'connector_account_id' => $account->id,
+            'product_id' => null,
+            'product_variant_id' => $variant->id,
+            'external_identifier' => $variant->sku,
+            'trust_origin' => ExternalRecordLinkTrustOrigin::PlatformCreated->value,
+            'external_record_discriminator' => '777',
+            'established_by_workspace_user_id' => null,
+            'established_at' => now(),
+        ]);
+        $this->publishRemoteItems($account, []);
+
+        $result = $this->service->resolve($account, $product);
+
+        $this->assertSame(9, $result->providerAttributeSetId);
+        $this->assertSame('platform_created_confirmed', $result->attributeSetSource);
+        $this->assertTrue($result->hasTrustedRemoteSubject);
+        $this->assertTrue($result->isReady());
     }
 
     #[Test]

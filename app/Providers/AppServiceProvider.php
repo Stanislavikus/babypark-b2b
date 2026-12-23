@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Services\Ai\AiGateway;
+use App\Services\Ai\AiTransport;
+use App\Services\Ai\BudgetedAiGateway;
+use App\Services\Ai\Sdk\LaravelAiTransport;
 use App\Services\Connectors\ConnectorAccountPersistencePort;
 use App\Services\Connectors\ConnectorAccountSettingsService;
 use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
@@ -47,6 +51,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(ConnectorProfileRegistry::class);
         $this->app->singleton(WorkspaceMembership::class);
         $this->app->singleton(WorkspaceAuthorization::class);
+        $this->app->bind(AiGateway::class, BudgetedAiGateway::class);
+        $this->app->bind(AiTransport::class, LaravelAiTransport::class);
 
         $this->app->bind(
             AdobePaaSConnectionCheckCapability::class,

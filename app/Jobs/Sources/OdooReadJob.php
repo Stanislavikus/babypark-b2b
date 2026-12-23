@@ -6,6 +6,8 @@ use App\Enums\DataSourceType;
 use App\Enums\SourceSyncCursorState;
 use App\Models\DataSource;
 use App\Models\SourceSyncCursor;
+use App\Services\Sources\Odoo\OdooAutoIntakeService;
+use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
 use App\Services\Sources\Odoo\OdooProductReader;
 use Illuminate\Bus\Queueable;
@@ -27,8 +29,12 @@ final class OdooReadJob implements ShouldQueue
         private readonly bool $skipCategoryRead = false,
     ) {}
 
-    public function handle(OdooProductReader $productReader, OdooCategoryReader $categoryReader): void
-    {
+    public function handle(
+        OdooProductReader $productReader,
+        OdooCategoryReader $categoryReader,
+        OdooAutoIntakeService $autoIntakeService,
+        OdooBrandMappingService $brandMapping,
+    ): void {
         $source = DataSource::withoutWorkspaceScope()->whereKey($this->dataSourceId)->first();
 
         if ($source === null || $source->type !== DataSourceType::Odoo || ! $source->is_active) {
@@ -44,6 +50,9 @@ final class OdooReadJob implements ShouldQueue
         if (! $this->skipCategoryRead) {
             $categoryReader->run($source, false);
         }
+
+        $autoIntakeService->runForSource($source->fresh(), dryRun: false);
+        $brandMapping->fillProducts($source);
     }
 
     public function continuationScope(): ?string

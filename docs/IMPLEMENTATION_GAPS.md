@@ -1771,11 +1771,9 @@ canonical storage, and safe same-slot concurrency.
 
 ## GAP-030 — Platform owner identity for field governance
 
-**Status:** Open.
+**Status:** Closed (2026-12-23).
 
-Field structure permissions (`FieldDefinitionGovernance::isPlatformOwner`) currently delegate to `PlatformAdminAuthorization::canManage`, which treats `User.role ∈ {admin, programmer}` as platform owner. Company workspace **Admin** must not be conflated with **platform owner** in a multi-tenant commercial deployment.
-
-**Required before first external customer:** introduce a dedicated platform-owner identity (not `users.role`) and route all field-governance tier checks through `FieldDefinitionGovernance::isPlatformOwner` only — do not scatter `User.role` checks across Filament resources or mutation services.
+The platform owner is `users.is_platform_owner`, not a role: a company **Admin** has no platform rights. `PlatformAdminAuthorization::canManage` requires this flag and an active account, and `FieldDefinitionGovernance::isPlatformOwner` delegates to it. The flag is not mass assignable and has no form; it is granted and taken away with `php artisan platform:owner {email} {--revoke}`, which refuses to remove the last owner. The migration marked the active `admin` and `programmer` users that existed at that moment, so nobody lost access.
 
 **References:** `docs/02-ATTRIBUTE_DICTIONARY.md` → Editing Permissions & Roles (Resolved — Field creation governance and role tiers, 2026-12-12); `docs/CONNECTOR_INTEGRATION_UX_CONTRACT.md` (GAP-026 transitional role evidence).
 

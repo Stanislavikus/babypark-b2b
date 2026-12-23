@@ -18,6 +18,8 @@ final class AdobeProductCommandRequestFactory
 {
     private const string JSON_CONTENT_TYPE = 'application/json';
 
+    private const int MAGENTO_CREATE_DISABLED_STATUS = 2;
+
     public function __construct(
         private readonly OAuth1RequestSigner $signer,
     ) {}
@@ -243,6 +245,38 @@ final class AdobeProductCommandRequestFactory
         );
     }
 
+    public function buildGetAttributeOptions(
+        AdobePaaSRequestContext $context,
+        string $attributeCode,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        return $this->buildSignedRequest(
+            'GET',
+            $context,
+            '/V1/products/attributes/'.rawurlencode($attributeCode).'/options',
+            null,
+            $signingContext,
+        );
+    }
+
+    public function buildPostAttributeOption(
+        AdobePaaSRequestContext $context,
+        string $attributeCode,
+        string $label,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        return $this->buildSignedRequest(
+            'POST',
+            $context,
+            '/V1/products/attributes/'.rawurlencode($attributeCode).'/options',
+            json_encode(
+                ['option' => ['label' => $label, 'sort_order' => 0, 'is_default' => false]],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
+            ),
+            $signingContext,
+        );
+    }
+
     public function buildGetMediaEntry(
         AdobePaaSRequestContext $context,
         string $sku,
@@ -403,7 +437,11 @@ final class AdobeProductCommandRequestFactory
             'custom_attributes' => $this->encodeCustomAttributes($desiredState->customAttributes),
         ];
 
-        if (! $forUpdate || $desiredState->writeStatus) {
+        if (! $forUpdate) {
+            $product['status'] = $desiredState->forceMagentoCreateDisabledStatus
+                ? self::MAGENTO_CREATE_DISABLED_STATUS
+                : $desiredState->status;
+        } elseif ($desiredState->writeStatus) {
             $product['status'] = $desiredState->status;
         }
 

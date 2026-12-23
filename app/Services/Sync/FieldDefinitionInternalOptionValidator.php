@@ -9,6 +9,10 @@ use App\Support\Sync\Exceptions\FieldMappingValidationException;
 
 final class FieldDefinitionInternalOptionValidator
 {
+    public function __construct(
+        private readonly FieldDefinitionOptionCatalog $optionCatalog,
+    ) {}
+
     public function validate(FieldMapping $mapping, string $internalOptionKey): void
     {
         $mapping->loadMissing('fieldBinding.fieldDefinition');
@@ -17,6 +21,14 @@ final class FieldDefinitionInternalOptionValidator
 
         if ($definition === null) {
             throw FieldMappingValidationException::mappingNotFound($mapping->sync_configuration_id, $mapping->id);
+        }
+
+        if ($this->optionCatalog->isBrandBinding($mapping->fieldBinding)) {
+            if (! array_key_exists($internalOptionKey, $this->optionCatalog->optionsForMapping($mapping))) {
+                throw FieldMappingValidationException::invalidInternalOptionKey($internalOptionKey, $definition->id);
+            }
+
+            return;
         }
 
         if ($definition->data_type !== AttributeDataType::Select) {

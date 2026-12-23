@@ -11,6 +11,7 @@ use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
+use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use App\Support\Sync\Preview\MappedFieldValue;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
 use App\Support\Sync\Preview\ProductExecutionImageInput;
@@ -180,6 +181,93 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $this->assertSame('deny', $mappedVariant['internal_value']);
         $this->assertSame('0', $mappedVariant['external_value']);
         $this->assertSame('backorders', $mappedVariant['external_field_key']);
+    }
+
+    #[Test]
+    public function brand_on_a_magento_select_uses_the_option_mapped_to_the_brand_identity(): void
+    {
+        $result = $this->evaluateBrand('select', [['internal_option_key' => 'brand-uuid', 'external_option_value' => '994']]);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertSame('994', $result->operations[0]->context['mapped_product_values']['binding-brand']['external_value']);
+    }
+
+    #[Test]
+    public function brand_without_an_option_mapping_is_reported_and_its_name_is_never_sent(): void
+    {
+        $result = $this->evaluateBrand('select', []);
+
+        $this->assertTrue($result->hasFindingCode('missing_option_mapping'));
+        $this->assertSame([], $result->operations);
+    }
+
+    #[Test]
+    public function brand_on_a_magento_text_attribute_is_sent_as_its_name(): void
+    {
+        $result = $this->evaluateBrand('text', []);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertSame('Chicco', $result->operations[0]->context['mapped_product_values']['binding-brand']['external_value']);
+    }
+
+    /** @param  list<array{internal_option_key: string, external_option_value: string}>  $optionMappings */
+    private function evaluateBrand(string $frontendInput, array $optionMappings): AdobeProductExportSemanticResult
+    {
+        $aggregate = new ProductExecutionAggregate(
+            productId: 'product-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+                'binding-brand' => new MappedFieldValue(
+                    fieldBindingId: 'binding-brand',
+                    internalCode: 'brand',
+                    objectType: FieldObjectType::Product,
+                    dataType: AttributeDataType::Text,
+                    isRequired: false,
+                    isMultiValue: false,
+                    value: 'Chicco',
+                    optionKey: 'brand-uuid',
+                ),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
+                    ],
+                    resolvedPrice: $this->makeResolvedPrice(),
+                    priceResolutionStatus: PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+        );
+
+        return $this->planner->evaluate($aggregate, [
+            'field_mappings' => [
+                ['field_binding_id' => 'binding-name', 'external_field_key' => 'name'],
+                ['field_binding_id' => 'binding-sku', 'external_field_key' => 'sku'],
+                ['field_binding_id' => 'binding-status', 'external_field_key' => 'status'],
+                [
+                    'field_binding_id' => 'binding-brand',
+                    'external_field_key' => 'manufacturer',
+                    'option_mappings' => $optionMappings,
+                ],
+            ],
+            'connector_execution_configuration' => ['attribute_set_id' => 4],
+        ], new AdobeProductExportExecutionMetadata(
+            selectedAttributeSetId: 4,
+            attributeSets: [['attribute_set_id' => 4, 'attribute_set_name' => 'Default']],
+            attributes: array_merge($this->metadataFixture()->attributes, [
+                'manufacturer' => new AdobeAttributeMetadata(
+                    attributeId: 83,
+                    code: 'manufacturer',
+                    frontendInput: $frontendInput,
+                    scope: 'global',
+                    options: $frontendInput === 'select' ? ['994' => 'Chicco'] : [],
+                ),
+            ]),
+        ));
     }
 
     #[Test]
@@ -654,6 +742,69 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $this->assertTrue($result->hasFindingCode('missing_required_field_mapping'));
     }
 
+    #[Test]
+    public function odoo_source_owned_price_without_platform_price_is_ready_and_uses_technical_create_price(): void
+    {
+        config(['adobe.magento_create_technical_price' => 0.0]);
+
+        $aggregate = $this->odooSimpleAggregateWithoutPlatformPrice(platformPrice: null);
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'kgs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('price_owned_by_source'));
+        $this->assertSame(0.0, $result->operations[0]->context['resolved_price']['effective_net_price']);
+        $this->assertSame('UAH', $result->operations[0]->context['resolved_price']['currency']);
+        $this->assertTrue($result->operations[0]->context['export_force_magento_create_disabled_status']);
+        $this->assertFalse($result->operations[0]->context['export_write_status']);
+    }
+
+    #[Test]
+    public function odoo_source_owned_price_ignores_platform_resolved_price_for_export_payload(): void
+    {
+        config(['adobe.magento_create_technical_price' => 0.0]);
+
+        $aggregate = $this->odooSimpleAggregateWithoutPlatformPrice(platformPrice: $this->makeResolvedPrice());
+        $snapshot = $this->snapshotWithCoreMappings();
+        $store = new AdobeStoreCommerceConfig('UAH', 'kgs');
+
+        $result = $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture(), $store);
+
+        $this->assertFalse($result->hasBlockingFindings());
+        $this->assertSame(0.0, $result->operations[0]->context['resolved_price']['effective_net_price']);
+    }
+
+    #[Test]
+    public function platform_manual_product_without_price_still_emits_price_unavailable(): void
+    {
+        $aggregate = new ProductExecutionAggregate(
+            productId: 'product-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Simple Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
+                    ],
+                    resolvedPrice: null,
+                    priceResolutionStatus: PriceResolutionStatus::Unavailable->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+        );
+
+        $result = $this->planner->evaluate($aggregate, $this->snapshotWithCoreMappings(), $this->metadataFixture());
+
+        $this->assertTrue($result->hasBlockingFindings());
+        $this->assertTrue($result->hasFindingCode('price_unavailable'));
+    }
+
     public function frozen_product_classification_outranks_legacy_global_attribute_set(): void
     {
         $aggregate = $this->simpleAggregate();
@@ -830,6 +981,34 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
             imageInput: $this->emptyImageInput(),
             grossWeightKg: $grossWeightKg,
             netWeightKg: $netWeightKg,
+        );
+    }
+
+    private function odooSimpleAggregateWithoutPlatformPrice(?ResolvedPrice $platformPrice): ProductExecutionAggregate
+    {
+        return new ProductExecutionAggregate(
+            productId: 'product-odoo-1',
+            productValues: [
+                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Odoo Product'),
+                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
+            ],
+            variants: [
+                new ProductVariantExecutionSlice(
+                    variantId: 'variant-1',
+                    values: [
+                        'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-ODOO-1'),
+                    ],
+                    resolvedPrice: $platformPrice,
+                    priceResolutionStatus: $platformPrice === null
+                        ? PriceResolutionStatus::Unavailable->value
+                        : PriceResolutionStatus::Resolved->value,
+                ),
+            ],
+            sellableVariantCount: 1,
+            imageInput: $this->emptyImageInput(),
+            dataSourceId: 'ds-odoo',
+            dataSourceType: DataSourceType::Odoo,
+            dataSourceSettings: ['connector_account_id' => 'acc-1'],
         );
     }
 

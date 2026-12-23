@@ -891,6 +891,13 @@ The following decisions are formally closed and must not be reopened.
 
 ---
 
+## AI_AND_SEO.md
+
+Registry of AI and SEO parts: what runs in the platform, what runs in the storefront, where each is configured,
+and the rules of the AI core (keys, budget, usage ledger).
+
+---
+
 ## Open Decisions Requiring Resolution Before Implementation
 
 The following decisions are not yet formally closed. Resolution is required

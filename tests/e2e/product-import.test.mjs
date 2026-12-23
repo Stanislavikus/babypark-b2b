@@ -121,7 +121,8 @@ async function previousWizardStep(page) {
 }
 
 async function uploadAndInspect(page, filePath, fileName) {
-  await page.locator('input[type="file"]').first().setInputFiles(filePath);
+  // A file attached before FilePond replaces the native input is silently lost.
+  await page.locator('input.filepond--browser').first().setInputFiles(filePath);
   await page.locator('.filepond--item[data-filepond-item-state="processing-complete"]')
     .last().waitFor({ state: 'visible', timeout: 30_000 });
   const inspectButton = page.getByRole('button', { name: 'Перевірити структуру файлу', exact: true });
@@ -336,7 +337,7 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     await page.getByLabel('Назва профілю').last().fill('Постачальник Demo');
     await page.getByLabel('Підтверджую завершення попереднього перегляду без запису товарів').last().check();
     await page.getByRole('button', { name: 'Підтвердити попередній перегляд', exact: true }).click();
-    await page.getByText(/Попередній перегляд завершено/, { exact: false }).waitFor({ state: 'visible', timeout: 20_000 });
+    await page.getByText(/Попередній перегляд завершено/, { exact: false }).first().waitFor({ state: 'visible', timeout: 20_000 });
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await page.getByText('Перевірено: babypark-import-demo.xlsx', { exact: true }).count(), 0,
