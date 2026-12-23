@@ -10223,6 +10223,20 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Decision authority:** owner decisions 2026-12-13 (Europe/Vienna): 12:10 requirement of a multilingual product card created in several locales and published; 13:07 approval in chat of the storage model, publication of an outdated translation with a Preview warning, in-principle approval of per-Store-View translation writes (Live only after certification), and German from day one; Opus arbitration 2026-12-13; independent verification by Verifier 2026-12-13.
 
+### Approved product name is returned to Odoo [Resolved — 2026-12-21, confirmed 2026-12-23]
+
+**Scope:** which name goes where between the platform, Odoo and Magento. The transport is built (slice E-3a, `OdooNameWriteBackService`) and was checked on 2026-12-22: 95 names sent, 95 applied. Do not build it again and do not ask again whether names return to Odoo.
+
+1. The platform owns the approved product names in all content locales, their rules, Meta Title and Meta Description. Odoo owns the supplier name, article, barcode and purchase offers.
+2. After approval, the **Ukrainian** name is sent with `bp_saas_set_name` to the working name of the Odoo card, `product.template.name`. No second name field is added in Odoo. The same name is the Ukrainian product name in Magento.
+3. Other locales, Meta Title, Meta Description and other SEO texts are not sent to Odoo. Names of other locales go to Magento only through certified Store View writing ("Multilingual product content" §8).
+4. `bp_origin_*`, supplier offers, articles, barcodes and names of 1C are never changed by the platform.
+5. Composing or previewing a name sends nothing. Only an approved value is sent, by an explicit action.
+6. Existing protections stay: `expected_name` against a stale write, `request_id` against a repeated one, a name locked by an employee, no loop back into the platform. By the E-3a contract Odoo applies a name directly once, on a card in preparation; a later different name becomes a suggestion for an employee.
+7. The original text comes from the source record ("Multilingual product content" §7). A product without one must have its first name preserved before a composed name is written for the first time. No existing mechanism keeps it: provenance stores no text, and the write journal covers only products linked to Odoo.
+
+**Open:** the platform sends names only for cards with `prep_state = prep`, so a new approved name of a prepared product never reaches Odoo, not even as a suggestion. The change needs the owner's approval.
+
 ### Price resolver priority
 
 **Resolved.**
