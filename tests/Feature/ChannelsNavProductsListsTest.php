@@ -57,6 +57,7 @@ class ChannelsNavProductsListsTest extends TestCase
 
         $this->workspace = Workspace::query()->where('is_default', true)->sole();
         $this->admin = $this->createStaffUser(UserRole::Admin);
+        $this->admin->forceFill(['is_platform_owner' => true])->save();
         $this->grantExactWorkspacePermissions($this->workspace, $this->admin, [
             WorkspacePermissions::MANAGE_PRODUCTS,
             WorkspacePermissions::MANAGE_SYNC_CONFIGURATIONS,

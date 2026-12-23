@@ -8,7 +8,10 @@ use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
-/** One provider call. Request and response texts are deliberately not stored. */
+/**
+ * One provider call. `workspace_id` is the workspace that made it and whose budget it counts against;
+ * `connection_owner_key` tells who pays the provider. Request and response texts are deliberately not stored.
+ */
 class AiUsageEntry extends Model
 {
     use BelongsToWorkspace;
@@ -18,6 +21,7 @@ class AiUsageEntry extends Model
 
     protected $fillable = [
         'workspace_id',
+        'connection_owner_key',
         'ai_connection_id',
         'ai_model_id',
         'product_id',
@@ -36,6 +40,11 @@ class AiUsageEntry extends Model
         'prompt_version',
         'request_hash',
     ];
+
+    public function isPaidByPlatform(): bool
+    {
+        return $this->connection_owner_key === AiConnection::PLATFORM_OWNER;
+    }
 
     protected function casts(): array
     {

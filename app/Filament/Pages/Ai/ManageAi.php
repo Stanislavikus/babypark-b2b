@@ -5,6 +5,7 @@ namespace App\Filament\Pages\Ai;
 use App\Enums\AiFailure;
 use App\Models\AiConnection;
 use App\Models\AiModel;
+use App\Models\AiPlatformSettings;
 use App\Models\AiUsageEntry;
 use App\Models\AiWorkspaceSettings;
 use App\Models\User;
@@ -14,6 +15,8 @@ use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiConnectionService;
 use App\Services\Ai\AiGateway;
+use App\Services\Ai\DataServiceCheck;
+use App\Support\Platform\PlatformAdminAuthorization;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -21,9 +24,11 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
@@ -60,19 +65,87 @@ class ManageAi extends Page
     {
         $user = Auth::user();
 
-        return $user instanceof User && app(AiConnectionService::class)->canManage($user, self::workspace());
+        return $user instanceof User
+            && (PlatformAdminAuthorization::canManage($user) || app(AiConnectionService::class)->canManage($user, self::workspace()));
+    }
+
+    public function isPlatformOwner(): bool
+    {
+        return PlatformAdminAuthorization::canManage($this->user());
+    }
+
+    public function managesWorkspace(): bool
+    {
+        return $this->service()->canManage($this->user(), self::workspace());
+    }
+
+    /** @return list<string> */
+    public function tabs(): array
+    {
+        return $this->isPlatformOwner() ? ['connections', 'workspaces', 'usage'] : ['connections', 'usage'];
     }
 
     /** @return array<Action> */
     protected function getHeaderActions(): array
     {
-        return [$this->settingsAction(), $this->connectAction()];
+        return [$this->platformSettingsAction(), $this->settingsAction(), $this->connectAction()];
+    }
+
+    public function platformSettingsAction(): Action
+    {
+        return Action::make('platformSettings')
+            ->label(__('ai.actions.platform_settings'))
+            ->visible(fn (): bool => $this->isPlatformOwner())
+            ->modalSubmitActionLabel(__('ai.actions.save'))
+            ->color('gray')
+            ->modalWidth('md')
+            ->fillForm(fn (): array => $this->platform()->only(['is_enabled', 'budget_total_usd']))
+            ->schema([
+                Toggle::make('is_enabled')->label(__('ai.fields.platform_enabled'))->helperText(__('ai.hints.platform_enabled')),
+                $this->moneyInput('budget_total_usd')
+                    ->label(__('ai.fields.platform_budget'))
+                    ->helperText(__('ai.hints.platform_budget'))
+                    ->requiredIfAccepted('is_enabled'),
+            ])
+            ->action(function (array $data): void {
+                $this->service()->updatePlatform($this->user(), (bool) $data['is_enabled'], self::money($data['budget_total_usd']));
+                $this->notifySaved();
+            });
+    }
+
+    public function workspaceLimitAction(): Action
+    {
+        return Action::make('workspaceLimit')
+            ->label(__('ai.actions.workspace_limit'))
+            ->link()
+            ->modalWidth('md')
+            ->modalHeading(fn (array $arguments): string => Workspace::query()->findOrFail($arguments['workspace'])->name)
+            ->modalSubmitActionLabel(__('ai.actions.save'))
+            ->fillForm(fn (array $arguments): array => [
+                'platform_limit_usd' => AiWorkspaceSettings::withoutWorkspaceScope()
+                    ->where('workspace_id', $arguments['workspace'])
+                    ->value('platform_limit_usd'),
+            ])
+            ->schema([
+                $this->moneyInput('platform_limit_usd')
+                    ->label(__('ai.fields.workspace_limit'))
+                    ->helperText(__('ai.hints.workspace_limit')),
+            ])
+            ->action(function (array $data, array $arguments): void {
+                $this->service()->setWorkspaceLimit(
+                    $this->user(),
+                    Workspace::query()->findOrFail($arguments['workspace']),
+                    self::money($data['platform_limit_usd']),
+                );
+                $this->notifySaved();
+            });
     }
 
     public function settingsAction(): Action
     {
         return Action::make('settings')
             ->label(__('ai.actions.settings'))
+            ->visible(fn (): bool => $this->managesWorkspace())
             ->modalSubmitActionLabel(__('ai.actions.save'))
             ->color('gray')
             ->modalWidth('md')
@@ -82,19 +155,16 @@ class ManageAi extends Page
             ])
             ->schema([
                 Toggle::make('is_enabled')->label(__('ai.fields.enabled'))->helperText(__('ai.hints.enabled')),
-                TextInput::make('budget_total_usd')
+                $this->moneyInput('budget_total_usd')
                     ->label(__('ai.fields.budget'))
-                    ->helperText(__('ai.hints.budget'))
-                    ->prefix('$')
-                    ->rules(['nullable', 'decimal:0,4', 'min:0', 'max:100000'])
-                    ->requiredIfAccepted('is_enabled'),
+                    ->helperText(__('ai.hints.budget')),
             ])
             ->action(function (array $data): void {
                 $this->service()->updateWorkspace(
                     $this->user(),
                     self::workspace(),
                     (bool) $data['is_enabled'],
-                    filled($data['budget_total_usd']) ? (string) $data['budget_total_usd'] : null,
+                    self::money($data['budget_total_usd']),
                 );
                 $this->notifySaved();
             });
@@ -104,32 +174,33 @@ class ManageAi extends Page
     {
         return Action::make('connect')
             ->label(__('ai.actions.connect'))
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->modalWidth('md')
             ->modalSubmitActionLabel(__('ai.actions.check_and_save'))
             ->schema([
                 Select::make('driver')
                     ->label(__('ai.fields.provider'))
                     ->options(array_map(static fn (array $driver): string => $driver['label'], config('ai_gateway.drivers')))
+                    ->live()
                     ->required(),
                 TextInput::make('label')
                     ->label(__('ai.fields.label'))
                     ->required()
                     ->maxLength(120)
                     ->rule(fn (): \Closure => function (string $attribute, mixed $value, \Closure $fail): void {
-                        if (AiConnection::query()->where('label', $value)->exists()) {
+                        if (AiConnection::ownedByPlatform()->where('label', $value)->exists()) {
                             $fail(__('ai.errors.label_taken'));
                         }
                     }),
-                $this->keyInput(),
+                ...$this->credentialInputs(static fn (Get $get): ?string => $get('driver')),
             ])
             ->action(function (array $data): void {
                 $this->attempt(fn () => $this->service()->connect(
                     $this->user(),
-                    self::workspace(),
                     $data['driver'],
                     $data['label'],
-                    $data['api_key'],
-                ), __('ai.notifications.connected'), keepOpen: true);
+                    self::credentials($data['driver'], $data),
+                ), $this->savedMessage($data['driver'], 'connected'), keepOpen: true);
             });
     }
 
@@ -140,14 +211,14 @@ class ManageAi extends Page
             ->link()
             ->modalWidth('md')
             ->modalSubmitActionLabel(__('ai.actions.check_and_save'))
-            ->schema([$this->keyInput()])
+            ->schema(fn (array $arguments): array => $this->credentialInputs(fn (): string => $this->connection($arguments)->driver))
             ->action(function (array $data, array $arguments): void {
-                $this->attempt(fn () => $this->service()->replaceKey(
+                $connection = $this->connection($arguments);
+                $this->attempt(fn () => $this->service()->replaceCredentials(
                     $this->user(),
-                    self::workspace(),
-                    $arguments['connection'],
-                    $data['api_key'],
-                ), __('ai.notifications.key_replaced'), keepOpen: true);
+                    $connection->id,
+                    self::credentials($connection->driver, $data),
+                ), $this->savedMessage($connection->driver, 'key_replaced'), keepOpen: true);
             });
     }
 
@@ -180,7 +251,6 @@ class ManageAi extends Page
             ->action(function (array $data, array $arguments): void {
                 $this->service()->configureModel(
                     $this->user(),
-                    self::workspace(),
                     $arguments['model'],
                     (string) $data['input_price'],
                     (string) $data['output_price'],
@@ -202,7 +272,7 @@ class ManageAi extends Page
                     ->regex('/^[A-Za-z0-9][A-Za-z0-9._:\-]*$/'),
             ])
             ->action(function (array $data, array $arguments): void {
-                $this->service()->addModel($this->user(), self::workspace(), $arguments['connection'], $data['model_id']);
+                $this->service()->addModel($this->user(), $arguments['connection'], $data['model_id']);
                 $this->showAllModels = true;
                 $this->notifySaved();
             });
@@ -216,10 +286,10 @@ class ManageAi extends Page
             ->requiresConfirmation()
             ->modalDescription(__('ai.hints.test_model'))
             ->action(function (array $arguments): void {
-                abort_unless(self::canAccess(), 403);
                 $this->attempt(function () use ($arguments): string {
                     $result = app(AiGateway::class)->run(new AiCall(
                         model: $this->model($arguments),
+                        workspaceId: (string) self::workspace()->id,
                         task: 'connection_check',
                         instructions: 'Reply with one short greeting in Ukrainian.',
                         prompt: 'Greeting',
@@ -238,14 +308,14 @@ class ManageAi extends Page
     public function check(string $connectionId): void
     {
         $this->attempt(
-            fn () => $this->service()->check($this->user(), self::workspace(), $connectionId),
+            fn () => $this->service()->check($this->user(), $connectionId),
             __('ai.notifications.check_ok'),
         );
     }
 
     public function toggleConnection(string $connectionId, bool $enabled): void
     {
-        $this->service()->setConnectionEnabled($this->user(), self::workspace(), $connectionId, $enabled);
+        $this->service()->setConnectionEnabled($this->user(), $connectionId, $enabled);
         $this->notifySaved();
     }
 
@@ -254,15 +324,53 @@ class ManageAi extends Page
         return AiWorkspaceSettings::query()->first();
     }
 
-    public function spent(): string
+    public function platform(): AiPlatformSettings
     {
-        return app(AiBudgetGuard::class)->spent((string) self::workspace()->id);
+        return AiPlatformSettings::current();
+    }
+
+    public function spentOnPlatform(?string $workspaceId = null): string
+    {
+        return app(AiBudgetGuard::class)->spentOnPlatform($workspaceId);
+    }
+
+    /** What the current workspace may still not do, if anything stops it before the first request. */
+    public function blockedBy(): ?AiFailure
+    {
+        $platform = $this->platform();
+        $settings = $this->settings();
+
+        return match (true) {
+            ! $platform->is_enabled => AiFailure::PlatformDisabled,
+            $platform->budget_total_usd === null, $settings?->platform_limit_usd === null => AiFailure::PlatformLimitNotSet,
+            ! $settings->is_enabled => AiFailure::WorkspaceDisabled,
+            default => null,
+        };
+    }
+
+    /**
+     * Amounts only: the platform owner does not see products or texts of the workspaces here.
+     *
+     * @return Collection<int, array{id: string, name: string, enabled: bool, limit: ?string, spent: string}>
+     */
+    public function workspaces(): Collection
+    {
+        abort_unless($this->isPlatformOwner(), 403);
+        $settings = AiWorkspaceSettings::withoutWorkspaceScope()->get()->keyBy('workspace_id');
+
+        return Workspace::query()->orderBy('name')->get()->map(fn (Workspace $workspace): array => [
+            'id' => (string) $workspace->id,
+            'name' => $workspace->name,
+            'enabled' => (bool) $settings->get($workspace->id)?->is_enabled,
+            'limit' => $settings->get($workspace->id)?->platform_limit_usd,
+            'spent' => $this->spentOnPlatform((string) $workspace->id),
+        ]);
     }
 
     /** @return Collection<int, AiConnection> */
     public function connections(): Collection
     {
-        return AiConnection::query()->orderBy('label')->get();
+        return AiConnection::ownedByPlatform()->orderBy('label')->get();
     }
 
     /** @return Collection<int, AiModel> */
@@ -282,24 +390,77 @@ class ManageAi extends Page
         return AiUsageEntry::query()->latest()->limit(20)->get();
     }
 
+    public function canCheck(AiConnection $connection): bool
+    {
+        return $connection->providesModels() || DataServiceCheck::isAvailable($connection->driver);
+    }
+
+    /** @return array{id: string, name: string} */
+    public function currentWorkspace(): array
+    {
+        return ['id' => (string) self::workspace()->id, 'name' => self::workspace()->name];
+    }
+
     public function checkStatus(AiConnection $connection): string
     {
         return match (true) {
             $connection->last_check_status === null => __('ai.status.unchecked'),
+            $connection->balance_usd !== null && bccomp((string) $connection->balance_usd, '0', 4) <= 0 => AiFailure::NoCredits->message(),
             $connection->last_check_status === AiConnection::CHECK_OK => __('ai.status.ok'),
             default => AiFailure::tryFrom($connection->last_check_status)?->message() ?? $connection->last_check_status,
         };
     }
 
-    private function keyInput(): TextInput
+    /**
+     * @param  \Closure  $driver  resolves the chosen or stored driver
+     * @return list<TextInput>
+     */
+    private function credentialInputs(\Closure $driver): array
     {
-        return TextInput::make('api_key')
-            ->label(__('ai.fields.api_key'))
-            ->helperText(__('ai.hints.api_key'))
-            ->password()
-            ->autocomplete('new-password')
-            ->required()
-            ->maxLength(500);
+        return array_map(
+            fn (string $field): TextInput => TextInput::make($field)
+                ->label(__('ai.fields.'.$field))
+                ->visible(fn (TextInput $component): bool => in_array(
+                    $field,
+                    AiConnection::credentialFields($component->evaluate($driver)),
+                    true,
+                ))
+                ->helperText($field === 'login' ? null : __('ai.hints.api_key'))
+                ->password($field !== 'login')
+                ->autocomplete($field === 'login' ? 'off' : 'new-password')
+                ->required()
+                ->maxLength(500),
+            ['api_key', 'login', 'password'],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, string>
+     */
+    private static function credentials(string $driver, array $data): array
+    {
+        return array_map(strval(...), Arr::only($data, AiConnection::credentialFields($driver)));
+    }
+
+    /** Never claims a check that the service does not offer. */
+    private function savedMessage(string $driver, string $message): string
+    {
+        return match (true) {
+            config("ai_gateway.drivers.{$driver}.kind") === 'model' => __('ai.notifications.'.$message),
+            DataServiceCheck::isAvailable($driver) => __('ai.notifications.data_checked'),
+            default => __('ai.notifications.data_unchecked'),
+        };
+    }
+
+    private function moneyInput(string $name): TextInput
+    {
+        return TextInput::make($name)->prefix('$')->rules(['nullable', 'decimal:0,4', 'min:0', 'max:100000']);
+    }
+
+    private static function money(mixed $value): ?string
+    {
+        return filled($value) ? (string) $value : null;
     }
 
     /** Runs a provider action; a returned string replaces the default success text. */
@@ -328,7 +489,13 @@ class ManageAi extends Page
     /** @param array<string, mixed> $arguments */
     private function model(array $arguments): AiModel
     {
-        return $this->service()->model(self::workspace(), (string) $arguments['model']);
+        return $this->service()->model($this->user(), (string) $arguments['model']);
+    }
+
+    /** @param array<string, mixed> $arguments */
+    private function connection(array $arguments): AiConnection
+    {
+        return $this->connections()->findOrFail((string) $arguments['connection']);
     }
 
     private function service(): AiConnectionService

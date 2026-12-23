@@ -5,6 +5,7 @@ namespace Tests\Feature\Ai;
 use App\Enums\UserRole;
 use App\Models\AiConnection;
 use App\Models\AiModel;
+use App\Models\AiPlatformSettings;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiBudgetGuard;
@@ -34,7 +35,11 @@ abstract class AiTestCase extends TestCase
 
     protected Workspace $workspace;
 
+    /** Runs one workspace. */
     protected User $manager;
+
+    /** Runs the platform and the default workspace. */
+    protected User $owner;
 
     protected function setUp(): void
     {
@@ -46,6 +51,8 @@ abstract class AiTestCase extends TestCase
         $this->seed(WorkspaceRbacPermissionSeeder::class);
         $this->workspace = Workspace::query()->where('is_default', true)->sole();
         $this->manager = $this->staff([WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS]);
+        $this->owner = $this->staff([WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS]);
+        $this->owner->forceFill(['is_platform_owner' => true])->save();
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }
 
@@ -58,27 +65,39 @@ abstract class AiTestCase extends TestCase
         return $user;
     }
 
-    protected function budget(?string $usd, bool $enabled = true, ?Workspace $workspace = null): void
+    /** Opens platform connections to the workspace; its own limit is the one under test. */
+    protected function budget(?string $usd, bool $enabled = true, ?Workspace $workspace = null, ?string $platformLimit = '1000'): void
     {
+        $this->platformBudget('1000');
         AiBudgetGuard::ensureSettings((string) ($workspace ?? $this->workspace)->id)
-            ->update(['is_enabled' => $enabled, 'budget_total_usd' => $usd]);
+            ->update(['is_enabled' => $enabled, 'budget_total_usd' => $usd, 'platform_limit_usd' => $platformLimit]);
     }
 
-    protected function aiModel(string $driver = 'anthropic', string $key = self::KEY, ?Workspace $workspace = null): AiModel
+    protected function platformBudget(?string $usd, bool $enabled = true): void
     {
-        $workspaceId = ($workspace ?? $this->workspace)->id;
-        $connection = AiConnection::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspaceId,
+        AiPlatformSettings::current()->update(['is_enabled' => $enabled, 'budget_total_usd' => $usd]);
+    }
+
+    protected function otherWorkspace(): Workspace
+    {
+        return Workspace::query()->create(['name' => 'Other', 'is_default' => false]);
+    }
+
+    /** Owned by the platform unless a workspace is given. */
+    protected function aiModel(string $driver = 'anthropic', string $key = self::KEY, ?Workspace $ownedBy = null): AiModel
+    {
+        $connection = AiConnection::query()->create([
+            'workspace_id' => $ownedBy?->id,
             'driver' => $driver,
             'label' => $driver.' '.Str::random(6),
             'credentials' => ['api_key' => $key],
             'is_enabled' => true,
-        ]);
+        ])->refresh();
 
-        return AiModel::withoutWorkspaceScope()->create([
-            'workspace_id' => $workspaceId,
+        return AiModel::query()->create([
+            'owner_key' => $connection->owner_key,
             'ai_connection_id' => $connection->id,
-            'model_id' => $driver === 'gemini' ? 'gemini-3.5-flash' : 'claude-sonnet-5-6',
+            'model_id' => ['gemini' => 'gemini-3.5-flash', 'openai' => 'gpt-6-luna'][$driver] ?? 'claude-sonnet-5-6',
             'display_name' => 'Model',
             'input_price_per_mtok' => '2',
             'output_price_per_mtok' => '10',
@@ -87,10 +106,11 @@ abstract class AiTestCase extends TestCase
         ]);
     }
 
-    protected function aiCall(AiModel $model, string $prompt = 'Secret prompt text', int $maxOutputTokens = 1_000): AiCall
+    protected function aiCall(AiModel $model, string $prompt = 'Secret prompt text', int $maxOutputTokens = 1_000, ?Workspace $workspace = null): AiCall
     {
         return new AiCall(
             model: $model,
+            workspaceId: (string) ($workspace ?? $this->workspace)->id,
             task: 'connection_check',
             instructions: 'Answer briefly.',
             prompt: $prompt,

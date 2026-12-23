@@ -5,6 +5,9 @@ namespace App\Enums;
 /** Why an AI call did not produce a result, in terms a merchant can act on. */
 enum AiFailure: string
 {
+    case PlatformDisabled = 'platform_disabled';
+    case PlatformLimitNotSet = 'platform_limit_not_set';
+    case PlatformLimitExceeded = 'platform_limit_exceeded';
     case WorkspaceDisabled = 'workspace_disabled';
     case ConnectionDisabled = 'connection_disabled';
     case ModelDisabled = 'model_disabled';

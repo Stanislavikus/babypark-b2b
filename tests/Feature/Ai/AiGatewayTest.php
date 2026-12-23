@@ -7,11 +7,13 @@ use App\Enums\AiUsageOutcome;
 use App\Models\AiConnection;
 use App\Models\AiModel;
 use App\Models\AiUsageEntry;
-use App\Models\Workspace;
+use App\Services\Ai\AiBudgetGuard;
 use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use Closure;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +53,7 @@ final class AiGatewayTest extends AiTestCase
         $this->budget('10');
         Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer())]);
         $call = $this->aiCall($this->aiModel());
-        AiModel::withoutWorkspaceScope()->findOrFail($call->model->id)->update([
+        AiModel::query()->findOrFail($call->model->id)->update([
             'input_price_per_mtok' => '4',
             'output_price_per_mtok' => '20',
         ]);
@@ -123,10 +125,10 @@ final class AiGatewayTest extends AiTestCase
     {
         return [
             'workspace off' => [fn (self $test) => $test->budget('10', enabled: false), AiFailure::WorkspaceDisabled],
-            'no budget' => [fn (self $test) => $test->budget(null), AiFailure::BudgetNotSet],
+            'closed by the platform' => [fn (self $test) => $test->budget('10', platformLimit: null), AiFailure::PlatformLimitNotSet],
             'connection off' => [fn (self $test, AiModel $model) => $model->aiConnection->update(['is_enabled' => false]), AiFailure::ConnectionDisabled],
-            'model off' => [fn (self $test, AiModel $model) => AiModel::withoutWorkspaceScope()->find($model->id)->update(['is_enabled' => false]), AiFailure::ModelDisabled],
-            'no price' => [fn (self $test, AiModel $model) => AiModel::withoutWorkspaceScope()->find($model->id)->update(['output_price_per_mtok' => null]), AiFailure::ModelWithoutPrice],
+            'model off' => [fn (self $test, AiModel $model) => AiModel::query()->find($model->id)->update(['is_enabled' => false]), AiFailure::ModelDisabled],
+            'no price' => [fn (self $test, AiModel $model) => AiModel::query()->find($model->id)->update(['output_price_per_mtok' => null]), AiFailure::ModelWithoutPrice],
         ];
     }
 
@@ -218,7 +220,7 @@ final class AiGatewayTest extends AiTestCase
         Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer())]);
 
         app(AiGateway::class)->run($this->aiCall($model));
-        AiConnection::withoutWorkspaceScope()->sole()->update(['credentials' => ['api_key' => 'test-key-not-real-2']]);
+        AiConnection::query()->sole()->update(['credentials' => ['api_key' => 'test-key-not-real-2']]);
         app(AiGateway::class)->run($this->aiCall($model));
 
         $this->assertSame(
@@ -228,25 +230,135 @@ final class AiGatewayTest extends AiTestCase
     }
 
     #[Test]
-    public function workspaces_have_separate_keys_and_budgets(): void
+    public function two_workspaces_share_one_platform_key_but_not_a_budget_or_a_history(): void
     {
-        $other = Workspace::query()->create(['name' => 'Other', 'slug' => 'other', 'is_default' => false]);
-        $this->budget('10');
-        $this->budget('0.001', workspace: $other);
+        $other = $this->otherWorkspace();
+        $this->budget(null);
+        $this->budget(null, workspace: $other, platformLimit: '0.001');
+        $model = $this->aiModel();
         Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer())]);
 
-        app(AiGateway::class)->run($this->aiCall($this->aiModel()));
-        $foreign = $this->aiCall($this->aiModel(key: 'test-key-not-real-other', workspace: $other));
-        $this->assertFailure(AiFailure::BudgetExceeded, $foreign);
+        app(AiGateway::class)->run($this->aiCall($model));
+        $this->assertFailure(AiFailure::PlatformLimitExceeded, $this->aiCall($model, workspace: $other));
+        Http::assertSentCount(1);
 
-        $this->budget('10', workspace: $other);
-        app(AiGateway::class)->run($foreign);
+        $this->budget(null, workspace: $other);
+        app(AiGateway::class)->run($this->aiCall($model, workspace: $other));
 
         $this->assertSame(
-            [[self::KEY], ['test-key-not-real-other']],
+            [[self::KEY], [self::KEY]],
             Http::recorded()->map(fn (array $pair): array => $pair[0]->header('x-api-key'))->all(),
         );
-        $this->assertSame(1, AiUsageEntry::query()->count());
+        $this->assertSame(1, AiConnection::query()->count());
+        $this->assertSame(1, AiUsageEntry::query()->count(), 'The default workspace sees only its own call.');
+        $this->assertSame(
+            [(string) $this->workspace->id => 1, (string) $other->id => 2],
+            AiUsageEntry::withoutWorkspaceScope()->where('connection_owner_key', 'platform')->get()->countBy('workspace_id')->all(),
+        );
+        $guard = app(AiBudgetGuard::class);
+        $this->assertSame(0, bccomp(
+            bcadd($guard->spentOnPlatform((string) $this->workspace->id), $guard->spentOnPlatform((string) $other->id), 6),
+            $guard->spentOnPlatform(),
+            6,
+        ));
+    }
+
+    #[Test]
+    public function the_platform_total_stops_every_workspace_even_when_its_own_limits_allow_the_call(): void
+    {
+        $other = $this->otherWorkspace();
+        $this->budget('100');
+        $this->budget('100', workspace: $other);
+        $this->platformBudget('0.02');
+        $model = $this->aiModel();
+        Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer(input: 1_000, output: 1_000))]);
+
+        app(AiGateway::class)->run($this->aiCall($model));
+        $this->assertFailure(AiFailure::PlatformLimitExceeded, $this->aiCall($model, workspace: $other));
+
+        Http::assertSentCount(1);
+    }
+
+    #[Test]
+    public function a_workspace_the_platform_has_not_opened_its_keys_to_cannot_spend(): void
+    {
+        $this->platformBudget('10');
+        AiBudgetGuard::ensureSettings((string) $this->workspace->id)->update(['is_enabled' => true, 'budget_total_usd' => '10']);
+        $call = $this->aiCall($this->aiModel());
+        Http::fake();
+
+        $this->assertFailure(AiFailure::PlatformLimitNotSet, $call);
+        $this->platformBudget('10', enabled: false);
+        $this->assertFailure(AiFailure::PlatformDisabled, $call);
+
+        Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function an_own_connection_of_a_workspace_is_used_only_by_it_and_does_not_touch_the_platform_limit(): void
+    {
+        $other = $this->otherWorkspace();
+        $this->budget('10');
+        AiBudgetGuard::ensureSettings((string) $other->id)->update(['is_enabled' => true]);
+        $this->platformBudget(null, enabled: false);
+        $own = $this->aiModel(key: 'test-key-not-real-other', ownedBy: $other);
+        Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer())]);
+
+        $this->assertFailure(AiFailure::BudgetNotSet, $this->aiCall($own, workspace: $other));
+        AiBudgetGuard::ensureSettings((string) $other->id)->update(['budget_total_usd' => '10']);
+        app(AiGateway::class)->run($this->aiCall($own, workspace: $other));
+        $this->assertSame(0, bccomp(app(AiBudgetGuard::class)->spentOnPlatform(), '0', 6));
+        $this->assertFalse(AiUsageEntry::withoutWorkspaceScope()->where('outcome', AiUsageOutcome::Ok)->sole()->isPaidByPlatform());
+
+        try {
+            app(AiGateway::class)->run($this->aiCall($own));
+            $this->fail('A workspace must not use a connection of another workspace.');
+        } catch (ModelNotFoundException) {
+            Http::assertSentCount(1);
+        }
+    }
+
+    #[Test]
+    public function the_database_refuses_a_call_through_a_connection_of_another_workspace(): void
+    {
+        $other = $this->otherWorkspace();
+        $own = $this->aiModel(ownedBy: $other);
+        $row = [
+            'id' => fake()->uuid(), 'workspace_id' => $this->workspace->id, 'ai_connection_id' => $own->ai_connection_id,
+            'batch_id' => fake()->uuid(), 'task' => 'connection_check', 'driver' => 'anthropic',
+            'outcome' => 'ok', 'request_hash' => str_repeat('a', 64),
+        ];
+
+        // Hiding the real owner breaks the foreign key; naming it breaks the check (MySQL only).
+        foreach (DB::getDriverName() === 'mysql' ? ['platform', $this->workspace->id, $other->id] : ['platform', $this->workspace->id] as $claimed) {
+            $refused = false;
+            try {
+                DB::table('ai_usage_ledger')->insert([...$row, 'connection_owner_key' => $claimed]);
+            } catch (QueryException) {
+                $refused = true;
+            }
+            $this->assertTrue($refused, "Owner: {$claimed}");
+        }
+    }
+
+    #[Test]
+    public function openai_receives_the_connection_key_and_the_real_cost_is_recorded(): void
+    {
+        $this->budget('10');
+        Http::fake(['api.openai.com/v1/responses' => Http::response([
+            'id' => 'resp_1',
+            'model' => 'gpt-6-luna',
+            'status' => 'completed',
+            'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => '{"value":"Привіт"}']]]],
+            'usage' => ['input_tokens' => 100, 'output_tokens' => 50],
+        ])]);
+
+        $result = app(AiGateway::class)->run($this->aiCall($this->aiModel('openai')));
+
+        $this->assertSame(['value' => 'Привіт'], $result->data);
+        $this->assertSame('0.000700', $result->costUsd);
+        Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer '.self::KEY)
+            && $request['model'] === 'gpt-6-luna');
     }
 
     #[Test]
@@ -271,7 +383,7 @@ final class AiGatewayTest extends AiTestCase
 
         $stored = DB::table('ai_usage_ledger')->get()->toJson(JSON_UNESCAPED_UNICODE)
             .DB::table('ai_connections')->get()->toJson()
-            .AiConnection::withoutWorkspaceScope()->sole()->toJson();
+            .AiConnection::query()->sole()->toJson();
         foreach ([self::KEY, 'Secret prompt text', 'Привіт'] as $secret) {
             $this->assertStringNotContainsString($secret, $stored);
         }
@@ -285,7 +397,7 @@ final class AiGatewayTest extends AiTestCase
         $this->budget('10');
         $model = $this->aiModel();
         $row = [
-            'workspace_id' => $this->workspace->id, 'ai_connection_id' => $model->ai_connection_id, 'ai_model_id' => $model->id,
+            'workspace_id' => $this->workspace->id, 'connection_owner_key' => 'platform', 'ai_connection_id' => $model->ai_connection_id, 'ai_model_id' => $model->id,
             'batch_id' => fake()->uuid(), 'task' => 'connection_check', 'driver' => 'anthropic', 'model_id' => $model->model_id,
             'cost_usd' => '0.5', 'outcome' => AiUsageOutcome::Reserved, 'request_hash' => str_repeat('a', 64),
         ];

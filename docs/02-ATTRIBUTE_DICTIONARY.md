@@ -446,7 +446,7 @@ They are defined within the dictionary schema as metadata records with a data_ty
 
 **[Resolved — Field creation governance and role tiers, 2026-12-12]**
 
-Runtime enforcement for field **structure** (create, edit bindings/metadata, archive) is centralized in `App\Support\Fields\FieldDefinitionGovernance`. Until a dedicated platform-owner identity ships (see **GAP-030**), “system administrators” in this section means users for whom `FieldDefinitionGovernance::isPlatformOwner()` is true (transitional `User.role` gate — not company Admin).
+Runtime enforcement for field **structure** (create, edit bindings/metadata, archive) is centralized in `App\Support\Fields\FieldDefinitionGovernance`. “System administrators” in this section means users for whom `FieldDefinitionGovernance::isPlatformOwner()` is true: the dedicated `users.is_platform_owner` mark, not a role and not company Admin (**GAP-030**, closed 2026-12-23).
 
 | Role tier | Structure permissions |
 |---|---|

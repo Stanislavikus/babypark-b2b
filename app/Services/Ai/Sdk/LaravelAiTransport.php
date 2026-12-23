@@ -49,12 +49,14 @@ final class LaravelAiTransport implements AiTransport
         $url = (string) config("ai_gateway.drivers.{$driver}.models_url");
 
         try {
-            return $driver === 'gemini'
-                ? $this->geminiModels($request->withHeaders(['x-goog-api-key' => $apiKey])->get($url, ['pageSize' => 1000])->throw()->json())
-                : $this->anthropicModels($request->withHeaders([
+            return match ($driver) {
+                'gemini' => $this->geminiModels($request->withHeaders(['x-goog-api-key' => $apiKey])->get($url, ['pageSize' => 1000])->throw()->json()),
+                'openai' => $this->openAiModels($request->withToken($apiKey)->get($url)->throw()->json()),
+                'anthropic' => $this->anthropicModels($request->withHeaders([
                     'x-api-key' => $apiKey,
                     'anthropic-version' => '2023-06-01',
-                ])->get($url, ['limit' => 1000])->throw()->json());
+                ])->get($url, ['limit' => 1000])->throw()->json()),
+            };
         } catch (Throwable $exception) {
             throw $this->failure($exception);
         }
@@ -67,6 +69,19 @@ final class LaravelAiTransport implements AiTransport
             static fn (array $model): array => ['id' => $model['id'], 'name' => $model['display_name'] ?? $model['id']],
             $body['data'] ?? [],
         ));
+    }
+
+    /** @return list<array{id: string, name: string}> */
+    private function openAiModels(mixed $body): array
+    {
+        // The list mixes text models with speech, image and embedding ones and does not tell them apart.
+        $textModels = array_filter(
+            array_column($body['data'] ?? [], 'id'),
+            static fn (string $id): bool => preg_match('/^gpt-\d/', $id) === 1
+                && preg_match('/audio|image|realtime|transcribe|tts|search|codex|instruct/', $id) === 0,
+        );
+
+        return array_values(array_map(static fn (string $id): array => ['id' => $id, 'name' => $id], $textModels));
     }
 
     /** @return list<array{id: string, name: string}> */

@@ -6,13 +6,16 @@ use App\Models\AiModel;
 use Closure;
 use Illuminate\Support\Str;
 
-/** One paid structured request. `$schema` receives an Illuminate JsonSchema builder and returns its properties. */
+/**
+ * One paid structured request made by `$workspaceId`, which may use a model it does not own. `$schema` receives an Illuminate JsonSchema builder and returns its properties.
+ */
 final readonly class AiCall
 {
     public string $batchId;
 
     public function __construct(
         public AiModel $model,
+        public string $workspaceId,
         public string $task,
         public string $instructions,
         public string $prompt,
