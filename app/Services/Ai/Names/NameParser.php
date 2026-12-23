@@ -19,6 +19,9 @@ final class NameParser
         'л|l' => ['uk' => 'л', 'ru' => 'л', 'en' => 'l', 'de' => 'l'],
     ];
 
+    /** Marks the place of a known article number: a private character no name holds. */
+    private const CODE = "\u{E000}";
+
     private const NUMBER = '\d+(?:[.,]\d+)?';
 
     private readonly WordList $types;
@@ -38,44 +41,121 @@ final class NameParser
         $this->colors = new WordList($settings['colors']);
     }
 
-    public function parse(NameProduct $product): NameFacts
+    public function parse(string $original, NameProduct $product): NameFacts
     {
         // The dictionary is matched without the letter "ё".
-        $text = str_replace(['’', 'ʼ', '`', '‘', 'ё'], ["'", "'", "'", "'", 'е'], Str::squish($product->name));
-        // An article number of the supplier in front of the name.
-        $text = (string) preg_replace('/^(?=\S*\d)[A-Z0-9-]+\s+(?=\p{L})/u', '', $text);
-        // A name in quotes may hold any word, so types, colours and sizes are not looked for in it.
+        $text = str_replace('ё', 'е', self::withoutLatinLookalikes(self::oneApostrophe(Str::squish($original))));
+        // A name in quotes or asterisks may hold any word, so types, colours and sizes are not looked for in it.
         $quoted = [];
-        $text = (string) preg_replace_callback('/«[^»]*»|"[^"]*"|“[^”]*”/u', static function (array $match) use (&$quoted): string {
+        $text = (string) preg_replace_callback('/«[^»]*»|"[^"]*"|“[^”]*”|\*[^*]+\*/u', static function (array $match) use (&$quoted): string {
             $quoted[] = $match[0];
 
             return ' ';
         }, $text);
 
-        foreach ([$product->model, $product->brand, $product->sku] as $known) {
-            if (filled($known)) {
-                $known = str_replace(['’', 'ʼ', '`', '‘'], "'", $known);
-                $text = (string) preg_replace('/(?<![\p{L}\p{N}])'.preg_quote($known, '/').'(?![\p{L}\p{N}])/iu', ' ', $text);
-                $quoted = array_values(array_filter($quoted, static fn (string $item): bool => mb_stripos($item, $known) === false));
-            }
+        $codes = array_filter([$product->sku, ...$product->codes], filled(...));
+        foreach (array_filter([$product->model, $product->brand, ...$codes], filled(...)) as $known) {
+            $pattern = '/(?<![\p{L}\p{N}])'.preg_quote(self::oneApostrophe($known), '/').'(?![\p{L}\p{N}])/iu';
+            $isCode = in_array($known, $codes, true);
+            $text = (string) preg_replace_callback(
+                $pattern,
+                // A colour is expected after a number inside the name, not after one in front of it.
+                static fn (array $match): string => $isCode && preg_match('/\p{L}/u', substr($text, 0, $match[0][1])) === 1 ? ' '.self::CODE.' ' : ' ',
+                $text,
+                flags: PREG_OFFSET_CAPTURE,
+            );
+            $quoted = array_values(array_filter($quoted, static fn (string $item): bool => preg_match($pattern, $item) !== 1));
         }
+        $extra = [];
+        // It looks like an article number, but the product does not have it: «3D Коляска».
+        $text = (string) preg_replace_callback('/^\s*((?=\S*\d)[A-Z0-9-]+)\s+(?=\p{Cyrillic})/u', static function (array $match) use (&$extra): string {
+            $extra[] = $match[1];
+
+            return ' ';
+        }, $text);
         $brand = filled($product->brand) ? null : ($this->brands->take($text)['id'] ?? null);
         $text = (string) preg_replace('/(?<!\p{L})(?:т\.\s*м\.|тм|модель|model)(?!\p{L})/iu', ' ', $text);
         $firstWord = trim((string) preg_replace('/^[^\p{L}\p{N}]*([^\s,;]+).*$/us', '$1', $text), ' .,;');
 
-        // A type word leads the name or, after Latin words only, closes the part before the first comma.
+        // A type word leads the name. Latin words may stand before a Cyrillic type, or before a type that ends the first part.
         $type = $this->types->take($text, '^[^\p{L}\p{N}]*')
+            ?? $this->types->take($text, '^[^,\p{Cyrillic}]*(?=\p{Cyrillic})')
             ?? $this->types->take($text, '^[^,\p{Cyrillic}]*', '\s*(?:,|$)');
         $tail = $this->takeTail($text);
-        $color = $this->colors->take($text);
+        $originalColor = $this->takeColor($text);
 
-        [$model, $extra] = self::rest($text);
+        [$model, $rest] = self::rest($text);
         if ($type === null) {
             // Already reported as an unknown type.
-            $extra = array_values(array_diff($extra, [$firstWord]));
+            $rest = array_values(array_diff($rest, [$firstWord]));
         }
 
-        return new NameFacts($type, $firstWord, $brand, $model, $color, $tail, [...$extra, ...$quoted]);
+        return new NameFacts(
+            $type,
+            $firstWord,
+            $brand,
+            $model,
+            $originalColor,
+            $originalColor === null ? null : $this->colors->row($originalColor),
+            $tail,
+            [...$extra, ...$rest, ...$quoted],
+        );
+    }
+
+    /** Price lists mix alphabets: a Latin "i" inside «сiтка» breaks every comparison. */
+    public static function withoutLatinLookalikes(string $text): string
+    {
+        return (string) preg_replace_callback(
+            '/[\p{L}\']*\p{Cyrillic}[\p{L}\']*/u',
+            static fn (array $match): string => strtr($match[0], ['i' => 'і', 'I' => 'І', 'a' => 'а', 'e' => 'е', 'o' => 'о', 'p' => 'р', 'c' => 'с', 'x' => 'х', 'y' => 'у']),
+            $text,
+        );
+    }
+
+    private static function oneApostrophe(string $text): string
+    {
+        return str_replace(['’', 'ʼ', '`', '‘'], "'", $text);
+    }
+
+    /** Takes out the colour exactly as the supplier wrote it, known to the dictionary or not. */
+    private function takeColor(string &$text): ?string
+    {
+        $end = '(?=\s*(?:[,;()'.self::CODE.']|\s[-–—]\s|$))';
+        $words = '(\p{L}[\p{L}\'-]*(?:\s+\p{L}[\p{L}\'-]*){0,2})';
+        // Named as a colour, or written right after the article number of this product.
+        foreach (['/(?<!\p{L})(?:колір|цвет|colou?r|farbe)\s*:?\s+'.$words.$end.'/iu', '/'.self::CODE.'\s*'.$words.$end.'/iu'] as $pattern) {
+            if (preg_match($pattern, $text, $match, PREG_OFFSET_CAPTURE) === 1) {
+                [$color, $at] = $match[1];
+                $text = substr($text, 0, $match[0][1]).' '.substr($text, $at + strlen($color));
+
+                return $color;
+            }
+        }
+
+        $before = $text;
+        $found = $this->colors->take($text);
+        if ($found === null) {
+            return null;
+        }
+        $color = $found['found'];
+        // «Petrol Blue» and «Grey Lime» are names of their own, not blue and grey.
+        $latin = '\p{Latin}[\p{Latin}\'-]*';
+        $compounds = [
+            '/(?:[,;]|\s[-–—]\s)\s*('.$latin.'(?:\s+'.$latin.'){0,2})'.$end.'/iu',
+            '/(?<!\p{L})((?:(?:dark|light|темно|світло|светло)[\s-]+)?'.preg_quote($color, '/').'(?:\s+'.$latin.'){0,2})(?![\p{L}\p{N}])/iu',
+        ];
+        foreach ($compounds as $pattern) {
+            preg_match_all($pattern, $before, $matches, PREG_OFFSET_CAPTURE);
+            foreach ($matches[1] as [$name, $at]) {
+                if (mb_strlen($name) > mb_strlen($color) && mb_stripos($name, $color) !== false) {
+                    $text = substr($before, 0, $at).' '.substr($before, $at + strlen($name));
+
+                    return $name;
+                }
+            }
+        }
+
+        return $color;
     }
 
     /** @return array<string, mixed>|null */
@@ -100,9 +180,12 @@ final class NameParser
         $take('/(?<![\p{L}\p{N}])(\d)\s*-?\s*(?:в|in)\s*-?\s*1(?!\p{N})/iu', static fn (array $match): array => [
             'uk' => $match[1].' в 1', 'ru' => $match[1].' в 1', 'en' => $match[1].'-in-1', 'de' => $match[1].'-in-1',
         ]);
-        $take('/(?<!\p{L})(?:розмір|размер|size|größe)\s+([\p{L}\p{N}\/-]+)/iu', static fn (array $match): array => [
+        $size = static fn (array $match): array => [
             'uk' => 'розмір '.$match[1], 'ru' => 'размер '.$match[1], 'en' => 'size '.$match[1], 'de' => 'Größe '.$match[1],
-        ]);
+        ];
+        $take('/(?<!\p{L})(?:розмір|размер|size|größe)\s+([\p{L}\p{N}\/-]+)/iu', $size);
+        // A letter size standing alone between commas or dashes.
+        $take('/(?<=[,;]\s|\s[-–—]\s)(XXS|XS|S|M|L|XL|XXL|XXXL)(?=\s*(?:$|[,;]|\s[-–—]\s))/u', $size);
         foreach (self::UNITS as $spellings => $unit) {
             $take(
                 '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?!\p{L})\.?/iu',
@@ -121,7 +204,7 @@ final class NameParser
      */
     private static function rest(string $text): array
     {
-        $words = preg_split('/\s+/u', trim(str_replace([',', ';'], ' , ', $text)), flags: PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = preg_split('/\s+/u', trim(str_replace([',', ';', self::CODE], ' , ', $text)), flags: PREG_SPLIT_NO_EMPTY) ?: [];
         $runs = [[]];
         $extra = [];
         foreach ($words as $word) {

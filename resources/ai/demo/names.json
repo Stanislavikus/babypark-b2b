@@ -46,7 +46,7 @@
     "products": [
         {
             "key": "stroller",
-            "name": "Коляска Cybex Priam",
+            "name": "Коляска Cybex Priam, чорна",
             "brand": "Cybex",
             "model": "Priam",
             "colors": [
@@ -56,7 +56,7 @@
         },
         {
             "key": "car_seat",
-            "name": "Автокрісло Cybex Solution T i-Fix",
+            "name": "Автокрісло Cybex Solution T i-Fix, сіре",
             "brand": "Cybex",
             "model": "Solution T i-Fix",
             "colors": [
@@ -82,11 +82,11 @@
         },
         {
             "key": "unknown_color",
-            "name": "Коляска Anex Air-X",
+            "name": "Коляска Anex Air-X, колір Shea",
             "brand": "Anex",
             "model": "Air-X",
             "colors": [
-                "Хакі"
+                "Синій"
             ],
             "sku": "DEMO-5"
         }

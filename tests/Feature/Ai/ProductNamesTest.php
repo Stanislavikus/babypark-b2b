@@ -2,19 +2,30 @@
 
 namespace Tests\Feature\Ai;
 
+use App\Enums\AiNameAction;
 use App\Enums\AiNameProblem;
+use App\Enums\AiNameScope;
 use App\Enums\AiProcessVersionStatus;
+use App\Enums\LocalizedProductField;
+use App\Enums\LocalizedValueOrigin;
+use App\Enums\TranslationState;
 use App\Filament\Pages\Ai\ManageAi;
 use App\Filament\Pages\Ai\ManageNames;
 use App\Models\Brand;
+use App\Models\DataSource;
 use App\Models\Product;
+use App\Models\SourceRecord;
 use App\Models\Workspace;
 use App\Services\Ai\Names\DemoNames;
+use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameComposer;
+use App\Services\Ai\Names\NameLanguage;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Names\NameValue;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Localization\ProductLocalizedValueWriter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Lang;
@@ -48,7 +59,7 @@ final class ProductNamesTest extends AiTestCase
     #[Test]
     public function every_language_has_its_own_order_and_words(): void
     {
-        $result = $this->compose(new NameProduct('1', 'Коляска Cybex Priam', 'Cybex', 'Priam', ['Чорний']));
+        $result = $this->compose(new NameProduct('1', 'Коляска Cybex Priam, чорна', 'Cybex', 'Priam', ['Чорний']));
 
         $this->assertSame([], $result->problems);
         $this->assertEquals([
@@ -94,8 +105,11 @@ final class ProductNamesTest extends AiTestCase
         yield 'type is not in the dictionary' => [new NameProduct('1', 'Люлька Priam', 'Cybex', 'Priam'), [AiNameProblem::NoType]];
         yield 'type inside a longer word' => [new NameProduct('1', 'Коляска-трансформер Priam', 'Cybex', 'Priam'), [AiNameProblem::NoType]];
         yield 'type of another thing' => [new NameProduct('1', 'Сумка на коляска Priam', 'Cybex', 'Priam'), [AiNameProblem::NoType, AiNameProblem::ExtraWords]];
-        yield 'unknown colour' => [new NameProduct('1', 'Коляска Priam', 'Cybex', 'Priam', ['Хакі']), [AiNameProblem::ColorUntranslated]];
-        yield 'two colours disagree' => [new NameProduct('1', 'Коляска Priam, біла', 'Cybex', 'Priam', ['Чорний']), [AiNameProblem::ColorConflict]];
+        yield 'colour in Cyrillic is not in the dictionary' => [new NameProduct('1', 'Коляска Priam, колір лавандовий', 'Cybex', 'Priam'), [AiNameProblem::ColorUntranslated]];
+        yield 'only a name composed earlier is left' => [
+            new NameProduct('1', 'Коляска Cybex Priam', 'Cybex', 'Priam', values: ['uk' => new NameValue('Коляска Cybex Priam', origin: LocalizedValueOrigin::AiAccepted)]),
+            [AiNameProblem::NoSource],
+        ];
     }
 
     /** @param list<AiNameProblem> $problems */
@@ -108,6 +122,138 @@ final class ProductNamesTest extends AiTestCase
         $this->assertSame(array_column($problems, 'value'), self::problems($result));
         $this->assertTrue($result->lacksData());
         $this->assertSame([], array_filter($result->names));
+    }
+
+    /** @return iterable<string, array{string, list<string>, list<string>, string, list<string>}> */
+    public static function supplierColors(): iterable
+    {
+        yield 'field is not used without the supplier name' => ['Коляска Cybex Priam', ['Синій'], [], 'Коляска Cybex Priam', ['color_unconfirmed']];
+        yield 'supplier name wins over the field' => ['Коляска Cybex Priam - кавовий', ['Синій'], [], 'Коляска Cybex Priam, кавова', ['color_field_differs']];
+        yield 'shade agrees with its filter colour' => ['Коляска Cybex Priam, антрацит', ['Сірий'], [], 'Коляска Cybex Priam', ['color_unconfirmed', 'extra_words']];
+        yield 'commercial name' => ['Коляска Cybex Priam – Petrol Blue', ['Синій'], [], 'Коляска Cybex Priam, Petrol Blue', ['color_unknown']];
+        yield 'commercial name of two words without a dash' => ['Коляска Cybex Priam Grey Lime', ['Синій'], [], 'Коляска Cybex Priam, Grey Lime', ['color_unknown']];
+        yield 'after the article number' => ['Коляска Cybex Priam MD-01 SHEA, 4006381333931', [], ['MD-01', '4006381333931'], 'Коляска Cybex Priam, SHEA', ['color_unknown']];
+        yield 'dark shade' => ['Коляска Cybex Priam MD-01 DARK BROWN', ['Коричневий'], ['MD-01'], 'Коляска Cybex Priam, темно-коричнева', []];
+    }
+
+    /**
+     * @param  list<string>  $field
+     * @param  list<string>  $codes
+     * @param  list<string>  $problems
+     */
+    #[Test]
+    #[DataProvider('supplierColors')]
+    public function a_colour_is_taken_as_the_supplier_wrote_it(string $name, array $field, array $codes, string $expected, array $problems): void
+    {
+        $result = $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', $field, codes: $codes));
+
+        $this->assertSame($expected, $result->names['uk']);
+        $this->assertSame($problems, self::problems($result));
+    }
+
+    #[Test]
+    public function a_shop_with_a_reliable_colour_field_can_use_it(): void
+    {
+        $compose = fn (string $name, string $color): NameResult => $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', [$color]), ['trust_color_field' => true]);
+
+        $this->assertSame('Коляска Cybex Priam, чорна', $compose('Коляска Priam', 'Чорний')->names['uk']);
+        $this->assertSame(['color_untranslated'], self::problems($compose('Коляска Priam', 'Хакі')));
+        $conflict = $compose('Коляска Priam, біла', 'Чорний');
+        $this->assertSame(['color_conflict'], self::problems($conflict));
+        $this->assertSame([], array_filter($conflict->names));
+    }
+
+    #[Test]
+    public function only_an_article_number_of_the_product_is_dropped(): void
+    {
+        $extra = fn (string $name, ?string $sku = null): string => $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', sku: $sku))->problems[0]['detail'] ?? '';
+
+        $this->assertSame('3D', $extra('3D Коляска Cybex Priam'));
+        $this->assertSame('2', $extra('2 Коляска Cybex Priam', 'X-1'));
+        $this->assertSame('', $extra('X-1 Коляска Cybex Priam', 'X-1'));
+    }
+
+    #[Test]
+    public function every_language_is_protected_on_its_own(): void
+    {
+        $result = $this->compose(new NameProduct('1', 'Коляска Cybex Priam', 'Cybex', 'Priam', values: [
+            'uk' => new NameValue('Моя назва', origin: LocalizedValueOrigin::Manual),
+            'ru' => new NameValue('', TranslationState::Missing),
+            'en' => new NameValue('Priam', origin: LocalizedValueOrigin::AiAccepted),
+            'de' => new NameValue('Priam', origin: LocalizedValueOrigin::Import),
+        ]));
+        $actions = static fn (bool $keep): array => array_map(static fn (string $locale): string => $result->action($locale, $keep)->value, ['uk', 'ru', 'en', 'de']);
+
+        $this->assertSame(['keep', 'create', 'update', 'replace'], $actions(true));
+        $this->assertSame(['replace', 'create', 'update', 'replace'], $actions(false));
+        $included = static fn (AiNameScope $scope): array => array_values(array_map(
+            static fn (AiNameAction $action): string => $action->value,
+            array_filter(AiNameAction::cases(), $scope->includes(...)),
+        ));
+        $this->assertSame(['create'], $included(AiNameScope::Missing));
+        $this->assertSame(['create', 'update'], $included(AiNameScope::Outdated));
+        $this->assertSame(['create', 'update', 'replace'], $included(AiNameScope::All));
+    }
+
+    #[Test]
+    public function a_language_is_named_only_when_the_text_shows_it(): void
+    {
+        $language = new NameLanguage(app(DemoNames::class)->settings(NameSettings::defaults()));
+
+        foreach ([
+            'Автокрісло Cybex' => 'uk', 'Детский рюкзак чёрный' => 'ru', 'Kindersitz für Babys' => 'de', 'Дождевик Anex' => 'ru',
+            'Rain cover Anex' => 'en', 'Коляска Anex' => null, 'Anex Air-X' => null, 'Москітна сiтка' => 'uk',
+        ] as $text => $expected) {
+            $this->assertSame($expected, $language->detect($text), $text);
+        }
+    }
+
+    #[Test]
+    public function a_disputed_type_waits_and_a_type_without_models_does_not_ask_for_one(): void
+    {
+        $hat = [...NameSettings::newWord('шапка'), 'words' => ['uk' => 'зимова шапка', 'ru' => 'шапка', 'en' => 'hat', 'de' => 'Mütze'], 'gender' => ['uk' => 'f', 'ru' => 'f']];
+        $compose = fn (array $type): NameResult => $this->compose(new NameProduct('1', 'Шапка чорна', 'Cybex'), ['types' => [[...$hat, ...$type]]]);
+
+        $this->assertSame(['no_model'], self::problems($compose([])));
+        $this->assertSame('Зимова шапка Cybex, чорна', $compose(['without_model' => true])->names['uk']);
+        $this->assertSame(['type_disputed'], self::problems($compose(['without_model' => true, 'note' => 'cap?'])));
+    }
+
+    #[Test]
+    public function the_supplier_name_is_read_instead_of_the_name_in_the_shop(): void
+    {
+        $product = $this->product('Коляска Priam, синя');
+        $source = DataSource::factory()->create(['workspace_id' => $this->workspace->id]);
+        SourceRecord::query()->create([
+            'workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'external_model' => 'product', 'external_id' => '1', 'product_id' => $product->id,
+            'source_snapshot' => ['name' => 'Коляска Priam, синя', 'origin_supplier_name' => 'Коляска Cybex Priam PR-7 Shea', 'origin_supplier_code' => 'PR-7'],
+        ]);
+        app(ProductLocalizedValueWriter::class)->set($product, LocalizedProductField::Name, 'ru', 'Коляска Прiам', LocalizedValueOrigin::Manual);
+
+        $read = app(NameCatalog::class)->products($this->workspace, 1)[0];
+        $this->assertSame('Коляска Cybex Priam PR-7 Shea', $read->original());
+        $this->assertSame(['PR-7'], $read->codes);
+        $this->assertSame(LocalizedValueOrigin::Manual, $read->values['ru']->origin);
+        $this->assertSame(TranslationState::Missing, $read->values['de']->state);
+        $this->assertSame('Коляска Cybex Priam, Shea', $this->compose($read)->names['uk']);
+    }
+
+    #[Test]
+    public function translations_are_planned_for_chosen_languages_and_products_and_nothing_is_written(): void
+    {
+        ProcessVersions::of(NameSettings::class)->saveDraft($this->manager, $this->workspace, app(DemoNames::class)->settings(NameSettings::defaults()));
+        $first = $this->product('Коляска Cybex Priam');
+        $this->product('Автокресло Cybex Solution чёрное');
+        $before = DB::table('products')->orderBy('id')->get()->toJson();
+
+        Livewire::actingAs($this->manager)->withQueryParams(['tab' => 'translations'])->test(ManageNames::class)
+            ->assertSet('languages', ['uk', 'ru', 'en', 'de'])
+            ->assertSee('Cybex Kinderwagen Priam')
+            ->assertSee(__('ai.names.doubtful.looks', ['declared' => __('ai.language.uk'), 'detected' => __('ai.language.ru')]))
+            ->set('languages', ['uk', 'en', 'xx'])->assertDontSee('Cybex Kinderwagen Priam')->assertSee('Cybex Priam stroller')
+            ->set('scope', 'all')->set('selected', [(string) $first->id])
+            ->assertSee(__('ai.names.translations.for_selected', ['count' => 1]));
+        $this->assertSame($before, DB::table('products')->orderBy('id')->get()->toJson());
     }
 
     #[Test]
@@ -154,7 +300,7 @@ final class ProductNamesTest extends AiTestCase
         $this->actingAs($this->owner)->get(ManageAi::getUrl(['tab' => 'processes']))->assertOk()->assertSee(ManageNames::getUrl());
 
         foreach (['workspace', 'platform'] as $level) {
-            foreach (['settings', 'dictionary', 'products', 'versions'] as $tab) {
+            foreach (['settings', 'dictionary', 'products', 'translations', 'versions'] as $tab) {
                 Livewire::actingAs($this->owner)->withQueryParams(['tab' => $tab, 'level' => $level])->test(ManageNames::class)->assertOk();
             }
         }
@@ -236,6 +382,12 @@ final class ProductNamesTest extends AiTestCase
         ], array_values(array_map(static fn (\ReflectionMethod $method): string => $method->getName(), $public)));
 
         $keys = array_map(static fn (AiNameProblem $problem): string => 'ai.name_problem.'.$problem->value, AiNameProblem::cases());
+        foreach ([...AiNameAction::cases(), ...AiNameScope::cases()] as $case) {
+            $keys[] = ($case instanceof AiNameAction ? 'ai.name_action.' : 'ai.name_scope.').$case->value;
+        }
+        foreach (['original', 'stored', 'language', 'type', 'brand', 'model', 'color', 'filter_color', 'field_color'] as $fact) {
+            $keys[] = 'ai.names.facts.'.$fact;
+        }
         foreach ([app_path('Filament/Pages/Ai/ManageNames.php'), resource_path('views/filament/pages/ai/manage-names.blade.php'), resource_path('views/filament/pages/ai/partials/name-problems.blade.php')] as $file) {
             preg_match_all("/__\\('(ai\\.[a-z_.]+[a-z_])'/", (string) file_get_contents($file), $found);
             $keys = [...$keys, ...$found[1]];

@@ -10203,6 +10203,7 @@ This decision is closed and must not be reopened without a documentation-level d
 **6. Primary locale change.** Admin-only guarded operation (not exposed in the first UI slices). It recomputes projections from translation objects; values, provenance and channel locale mappings are unchanged. Before confirmation it reports products without a value in the new primary locale.
 
 **7. Source systems.** Each import profile / connector mapping declares the content locale of incoming localizable text (default: workspace primary locale). Text arriving in a non-primary locale is stored under that locale; no automatic translation happens. There is no product-level `source_locale` column.
+- **Original text (owner decision 2026-12-23).** The text given by the supplier stays unchanged with the source record. Texts composed by the platform are built from it and never from an earlier composed text. Values corrected by hand are protected separately in every locale.
 
 **8. Channel publication.** A channel store context is mapped to exactly one content locale (connector-owned mapping; see E12 → "Magento localized content contexts"). For a mapped context and a localizable mapped field:
 - value present → exported for that context;

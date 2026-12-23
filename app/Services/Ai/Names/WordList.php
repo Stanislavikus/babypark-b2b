@@ -39,7 +39,7 @@ final class WordList
     /**
      * Finds the first word and cuts it out of the text.
      *
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>|null the row with the word as it was written under "found"
      */
     public function take(string &$text, string $before = '', string $after = ''): ?array
     {
@@ -49,6 +49,6 @@ final class WordList
         [$word, $offset] = $match[1];
         $text = substr($text, 0, $offset).' '.substr($text, $offset + strlen($word));
 
-        return $this->row($word);
+        return [...$this->row($word), 'found' => $word];
     }
 }

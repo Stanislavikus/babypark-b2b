@@ -5,6 +5,8 @@ namespace App\Enums;
 /** Why a product name is not ready. */
 enum AiNameProblem: string
 {
+    /** Only a name composed earlier is left, and it is never taken apart again. */
+    case NoSource = 'no_source';
     case NoType = 'no_type';
     case NoBrand = 'no_brand';
     case NoModel = 'no_model';
@@ -16,6 +18,12 @@ enum AiNameProblem: string
     case ColorConflict = 'color_conflict';
     case TooLong = 'too_long';
     /** The name is composed, but a person has to confirm it. */
+    case TypeDisputed = 'type_disputed';
+    /** A commercial colour name that is not in the dictionary yet. */
+    case ColorUnknown = 'color_unknown';
+    /** The field has a colour the supplier name does not confirm. */
+    case ColorUnconfirmed = 'color_unconfirmed';
+    case ColorFieldDiffers = 'color_field_differs';
     case BrandFromName = 'brand_from_name';
     case ModelFromName = 'model_from_name';
     case ExtraWords = 'extra_words';
@@ -33,6 +41,9 @@ enum AiNameProblem: string
     /** Some data is missing, so there is no name in at least one language. */
     public function isMissingData(): bool
     {
-        return ! in_array($this, [self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong], true);
+        return ! in_array($this, [
+            self::TypeDisputed, self::ColorUnknown, self::ColorUnconfirmed, self::ColorFieldDiffers,
+            self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong,
+        ], true);
     }
 }

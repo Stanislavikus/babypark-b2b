@@ -3,7 +3,6 @@
 namespace App\Services\Ai\Names;
 
 use App\Enums\LocalizedProductField;
-use App\Enums\LocalizedValueOrigin;
 use App\Models\Brand;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -11,9 +10,11 @@ use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductLocalizedValueProvenance;
 use App\Models\ProductVariant;
+use App\Models\SourceRecord;
 use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Services\Localization\ContentLocaleResolver;
+use App\Services\Localization\TranslationStateResolver;
 use App\Services\Sync\FieldDefinitionOptionCatalog;
 use Illuminate\Support\Collection;
 
@@ -23,6 +24,7 @@ final class NameCatalog
     public function __construct(
         private readonly ContentLocaleResolver $locales,
         private readonly FieldDefinitionOptionCatalog $options,
+        private readonly TranslationStateResolver $states,
     ) {}
 
     /**
@@ -37,27 +39,83 @@ final class NameCatalog
             ->with('brand:id,name')
             ->latest('id')
             ->limit($limit)
-            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id']);
+            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations']);
         $keys = $products->modelKeys();
         $models = $this->values('model', static fn (array $bindings): Collection => ProductFieldValue::query()
             ->whereIn('field_binding_id', $bindings)->whereIn('product_id', $keys)->pluck('value_text', 'product_id'));
         $colors = $this->colors($keys, $this->locales->primary($workspace));
-        $manual = ProductLocalizedValueProvenance::query()
+        $sources = $this->sources($keys);
+        $locales = $this->locales->enabled($workspace);
+        $provenance = ProductLocalizedValueProvenance::query()
             ->whereIn('product_id', $keys)
             ->where('field', LocalizedProductField::Name)
-            ->where('locale', $this->locales->primary($workspace))
-            ->where('origin', LocalizedValueOrigin::Manual)
-            ->pluck('product_id')->flip();
+            ->get(['product_id', 'locale', 'origin', 'source_locale', 'source_hash'])
+            ->groupBy('product_id');
 
-        return $products->map(static fn (Product $product): NameProduct => new NameProduct(
+        return $products->map(fn (Product $product): NameProduct => new NameProduct(
             key: (string) $product->id,
             name: (string) $product->name,
             brand: $product->brand?->name,
             model: $models->get($product->id),
             colors: $colors[$product->id] ?? [],
             sku: $product->sku,
-            isManual: $manual->has($product->id),
+            codes: array_values(array_filter([$product->barcode_ean, ...($sources[$product->id]['codes'] ?? [])], filled(...))),
+            source: $sources[$product->id]['name'] ?? null,
+            values: $this->storedNames($product, $locales, $provenance->get($product->id, collect())->keyBy('locale')),
         ))->values()->all();
+    }
+
+    /**
+     * Texts of the price list kept with the records of data sources. The current name of a source is not used:
+     * it can be a name this platform has sent there.
+     *
+     * @param  list<int>  $products
+     * @return array<int, array{name: string, codes: list<string>}>
+     */
+    private function sources(array $products): array
+    {
+        $result = [];
+        $records = SourceRecord::query()
+            ->whereIn('product_id', $products)
+            ->whereNull('product_variant_id')
+            ->orderBy('first_seen_at')->orderBy('id')
+            ->get(['id', 'product_id', 'source_snapshot']);
+        foreach ($records as $record) {
+            $snapshot = (array) $record->source_snapshot;
+            $name = $snapshot['origin_supplier_name'] ?? null;
+            if (is_string($name) && filled($name)) {
+                $result[$record->product_id] ??= [
+                    'name' => $name,
+                    'codes' => array_values(array_filter(
+                        [$snapshot['origin_supplier_code'] ?? null, $snapshot['origin_barcode'] ?? null],
+                        static fn (mixed $code): bool => is_string($code) && filled($code),
+                    )),
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<string>  $locales
+     * @param  Collection<string, ProductLocalizedValueProvenance>  $provenance  by language
+     * @return array<string, NameValue>
+     */
+    private function storedNames(Product $product, array $locales, Collection $provenance): array
+    {
+        $texts = (array) $product->name_translations;
+        $values = [];
+        foreach ($locales as $locale) {
+            $row = $provenance->get($locale);
+            $values[$locale] = new NameValue(
+                (string) ($texts[$locale] ?? ''),
+                $this->states->resolve($texts, $locale, $row?->only(['source_locale', 'source_hash'])),
+                $row?->origin,
+            );
+        }
+
+        return $values;
     }
 
     /** @return list<string> */
