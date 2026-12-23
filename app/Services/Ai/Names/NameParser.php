@@ -3,18 +3,21 @@
 namespace App\Services\Ai\Names;
 
 use Illuminate\Support\Str;
+use Illuminate\Translation\MessageSelector;
 
 /** Takes a supplier name apart by rules. What no rule can place is returned as extra words and never dropped silently. */
 final class NameParser
 {
-    /** Spellings of a unit => its name in every language. */
+    /** Spellings of a unit => its name in every language; a list holds the plural forms in the order of the framework. */
     private const UNITS = [
         'см|cm' => ['uk' => 'см', 'ru' => 'см', 'en' => 'cm', 'de' => 'cm'],
         'мм|mm' => ['uk' => 'мм', 'ru' => 'мм', 'en' => 'mm', 'de' => 'mm'],
         'кг|kg' => ['uk' => 'кг', 'ru' => 'кг', 'en' => 'kg', 'de' => 'kg'],
         'мл|ml' => ['uk' => 'мл', 'ru' => 'мл', 'en' => 'ml', 'de' => 'ml'],
         'шт|pcs|stk' => ['uk' => 'шт', 'ru' => 'шт', 'en' => 'pcs', 'de' => 'Stk.'],
-        'місяців|місяці|міс|месяцев|месяца|мес|months|monate' => ['uk' => 'місяців', 'ru' => 'месяцев', 'en' => 'months', 'de' => 'Monate'],
+        'місяців|місяці|місяць|міс|месяцев|месяца|месяц|мес|months|month|monate|monat' => [
+            'uk' => ['місяць', 'місяці', 'місяців'], 'ru' => ['месяц', 'месяца', 'месяцев'], 'en' => ['month', 'months'], 'de' => ['Monat', 'Monate'],
+        ],
         'г|гр|g' => ['uk' => 'г', 'ru' => 'г', 'en' => 'g', 'de' => 'g'],
         'л|l' => ['uk' => 'л', 'ru' => 'л', 'en' => 'l', 'de' => 'l'],
     ];
@@ -189,12 +192,32 @@ final class NameParser
         foreach (self::UNITS as $spellings => $unit) {
             $take(
                 '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?!\p{L})\.?/iu',
-                static fn (array $match): array => array_map(static fn (string $name): string => $match[1].' '.$name, $unit),
+                static function (array $match) use ($unit): array {
+                    $texts = [];
+                    foreach ($unit as $locale => $name) {
+                        $texts[$locale] = $match[1].' '.(is_array($name) ? self::plural($locale, $match[1], $name) : $name);
+                    }
+
+                    return $texts;
+                },
             );
         }
         usort($found, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
 
         return array_column($found, 'texts');
+    }
+
+    /**
+     * The form of a word that agrees with the last number of a range: "0-3 місяці", "3-6 місяців".
+     *
+     * @param  list<string>  $forms
+     */
+    private static function plural(string $locale, string $number, array $forms): string
+    {
+        preg_match('/'.self::NUMBER.'$/', $number, $last);
+        $last = $last[0] ?? '';
+
+        return ctype_digit($last) ? $forms[(new MessageSelector)->getPluralIndex($locale, (int) $last)] : $forms[count($forms) - 1];
     }
 
     /**
