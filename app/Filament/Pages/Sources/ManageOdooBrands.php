@@ -2,7 +2,10 @@
 
 namespace App\Filament\Pages\Sources;
 
+use App\Enums\ProductLifecycleStatus;
+use App\Filament\Resources\ProductResource;
 use App\Models\DataSource;
+use App\Models\Product;
 use App\Models\User;
 use App\Services\Catalog\BrandManager;
 use App\Services\Sources\Odoo\OdooBrandMappingService;
@@ -15,14 +18,21 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
 /**
  * @property-read Schema $form
  */
-class ManageOdooBrands extends Page
+class ManageOdooBrands extends Page implements HasTable
 {
+    use InteractsWithTable;
+
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-tag';
 
     protected static ?string $slug = 'data-sources/odoo/brands';
@@ -101,6 +111,48 @@ class ManageOdooBrands extends Page
             ->statePath('data');
     }
 
+    public function table(Table $table): Table
+    {
+        return $table
+            ->query(fn (): Builder => $this->productsWithNotBrands()->with('brand'))
+            ->heading(__('odoo.brands.wrong_products.heading'))
+            ->description(__('odoo.brands.wrong_products.description'))
+            ->columns([
+                TextColumn::make('sku')
+                    ->label(__('odoo.brands.wrong_products.sku'))
+                    ->searchable(),
+                TextColumn::make('name')
+                    ->label(__('odoo.brands.wrong_products.name'))
+                    ->wrap()
+                    ->searchable(),
+                TextColumn::make('brand.name')
+                    ->label(__('odoo.brands.wrong_products.brand')),
+                TextColumn::make('lifecycle_status')
+                    ->label(__('odoo.brands.wrong_products.status'))
+                    ->formatStateUsing(fn (ProductLifecycleStatus $state): string => $state->label()),
+            ])
+            ->recordUrl(fn (Product $record): ?string => ProductResource::canEdit($record)
+                ? ProductResource::getUrl('edit', ['record' => $record])
+                : null)
+            ->defaultSort('id')
+            ->paginated([10, 25, 50]);
+    }
+
+    public function hasProductsWithNotBrands(): bool
+    {
+        return ProductResource::canViewAny() && $this->productsWithNotBrands()->exists();
+    }
+
+    /** @return Builder<Product> */
+    private function productsWithNotBrands(): Builder
+    {
+        $source = self::source();
+
+        return $source === null || ! ProductResource::canViewAny()
+            ? Product::query()->whereRaw('1 = 0')
+            : app(OdooBrandMappingService::class)->productsWithNotBrands($source);
+    }
+
     /** @return array<Action> */
     protected function getHeaderActions(): array
     {
@@ -143,6 +195,7 @@ class ManageOdooBrands extends Page
 
         $this->rows = null;
         $this->brandOptions = null;
+        $this->flushCachedTableRecords();
         $this->fillForm();
 
         Notification::make()
