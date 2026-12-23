@@ -3,9 +3,15 @@
 namespace Tests\Feature\Ai;
 
 use App\Enums\AiNameAction;
+use App\Enums\AiNameBlock;
 use App\Enums\AiNameProblem;
 use App\Enums\AiNameScope;
+use App\Enums\AiNameSeparator;
+use App\Enums\AiNameWordKind;
 use App\Enums\AiProcessVersionStatus;
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\FieldObjectType;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Enums\TranslationState;
@@ -13,7 +19,10 @@ use App\Filament\Pages\Ai\ManageAi;
 use App\Filament\Pages\Ai\ManageNames;
 use App\Models\Brand;
 use App\Models\DataSource;
+use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\Workspace;
 use App\Services\Ai\Names\DemoNames;
@@ -25,7 +34,12 @@ use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Names\NameValue;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Fields\CreateFieldData;
+use App\Services\Fields\FieldDefinitionMutationService;
+use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Services\Localization\ProductLocalizedValueWriter;
+use App\Support\Fields\FieldAssignmentLevel;
+use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Lang;
@@ -75,8 +89,8 @@ final class ProductNamesTest extends AiTestCase
     {
         $result = $this->compose(new NameProduct('1', 'Коляска модель AIR-X AX-08/L, BLACK, 3 в 1, 120×60 см, т.м. Anex', 'Anex'));
 
-        $this->assertSame('Коляска Anex AIR-X AX-08/L, чорна, 3 в 1, 120×60 см', $result->names['uk']);
-        $this->assertSame('Anex Kinderwagen AIR-X AX-08/L, schwarz, 3-in-1, 120×60 cm', $result->names['de']);
+        $this->assertSame('Коляска Anex AIR-X AX-08/L, чорна, 3 в 1, 120 × 60 см', $result->names['uk']);
+        $this->assertSame('Anex Kinderwagen AIR-X AX-08/L, schwarz, 3-in-1, 120 × 60 cm', $result->names['de']);
         $this->assertSame(['model_from_name'], self::problems($result));
         $this->assertFalse($result->isReady());
         $this->assertFalse($result->lacksData());
@@ -129,11 +143,11 @@ final class ProductNamesTest extends AiTestCase
     {
         yield 'field is not used without the supplier name' => ['Коляска Cybex Priam', ['Синій'], [], 'Коляска Cybex Priam', ['color_unconfirmed']];
         yield 'supplier name wins over the field' => ['Коляска Cybex Priam - кавовий', ['Синій'], [], 'Коляска Cybex Priam, кавова', ['color_field_differs']];
-        yield 'shade agrees with its filter colour' => ['Коляска Cybex Priam, антрацит', ['Сірий'], [], 'Коляска Cybex Priam', ['color_unconfirmed', 'extra_words']];
+        yield 'shade agrees with its filter colour' => ['Коляска Cybex Priam, антрацит', ['Сірий'], [], 'Коляска Cybex Priam антрацит', ['color_unconfirmed', 'words_untranslated', 'extra_words']];
         yield 'commercial name' => ['Коляска Cybex Priam – Petrol Blue', ['Синій'], [], 'Коляска Cybex Priam, Petrol Blue', ['color_unknown']];
         yield 'commercial name of two words without a dash' => ['Коляска Cybex Priam Grey Lime', ['Синій'], [], 'Коляска Cybex Priam, Grey Lime', ['color_unknown']];
         yield 'after the article number' => ['Коляска Cybex Priam MD-01 SHEA, 4006381333931', [], ['MD-01', '4006381333931'], 'Коляска Cybex Priam, SHEA', ['color_unknown']];
-        yield 'sizes and months between dashes' => ['Коляска Cybex Priam - чорний - M – 9-12 місяці', [], [], 'Коляска Cybex Priam, чорна, розмір M, 9-12 місяців', []];
+        yield 'sizes and months between dashes' => ['Коляска Cybex Priam - чорний - M – 9-12 місяці', [], [], 'Коляска Cybex Priam, чорна, розмір M, 9–12 місяців', []];
         yield 'dark shade' => ['Коляска Cybex Priam MD-01 DARK BROWN', ['Коричневий'], ['MD-01'], 'Коляска Cybex Priam, темно-коричнева', []];
     }
 
@@ -160,11 +174,11 @@ final class ProductNamesTest extends AiTestCase
             $this->compose(new NameProduct('1', 'Коляска Cybex Priam, '.$age, 'Cybex', 'Priam'))->names,
         );
 
-        $this->assertSame('0-3 місяці', $months('0-3 місяців')['uk']);
-        $this->assertSame('0-3 месяца', $months('0-3 місяці')['ru']);
-        $this->assertSame('0-3 months', $months('0-3 місяці')['en']);
-        $this->assertSame('20-24 місяці', $months('20-24 місяці')['uk']);
-        $this->assertSame('9-12 месяцев', $months('9-12 місяці')['ru']);
+        $this->assertSame('0–3 місяці', $months('0-3 місяців')['uk']);
+        $this->assertSame('0–3 месяца', $months('0-3 місяці')['ru']);
+        $this->assertSame('0–3 months', $months('0-3 місяці')['en']);
+        $this->assertSame('20–24 місяці', $months('20-24 місяці')['uk']);
+        $this->assertSame('9–12 месяцев', $months('9-12 місяці')['ru']);
         $this->assertSame('1 місяць', $months('1 міс.')['uk']);
         $this->assertSame('1 Monat', $months('1 міс')['de']);
     }
@@ -282,8 +296,10 @@ final class ProductNamesTest extends AiTestCase
     public function words_outside_the_rule_and_long_names_are_reported(): void
     {
         $result = $this->compose(new NameProduct('1', 'Коляска зимова Cybex Priam «Чорна зірка»', 'Cybex', 'Priam'), ['max_length' => 30]);
-        $this->assertSame('зимова «Чорна зірка»', $result->problems[0]['detail']);
-        $this->assertSame('Коляска Cybex Priam', $result->names['uk'], 'A colour inside quotes is a part of a title.');
+        $this->assertSame('Коляска Cybex Priam зимова «Чорна зірка»', $result->names['uk'], 'A colour inside quotes is a part of a title.');
+        $this->assertNull($result->names['de'], 'A name without a part of its meaning is not offered.');
+        $this->assertSame(['words_untranslated', 'too_long', 'extra_words'], self::problems($result));
+        $this->assertFalse($result->lacksData());
 
         $long = $this->compose(new NameProduct('1', 'Коляска', 'Cybex', 'Priam Platinum Edition 2026'), ['max_length' => 30]);
         $this->assertContains('too_long', self::problems($long));
@@ -357,6 +373,158 @@ final class ProductNamesTest extends AiTestCase
         $page->call('removeWord', 'types', $id)->assertSet('data.types', []);
     }
 
+    /**
+     * The platform is for any trade: a shop of laptops, tables and creams is set up on the screen, with fields it makes itself.
+     */
+    #[Test]
+    public function shops_of_other_trades_need_only_settings(): void
+    {
+        foreach (['c_ram' => 'number', 'c_storage' => 'number', 'c_wood' => 'text', 'c_length' => 'decimal', 'c_width' => 'decimal', 'c_volume' => 'number'] as $code => $type) {
+            $this->field($code, AttributeDataType::from($type));
+        }
+        $laptop = $this->product('Ноутбук ThinkPad T14', brand: 'Lenovo');
+        $table = $this->product('Обідній стіл Oslo дуб', brand: 'Nordic');
+        $cream = $this->product('Зволожувальний крем', brand: 'Example');
+        $values = [[$laptop, ['c_ram' => 16, 'c_storage' => 512]], [$table, ['c_wood' => 'дуб', 'c_length' => '160.0', 'c_width' => '90.5']], [$cream, ['c_volume' => 50]]];
+        foreach ($values as [$product, $fields]) {
+            foreach ($fields as $code => $value) {
+                $this->fill($product, $code, $value);
+            }
+        }
+
+        $page = Livewire::actingAs($this->owner)->test(ManageNames::class);
+        $page->call('addWord', 'values', 'дуб')->set('data.values.0.words', ['uk' => 'дуб', 'ru' => 'дуб', 'en' => 'oak', 'de' => 'Eiche']);
+        $types = [
+            ['крем', ['uk' => 'зволожувальний крем', 'ru' => 'увлажняющий крем', 'en' => 'moisturising cream', 'de' => 'Feuchtigkeitscreme'], ['type', 'brand'], ['c_volume' => ['мл', 'ml']]],
+            ['стіл', ['uk' => 'обідній стіл', 'ru' => 'обеденный стол', 'en' => 'dining table', 'de' => 'Esstisch'], ['type', 'brand', 'model'], ['c_wood' => null, 'c_length' => null, 'c_width' => ['см', 'cm']]],
+            ['ноутбук', ['uk' => 'ноутбук', 'ru' => 'ноутбук', 'en' => 'laptop', 'de' => 'Laptop'], ['type', 'brand', 'model'], ['c_ram' => ['ГБ', 'GB'], 'c_storage' => ['ГБ', 'GB']]],
+        ];
+        foreach ($types as [$word, $words, $parts, $fields]) {
+            $page->call('addWord', 'types', $word)->set('data.types.0.words', $words)->set('type', $page->get('data.types.0.id'));
+            foreach (['uk', 'ru', 'en', 'de'] as $locale) {
+                $page->call('setOrder', $locale, $parts);
+            }
+            foreach ($fields as $code => $units) {
+                $page->call('addField', $code);
+                if ($units !== null) {
+                    $page->set('data.block_options.field:'.$code.'.suffix', ['uk' => $units[0], 'ru' => $units[0], 'en' => $units[1], 'de' => $units[1]]);
+                }
+            }
+        }
+        $page->set('data.block_options.field:c_width.separator', 'times')->callAction('publish')->assertHasNoActionErrors();
+
+        $settings = $this->versions()->settings($this->workspace);
+        $codes = ['c_ram', 'c_storage', 'c_wood', 'c_length', 'c_width', 'c_volume'];
+        $names = [];
+        foreach (app(NameCatalog::class)->products($this->workspace, 10, codes: $codes) as $product) {
+            $names[$product->key] = (new NameComposer($settings))->compose($product)->names;
+        }
+        $this->assertSame('Ноутбук Lenovo ThinkPad T14, 16 ГБ, 512 ГБ', $names[$laptop->id]['uk']);
+        $this->assertSame('Laptop Lenovo ThinkPad T14, 16 GB, 512 GB', $names[$laptop->id]['de']);
+        $this->assertSame('Обідній стіл Nordic Oslo, дуб, 160 × 90,5 см', $names[$table->id]['uk']);
+        $this->assertSame('Dining table Nordic Oslo, oak, 160 × 90.5 cm', $names[$table->id]['en']);
+        $this->assertSame('Зволожувальний крем Example, 50 мл', $names[$cream->id]['uk'], 'A rule without a model does not ask for one.');
+        Livewire::actingAs($this->owner)->withQueryParams(['product' => (string) $table->id])->test(ManageNames::class)->assertSee('Esstisch Nordic Oslo, Eiche, 160 × 90,5 cm');
+    }
+
+    #[Test]
+    public function what_differs_between_variants_is_in_their_names_and_not_in_the_common_one(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->field('c_ram', AttributeDataType::Number, FieldAssignmentLevel::ProductVariant);
+        $this->field('c_weight', AttributeDataType::Number, FieldAssignmentLevel::ProductVariant);
+        FieldDefinition::query()->where('code', 'color')->sole()->update(['validation_rules' => ['options' => [
+            ['code' => 'black', 'labels' => ['uk' => 'Чорний']], ['code' => 'white', 'labels' => ['uk' => 'Білий']],
+        ]]]);
+        $product = $this->product('Коляска Priam 16 ГБ, 2 кг');
+        foreach ([[16, 'black'], [32, 'white']] as $index => [$ram, $color]) {
+            $variant = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'sku' => 'V-'.$index]);
+            $this->fill($variant, 'c_ram', $ram);
+            $this->fill($variant, 'c_weight', 2);
+            $this->fill($variant, 'color', $color);
+        }
+        $unit = static fn (string $text): array => ['separator' => 'comma', 'suffix' => array_fill_keys(NameSettings::languages(), $text)];
+        $settings = app(DemoNames::class)->settings(NameSettings::normalize([
+            'blocks' => array_fill_keys(NameSettings::languages(), ['type', 'brand', 'model', 'color', 'field:c_ram', 'field:c_weight', 'tail']),
+            'required' => ['type', 'field:c_ram'],
+            'block_options' => ['field:c_ram' => $unit('ГБ'), 'field:c_weight' => $unit('кг')],
+        ]));
+
+        $result = (new NameComposer($settings))->compose(app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]);
+        $this->assertSame('Коляска Cybex Priam, 2 кг', $result->names['uk']);
+        $this->assertSame(
+            ['Коляска Cybex Priam, чорна, 16 ГБ, 2 кг', 'Коляска Cybex Priam, біла, 32 ГБ, 2 кг'],
+            array_map(static fn (NameResult $variant): string => $variant->names['uk'], $result->variants),
+        );
+        $this->assertNotContains('no_field', self::problems($result));
+    }
+
+    #[Test]
+    public function words_of_the_shop_are_translated_kept_removed_or_put_into_a_field(): void
+    {
+        $word = static fn (string $uk, string $kind = 'translate', string $field = '', string $de = ''): array => [
+            ...NameSettings::newWord($uk), 'words' => ['uk' => $uk, 'ru' => $uk, 'en' => $uk, 'de' => $de], 'kind' => $kind, 'field' => $field,
+        ];
+        $settings = ['values' => [
+            $word('Леопард', field: 'pattern', de: 'Leopard'), $word('восьминіг', de: 'Oktopus'), $word('Аполло', 'keep'),
+            $word('Немає в наявності', 'service'), $word('новинка', 'service'),
+        ]];
+        $name = 'Немає в наявності. Коляска Аполло Priam Леопард 92/98 "Восьминіг" НОВИНКА';
+        $product = new NameProduct('1', $name, 'Cybex', 'Priam');
+
+        $result = $this->compose($product, $settings);
+        $this->assertSame([], $result->problems);
+        $this->assertSame('Коляска Cybex Priam Аполло Леопард «восьминіг», 92/98', $result->names['uk'], 'A word with a field that has no place in the rule is not lost.');
+        $this->assertSame('Cybex Kinderwagen Priam Аполло Leopard „Oktopus“, 92/98', $result->names['de']);
+        $this->assertSame(['Немає в наявності', 'НОВИНКА'], $result->facts->removed);
+
+        $order = ['type', 'brand', 'extra', 'field:pattern', 'tail'];
+        $placed = $this->compose($product, [...$settings, 'blocks' => array_fill_keys(NameSettings::languages(), $order)]);
+        $this->assertSame('Коляска Cybex Аполло «восьминіг», Леопард, 92/98', $placed->names['uk']);
+    }
+
+    #[Test]
+    public function lost_words_and_equal_names_are_reported(): void
+    {
+        $toy = [...NameSettings::newWord('іграшка'), 'words' => array_fill_keys(NameSettings::languages(), 'іграшка'), 'also' => 'розвиваюча іграшка', 'without_model' => true];
+        $shortened = $this->compose(new NameProduct('1', 'Розвиваюча іграшка', 'Cybex'), ['types' => [$toy]]);
+        $this->assertSame([['problem' => AiNameProblem::TypeShortened, 'detail' => 'розвиваюча']], $shortened->problems);
+
+        $same = NameResult::markSameNames(array_map($this->compose(...), [
+            new NameProduct('1', 'Коляска', 'Cybex', 'Priam'), new NameProduct('2', 'Коляска', 'Cybex', 'Priam'), new NameProduct('3', 'Коляска', 'Cybex', 'Balios'),
+        ]));
+        $this->assertSame([['same_name'], ['same_name'], []], array_map(self::problems(...), $same));
+        $this->assertSame('1', $same[0]->problems[0]['detail']);
+        $this->assertFalse($same[0]->isReady());
+    }
+
+    #[Test]
+    public function a_field_the_platform_hides_from_buyers_is_never_offered(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $fields = app(NameCatalog::class)->fields($this->workspace);
+        $this->assertArrayHasKey('size', $fields);
+        $this->assertArrayHasKey('material', $fields);
+        foreach (['backorder_policy', 'credit_limit', 'net_weight', 'description', 'name', 'model', 'color'] as $code) {
+            $this->assertArrayNotHasKey($code, $fields);
+        }
+        Livewire::actingAs($this->manager)->test(ManageNames::class)->call('addField', 'credit_limit')->assertNotFound();
+    }
+
+    private function field(string $code, AttributeDataType $type, FieldAssignmentLevel $level = FieldAssignmentLevel::Product): void
+    {
+        app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
+            AttributeScope::WorkspaceCustom, $code, ['uk' => $code.' поле'], $type, $level, 'characteristics', null, true,
+        ));
+    }
+
+    private function fill(Product|ProductVariant $target, string $code, mixed $value): void
+    {
+        $type = $target instanceof Product ? FieldObjectType::Product : FieldObjectType::ProductVariant;
+        $binding = FieldBinding::query()->where('object_type', $type)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+        app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, $type, $target->id, $binding->id, $value);
+    }
+
     #[Test]
     public function the_list_shows_only_products_of_this_shop_and_changes_none(): void
     {
@@ -400,14 +568,21 @@ final class ProductNamesTest extends AiTestCase
         );
         $this->assertEqualsCanonicalizing([
             'getTitle', 'getSubheading', 'getBreadcrumbs', 'mount', 'updatedLevel', 'activateVersionAction',
-            'setOrder', 'useCommonOrder', 'addWord', 'removeWord', 'showProduct',
+            'setOrder', 'addField', 'useCommonOrder', 'addWord', 'removeWord', 'showProduct',
         ], array_values(array_map(static fn (\ReflectionMethod $method): string => $method->getName(), $public)));
 
         $keys = array_map(static fn (AiNameProblem $problem): string => 'ai.name_problem.'.$problem->value, AiNameProblem::cases());
-        foreach ([...AiNameAction::cases(), ...AiNameScope::cases()] as $case) {
-            $keys[] = ($case instanceof AiNameAction ? 'ai.name_action.' : 'ai.name_scope.').$case->value;
+        foreach (['action' => AiNameAction::cases(), 'scope' => AiNameScope::cases(), 'block' => AiNameBlock::cases(), 'separator' => AiNameSeparator::cases(), 'word_kind' => AiNameWordKind::cases()] as $group => $cases) {
+            array_push($keys, ...array_map(static fn (\BackedEnum $case): string => 'ai.name_'.$group.'.'.$case->value, $cases));
         }
-        foreach (['original', 'stored', 'language', 'type', 'brand', 'model', 'color', 'filter_color', 'field_color'] as $fact) {
+        foreach (array_keys(NameSettings::defaults()) as $setting) {
+            $keys[] = 'ai.names.fields.'.$setting;
+        }
+        foreach (NameSettings::DICTIONARIES as $dictionary) {
+            $keys[] = 'ai.names.hints.'.$dictionary;
+        }
+        array_push($keys, 'ai.names.unknown.types', 'ai.names.unknown.types_hint', 'ai.names.unknown.values', 'ai.names.unknown.values_hint');
+        foreach (['original', 'stored', 'language', 'type', 'brand', 'model', 'color', 'filter_color', 'values', 'removed', 'field_color'] as $fact) {
             $keys[] = 'ai.names.facts.'.$fact;
         }
         foreach ([app_path('Filament/Pages/Ai/ManageNames.php'), resource_path('views/filament/pages/ai/manage-names.blade.php'), resource_path('views/filament/pages/ai/partials/name-problems.blade.php')] as $file) {

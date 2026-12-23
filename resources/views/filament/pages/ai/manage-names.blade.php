@@ -1,6 +1,8 @@
 @use('App\Enums\AiNameAction')
 @use('App\Enums\AiNameBlock')
 @use('App\Enums\AiNameScope')
+@use('App\Enums\AiNameSeparator')
+@use('App\Enums\AiNameWordKind')
 @use('App\Enums\AiProcessVersionStatus')
 @use('App\Services\Ai\Names\NameSettings')
 @use('Illuminate\Support\Js')
@@ -48,7 +50,7 @@
                 </div>
             </x-filament::section>
         @endif
-        @foreach (['types', 'colors'] as $dictionary)
+        @foreach (NameSettings::DICTIONARIES as $dictionary)
             <x-filament::section :heading="__('ai.names.fields.' . $dictionary)" :description="__('ai.names.hints.' . $dictionary)">
                 <x-slot name="afterHeader">
                     <x-filament::button color="gray" size="sm" icon="heroicon-m-plus" wire:click="addWord('{{ $dictionary }}')">
@@ -69,7 +71,10 @@
                                 @if ($dictionary === 'types')
                                     <th class="{{ $cell }} min-w-28 font-medium">{{ __('ai.names.without_model') }}</th>
                                     <th class="{{ $cell }} min-w-64 font-medium">{{ __('ai.names.note') }}</th>
-                                @else
+                                @elseif ($dictionary === 'values')
+                                    <th class="{{ $cell }} min-w-48 font-medium">{{ __('ai.names.word_kind') }}</th>
+                                    <th class="{{ $cell }} min-w-48 font-medium">{{ __('ai.names.word_field') }}</th>
+                                @elseif ($dictionary === 'colors')
                                     <th class="{{ $cell }} min-w-40 font-medium">{{ __('ai.names.base') }}</th>
                                 @endif
                                 <th class="{{ $cell }}"></th>
@@ -111,7 +116,27 @@
                                                 <x-filament::input type="text" maxlength="500" wire:model.blur="{{ $path }}.note" :aria-label="__('ai.names.note')" />
                                             </x-filament::input.wrapper>
                                         </td>
-                                    @else
+                                    @elseif ($dictionary === 'values')
+                                        <td class="p-1">
+                                            <x-filament::input.wrapper>
+                                                <x-filament::input.select wire:model.live="{{ $path }}.kind" :aria-label="__('ai.names.word_kind')">
+                                                    @foreach (AiNameWordKind::cases() as $kind)
+                                                        <option value="{{ $kind->value }}">{{ $kind->label() }}</option>
+                                                    @endforeach
+                                                </x-filament::input.select>
+                                            </x-filament::input.wrapper>
+                                        </td>
+                                        <td class="p-1">
+                                            <x-filament::input.wrapper>
+                                                <x-filament::input.select wire:model.live="{{ $path }}.field" :aria-label="__('ai.names.word_field')">
+                                                    <option value="">{{ __('ai.names.no_field') }}</option>
+                                                    @foreach ($this->fields() as $code => $label)
+                                                        <option value="{{ $code }}">{{ $label }}</option>
+                                                    @endforeach
+                                                </x-filament::input.select>
+                                            </x-filament::input.wrapper>
+                                        </td>
+                                    @elseif ($dictionary === 'colors')
                                         <td class="p-1">
                                             <x-filament::input.wrapper>
                                                 <x-filament::input.select wire:model.live="{{ $path }}.base" :aria-label="__('ai.names.base')">
@@ -142,7 +167,7 @@
             $results = $this->results(static::CHECKED);
             $counts = array_count_values(array_map(static::state(...), $results));
             $shown = array_filter($results, fn ($result): bool => ! in_array($filter, ['ready', 'check', 'missing'], true) || static::state($result) === $filter);
-            $unknown = static::unknownTypes($results);
+            $unknown = array_filter(['types' => static::unknownTypes($results), 'values' => static::unknownWords($results)]);
         @endphp
         @if ($isPlatform)
             <x-filament::section>{{ __('ai.names.only_shop') }}</x-filament::section>
@@ -158,17 +183,17 @@
                 @endif
             </div>
 
-            @if ($unknown !== [])
-                <x-filament::section :heading="__('ai.names.unknown.title')" :description="__('ai.names.unknown.hint')">
+            @foreach ($unknown as $dictionary => $words)
+                <x-filament::section collapsible :collapsed="$dictionary === 'values'" :heading="__('ai.names.unknown.' . $dictionary)" :description="__('ai.names.unknown.' . $dictionary . '_hint')">
                     <div class="flex flex-wrap gap-2">
-                        @foreach ($unknown as $word => $count)
-                            <x-filament::button color="gray" size="sm" icon="heroicon-m-plus" wire:click="addWord('types', {{ Js::from((string) $word) }})">
+                        @foreach ($words as $word => $count)
+                            <x-filament::button color="gray" size="sm" icon="heroicon-m-plus" wire:click="addWord('{{ $dictionary }}', {{ Js::from((string) $word) }})">
                                 {{ $word }} ({{ $count }})
                             </x-filament::button>
                         @endforeach
                     </div>
                 </x-filament::section>
-            @endif
+            @endforeach
 
             <x-filament::section>
                 <div class="overflow-x-auto">
@@ -350,7 +375,7 @@
             $orders = NameSettings::ordersFor($settings, $typeId);
             $hasOwn = $typeId !== null && isset($settings['type_blocks'][$typeId]);
             $chosen = $this->chosen();
-            $checked = $this->results(static::SHOWN);
+            $checked = $this->results(static::CHECKED);
             $waiting = array_filter($checked, fn ($result): bool => $result->lacksData());
             $ordered = [$primary, ...array_diff($languages, [$primary])];
         @endphp
@@ -378,7 +403,7 @@
                         @foreach ($ordered as $locale)
                             @php
                                 $order = $orders[$locale];
-                                $free = array_diff(array_column(AiNameBlock::cases(), 'value'), $order);
+                                $free = array_diff([...array_column(AiNameBlock::cases(), 'value'), ...$this->shownBlocks()], $order);
                                 $same = $order === $orders[$primary];
                             @endphp
                             <div>
@@ -418,14 +443,14 @@
                                                     wire:keydown.arrow-right.prevent="setOrder('{{ $locale }}', {{ Js::from($move($place + 1)) }})"
                                                 >
                                                     <x-filament::icon icon="heroicon-m-bars-2" class="h-4 w-4 text-gray-400" />
-                                                    {{ __('ai.name_block.' . $block) }}
+                                                    {{ $this->blockLabel($block) }}
                                                 </button>
                                                 @if (count($order) > 1)
                                                     <x-filament::icon-button
                                                         icon="heroicon-m-x-mark"
                                                         color="gray"
                                                         size="xs"
-                                                        :label="__('ai.names.remove_block', ['block' => __('ai.name_block.' . $block)])"
+                                                        :label="__('ai.names.remove_block', ['block' => $this->blockLabel($block)])"
                                                         wire:click="setOrder('{{ $locale }}', {{ Js::from(array_values(array_diff($order, [$block]))) }})"
                                                     />
                                                 @endif
@@ -437,12 +462,64 @@
                                             type="button"
                                             class="rounded-lg border border-dashed border-gray-300 px-2 py-2 text-gray-600 hover:text-gray-950 dark:border-gray-600 dark:text-gray-400 dark:hover:text-white"
                                             wire:click="setOrder('{{ $locale }}', {{ Js::from([...$order, $block]) }})"
-                                        >+ {{ __('ai.name_block.' . $block) }}</button>
+                                        >+ {{ $this->blockLabel($block) }}</button>
                                     @endforeach
                                 </div>
                             </div>
                         @endforeach
+                        <label class="flex flex-col gap-1 font-medium">
+                            {{ __('ai.names.add_field') }}
+                            <x-filament::input.wrapper>
+                                <x-filament::input.select x-data="" x-on:change="if ($event.target.value) $wire.addField($event.target.value); $event.target.value = ''">
+                                    <option value="">{{ __('ai.names.choose_field') }}</option>
+                                    @foreach ($this->fields() as $code => $label)
+                                        <option value="{{ $code }}" @disabled(in_array(AiNameBlock::FIELD . $code, $this->shownBlocks(), true))>{{ $label }}</option>
+                                    @endforeach
+                                </x-filament::input.select>
+                            </x-filament::input.wrapper>
+                        </label>
                         <p class="{{ $muted }}">{{ __('ai.names.rule_hint') }}</p>
+                    </div>
+                </x-filament::section>
+
+                <x-filament::section collapsible :heading="__('ai.names.look')" :description="__('ai.names.look_hint')">
+                    <div class="flex flex-col text-sm">
+                        @foreach ($this->shownBlocks() as $block)
+                            @php $path = 'data.block_options.' . $block; @endphp
+                            <div class="{{ $row }} flex flex-wrap items-center gap-x-4 gap-y-2 py-2" wire:key="look-{{ $block }}">
+                                <span class="min-w-32 flex-1 font-medium">{{ $this->blockLabel($block) }}</span>
+                                @if ($block !== AiNameBlock::Extra->value)
+                                    <label class="flex items-center gap-2">
+                                        <x-filament::input.checkbox value="{{ $block }}" wire:model.live="data.required" />
+                                        {{ __('ai.names.is_required') }}
+                                    </label>
+                                @endif
+                                <x-filament::input.wrapper class="w-44">
+                                    <x-filament::input.select wire:model.live="{{ $path }}.separator" :aria-label="__('ai.names.separator')">
+                                        @foreach (AiNameSeparator::cases() as $separator)
+                                            <option value="{{ $separator->value }}">{{ $separator->label() }}</option>
+                                        @endforeach
+                                    </x-filament::input.select>
+                                </x-filament::input.wrapper>
+                                @if (AiNameBlock::fieldCode($block) !== null)
+                                    <details class="w-full">
+                                        <summary class="cursor-pointer {{ $muted }}">{{ __('ai.names.affixes') }}</summary>
+                                        <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                            @foreach ($ordered as $locale)
+                                                @foreach (['prefix', 'suffix'] as $affix)
+                                                    <label class="flex flex-col gap-1">
+                                                        <span class="{{ $muted }}">{{ __('ai.language.' . $locale) }}, {{ __('ai.names.' . $affix) }}</span>
+                                                        <x-filament::input.wrapper>
+                                                            <x-filament::input type="text" maxlength="30" wire:model.blur="{{ $path }}.{{ $affix }}.{{ $locale }}" />
+                                                        </x-filament::input.wrapper>
+                                                    </label>
+                                                @endforeach
+                                            @endforeach
+                                        </div>
+                                    </details>
+                                @endif
+                            </div>
+                        @endforeach
                     </div>
                 </x-filament::section>
 
@@ -454,17 +531,6 @@
                                 <x-filament::input type="number" min="30" max="255" wire:model.blur="data.max_length" />
                             </x-filament::input.wrapper>
                         </label>
-                        <fieldset>
-                            <legend class="mb-2 font-medium">{{ __('ai.names.fields.required') }}</legend>
-                            <div class="flex flex-wrap gap-x-5 gap-y-2">
-                                @foreach (AiNameBlock::cases() as $block)
-                                    <label class="flex items-center gap-2">
-                                        <x-filament::input.checkbox value="{{ $block->value }}" wire:model.live="data.required" />
-                                        {{ $block->label() }}
-                                    </label>
-                                @endforeach
-                            </div>
-                        </fieldset>
                         <label class="flex items-center gap-2">
                             <x-filament::input.checkbox wire:model.live="data.keep_manual" />
                             {{ __('ai.names.fields.keep_manual') }}
@@ -520,6 +586,20 @@
                             @endforeach
                         </dl>
                         @include('filament.pages.ai.partials.name-problems', ['result' => $chosen])
+                        @if ($chosen->variants !== [])
+                            <div>
+                                <h3 class="mb-1 font-semibold">{{ __('ai.names.variants', ['count' => count($chosen->variants)]) }}</h3>
+                                <p class="{{ $muted }}">{{ __('ai.names.variants_hint') }}</p>
+                                @foreach (array_slice($chosen->variants, 0, 20) as $variant)
+                                    <div class="{{ $row }} mt-2 flex flex-col gap-1 pt-2">
+                                        @foreach ($ordered as $locale)
+                                            <span class="{{ $locale === $primary ? 'font-medium' : $muted }}">{{ $variant->names[$locale] ?? __('ai.names.not_composed') }}</span>
+                                        @endforeach
+                                        @include('filament.pages.ai.partials.name-problems', ['result' => $variant, 'short' => true])
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endif
                         <details>
                             <summary class="cursor-pointer font-medium">{{ __('ai.names.facts.title') }}</summary>
                             <dl class="mt-2">

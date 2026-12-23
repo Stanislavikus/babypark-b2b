@@ -8,7 +8,7 @@ One place for a developer to see every AI and SEO part of the product, where it 
 |---|---|---|---|
 | Platform connections (AI models, DataForSEO, Serper), limits, usage | Platform | «Налаштування» → «ШІ та SEO» | Built (SEO-1a, SEO-1b stage 1) |
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
-| Product names by rules, dictionary of types and colours, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
+| Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
 | Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
 | Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Not built: no field definitions, no transfer |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
@@ -82,6 +82,12 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Order per language and type** (`NameSettings`): a common rule for all types, a type may have its own. Standard: Ukrainian
   and Russian type, brand, model, colour, details; German brand, type, model; English brand, model, type. Same versions
   and levels as the keywords process (`ProcessSettings`, `ProcessVersions`, `ProcessPage`).
+- **Parts of a name** (`AiNameBlock`): type, brand, model, colour, details, words of the supplier, and any product or variant
+  field of the matrix (`field:<code>`), fields that the shop created itself included. A part has a separator and a text
+  before and after it per language, may be required for a type, and is left out when the product has no value. Offered fields
+  are active text, number and choice fields that buyers may see (`NameCatalog::fields()`): costs and service fields never.
+- **Group and variants.** The name of a product that has variants holds only what all its variants share. A variant name adds
+  the values that tell the variants apart. A product with one variant has one name with everything the rule asks for.
 - **Original text.** `NameProduct::original()` is the supplier name kept with the source record
   (`source_snapshot.origin_supplier_name`). The current name of a source is not used: it can be a name the platform sent
   there. Without a supplier name the current product name is read, but never one with provenance `ai_accepted`: a composed
@@ -90,6 +96,18 @@ A name is composed from product fields by a rule. No AI and no request is involv
   name shown to buyers per language and, apart from it, supplier spellings (`also`) by which it is recognised. A type may
   have no model (`without_model`) and carries a gender per language, so a colour agrees with it («коляска, чорна»). A `note`
   marks a disputed translation: products of the type wait until a person clears it. Brand and model are never translated.
+- **Words of the shop** (`values`) are recognised in the language of the original and have one of three treatments:
+  translate (patterns, materials, descriptive words), keep as written (brands, collections, maker's colours) or service note
+  (removed from the name and shown as removed). There is no rule "Latin letters are not translated". A word may name the field
+  it belongs to, so the same value read from the field is not repeated. **Units** (`units`) work the same way; common ones are
+  built in, a shop adds its own.
+- **Unrecognised words** stay in the name of the original language and are listed on the dictionary tab. Other languages are
+  not composed until the word is translated (`words_untranslated`): a characteristic is never lost silently, whether or not
+  names repeat. AI may later classify only this remainder, after a separately approved paid test.
+- **Equal names** of different products are a warning with the reason, not an error. Names are not required to be unique, and
+  no SKU or id is added to tell products apart.
+- **One parsing result.** `NameParser` returns `NameFacts` (type, model, colour, measures, values, removed notes, rest).
+  Filling of fields, characteristics and descriptions must read this result, not parse the supplier name again.
 - **Type of a product** is a dictionary word at the start of the name; Latin words may stand before a Cyrillic type. The
   Magento attribute set is too coarse for this and is not used as a guess.
 - **Colour has two meanings.** The supplier colour is taken exactly as written («Petrol Blue», «SHEA»). The filter colour
@@ -123,5 +141,8 @@ A name is composed from product fields by a rule. No AI and no request is involv
   versions, plain states with a reason. The block constructor with rules per language and type is approved.
 - English of the first shop is British (`en-GB` terms: pushchair, nappies). It is the content of that shop's dictionary, so
   another shop can use American terms without a change of code.
+- A name is built from any field, not from blocks made for one trade. Descriptive words are translated, brands, models,
+  official collections and maker's colours are kept; which is which is decided by the shop's dictionary, not by the alphabet.
+- `shops_of_other_trades_need_only_settings` (laptop, table, cream) is the acceptance test of this process and must stay.
 - Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
 - Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.

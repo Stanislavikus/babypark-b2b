@@ -2,26 +2,13 @@
 
 namespace App\Services\Ai\Names;
 
+use App\Enums\AiNameWordKind;
 use Illuminate\Support\Str;
 use Illuminate\Translation\MessageSelector;
 
 /** Takes a supplier name apart by rules. What no rule can place is returned as extra words and never dropped silently. */
 final class NameParser
 {
-    /** Spellings of a unit => its name in every language; a list holds the plural forms in the order of the framework. */
-    private const UNITS = [
-        'см|cm' => ['uk' => 'см', 'ru' => 'см', 'en' => 'cm', 'de' => 'cm'],
-        'мм|mm' => ['uk' => 'мм', 'ru' => 'мм', 'en' => 'mm', 'de' => 'mm'],
-        'кг|kg' => ['uk' => 'кг', 'ru' => 'кг', 'en' => 'kg', 'de' => 'kg'],
-        'мл|ml' => ['uk' => 'мл', 'ru' => 'мл', 'en' => 'ml', 'de' => 'ml'],
-        'шт|pcs|stk' => ['uk' => 'шт', 'ru' => 'шт', 'en' => 'pcs', 'de' => 'Stk.'],
-        'місяців|місяці|місяць|міс|месяцев|месяца|месяц|мес|months|month|monate|monat' => [
-            'uk' => ['місяць', 'місяці', 'місяців'], 'ru' => ['месяц', 'месяца', 'месяцев'], 'en' => ['month', 'months'], 'de' => ['Monat', 'Monate'],
-        ],
-        'г|гр|g' => ['uk' => 'г', 'ru' => 'г', 'en' => 'g', 'de' => 'g'],
-        'л|l' => ['uk' => 'л', 'ru' => 'л', 'en' => 'l', 'de' => 'l'],
-    ];
-
     /** Marks the place of a known article number: a private character no name holds. */
     private const CODE = "\u{E000}";
 
@@ -33,6 +20,13 @@ final class NameParser
 
     private readonly WordList $brands;
 
+    private readonly WordList $values;
+
+    private readonly WordList $services;
+
+    /** @var array<string, array<string, list<string>>> pattern of the spellings => forms per language */
+    private readonly array $units;
+
     /**
      * @param  array<string, mixed>  $settings
      * @param  list<string>  $brands  brands the shop already has
@@ -42,9 +36,52 @@ final class NameParser
         $this->brands = new WordList(array_map(static fn (string $brand): array => ['id' => $brand, 'words' => [], 'also' => [$brand]], $brands));
         $this->types = new WordList($settings['types']);
         $this->colors = new WordList($settings['colors']);
+        $isService = static fn (array $row): bool => $row['kind'] === AiNameWordKind::Service->value;
+        $this->services = new WordList(self::asSuppliersWrite(array_filter($settings['values'], $isService)));
+        $this->values = new WordList(self::asSuppliersWrite(array_filter($settings['values'], static fn (array $row): bool => ! $isService($row))));
+        $this->units = self::units($settings['units']);
     }
 
-    public function parse(string $original, NameProduct $product): NameFacts
+    /**
+     * A free word is recognised in the language of the original only: «Dog» for buyers must not be cut out of a model name.
+     *
+     * @param  array<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function asSuppliersWrite(array $rows): array
+    {
+        return array_values(array_map(static fn (array $row): array => [
+            ...$row,
+            'words' => [$row['words'][NameSettings::languages()[0]]],
+            'texts' => $row['words'],
+        ], $rows));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return array<string, array<string, list<string>>>
+     */
+    private static function units(array $rows): array
+    {
+        $units = [];
+        foreach ($rows as $row) {
+            $forms = array_map(static fn (string $words): array => array_map(trim(...), explode('/', $words)), $row['words']);
+            $spellings = array_filter([...array_merge(...array_values($forms)), ...array_map(trim(...), explode(',', $row['also']))], filled(...));
+            usort($spellings, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+            $patterns = array_map(
+                static fn (string $word): string => (mb_strlen($word) === 1 ? '(?-i:' : '(?:').preg_quote(rtrim($word, '.'), '/').')',
+                array_unique($spellings),
+            );
+            if ($patterns !== []) {
+                $units[implode('|', $patterns)] = $forms;
+            }
+        }
+
+        return $units;
+    }
+
+    /** @param list<string> $known values already taken from fields: they are not read once more */
+    public function parse(string $original, NameProduct $product, array $known = []): NameFacts
     {
         // The dictionary is matched without the letter "ё".
         $text = str_replace('ё', 'е', self::withoutLatinLookalikes(self::oneApostrophe(Str::squish($original))));
@@ -56,10 +93,16 @@ final class NameParser
             return ' ';
         }, $text);
 
+        $removed = [];
+        while (($service = $this->services->take($text)) !== null) {
+            $removed[] = $service['found'];
+        }
+        $text = (string) preg_replace('/^[\s.,;:!-]+/u', '', $text);
+
         $codes = array_filter([$product->sku, ...$product->codes], filled(...));
-        foreach (array_filter([$product->model, $product->brand, ...$codes], filled(...)) as $known) {
-            $pattern = '/(?<![\p{L}\p{N}])'.preg_quote(self::oneApostrophe($known), '/').'(?![\p{L}\p{N}])/iu';
-            $isCode = in_array($known, $codes, true);
+        foreach (array_filter([$product->model, $product->brand, ...$codes, ...$known], filled(...)) as $word) {
+            $pattern = '/(?<![\p{L}\p{N}])'.preg_quote(self::oneApostrophe($word), '/').'(?![\p{L}\p{N}])/iu';
+            $isCode = in_array($word, $codes, true);
             $text = (string) preg_replace_callback(
                 $pattern,
                 // A colour is expected after a number inside the name, not after one in front of it.
@@ -84,6 +127,17 @@ final class NameParser
         $type = $this->types->take($text, '^[^\p{L}\p{N}]*')
             ?? $this->types->take($text, '^[^,\p{Cyrillic}]*(?=\p{Cyrillic})')
             ?? $this->types->take($text, '^[^,\p{Cyrillic}]*', '\s*(?:,|$)');
+        $values = [];
+        foreach ($quoted as $index => $item) {
+            $row = $this->values->row(self::unquoted($item));
+            if ($row !== null) {
+                $values[$row['id']] ??= [...$row, 'words' => $row['texts'], 'found' => self::unquoted($item), 'quoted' => true];
+                unset($quoted[$index]);
+            }
+        }
+        while (($value = $this->values->take($text)) !== null) {
+            $values[$value['id']] ??= [...$value, 'words' => $value['texts'], 'quoted' => false];
+        }
         $tail = $this->takeTail($text);
         $originalColor = $this->takeColor($text);
 
@@ -101,8 +155,20 @@ final class NameParser
             $originalColor,
             $originalColor === null ? null : $this->colors->row($originalColor),
             $tail,
-            [...$extra, ...$rest, ...$quoted],
+            [...$extra, ...$rest, ...array_values($quoted)],
+            array_values($values),
+            $removed,
         );
+    }
+
+    public static function isQuoted(string $text): bool
+    {
+        return preg_match('/^(?:«.*»|".*"|“.*”|\*.*\*)$/us', $text) === 1;
+    }
+
+    public static function unquoted(string $text): string
+    {
+        return self::isQuoted($text) ? trim(mb_substr($text, 1, -1)) : $text;
     }
 
     /** Price lists mix alphabets: a Latin "i" inside «сiтка» breaks every comparison. */
@@ -186,22 +252,25 @@ final class NameParser
         $size = static fn (array $match): array => [
             'uk' => 'розмір '.$match[1], 'ru' => 'размер '.$match[1], 'en' => 'size '.$match[1], 'de' => 'Größe '.$match[1],
         ];
-        $take('/(?<!\p{L})(?:розмір|размер|size|größe)\s+([\p{L}\p{N}\/-]+)/iu', $size);
+        $take('/(?<!\p{L})(?:розмір|размер|size|größe)\s+(\p{L}{1,4}|\p{L}*\d[\p{L}\p{N}\/-]*)(?![\p{L}\p{N}])/iu', $size);
         // A letter size standing alone between commas or dashes.
         $take('/(?<=[,;]\s|\s[-–—]\s)(XXS|XS|S|M|L|XL|XXL|XXXL)(?=\s*(?:$|[,;]|\s[-–—]\s))/u', $size);
-        foreach (self::UNITS as $spellings => $unit) {
+        foreach ($this->units as $spellings => $unit) {
             $take(
-                '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?!\p{L})\.?/iu',
+                '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?![\p{L}\p{N}])\.?/iu',
                 static function (array $match) use ($unit): array {
+                    $number = (string) preg_replace(['/\s*[×xх*]\s*/u', '/\s*[–-]\s*/u'], [' × ', '–'], $match[1]);
                     $texts = [];
-                    foreach ($unit as $locale => $name) {
-                        $texts[$locale] = $match[1].' '.(is_array($name) ? self::plural($locale, $match[1], $name) : $name);
+                    foreach ($unit as $locale => $forms) {
+                        $texts[$locale] = $number.' '.self::plural($locale, $match[1], $forms);
                     }
 
                     return $texts;
                 },
             );
         }
+        // A double size: «92/98».
+        $take('/(?<=\s)(\d{1,3}\/\d{1,3})(?=\s|$|[,;)])/u', static fn (array $match): array => array_fill_keys(NameSettings::languages(), $match[1]));
         usort($found, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
 
         return array_column($found, 'texts');
@@ -216,8 +285,9 @@ final class NameParser
     {
         preg_match('/'.self::NUMBER.'$/', $number, $last);
         $last = $last[0] ?? '';
+        $index = ctype_digit($last) ? (new MessageSelector)->getPluralIndex($locale, (int) $last) : count($forms) - 1;
 
-        return ctype_digit($last) ? $forms[(new MessageSelector)->getPluralIndex($locale, (int) $last)] : $forms[count($forms) - 1];
+        return $forms[min($index, count($forms) - 1)];
     }
 
     /**
