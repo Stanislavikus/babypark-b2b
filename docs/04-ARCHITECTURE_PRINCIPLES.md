@@ -973,8 +973,8 @@ Pilot requirements MUST NOT create a private custom system inside the SaaS core.
 
 ### Universality of the platform [Resolved, 2026-12-23]
 
-Every new function is designed for shops of different trades, countries and languages. BabyPark is the first customer and a
-test example; its specifics live in its settings and data.
+Every new function is designed for shops of different trades, countries and languages. The first customer is
+only a test example; its specifics live in its settings and data.
 
 - Before building, check what the used components, the platform and the leading PIM and e-commerce systems already offer.
 - No separate code for particular products, brands, suppliers or categories when a universal mechanism solves the task.
