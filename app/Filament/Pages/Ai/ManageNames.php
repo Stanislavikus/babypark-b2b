@@ -5,10 +5,12 @@ namespace App\Filament\Pages\Ai;
 use App\Enums\AiNameAction;
 use App\Enums\AiNameBlock;
 use App\Enums\AiNameScope;
+use App\Models\FieldDefinition;
 use App\Services\Ai\Names\DemoNames;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameComposer;
 use App\Services\Ai\Names\NameLanguage;
+use App\Services\Ai\Names\NameParser;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
@@ -80,7 +82,7 @@ class ManageNames extends ProcessPage
 
     protected function load(array $settings): void
     {
-        $this->data = NameSettings::normalize($settings);
+        $this->show(NameSettings::normalize($settings));
         $this->type = '';
     }
 
@@ -104,6 +106,25 @@ class ManageNames extends ProcessPage
         $this->change($settings);
     }
 
+    /** Adds a field of the matrix to the rule in every language; its place is then changed like any other. */
+    public function addField(string $code): void
+    {
+        abort_unless(array_key_exists($code, $this->fields()), 404);
+        $settings = $this->edited();
+        $block = AiNameBlock::FIELD.$code;
+        $orders = array_map(
+            static fn (array $order): array => in_array($block, $order, true) ? $order : [...$order, $block],
+            NameSettings::ordersFor($settings, $this->typeId()),
+        );
+
+        if ($this->typeId() === null) {
+            $settings['blocks'] = $orders;
+        } else {
+            $settings['type_blocks'][$this->typeId()] = $orders;
+        }
+        $this->change($settings);
+    }
+
     public function useCommonOrder(): void
     {
         $settings = $this->edited();
@@ -113,7 +134,7 @@ class ManageNames extends ProcessPage
 
     public function addWord(string $dictionary, string $word = ''): void
     {
-        abort_unless(in_array($dictionary, ['types', 'colors'], true), 404);
+        abort_unless(in_array($dictionary, NameSettings::DICTIONARIES, true), 404);
         $rows = (array) ($this->data[$dictionary] ?? []);
 
         if (count($rows) < NameSettings::MAX_WORDS) {
@@ -124,7 +145,7 @@ class ManageNames extends ProcessPage
 
     public function removeWord(string $dictionary, string $id): void
     {
-        abort_unless(in_array($dictionary, ['types', 'colors'], true), 404);
+        abort_unless(in_array($dictionary, NameSettings::DICTIONARIES, true), 404);
         $this->data[$dictionary] = array_values(array_filter(
             (array) ($this->data[$dictionary] ?? []),
             static fn (mixed $row): bool => is_array($row) && ($row['id'] ?? null) !== $id,
@@ -145,6 +166,28 @@ class ManageNames extends ProcessPage
         return NameSettings::normalize($this->data);
     }
 
+    /** @return array<string, string> code => name of a matrix field a rule may use */
+    protected function fields(): array
+    {
+        return $this->once('fields', fn (): array => array_map(
+            static fn (FieldDefinition $definition): string => $definition->localizedLabel(),
+            app(NameCatalog::class)->fields($this->levelWorkspace()),
+        ));
+    }
+
+    protected function blockLabel(string $block): string
+    {
+        $code = AiNameBlock::fieldCode($block);
+
+        return $code === null ? AiNameBlock::from($block)->label() : ($this->fields()[$code] ?? __('ai.names.field_missing', ['code' => $code]));
+    }
+
+    /** @return list<string> parts of the shown rule whose look can be changed */
+    protected function shownBlocks(): array
+    {
+        return array_values(array_unique(array_merge(...array_values(NameSettings::ordersFor($this->edited(), $this->typeId())))));
+    }
+
     protected function changes(): array
     {
         $changes = [];
@@ -154,8 +197,8 @@ class ManageNames extends ProcessPage
             if ($value !== $edited[$key]) {
                 $changes[$key] = match ($key) {
                     'blocks' => $this->changedOrders($value, $edited[$key]),
-                    'types', 'colors' => self::changedWords($value, $edited[$key]),
-                    default => ['active' => self::display($key, $value), 'edited' => self::display($key, $edited[$key])],
+                    'types', 'values', 'colors', 'units' => self::changedWords($value, $edited[$key]),
+                    default => ['active' => $this->display($key, $value), 'edited' => $this->display($key, $edited[$key])],
                 };
             }
         }
@@ -284,6 +327,11 @@ class ManageNames extends ProcessPage
             'model' => $from($product->model, $facts->model),
             'color' => $facts->originalColor ?? __('ai.names.facts.none'),
             'filter_color' => $filterColor === null ? __('ai.names.facts.to_check') : trim(explode('/', $filterColor['words'][$primary])[0]),
+            'values' => implode(', ', array_map(
+                fn (array $row): string => $row['found'].($row['field'] === '' ? '' : ' ('.($this->fields()[$row['field']] ?? $row['field']).')'),
+                $facts->values,
+            )) ?: __('ai.names.facts.none'),
+            'removed' => implode(', ', $facts->removed) ?: __('ai.names.facts.none'),
             'field_color' => $product->colors === [] ? __('ai.names.facts.none') : implode(', ', $product->colors),
         ];
     }
@@ -303,7 +351,9 @@ class ManageNames extends ProcessPage
     {
         $product = $this->chosenShopProduct();
         if ($product !== null) {
-            return $this->composer()->compose($product);
+            // From the list, because only there it is seen that another product gets the same name.
+            return array_find($this->results(static::CHECKED), static fn (NameResult $result): bool => $result->product->key === $product->key)
+                ?? $this->composer()->compose($product);
         }
         $demo = app(DemoNames::class);
         $products = $demo->products();
@@ -314,9 +364,9 @@ class ManageNames extends ProcessPage
     /** @return list<NameResult> the newest products of the shop with their composed names */
     protected function results(int $limit): array
     {
-        $composer = $this->composer();
-
-        return array_map($composer->compose(...), array_values($this->shopProducts($limit)));
+        return $this->once('results.'.$limit, fn (): array => NameResult::markSameNames(
+            array_map($this->composer()->compose(...), array_values($this->shopProducts($limit))),
+        ));
     }
 
     protected function shopTotal(): int
@@ -341,6 +391,21 @@ class ManageNames extends ProcessPage
             ->sortDesc()->take(20)->all();
     }
 
+    /**
+     * @param  list<NameResult>  $results
+     * @return array<string, int> words no rule could place, the most frequent first
+     */
+    protected static function unknownWords(array $results): array
+    {
+        return collect($results)
+            ->flatMap(static fn (NameResult $result): array => array_unique(array_map(
+                static fn (string $word): string => mb_strtolower(trim(NameParser::unquoted($word), ' .,;:!()')),
+                $result->facts->extra,
+            )))
+            ->filter(static fn (string $word): bool => mb_strlen($word) > 2)
+            ->countBy()->sortDesc()->take(30)->all();
+    }
+
     private function composer(): NameComposer
     {
         return new NameComposer($this->edited(), $this->levelWorkspace() === null ? [] : $this->once(
@@ -353,8 +418,8 @@ class ManageNames extends ProcessPage
     private function shopProducts(int $limit): array
     {
         // The platform standard belongs to every shop, so the products of one shop are not shown there.
-        return $this->levelWorkspace() === null ? [] : $this->once('products.'.$limit, static fn (): array => self::byKey(
-            app(NameCatalog::class)->products(self::workspace(), $limit),
+        return $this->levelWorkspace() === null ? [] : $this->once('products.'.$limit, fn (): array => self::byKey(
+            app(NameCatalog::class)->products(self::workspace(), $limit, codes: $this->usedFields()),
         ));
     }
 
@@ -365,7 +430,13 @@ class ManageNames extends ProcessPage
         }
 
         return $this->once('product.'.$this->product, fn (): ?NameProduct => app(NameCatalog::class)
-            ->products(self::workspace(), 1, [(int) $this->product])[0] ?? null);
+            ->products(self::workspace(), 1, [(int) $this->product], $this->usedFields())[0] ?? null);
+    }
+
+    /** @return list<string> codes of the matrix fields the rules use */
+    private function usedFields(): array
+    {
+        return array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($this->edited()))));
     }
 
     /**
@@ -384,6 +455,26 @@ class ManageNames extends ProcessPage
         // Only the rules: a word being typed in the dictionary must not disappear.
         $this->data['blocks'] = $settings['blocks'];
         $this->data['type_blocks'] = $settings['type_blocks'];
+        $this->showOptions($settings);
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function show(array $settings): void
+    {
+        $this->data = $settings;
+        $this->showOptions($settings);
+    }
+
+    /**
+     * Settings keep only what differs from the usual look, the form needs a row for every part.
+     *
+     * @param  array<string, mixed>  $settings
+     */
+    private function showOptions(array $settings): void
+    {
+        foreach (NameSettings::usedBlocks($settings) as $block) {
+            $this->data['block_options'][$block] ??= NameSettings::optionsFor($settings, $block);
+        }
     }
 
     /**
@@ -394,8 +485,8 @@ class ManageNames extends ProcessPage
     private function changedOrders(array $active, array $edited): array
     {
         $locales = array_keys(array_filter($edited, static fn (array $order, string $locale): bool => $order !== $active[$locale], ARRAY_FILTER_USE_BOTH));
-        $text = static fn (array $orders): string => implode('; ', array_map(
-            static fn (string $locale): string => __('ai.language.'.$locale).': '.self::blockNames($orders[$locale]),
+        $text = fn (array $orders): string => implode('; ', array_map(
+            fn (string $locale): string => __('ai.language.'.$locale).': '.$this->blockNames($orders[$locale]),
             $locales,
         ));
 
@@ -423,19 +514,20 @@ class ManageNames extends ProcessPage
         ];
     }
 
-    private static function display(string $key, mixed $value): string
+    private function display(string $key, mixed $value): string
     {
         return match ($key) {
-            'required' => self::blockNames($value) ?: __('ai.keywords.none'),
+            'required' => $this->blockNames($value) ?: __('ai.keywords.none'),
             'keep_manual', 'trust_color_field' => $value ? __('ai.keywords.yes') : __('ai.keywords.no'),
             'type_blocks' => __('ai.names.own_rules', ['count' => count($value)]),
+            'block_options' => $this->blockNames(array_keys($value)) ?: __('ai.keywords.none'),
             default => (string) $value,
         };
     }
 
     /** @param list<string> $blocks */
-    private static function blockNames(array $blocks): string
+    private function blockNames(array $blocks): string
     {
-        return implode(', ', array_map(static fn (string $block): string => AiNameBlock::from($block)->label(), $blocks));
+        return implode(', ', array_map($this->blockLabel(...), $blocks));
     }
 }

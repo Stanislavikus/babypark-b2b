@@ -12,13 +12,47 @@ final readonly class NameResult
     /**
      * @param  array<string, string|null>  $names  language => composed name, null where it cannot be composed
      * @param  list<array{problem: AiNameProblem, detail: string}>  $problems
+     * @param  list<self>  $variants
      */
     public function __construct(
         public NameProduct $product,
         public NameFacts $facts,
         public array $names,
         public array $problems,
+        public array $variants = [],
     ) {}
+
+    public function with(AiNameProblem $problem, string $detail): self
+    {
+        return new self($this->product, $this->facts, $this->names, [...$this->problems, ['problem' => $problem, 'detail' => $detail]], $this->variants);
+    }
+
+    /**
+     * Marks different products that would get the same name. It is a warning: two products may rightly share a name.
+     *
+     * @param  list<self>  $results
+     * @return list<self>
+     */
+    public static function markSameNames(array $results): array
+    {
+        $keys = [];
+        foreach ($results as $index => $result) {
+            foreach (array_filter($result->names) as $locale => $name) {
+                $keys[$locale.mb_strtolower($name)][] = $index;
+            }
+        }
+        $others = [];
+        foreach ($keys as $indexes) {
+            foreach (count($indexes) > 1 ? $indexes : [] as $index) {
+                $others[$index] = ($others[$index] ?? []) + array_fill_keys(array_diff($indexes, [$index]), true);
+            }
+        }
+        foreach ($others as $index => $same) {
+            $results[$index] = $results[$index]->with(AiNameProblem::SameName, (string) count($same));
+        }
+
+        return $results;
+    }
 
     public function lacksData(): bool
     {

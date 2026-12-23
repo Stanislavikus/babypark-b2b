@@ -971,6 +971,19 @@ Pilot requirements may influence reusable platform features.
 
 Pilot requirements MUST NOT create a private custom system inside the SaaS core.
 
+### Universality of the platform [Resolved, 2026-12-23]
+
+Every new function is designed for shops of different trades, countries and languages. The first customer is
+only a test example; its specifics live in its settings and data.
+
+- Before building, check what the used components, the platform and the leading PIM and e-commerce systems already offer.
+- No separate code for particular products, brands, suppliers or categories when a universal mechanism solves the task.
+- Dictionaries, exceptions, terms, units and recognition rules are data of a workspace. The built-in standard holds only what
+  is true for any trade.
+- Universality is proven by a test on data of another trade, set up through the settings only. Example: the laptop, table and
+  cream in `tests/Feature/Ai/ProductNamesTest.php`.
+- No premature complexity: a mechanism that no present task needs is not built.
+
 ## 10. Reduction of PCI Scope and Payment Liability
 
 ### Mandate

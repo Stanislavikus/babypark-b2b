@@ -13,6 +13,8 @@ enum AiNameProblem: string
     case NoColor = 'no_color';
     case NoTail = 'no_tail';
     case NoSku = 'no_sku';
+    /** A required field of the matrix is empty. */
+    case NoField = 'no_field';
     case TypeUntranslated = 'type_untranslated';
     case ColorUntranslated = 'color_untranslated';
     case ColorConflict = 'color_conflict';
@@ -27,6 +29,12 @@ enum AiNameProblem: string
     case BrandFromName = 'brand_from_name';
     case ModelFromName = 'model_from_name';
     case ExtraWords = 'extra_words';
+    /** Words without a translation: there is no name in the languages that need one. */
+    case WordsUntranslated = 'words_untranslated';
+    /** The dictionary shows a shorter type than the supplier wrote. */
+    case TypeShortened = 'type_shortened';
+    /** Another product gets the same name. */
+    case SameName = 'same_name';
 
     public static function missing(AiNameBlock $block): self
     {
@@ -44,6 +52,7 @@ enum AiNameProblem: string
         return ! in_array($this, [
             self::TypeDisputed, self::ColorUnknown, self::ColorUnconfirmed, self::ColorFieldDiffers,
             self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong,
+            self::WordsUntranslated, self::TypeShortened, self::SameName,
         ], true);
     }
 }

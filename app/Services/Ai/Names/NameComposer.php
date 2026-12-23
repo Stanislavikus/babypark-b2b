@@ -4,12 +4,18 @@ namespace App\Services\Ai\Names;
 
 use App\Enums\AiNameBlock;
 use App\Enums\AiNameProblem;
+use App\Enums\AiNameSeparator;
+use App\Enums\AiNameWordKind;
 use Illuminate\Support\Str;
 
 /** Composes a product name in every language by the rule of its type. No AI: what is unknown is reported, not invented. */
 final class NameComposer
 {
+    private const QUOTES = ['uk' => ['«', '»'], 'ru' => ['«', '»'], 'de' => ['„', '“']];
+
     private readonly NameParser $parser;
+
+    private readonly WordList $values;
 
     /**
      * @param  array<string, mixed>  $settings
@@ -18,12 +24,16 @@ final class NameComposer
     public function __construct(private readonly array $settings, array $brands = [])
     {
         $this->parser = new NameParser($settings, $brands);
+        $this->values = new WordList(array_values(array_filter(
+            $settings['values'],
+            static fn (array $row): bool => $row['kind'] !== AiNameWordKind::Service->value,
+        )));
     }
 
     public function compose(NameProduct $product): NameResult
     {
         $original = $product->original();
-        $facts = $this->parser->parse((string) $original, $product);
+        $facts = $this->parser->parse((string) $original, $product, $this->knownValues($product));
         if ($original === null) {
             return new NameResult($product, $facts, array_fill_keys(NameSettings::languages(), null), [['problem' => AiNameProblem::NoSource, 'detail' => '']]);
         }
@@ -35,25 +45,30 @@ final class NameComposer
         $brand = filled($product->brand) ? $product->brand : $facts->brand;
         $model = filled($product->model) ? $product->model : $facts->model;
         // Several colours belong to variants, not to the name of the whole product.
-        $severalColors = count($product->colors) > 1;
+        $severalColors = (! $product->isVariant && isset($product->axes['color'])) || count($product->colors) > 1;
         $label = count($product->colors) === 1 ? $product->colors[0] : null;
         $fieldColor = $label === null ? null : $this->parser->color($label);
-        // The colour field takes part only when the shop says it can be relied on.
-        $trusted = $this->settings['trust_color_field'];
+        // The colour field takes part only when the shop says it can be relied on, or when it tells one variant from another.
+        $isAxis = $product->isVariant && isset($product->axes['color']);
+        $trusted = $this->settings['trust_color_field'] || $isAxis;
         $color = $facts->color;
         $ownColor = $facts->originalColor;
         if ($severalColors) {
             $color = $ownColor = null;
-        } elseif ($trusted && $ownColor === null) {
+        } elseif ($isAxis || ($trusted && $ownColor === null)) {
             $color = $fieldColor;
             $ownColor = $label;
         }
         // A commercial name in Latin letters is the same in every language.
-        $keepsSpelling = $ownColor !== null && preg_match('/\p{Cyrillic}/u', $ownColor) !== 1;
-        $differs = $facts->color !== null && $label !== null && self::filterColor($facts->color) !== self::filterColor($fieldColor);
+        $keepsSpelling = $ownColor !== null && ! self::isCyrillic($ownColor);
+        $differs = ! $isAxis && $facts->color !== null && $label !== null && self::filterColor($facts->color) !== self::filterColor($fieldColor);
 
         $orders = NameSettings::ordersFor($this->settings, $facts->type['id'] ?? null);
-        $used = array_unique(array_merge(...array_values($orders)));
+        $used = array_values(array_unique(array_merge(...array_values($orders))));
+        [$fields, $extra] = $this->described($product, $facts, $used);
+        // Free words keep the order of the supplier.
+        $place = static fn (NameField $field): int => (int) mb_stripos(str_replace(['’', 'ʼ', '`', '‘'], "'", $original), $field->text);
+        usort($extra, static fn (NameField $a, NameField $b): int => $place($a) <=> $place($b));
         $has = [
             'type' => $facts->type !== null,
             'brand' => $brand !== null,
@@ -62,8 +77,15 @@ final class NameComposer
             'tail' => $facts->tail !== [],
             'sku' => filled($product->sku),
         ];
-        foreach ($this->settings['required'] as $block) {
-            if (! $has[$block] && ! ($block === 'model' && ($facts->type['without_model'] ?? false))) {
+        // A part the rule of this type does not use is not asked for.
+        foreach (array_intersect($this->settings['required'], $used) as $block) {
+            $code = AiNameBlock::fieldCode($block);
+            if ($code !== null) {
+                // What differs between variants is in their names, not in the common one.
+                if (! isset($fields[$code]) && ($product->isVariant || ! isset($product->axes[$code]))) {
+                    $report(AiNameProblem::NoField, $code);
+                }
+            } elseif (! $has[$block] && ! ($block === 'model' && ($facts->type['without_model'] ?? false)) && ! ($block === 'color' && $severalColors)) {
                 $report(AiNameProblem::missing(AiNameBlock::from($block)), $block === 'type' ? $facts->firstWord : '');
             }
         }
@@ -88,16 +110,20 @@ final class NameComposer
         if (($facts->type['note'] ?? '') !== '') {
             $report(AiNameProblem::TypeDisputed, self::form($facts->type, NameSettings::languages()[0]));
         }
+        $dropped = self::droppedFromType($facts->type);
+        if ($dropped !== '') {
+            $report(AiNameProblem::TypeShortened, $dropped);
+        }
 
         $names = [];
         $untranslated = ['type' => [], 'color' => []];
+        $wordsUntranslated = [];
         foreach ($orders as $locale => $order) {
             $texts = [
                 'type' => $facts->type === null ? '' : self::form($facts->type, $locale),
                 'brand' => (string) $brand,
                 'model' => (string) $model,
                 'color' => $color === null ? (string) $ownColor : self::form($color, $locale, $facts->type),
-                'tail' => implode(', ', array_map(static fn (array $part): string => $part[$locale] ?? $part['en'], $facts->tail)),
                 'sku' => (string) $product->sku,
             ];
             $complete = true;
@@ -107,7 +133,34 @@ final class NameComposer
                     $complete = false;
                 }
             }
-            $names[$locale] = $blocked || ! $complete ? null : self::join($order, $texts);
+            $words = ['extra' => $extra];
+            foreach ($fields as $code => $values) {
+                $words[AiNameBlock::FIELD.$code] = $values;
+            }
+            foreach (array_intersect_key($words, array_flip($order)) as $block => $values) {
+                $translated = array_map(fn (NameField $value): ?string => $this->translated($value, $locale), $values);
+                foreach (array_keys($translated, null, true) as $index) {
+                    $wordsUntranslated[$values[$index]->text] = true;
+                    $complete = false;
+                }
+                $texts[$block] = implode($block === 'extra' ? ' ' : ', ', $translated);
+            }
+            $written = [];
+            foreach ($order as $block) {
+                if (AiNameBlock::fieldCode($block) !== null && ($texts[$block] ?? '') !== '') {
+                    $written[] = $this->withAffixes($block, $texts[$block], $locale);
+                }
+            }
+            foreach ($product->axes as $code => $values) {
+                foreach ($values as $value) {
+                    $written[] = $this->withAffixes(AiNameBlock::FIELD.$code, $value, $locale);
+                }
+            }
+            $tail = array_map(static fn (array $part): string => $part[$locale] ?? $part['en'], $facts->tail);
+            // The same measure in a field is not written twice.
+            $written = array_map(self::compact(...), $written);
+            $texts['tail'] = implode(', ', array_filter($tail, static fn (string $part): bool => ! in_array(self::compact($part), $written, true)));
+            $names[$locale] = $blocked || ! $complete ? null : $this->join($order, $texts, $locale);
         }
 
         foreach ($untranslated as $block => $locales) {
@@ -117,6 +170,9 @@ final class NameComposer
                     implode(', ', array_map(static fn (string $locale): string => __('ai.language.'.$locale), $locales)),
                 );
             }
+        }
+        if ($wordsUntranslated !== [] && ! $blocked) {
+            $report(AiNameProblem::WordsUntranslated, implode(', ', array_keys($wordsUntranslated)));
         }
         $longest = max(array_map(static fn (?string $name): int => mb_strlen((string) $name), $names));
         if ($longest > $this->settings['max_length']) {
@@ -128,21 +184,143 @@ final class NameComposer
         if (blank($product->model) && $facts->model !== null) {
             $report(AiNameProblem::ModelFromName, $facts->model);
         }
-        $extra = filled($product->model) && $facts->model !== null ? [$facts->model, ...$facts->extra] : $facts->extra;
+        $outside = filled($product->model) && $facts->model !== null ? [$facts->model, ...$facts->extra] : $facts->extra;
         if ($severalColors && $facts->originalColor !== null) {
-            $extra[] = $facts->originalColor;
+            $outside[] = $facts->originalColor;
         }
-        if ($extra !== []) {
-            $report(AiNameProblem::ExtraWords, implode(' ', $extra));
+        if ($outside !== []) {
+            $report(AiNameProblem::ExtraWords, implode(' ', $outside));
         }
 
-        return new NameResult($product, $facts, $names, $problems);
+        return new NameResult($product, $facts, $names, $problems, array_map($this->compose(...), $product->variants));
     }
 
     /** @param array<string, mixed>|null $row colour of the dictionary */
     public static function filterColor(?array $row): ?string
     {
         return $row === null ? null : ($row['base'] ?: $row['id']);
+    }
+
+    /** @return list<string> values of fields the rules use: the same word in the supplier name says nothing new */
+    private function knownValues(NameProduct $product): array
+    {
+        $used = array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($this->settings)));
+        $known = array_map(static fn (NameField $field): string => $field->text, array_values(array_intersect_key($product->fields, array_flip($used))));
+        foreach (array_diff_key($product->axes, ['color' => true]) as $values) {
+            array_push($known, ...$values);
+        }
+
+        // A bare number says too little to be recognised.
+        return array_values(array_filter($known, static fn (string $value): bool => preg_match('/\p{L}/u', $value) === 1));
+    }
+
+    /**
+     * Fields and free words of the name. A dictionary word goes to its field; without a place in the rule it stays among
+     * the free words, so it is never lost.
+     *
+     * @param  list<string>  $used
+     * @return array{0: array<string, list<NameField>>, 1: list<NameField>}
+     */
+    private function described(NameProduct $product, NameFacts $facts, array $used): array
+    {
+        $fields = array_map(static fn (NameField $field): array => [$field], $product->fields);
+        $extra = array_map(static fn (string $word): NameField => self::freeWord($word), $facts->extra);
+        foreach ($facts->values as $row) {
+            $field = new NameField($row['found'], self::rowTexts($row, $row['found']));
+            if ($row['field'] !== '' && in_array(AiNameBlock::FIELD.$row['field'], $used, true)) {
+                // A field filled in the product is more exact than a word of the name.
+                if (! isset($product->fields[$row['field']])) {
+                    $fields[$row['field']][] = $field;
+                }
+            } else {
+                $extra[] = $row['quoted'] ? new NameField($field->text, self::quoted($field->texts)) : $field;
+            }
+        }
+
+        return [$fields, $extra];
+    }
+
+    private static function freeWord(string $word): NameField
+    {
+        if (NameParser::isQuoted($word)) {
+            $text = NameParser::unquoted($word);
+
+            return new NameField($text, self::quoted(self::ownTexts($text)));
+        }
+        $text = trim($word, " \t().,;:!");
+
+        return new NameField($text, self::ownTexts($text));
+    }
+
+    /** @return array<string, string> the text itself in the languages that can read it */
+    private static function ownTexts(string $text): array
+    {
+        return array_fill_keys(self::isCyrillic($text) ? [NameSettings::languages()[0]] : NameSettings::languages(), $text);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, string>
+     */
+    private static function rowTexts(array $row, string $found): array
+    {
+        return $row['kind'] === AiNameWordKind::Keep->value
+            ? array_fill_keys(NameSettings::languages(), $row['words'][NameSettings::languages()[0]] ?: $found)
+            : array_filter($row['words'], filled(...));
+    }
+
+    /**
+     * @param  array<string, string>  $texts
+     * @return array<string, string>
+     */
+    private static function quoted(array $texts): array
+    {
+        foreach ($texts as $locale => $text) {
+            [$open, $close] = self::QUOTES[$locale] ?? ['“', '”'];
+            $texts[$locale] = $open.$text.$close;
+        }
+
+        return $texts;
+    }
+
+    /** Null when the shop has not said how the word is written in this language. */
+    private function translated(NameField $value, string $locale): ?string
+    {
+        if (isset($value->texts[$locale])) {
+            return $value->texts[$locale];
+        }
+        $row = $this->values->row($value->text);
+        // A word of the dictionary waits for its translation, whatever letters it is written in.
+        $texts = $row === null ? self::ownTexts($value->text) : self::rowTexts($row, $value->text);
+
+        return $texts[$locale] ?? null;
+    }
+
+    private static function isCyrillic(string $text): bool
+    {
+        return preg_match('/\p{Cyrillic}/u', $text) === 1;
+    }
+
+    /**
+     * The shown type may be shorter than the words it was recognised by; a synonym of the same length is not a loss.
+     *
+     * @param  array<string, mixed>|null  $type
+     */
+    private static function droppedFromType(?array $type): string
+    {
+        if ($type === null) {
+            return '';
+        }
+        $words = static fn (string $text): array => preg_split('/[\s-]+/u', mb_strtolower($text), flags: PREG_SPLIT_NO_EMPTY) ?: [];
+        $found = $words($type['found']);
+        $shown = $words($type['words'][NameSettings::languages()[0]]);
+
+        return $shown === [] || count($found) <= count($shown) ? '' : implode(' ', array_diff($found, $shown));
+    }
+
+    private static function compact(string $text): string
+    {
+        return mb_strtolower((string) preg_replace('/\s+/u', '', $text));
     }
 
     /**
@@ -156,21 +334,29 @@ final class NameComposer
         return $forms[(int) array_search($agreesWith['gender'][$locale] ?? 'm', NameSettings::FORMS, true)] ?? $forms[0];
     }
 
+    private function withAffixes(string $block, string $text, string $locale): string
+    {
+        $options = NameSettings::optionsFor($this->settings, $block);
+
+        return implode(' ', array_filter([$options['prefix'][$locale], $text, $options['suffix'][$locale]], filled(...)));
+    }
+
     /**
      * @param  list<string>  $order
      * @param  array<string, string>  $texts
      */
-    private static function join(array $order, array $texts): ?string
+    private function join(array $order, array $texts, string $locale): ?string
     {
         $name = '';
         foreach ($order as $block) {
-            if ($texts[$block] === '') {
+            if (($texts[$block] ?? '') === '') {
                 continue;
             }
+            $text = $this->withAffixes($block, $texts[$block], $locale);
             // A brand or a model keeps its own spelling even at the start.
             $name = $name === ''
-                ? (in_array($block, ['type', 'color'], true) ? Str::ucfirst($texts[$block]) : $texts[$block])
-                : $name.(AiNameBlock::from($block)->isDetail() ? ', ' : ' ').$texts[$block];
+                ? (in_array($block, ['brand', 'model', 'sku'], true) ? $text : Str::ucfirst($text))
+                : $name.AiNameSeparator::from(NameSettings::optionsFor($this->settings, $block)['separator'])->text().$text;
         }
 
         return $name === '' ? null : $name;
