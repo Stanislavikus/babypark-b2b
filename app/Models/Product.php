@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Casts\LocalizedTextMap;
 use App\Enums\ProductLifecycleStatus;
+use App\Services\Localization\ProductLocalizedContentObserver;
 use App\Services\ProductStructure\BasicProductStructureReconciler;
 use App\Support\Catalog\Exceptions\ProductMediaException;
 use App\Support\Workspace\BelongsToWorkspace;
@@ -57,6 +59,8 @@ class Product extends Model
 
     protected static function booted(): void
     {
+        static::observe(ProductLocalizedContentObserver::class);
+
         static::creating(function (Product $product): void {
             $lifecycle = $product->lifecycle_status;
 
@@ -117,6 +121,11 @@ class Product extends Model
             'net_weight' => 'decimal:3',
             'gross_weight' => 'decimal:3',
             'volume_m3' => 'decimal:6',
+            // Per-locale text; the scalar columns above stay the primary-locale projection.
+            'name_translations' => LocalizedTextMap::class,
+            'description_translations' => LocalizedTextMap::class,
+            'meta_title_translations' => LocalizedTextMap::class,
+            'meta_description_translations' => LocalizedTextMap::class,
         ];
     }
 

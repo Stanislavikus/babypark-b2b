@@ -17,6 +17,8 @@ class Workspace extends Model
         'is_default',
         'default_vat_rate',
         'default_price_display_mode',
+        'content_primary_locale',
+        'content_locales',
     ];
 
     protected function casts(): array
@@ -25,6 +27,7 @@ class Workspace extends Model
             'is_default' => 'boolean',
             'default_vat_rate' => 'decimal:2',
             'default_price_display_mode' => PriceDisplayMode::class,
+            'content_locales' => 'array',
         ];
     }
 
@@ -32,6 +35,11 @@ class Workspace extends Model
     {
         static::creating(function (Workspace $workspace): void {
             $workspace->default_vat_rate ??= (string) config('pricing.default_vat_rate', 20);
+
+            // docs/03-DOMAIN_MODEL.md → "Multilingual product content" §1: a new workspace starts with
+            // its primary content locale (default from config) as the only enabled locale.
+            $workspace->content_primary_locale ??= (string) config('content_locales.primary', 'uk');
+            $workspace->content_locales ??= [$workspace->content_primary_locale];
         });
 
         static::created(function (Workspace $workspace): void {

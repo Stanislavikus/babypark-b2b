@@ -160,6 +160,10 @@ class MasterProductWorkspaceFieldEditingTest extends TestCase
     #[Test]
     public function editor_uses_writer_compatible_typed_controls_for_supported_dynamic_product_fields(): void
     {
+        // The interface language differs from the workspace's primary content locale (`uk`) because
+        // the test makes it so, not because of the APP_LOCALE of the environment.
+        app()->setLocale('en');
+
         [$product] = $this->fixture();
         $groupPlacement = ProductTypeGroupPlacement::withoutWorkspaceScope()
             ->where('product_type_id', $product->product_type_id)
@@ -259,10 +263,10 @@ class MasterProductWorkspaceFieldEditingTest extends TestCase
             ->where('product_id', $product->id)
             ->where('field_binding_id', $bindings['localized']->id)
             ->sole();
-        $this->assertSame(
-            'Локалізоване значення',
-            $localized->value_jsonb[app()->getLocale()] ?? null,
-        );
+        // The value is stored under the workspace's primary CONTENT locale (`uk`), not under the
+        // interface locale set at the top of this test (`en`).
+        $this->assertSame('en', app()->getLocale());
+        $this->assertSame(['uk' => 'Локалізоване значення'], $localized->value_jsonb);
     }
 
     #[Test]
