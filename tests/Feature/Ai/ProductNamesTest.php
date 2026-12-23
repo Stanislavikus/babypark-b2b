@@ -153,6 +153,23 @@ final class ProductNamesTest extends AiTestCase
     }
 
     #[Test]
+    public function months_agree_with_the_last_number_of_a_range(): void
+    {
+        $months = fn (string $age): array => array_map(
+            static fn (string $name): string => trim((string) strrchr($name, ','), ', '),
+            $this->compose(new NameProduct('1', 'Коляска Cybex Priam, '.$age, 'Cybex', 'Priam'))->names,
+        );
+
+        $this->assertSame('0-3 місяці', $months('0-3 місяців')['uk']);
+        $this->assertSame('0-3 месяца', $months('0-3 місяці')['ru']);
+        $this->assertSame('0-3 months', $months('0-3 місяці')['en']);
+        $this->assertSame('20-24 місяці', $months('20-24 місяці')['uk']);
+        $this->assertSame('9-12 месяцев', $months('9-12 місяці')['ru']);
+        $this->assertSame('1 місяць', $months('1 міс.')['uk']);
+        $this->assertSame('1 Monat', $months('1 міс')['de']);
+    }
+
+    #[Test]
     public function a_shop_with_a_reliable_colour_field_can_use_it(): void
     {
         $compose = fn (string $name, string $color): NameResult => $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', [$color]), ['trust_color_field' => true]);

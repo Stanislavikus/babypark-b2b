@@ -113,12 +113,15 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - The write repeats the check under a row lock: the original text, the settings version and the value of the language must
   be the ones the person saw. A stale proposal is refused, so it never overwrites the change of another person.
 - `ProductLocalizedValueWriter` itself does not protect manual values; the name process must, per language.
-- A name in the primary language becomes `products.name`, which the manual action "send to the source" transfers. Sending
-  composed names there is a separate decision.
+- A name in the primary language becomes `products.name`, which the manual action "send to the source" transfers.
+  That is intended, for approved names only: `docs/03-DOMAIN_MODEL.md`, "Approved product name is returned to Odoo".
+- A product without a supplier name keeps its first name before a composed one is written, so it can be composed again.
 
 ### Owner decisions, 2026-12-23
 
 - The look of «Назви товарів» is the standard for process pages: rule on the left, result on a product on the right, tabs,
   versions, plain states with a reason. The block constructor with rules per language and type is approved.
+- English of the first shop is British (`en-GB` terms: pushchair, nappies). It is the content of that shop's dictionary, so
+  another shop can use American terms without a change of code.
 - Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
 - Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.
