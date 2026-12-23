@@ -1857,7 +1857,7 @@
     "ai.names.suffix": "after",
     "ai.names.fields.block_options": "How parts look",
     "ai.names.fields.values": "Words for names",
-    "ai.names.hints.values": "Patterns, toy names, materials, supplier notes. With a field chosen, the word takes its place in the rule.",
+    "ai.names.hints.values": "Patterns, materials, descriptive words, supplier notes. With a field chosen, the word takes its place in the rule.",
     "ai.names.fields.units": "Units of measure",
     "ai.names.hints.units": "Forms with a slash: one, few, many.",
     "ai.names.word_kind": "What to do with the word",
