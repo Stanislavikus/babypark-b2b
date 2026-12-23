@@ -1718,6 +1718,7 @@
     "ai.name_problem.color_conflict": "different colours in the name and in the field",
     "ai.name_problem.too_long": "the name is too long, characters",
     "ai.name_problem.model_from_name": "model taken from the name, confirm it",
+    "ai.name_problem.brand_from_name": "brand taken from the name, confirm it",
     "ai.name_problem.extra_words": "words outside the rule",
     "ai.names.title": "Product names",
     "ai.names.subtitle": "A name is composed from product fields by a rule. No AI is needed.",

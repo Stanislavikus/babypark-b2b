@@ -71,6 +71,21 @@ final class ProductNamesTest extends AiTestCase
         $this->assertFalse($result->lacksData());
     }
 
+    #[Test]
+    public function only_a_brand_the_shop_already_has_is_read_from_the_name(): void
+    {
+        $settings = app(DemoNames::class)->settings(NameSettings::defaults());
+        $product = new NameProduct('1', 'Коляска модель AIR-X RED (SG), т.м. Anex');
+
+        $known = (new NameComposer($settings, ['X', 'Anex']))->compose($product);
+        $this->assertSame('Коляска Anex AIR-X (SG), червона', $known->names['uk']);
+        $this->assertSame(['brand_from_name', 'model_from_name'], self::problems($known));
+
+        $unknown = (new NameComposer($settings, ['Cybex']))->compose($product);
+        $this->assertContains('no_brand', self::problems($unknown));
+        $this->assertSame([], array_filter($unknown->names));
+    }
+
     /** @return iterable<string, array{NameProduct, list<AiNameProblem>}> */
     public static function incomplete(): iterable
     {

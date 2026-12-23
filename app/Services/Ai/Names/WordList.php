@@ -16,7 +16,7 @@ final class WordList
     public function __construct(array $rows)
     {
         foreach ($rows as $row) {
-            foreach ([...array_values($row['words']), ...explode(',', $row['also'])] as $forms) {
+            foreach ([...array_values($row['words']), ...(is_array($row['also']) ? $row['also'] : explode(',', $row['also']))] as $forms) {
                 foreach (explode('/', $forms) as $word) {
                     $word = Phrase::normalize($word);
                     if ($word !== '') {

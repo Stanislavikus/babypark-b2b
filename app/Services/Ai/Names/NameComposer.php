@@ -11,10 +11,13 @@ final class NameComposer
 {
     private readonly NameParser $parser;
 
-    /** @param array<string, mixed> $settings */
-    public function __construct(private readonly array $settings)
+    /**
+     * @param  array<string, mixed>  $settings
+     * @param  list<string>  $brands  brands the shop already has
+     */
+    public function __construct(private readonly array $settings, array $brands = [])
     {
-        $this->parser = new NameParser($settings);
+        $this->parser = new NameParser($settings, $brands);
     }
 
     public function compose(NameProduct $product): NameResult
@@ -25,6 +28,7 @@ final class NameComposer
             $problems[] = ['problem' => $problem, 'detail' => $detail];
         };
 
+        $brand = filled($product->brand) ? $product->brand : $facts->brand;
         $model = filled($product->model) ? $product->model : $facts->model;
         // The field counts first. Several colours belong to variants, not to the name of the whole product.
         $label = count($product->colors) === 1 ? $product->colors[0] : null;
@@ -36,7 +40,7 @@ final class NameComposer
         $used = array_unique(array_merge(...array_values($orders)));
         $has = [
             'type' => $facts->type !== null,
-            'brand' => filled($product->brand),
+            'brand' => $brand !== null,
             'model' => $model !== null,
             'color' => $color !== null || $label !== null,
             'tail' => $facts->tail !== [],
@@ -61,7 +65,7 @@ final class NameComposer
         foreach ($orders as $locale => $order) {
             $texts = [
                 'type' => $facts->type === null ? '' : self::form($facts->type, $locale),
-                'brand' => (string) $product->brand,
+                'brand' => (string) $brand,
                 'model' => (string) $model,
                 'color' => $color === null ? '' : self::form($color, $locale, $facts->type),
                 'tail' => implode(', ', array_map(static fn (array $part): string => $part[$locale] ?? $part['en'], $facts->tail)),
@@ -88,6 +92,9 @@ final class NameComposer
         $longest = max(array_map(static fn (?string $name): int => mb_strlen((string) $name), $names));
         if ($longest > $this->settings['max_length']) {
             $report(AiNameProblem::TooLong, (string) $longest);
+        }
+        if ($facts->brand !== null) {
+            $report(AiNameProblem::BrandFromName, $facts->brand);
         }
         if (blank($product->model) && $facts->model !== null) {
             $report(AiNameProblem::ModelFromName, $facts->model);

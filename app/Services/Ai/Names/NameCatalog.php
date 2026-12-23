@@ -4,6 +4,7 @@ namespace App\Services\Ai\Names;
 
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
+use App\Models\Brand;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
@@ -57,6 +58,12 @@ final class NameCatalog
             sku: $product->sku,
             isManual: $manual->has($product->id),
         ))->values()->all();
+    }
+
+    /** @return list<string> */
+    public function brands(Workspace $workspace): array
+    {
+        return Brand::query()->where('workspace_id', $workspace->id)->pluck('name')->all();
     }
 
     public function count(Workspace $workspace): int

@@ -89,7 +89,7 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Colour** comes from the colour field; the name is read only when the field is empty. Two different values stop the
   name. Colours of several variants stay out of the common name.
 - **Never invented** (`AiNameProblem`): without a required field, a translation or with a contradiction there is no name.
-  A model read from the supplier name and words outside the rule are shown for a person to check, never dropped silently.
+  A brand of the shop or a model read from the supplier name, and words outside the rule are shown for a person to check, never dropped silently.
 - `NameCatalog` reads the shop's own products, at most 500 newest at once. Writing names, with protection of names
   corrected by hand (`keep_manual`, provenance `manual`), and saving a confirmed model are a later step.
 - Examples are in `resources/ai/demo/names.json`.

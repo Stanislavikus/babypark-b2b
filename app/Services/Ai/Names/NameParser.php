@@ -25,9 +25,15 @@ final class NameParser
 
     private readonly WordList $colors;
 
-    /** @param array<string, mixed> $settings */
-    public function __construct(array $settings)
+    private readonly WordList $brands;
+
+    /**
+     * @param  array<string, mixed>  $settings
+     * @param  list<string>  $brands  brands the shop already has
+     */
+    public function __construct(array $settings, array $brands = [])
     {
+        $this->brands = new WordList(array_map(static fn (string $brand): array => ['id' => $brand, 'words' => [], 'also' => [$brand]], $brands));
         $this->types = new WordList($settings['types']);
         $this->colors = new WordList($settings['colors']);
     }
@@ -53,6 +59,7 @@ final class NameParser
                 $quoted = array_values(array_filter($quoted, static fn (string $item): bool => mb_stripos($item, $known) === false));
             }
         }
+        $brand = filled($product->brand) ? null : ($this->brands->take($text)['id'] ?? null);
         $text = (string) preg_replace('/(?<!\p{L})(?:т\.\s*м\.|тм|модель|model)(?!\p{L})/iu', ' ', $text);
         $firstWord = trim((string) preg_replace('/^[^\p{L}\p{N}]*([^\s,;]+).*$/us', '$1', $text), ' .,;');
 
@@ -68,7 +75,7 @@ final class NameParser
             $extra = array_values(array_diff($extra, [$firstWord]));
         }
 
-        return new NameFacts($type, $firstWord, $model, $color, $tail, [...$extra, ...$quoted]);
+        return new NameFacts($type, $firstWord, $brand, $model, $color, $tail, [...$extra, ...$quoted]);
     }
 
     /** @return array<string, mixed>|null */

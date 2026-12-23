@@ -1699,6 +1699,7 @@
     "ai.name_problem.color_conflict": "разный цвет в названии и в поле",
     "ai.name_problem.too_long": "слишком длинное название, символов",
     "ai.name_problem.model_from_name": "модель взята из названия, подтвердите",
+    "ai.name_problem.brand_from_name": "бренд взят из названия, подтвердите",
     "ai.name_problem.extra_words": "слова вне правила",
     "ai.names.title": "Названия товаров",
     "ai.names.subtitle": "Название складывается из полей товара по правилу. ИИ здесь не нужен.",

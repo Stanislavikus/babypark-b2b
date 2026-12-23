@@ -14,6 +14,7 @@ final readonly class NameFacts
     public function __construct(
         public ?array $type,
         public string $firstWord,
+        public ?string $brand,
         public ?string $model,
         public ?array $color,
         public array $tail,

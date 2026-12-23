@@ -186,7 +186,7 @@ class ManageNames extends ProcessPage
     {
         $product = $this->chosenShopProduct();
         if ($product !== null) {
-            return (new NameComposer($this->edited()))->compose($product);
+            return $this->composer()->compose($product);
         }
         $demo = app(DemoNames::class);
         $products = $demo->products();
@@ -197,7 +197,7 @@ class ManageNames extends ProcessPage
     /** @return list<NameResult> the newest products of the shop with their composed names */
     protected function results(int $limit): array
     {
-        $composer = new NameComposer($this->edited());
+        $composer = $this->composer();
 
         return array_map($composer->compose(...), array_values($this->shopProducts($limit)));
     }
@@ -222,6 +222,14 @@ class ManageNames extends ProcessPage
             ->filter(static fn (NameResult $result): bool => $result->facts->type === null && $result->facts->firstWord !== '')
             ->countBy(static fn (NameResult $result): string => mb_strtolower($result->facts->firstWord))
             ->sortDesc()->take(20)->all();
+    }
+
+    private function composer(): NameComposer
+    {
+        return new NameComposer($this->edited(), $this->levelWorkspace() === null ? [] : $this->once(
+            'brands',
+            static fn (): array => app(NameCatalog::class)->brands(self::workspace()),
+        ));
     }
 
     /** @return array<string, NameProduct> */

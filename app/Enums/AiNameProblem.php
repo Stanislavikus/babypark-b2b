@@ -16,6 +16,7 @@ enum AiNameProblem: string
     case ColorConflict = 'color_conflict';
     case TooLong = 'too_long';
     /** The name is composed, but a person has to confirm it. */
+    case BrandFromName = 'brand_from_name';
     case ModelFromName = 'model_from_name';
     case ExtraWords = 'extra_words';
 
@@ -32,6 +33,6 @@ enum AiNameProblem: string
     /** Some data is missing, so there is no name in at least one language. */
     public function isMissingData(): bool
     {
-        return ! in_array($this, [self::ModelFromName, self::ExtraWords, self::TooLong], true);
+        return ! in_array($this, [self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong], true);
     }
 }

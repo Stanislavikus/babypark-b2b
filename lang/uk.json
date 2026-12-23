@@ -1879,6 +1879,7 @@
     "ai.name_problem.color_conflict": "різний колір у назві та в полі",
     "ai.name_problem.too_long": "задовга назва, символів",
     "ai.name_problem.model_from_name": "модель узято з назви, підтвердьте",
+    "ai.name_problem.brand_from_name": "бренд узято з назви, підтвердьте",
     "ai.name_problem.extra_words": "слова поза правилом",
     "ai.names.title": "Назви товарів",
     "ai.names.subtitle": "Назва складається з полів товару за правилом. ШІ тут не потрібен.",
