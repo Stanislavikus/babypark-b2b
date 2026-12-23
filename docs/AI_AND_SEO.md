@@ -8,6 +8,7 @@ One place for a developer to see every AI and SEO part of the product, where it 
 |---|---|---|---|
 | Platform connections (AI models, DataForSEO, Serper), limits, usage | Platform | «Налаштування» → «ШІ та SEO» | Built (SEO-1a, SEO-1b stage 1) |
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
+| Product names by rules, dictionary of types and colours, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
 | Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
 | Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Not built: no field definitions, no transfer |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
@@ -73,3 +74,22 @@ the left, the result on a product on the right, a check with a reason for every 
   several products of one workspace, drops repeats and answers that are still fresh for the same source, country and
   language, and splits the rest by 1000. Nothing sends these requests yet, and answers are not stored yet.
 - Demonstration products and invented numbers are in `resources/ai/demo/keywords.json`.
+
+## Product names process
+
+A name is composed from product fields by a rule. No AI and no request is involved. The screen reads products and changes none.
+
+- **Order per language and type** (`NameSettings`): a common rule for all types, a type may have its own. Standard: Ukrainian
+  and Russian type, brand, model, colour, details; German brand, type, model; English brand, model, type. Same versions
+  and levels as the keywords process (`ProcessSettings`, `ProcessVersions`, `ProcessPage`).
+- **Dictionary.** The built-in standard holds common colours only. Types belong to a workspace. Brand and model are never
+  translated. A type has a gender per language, so a colour agrees with it («коляска, чорна»).
+- **Type of a product** is the dictionary word its name starts with. The Magento attribute set is too coarse for this and is
+  not used as a guess.
+- **Colour** comes from the colour field; the name is read only when the field is empty. Two different values stop the
+  name. Colours of several variants stay out of the common name.
+- **Never invented** (`AiNameProblem`): without a required field, a translation or with a contradiction there is no name.
+  A brand of the shop or a model read from the supplier name, and words outside the rule are shown for a person to check, never dropped silently.
+- `NameCatalog` reads the shop's own products, at most 500 newest at once. Writing names, with protection of names
+  corrected by hand (`keep_manual`, provenance `manual`), and saving a confirmed model are a later step.
+- Examples are in `resources/ai/demo/names.json`.

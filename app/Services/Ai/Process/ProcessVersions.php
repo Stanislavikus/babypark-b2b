@@ -7,21 +7,25 @@ use App\Models\AiProcessVersion;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiConnectionService;
-use App\Services\Ai\Keywords\KeywordSettings;
 use App\Support\Platform\PlatformAdminAuthorization;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Versions of the keywords process on two levels: the platform standard (no workspace) and a workspace. A version keeps
+ * Versions of a content process on two levels: the platform standard (no workspace) and a workspace. A version keeps
  * only the settings that differ from the level below, in this order: built-in, platform, workspace.
  */
 final class ProcessVersions
 {
-    private const PROCESS = KeywordSettings::PROCESS;
+    /** @param class-string<ProcessSettings> $settings */
+    private function __construct(private readonly string $settings, private readonly AiConnectionService $access) {}
 
-    public function __construct(private readonly AiConnectionService $access) {}
+    /** @param class-string<ProcessSettings> $settings */
+    public static function of(string $settings): self
+    {
+        return new self($settings, app(AiConnectionService::class));
+    }
 
     public function canManage(User $user, ?Workspace $workspace): bool
     {
@@ -39,7 +43,7 @@ final class ProcessVersions
     {
         $version ??= $this->find($workspace, AiProcessVersionStatus::Active);
 
-        return [...$this->base($workspace), ...self::allowed($workspace, $version->settings ?? [])];
+        return [...$this->base($workspace), ...$this->allowed($workspace, $version->settings ?? [])];
     }
 
     /**
@@ -49,18 +53,18 @@ final class ProcessVersions
      */
     public function base(?Workspace $workspace): array
     {
-        return $workspace === null ? KeywordSettings::defaults() : $this->settings(null);
+        return $workspace === null ? $this->settings::defaults() : $this->settings(null);
     }
 
     public function find(?Workspace $workspace, AiProcessVersionStatus $status): ?AiProcessVersion
     {
-        return AiProcessVersion::ownedBy($workspace, self::PROCESS)->where('status', $status)->latest('version')->first();
+        return AiProcessVersion::ownedBy($workspace, $this->settings::process())->where('status', $status)->latest('version')->first();
     }
 
     /** @return Collection<int, AiProcessVersion> */
     public function history(?Workspace $workspace): Collection
     {
-        return AiProcessVersion::ownedBy($workspace, self::PROCESS)->with(['creator', 'publisher'])->latest('version')->get();
+        return AiProcessVersion::ownedBy($workspace, $this->settings::process())->with(['creator', 'publisher'])->latest('version')->get();
     }
 
     /** @param array<string, mixed> $input */
@@ -70,7 +74,7 @@ final class ProcessVersions
 
         return $this->locked($workspace, function (Collection $versions) use ($user, $workspace, $input): AiProcessVersion {
             // Settings the workspace may not change keep the value of the standard, whatever the browser sends.
-            $settings = KeywordSettings::normalize([...$this->base($workspace), ...self::allowed($workspace, $input)]);
+            $settings = $this->settings::normalize([...$this->base($workspace), ...$this->allowed($workspace, $input)]);
             $changed = array_filter(
                 $settings,
                 fn (mixed $value, string $key): bool => $value !== $this->base($workspace)[$key],
@@ -78,7 +82,7 @@ final class ProcessVersions
             );
             $draft = $versions->firstWhere('status', AiProcessVersionStatus::Draft) ?? new AiProcessVersion([
                 'workspace_id' => $workspace?->id,
-                'process' => self::PROCESS,
+                'process' => $this->settings::process(),
                 'version' => (int) $versions->max('version') + 1,
                 'status' => AiProcessVersionStatus::Draft,
             ]);
@@ -112,18 +116,18 @@ final class ProcessVersions
     public function discardDraft(User $user, ?Workspace $workspace): void
     {
         $this->authorize($user, $workspace);
-        AiProcessVersion::ownedBy($workspace, self::PROCESS)->where('status', AiProcessVersionStatus::Draft)->delete();
+        AiProcessVersion::ownedBy($workspace, $this->settings::process())->where('status', AiProcessVersionStatus::Draft)->delete();
     }
 
     /**
      * @param  array<string, mixed>  $settings
      * @return array<string, mixed>
      */
-    private static function allowed(?Workspace $workspace, array $settings): array
+    private function allowed(?Workspace $workspace, array $settings): array
     {
         return array_diff_key(
-            array_intersect_key($settings, KeywordSettings::defaults()),
-            $workspace === null ? [] : array_flip(KeywordSettings::PLATFORM_ONLY),
+            array_intersect_key($settings, $this->settings::defaults()),
+            $workspace === null ? [] : array_flip($this->settings::platformOnly()),
         );
     }
 
@@ -137,7 +141,7 @@ final class ProcessVersions
     {
         // The unique slot index is the last word if two first drafts are created at once.
         return DB::transaction(fn (): mixed => $change(
-            AiProcessVersion::ownedBy($workspace, self::PROCESS)->lockForUpdate()->get(),
+            AiProcessVersion::ownedBy($workspace, $this->settings::process())->lockForUpdate()->get(),
         ), 3);
     }
 

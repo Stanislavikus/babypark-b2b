@@ -1,0 +1,94 @@
+{
+    "types": [
+        {
+            "id": "demo_stroller",
+            "words": {
+                "uk": "коляска",
+                "ru": "коляска",
+                "en": "stroller",
+                "de": "Kinderwagen"
+            },
+            "also": "",
+            "gender": {
+                "uk": "f",
+                "ru": "f"
+            }
+        },
+        {
+            "id": "demo_car_seat",
+            "words": {
+                "uk": "автокрісло",
+                "ru": "автокресло",
+                "en": "car seat",
+                "de": "Kindersitz"
+            },
+            "also": "",
+            "gender": {
+                "uk": "n",
+                "ru": "n"
+            }
+        },
+        {
+            "id": "demo_rain_cover",
+            "words": {
+                "uk": "дощовик",
+                "ru": "дождевик",
+                "en": "rain cover",
+                "de": "Regenschutz"
+            },
+            "also": "",
+            "gender": {
+                "uk": "m",
+                "ru": "m"
+            }
+        }
+    ],
+    "products": [
+        {
+            "key": "stroller",
+            "name": "Коляска Cybex Priam",
+            "brand": "Cybex",
+            "model": "Priam",
+            "colors": [
+                "Чорний"
+            ],
+            "sku": "DEMO-1"
+        },
+        {
+            "key": "car_seat",
+            "name": "Автокрісло Cybex Solution T i-Fix",
+            "brand": "Cybex",
+            "model": "Solution T i-Fix",
+            "colors": [
+                "Сірий"
+            ],
+            "sku": "DEMO-2"
+        },
+        {
+            "key": "supplier_name",
+            "name": "Коляска модель AIR-X AX-08/L, BLACK, 3 в 1, т.м. Anex",
+            "brand": "Anex",
+            "model": null,
+            "colors": [],
+            "sku": "DEMO-3"
+        },
+        {
+            "key": "no_model",
+            "name": "Дощовик на коляску",
+            "brand": "Anex",
+            "model": null,
+            "colors": [],
+            "sku": "DEMO-4"
+        },
+        {
+            "key": "unknown_color",
+            "name": "Коляска Anex Air-X",
+            "brand": "Anex",
+            "model": "Air-X",
+            "colors": [
+                "Хакі"
+            ],
+            "sku": "DEMO-5"
+        }
+    ]
+}
