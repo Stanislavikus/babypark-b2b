@@ -69,18 +69,20 @@ class ManageAi extends Page
             && (PlatformAdminAuthorization::canManage($user) || app(AiConnectionService::class)->canManage($user, self::workspace()));
     }
 
-    public function isPlatformOwner(): bool
+    // Readers used by the view are protected: Livewire lets the browser call any public method and returns its result.
+
+    protected function isPlatformOwner(): bool
     {
         return PlatformAdminAuthorization::canManage($this->user());
     }
 
-    public function managesWorkspace(): bool
+    protected function managesWorkspace(): bool
     {
         return $this->service()->canManage($this->user(), self::workspace());
     }
 
     /** @return list<string> */
-    public function tabs(): array
+    protected function tabs(): array
     {
         return $this->isPlatformOwner() ? ['connections', 'workspaces', 'usage'] : ['connections', 'usage'];
     }
@@ -116,6 +118,7 @@ class ManageAi extends Page
     public function workspaceLimitAction(): Action
     {
         return Action::make('workspaceLimit')
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->label(__('ai.actions.workspace_limit'))
             ->link()
             ->modalWidth('md')
@@ -207,6 +210,7 @@ class ManageAi extends Page
     public function replaceKeyAction(): Action
     {
         return Action::make('replaceKey')
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->label(__('ai.actions.replace_key'))
             ->link()
             ->modalWidth('md')
@@ -225,6 +229,7 @@ class ManageAi extends Page
     public function configureModelAction(): Action
     {
         return Action::make('configureModel')
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->label(__('ai.actions.configure_model'))
             ->modalSubmitActionLabel(__('ai.actions.save'))
             ->link()
@@ -263,6 +268,7 @@ class ManageAi extends Page
     public function addModelAction(): Action
     {
         return Action::make('addModel')
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->label(__('ai.actions.add_model'))
             ->modalSubmitActionLabel(__('ai.actions.save'))
             ->link()
@@ -281,6 +287,7 @@ class ManageAi extends Page
     public function testModelAction(): Action
     {
         return Action::make('testModel')
+            ->visible(fn (): bool => $this->isPlatformOwner())
             ->label(__('ai.actions.test_model'))
             ->link()
             ->requiresConfirmation()
@@ -319,23 +326,23 @@ class ManageAi extends Page
         $this->notifySaved();
     }
 
-    public function settings(): ?AiWorkspaceSettings
+    protected function settings(): ?AiWorkspaceSettings
     {
         return AiWorkspaceSettings::query()->first();
     }
 
-    public function platform(): AiPlatformSettings
+    protected function platform(): AiPlatformSettings
     {
         return AiPlatformSettings::current();
     }
 
-    public function spentOnPlatform(?string $workspaceId = null): string
+    protected function spentOnPlatform(?string $workspaceId = null): string
     {
         return app(AiBudgetGuard::class)->spentOnPlatform($workspaceId);
     }
 
     /** What the current workspace may still not do, if anything stops it before the first request. */
-    public function blockedBy(): ?AiFailure
+    protected function blockedBy(): ?AiFailure
     {
         $platform = $this->platform();
         $settings = $this->settings();
@@ -353,7 +360,7 @@ class ManageAi extends Page
      *
      * @return Collection<int, array{id: string, name: string, enabled: bool, limit: ?string, spent: string}>
      */
-    public function workspaces(): Collection
+    protected function workspaces(): Collection
     {
         abort_unless($this->isPlatformOwner(), 403);
         $settings = AiWorkspaceSettings::withoutWorkspaceScope()->get()->keyBy('workspace_id');
@@ -368,13 +375,13 @@ class ManageAi extends Page
     }
 
     /** @return Collection<int, AiConnection> */
-    public function connections(): Collection
+    protected function connections(): Collection
     {
         return AiConnection::ownedByPlatform()->orderBy('label')->get();
     }
 
     /** @return Collection<int, AiModel> */
-    public function modelsOf(AiConnection $connection): Collection
+    protected function modelsOf(AiConnection $connection): Collection
     {
         return $connection->models()->orderByDesc('is_enabled')->orderBy('display_name')->get()
             ->filter(fn (AiModel $model): bool => $this->showAllModels
@@ -385,23 +392,23 @@ class ManageAi extends Page
     }
 
     /** @return Collection<int, AiUsageEntry> */
-    public function usage(): Collection
+    protected function usage(): Collection
     {
         return AiUsageEntry::query()->latest()->limit(20)->get();
     }
 
-    public function canCheck(AiConnection $connection): bool
+    protected function canCheck(AiConnection $connection): bool
     {
         return $connection->providesModels() || DataServiceCheck::isAvailable($connection->driver);
     }
 
     /** @return array{id: string, name: string} */
-    public function currentWorkspace(): array
+    protected function currentWorkspace(): array
     {
         return ['id' => (string) self::workspace()->id, 'name' => self::workspace()->name];
     }
 
-    public function checkStatus(AiConnection $connection): string
+    protected function checkStatus(AiConnection $connection): string
     {
         return match (true) {
             $connection->last_check_status === null => __('ai.status.unchecked'),

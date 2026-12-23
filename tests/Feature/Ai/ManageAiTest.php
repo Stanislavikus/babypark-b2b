@@ -154,6 +154,18 @@ final class ManageAiTest extends AiTestCase
             ->callAction('settings', ['is_enabled' => true, 'budget_total_usd' => '2'])
             ->assertHasNoActionErrors();
 
+        // Hidden actions cannot be mounted, so their forms never read another workspace or the connection.
+        $page = Livewire::actingAs($this->manager)->test(ManageAi::class);
+        foreach ([
+            ['workspaceLimit', ['workspace' => $this->otherWorkspace()->id]],
+            ['replaceKey', ['connection' => $model->ai_connection_id]],
+            ['addModel', ['connection' => $model->ai_connection_id]],
+            ['configureModel', ['model' => $model->id]],
+            ['testModel', ['model' => $model->id]],
+        ] as [$action, $arguments]) {
+            $page->call('mountAction', $action, $arguments)->assertSet('mountedActions', []);
+        }
+
         $service = app(AiConnectionService::class);
         foreach ([
             fn () => $service->connect($this->manager, 'anthropic', 'Mine', ['api_key' => self::KEY]),
@@ -173,6 +185,23 @@ final class ManageAiTest extends AiTestCase
             }
             $this->assertTrue($refused);
         }
+    }
+
+    #[Test]
+    public function the_browser_cannot_call_the_readers_of_the_page(): void
+    {
+        $public = array_map(
+            fn (\ReflectionMethod $method): string => $method->getName(),
+            array_filter(
+                (new \ReflectionClass(ManageAi::class))->getMethods(\ReflectionMethod::IS_PUBLIC),
+                fn (\ReflectionMethod $method): bool => $method->getDeclaringClass()->getName() === ManageAi::class
+                    && $method->getFileName() === (new \ReflectionClass(ManageAi::class))->getFileName()
+                    && ! $method->isStatic()
+                    && ! str_ends_with($method->getName(), 'Action'),
+            ),
+        );
+
+        $this->assertEqualsCanonicalizing(['getTitle', 'check', 'toggleConnection'], array_values($public));
     }
 
     #[Test]
