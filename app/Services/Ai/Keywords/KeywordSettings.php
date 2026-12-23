@@ -3,12 +3,13 @@
 namespace App\Services\Ai\Keywords;
 
 use App\Enums\AiSearchIntent;
+use App\Services\Ai\Process\ProcessSettings;
 
 /**
  * Settings of the keywords process: the built-in standard and who may change what. The standard names no client,
  * brand or product category; those live in the versions of a workspace.
  */
-final readonly class KeywordSettings
+final readonly class KeywordSettings implements ProcessSettings
 {
     public const PROCESS = 'keywords';
 
@@ -55,6 +56,16 @@ final readonly class KeywordSettings
         public array $compareWords,
         public array $buyWords,
     ) {}
+
+    public static function process(): string
+    {
+        return self::PROCESS;
+    }
+
+    public static function platformOnly(): array
+    {
+        return self::PLATFORM_ONLY;
+    }
 
     /** @return array<string, mixed> */
     public static function defaults(): array
@@ -115,12 +126,6 @@ final readonly class KeywordSettings
         );
     }
 
-    /**
-     * Brings form or stored input to one shape, so that equal settings always compare as equal.
-     *
-     * @param  array<string, mixed>  $input
-     * @return array<string, mixed>
-     */
     public static function normalize(array $input): array
     {
         $result = [];

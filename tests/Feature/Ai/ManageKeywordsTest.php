@@ -26,7 +26,7 @@ final class ManageKeywordsTest extends AiTestCase
 {
     private function versions(): ProcessVersions
     {
-        return app(ProcessVersions::class);
+        return ProcessVersions::of(KeywordSettings::class);
     }
 
     /** @param array<string, mixed> $settings */
@@ -194,7 +194,7 @@ final class ManageKeywordsTest extends AiTestCase
             fn (\ReflectionMethod $method): string => $method->getName(),
             array_filter(
                 (new \ReflectionClass(ManageKeywords::class))->getMethods(\ReflectionMethod::IS_PUBLIC),
-                fn (\ReflectionMethod $method): bool => $method->getFileName() === (new \ReflectionClass(ManageKeywords::class))->getFileName()
+                fn (\ReflectionMethod $method): bool => str_starts_with((string) $method->getFileName(), app_path('Filament/Pages/Ai'))
                     && ! $method->isStatic(),
             ),
         );
@@ -209,7 +209,7 @@ final class ManageKeywordsTest extends AiTestCase
     public function every_text_is_translated_in_all_languages(): void
     {
         $keys = [];
-        foreach ([app_path('Filament/Pages/Ai/ManageKeywords.php'), resource_path('views/filament/pages/ai/manage-keywords.blade.php')] as $file) {
+        foreach ([app_path('Filament/Pages/Ai/ManageKeywords.php'), app_path('Filament/Pages/Ai/ProcessPage.php'), resource_path('views/filament/pages/ai/manage-keywords.blade.php'), ...glob(resource_path('views/filament/pages/ai/partials/*.php'))] as $file) {
             preg_match_all("/__\\('(ai\\.[a-z_.]+[a-z_])'/", (string) file_get_contents($file), $found);
             $keys = [...$keys, ...$found[1]];
         }

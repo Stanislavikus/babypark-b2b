@@ -15,30 +15,7 @@
         $row = 'border-t border-gray-200 dark:border-gray-700';
     @endphp
 
-    <div class="flex flex-wrap items-center gap-3 text-sm">
-        <x-filament::badge color="warning">{{ __('ai.keywords.demo') }}</x-filament::badge>
-        @if (count($levels) > 1)
-            <label class="flex items-center gap-2">
-                <span class="font-medium">{{ __('ai.keywords.level') }}</span>
-                <x-filament::input.wrapper>
-                    <x-filament::input.select wire:model.live="level">
-                        @foreach ($levels as $key => $name)
-                            <option value="{{ $key }}">{{ $name }}</option>
-                        @endforeach
-                    </x-filament::input.select>
-                </x-filament::input.wrapper>
-            </label>
-        @else
-            <span class="font-medium">{{ reset($levels) }}</span>
-        @endif
-        <span>{{ __('ai.keywords.in_force', ['version' => $activeName]) }}</span>
-        @if ($draft !== null)
-            <x-filament::badge color="gray">{{ __('ai.keywords.draft', ['number' => $draft->version]) }}</x-filament::badge>
-        @endif
-        <span class="text-gray-600 dark:text-gray-400">
-            {{ $changes === [] ? __('ai.keywords.no_changes') : __('ai.keywords.changes', ['count' => count($changes)]) }}
-        </span>
-    </div>
+    @include('filament.pages.ai.partials.process-status', ['note' => __('ai.keywords.demo')])
 
     <x-filament::tabs>
         @foreach (['settings', 'test', 'versions'] as $name)
@@ -145,46 +122,7 @@
             </div>
         </x-filament::section>
     @elseif ($tab === 'versions')
-        <x-filament::section>
-            <div class="overflow-x-auto">
-                <table class="w-full">
-                    <thead>
-                        <tr>
-                            @foreach (['version', 'author', 'changed', 'state'] as $column)
-                                <th class="{{ $cell }} font-medium">{{ __('ai.keywords.history.' . $column) }}</th>
-                            @endforeach
-                            <th class="{{ $cell }}"></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($this->history() as $version)
-                            <tr class="{{ $row }}" wire:key="version-{{ $version->id }}">
-                                <td class="{{ $cell }} font-medium">{{ __('ai.keywords.version', ['number' => $version->version]) }}</td>
-                                <td class="{{ $cell }}">
-                                    {{ ($version->publisher ?? $version->creator)?->name }},
-                                    {{ ($version->published_at ?? $version->updated_at)->timezone('Europe/Kyiv')->format('d.m.Y H:i') }}
-                                </td>
-                                <td class="{{ $cell }}">
-                                    {{ implode(', ', array_map(fn (string $key): string => __('ai.keywords.fields.' . $key), array_keys($version->settings))) ?: __('ai.keywords.history.as_below') }}
-                                </td>
-                                <td class="{{ $cell }}">
-                                    <x-filament::badge :color="$version->status->color()">{{ $version->status->label() }}</x-filament::badge>
-                                </td>
-                                <td class="{{ $cell }} whitespace-nowrap">
-                                    @if ($version->status === AiProcessVersionStatus::Archived)
-                                        {{ ($this->activateVersionAction)(['version' => $version->id]) }}
-                                    @endif
-                                </td>
-                            </tr>
-                        @empty
-                            <tr class="{{ $row }}">
-                                <td class="{{ $cell }}" colspan="5">{{ __('ai.keywords.history.empty', ['version' => $activeName]) }}</td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </x-filament::section>
+        @include('filament.pages.ai.partials.process-history', ['fields' => 'ai.keywords.fields.'])
 
         @if ($changes !== [])
             @php $totals = $this->totals(); @endphp

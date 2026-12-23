@@ -4,18 +4,12 @@ namespace App\Filament\Pages\Ai;
 
 use App\Enums\AiKeywordDecision;
 use App\Enums\AiKeywordReason;
-use App\Enums\AiProcessVersionStatus;
 use App\Enums\AiSearchIntent;
-use App\Models\AiProcessVersion;
-use App\Models\User;
-use App\Models\Workspace;
 use App\Services\Ai\Keywords\DemandRequestPlan;
 use App\Services\Ai\Keywords\DemoKeywords;
 use App\Services\Ai\Keywords\KeywordResult;
 use App\Services\Ai\Keywords\KeywordRow;
 use App\Services\Ai\Keywords\KeywordSettings;
-use App\Services\Ai\Process\ProcessVersions;
-use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Field;
@@ -23,36 +17,19 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
-use Filament\Notifications\Notification;
-use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
 
 /**
- * The common screen of a content process, first used for keywords: settings on the left, the result on a product on the
- * right, versions in the history. It works on demonstration data and sends no request.
+ * Keywords of a product. The screen works on demonstration data and sends no request.
  */
-class ManageKeywords extends Page
+class ManageKeywords extends ProcessPage
 {
-    private const LEVEL_PLATFORM = 'platform';
-
-    private const LEVEL_WORKSPACE = 'workspace';
-
-    protected static bool $shouldRegisterNavigation = false;
-
     protected static ?string $slug = 'ai/keywords';
 
     protected string $view = 'filament.pages.ai.manage-keywords';
-
-    #[Url]
-    public string $tab = 'settings';
-
-    #[Url]
-    public string $level = self::LEVEL_WORKSPACE;
 
     #[Url]
     public string $product = '';
@@ -63,14 +40,6 @@ class ManageKeywords extends Page
 
     /** @var array<string, mixed>|null */
     public ?array $data = [];
-
-    /** @var array<string, mixed> what was read in this request; every field asks for the same rights and versions */
-    private array $read = [];
-
-    public static function canAccess(): bool
-    {
-        return ManageAi::canAccess();
-    }
 
     public function getTitle(): string|Htmlable
     {
@@ -88,14 +57,19 @@ class ManageKeywords extends Page
         return [ManageAi::getUrl() => __('ai.page.title'), __('ai.keywords.title')];
     }
 
-    public function mount(): void
+    protected static function settingsClass(): string
     {
-        $this->fillForm();
+        return KeywordSettings::class;
     }
 
-    public function updatedLevel(): void
+    protected function load(array $settings): void
     {
-        $this->fillForm();
+        $this->form->fill($settings);
+    }
+
+    protected function input(): array
+    {
+        return $this->form->getState();
     }
 
     public function form(Schema $schema): Schema
@@ -111,56 +85,6 @@ class ManageKeywords extends Page
         return $schema->components($sections)->statePath('data');
     }
 
-    /** @return array<Action> */
-    protected function getHeaderActions(): array
-    {
-        return [
-            Action::make('discardDraft')
-                ->label(__('ai.keywords.actions.discard'))
-                ->color('gray')
-                ->requiresConfirmation()
-                ->visible(fn (): bool => $this->version(AiProcessVersionStatus::Draft) !== null)
-                ->action(function (): void {
-                    $this->versions()->discardDraft($this->user(), $this->levelWorkspace());
-                    $this->fillForm();
-                    $this->notify('discarded');
-                }),
-            Action::make('saveDraft')
-                ->label(__('ai.keywords.actions.save'))
-                ->color('gray')
-                ->action(function (): void {
-                    $this->saveForm();
-                    $this->notify('saved');
-                }),
-            Action::make('publish')
-                ->label(__('ai.keywords.actions.publish'))
-                ->requiresConfirmation()
-                ->modalDescription(fn (): string => $this->levelWorkspace() === null
-                    ? __('ai.keywords.publish_platform', ['count' => Workspace::query()->count()])
-                    : __('ai.keywords.publish_workspace', ['name' => self::workspace()->name]))
-                ->visible(fn (): bool => $this->changes() !== [])
-                ->action(function (): void {
-                    $draft = $this->saveForm();
-                    $this->versions()->activate($this->user(), $this->levelWorkspace(), $draft->id);
-                    $this->fillForm();
-                    $this->notify('published');
-                }),
-        ];
-    }
-
-    public function activateVersionAction(): Action
-    {
-        return Action::make('activateVersion')
-            ->label(__('ai.keywords.actions.activate'))
-            ->link()
-            ->requiresConfirmation()
-            ->action(function (array $arguments): void {
-                $this->versions()->activate($this->user(), $this->levelWorkspace(), (string) $arguments['version']);
-                $this->fillForm();
-                $this->notify('published');
-            });
-    }
-
     /** Adds an exception to the draft, so the phrase stays next time as well. */
     public function keepPhrase(string $phrase): void
     {
@@ -171,7 +95,7 @@ class ManageKeywords extends Page
         abort_if($known === [], 404);
 
         $this->data['always_keep'] = [...(array) ($this->data['always_keep'] ?? []), $phrase];
-        $this->saveForm();
+        $this->saveInput();
         $this->notify('kept');
     }
 
@@ -183,35 +107,6 @@ class ManageKeywords extends Page
             && ! in_array($row->reason, [AiKeywordReason::Duplicate, AiKeywordReason::Noise, AiKeywordReason::LanguageOff], true);
     }
 
-    /** @return array<string, string> only the levels this person may change */
-    protected function levels(): array
-    {
-        return $this->read['levels'] ??= array_filter([
-            self::LEVEL_WORKSPACE => $this->versions()->canManage($this->user(), self::workspace())
-                ? __('ai.keywords.level_workspace', ['name' => self::workspace()->name]) : null,
-            self::LEVEL_PLATFORM => $this->versions()->canManage($this->user(), null) ? __('ai.keywords.level_platform') : null,
-        ]);
-    }
-
-    /** Null is the platform standard. The level comes from the browser, so it counts only when it is allowed. */
-    protected function levelWorkspace(): ?Workspace
-    {
-        $level = array_key_exists($this->level, $this->levels()) ? $this->level : array_key_first($this->levels());
-
-        return $level === self::LEVEL_PLATFORM ? null : self::workspace();
-    }
-
-    protected function version(AiProcessVersionStatus $status): ?AiProcessVersion
-    {
-        return $this->once('version.'.$status->value, fn (): ?AiProcessVersion => $this->versions()->find($this->levelWorkspace(), $status));
-    }
-
-    /** @return Collection<int, AiProcessVersion> */
-    protected function history(): Collection
-    {
-        return $this->versions()->history($this->levelWorkspace());
-    }
-
     /** @return array<string, mixed> settings of the screen, saved or not */
     protected function edited(): array
     {
@@ -219,18 +114,6 @@ class ManageKeywords extends Page
         $editable = array_filter($this->data ?? [], fn (string $key): bool => ! $this->isLocked($key), ARRAY_FILTER_USE_KEY);
 
         return KeywordSettings::normalize([...$base, ...$editable]);
-    }
-
-    /** @return array<string, mixed> */
-    protected function active(): array
-    {
-        return $this->once('active', fn (): array => $this->versions()->settings($this->levelWorkspace()));
-    }
-
-    /** @return array<string, mixed> the level below the chosen one */
-    protected function base(): array
-    {
-        return $this->once('base', fn (): array => $this->versions()->base($this->levelWorkspace()));
     }
 
     /** @return array<string, array{active: string, edited: string}> settings that differ from the version in force */
@@ -399,60 +282,5 @@ class ManageKeywords extends Page
     private static function wordList(string $sign, array $words): string
     {
         return implode(' ', array_map(static fn (string $word): string => $sign.$word, $words));
-    }
-
-    private function fillForm(): void
-    {
-        $this->read = [];
-        $draft = $this->version(AiProcessVersionStatus::Draft);
-        $this->form->fill($this->versions()->settings($this->levelWorkspace(), $draft));
-    }
-
-    private function saveForm(): AiProcessVersion
-    {
-        $draft = $this->versions()->saveDraft($this->user(), $this->levelWorkspace(), $this->form->getState());
-        $this->read = [];
-
-        return $draft;
-    }
-
-    /**
-     * @template T
-     *
-     * @param  callable(): T  $read
-     * @return T
-     */
-    private function once(string $what, callable $read): mixed
-    {
-        $key = $this->level.'.'.$what;
-
-        if (! array_key_exists($key, $this->read)) {
-            $this->read[$key] = $read();
-        }
-
-        return $this->read[$key];
-    }
-
-    private function notify(string $message): void
-    {
-        Notification::make()->success()->title(__('ai.keywords.notifications.'.$message))->send();
-    }
-
-    private function versions(): ProcessVersions
-    {
-        return app(ProcessVersions::class);
-    }
-
-    private static function workspace(): Workspace
-    {
-        return app(WorkspaceContext::class)->current();
-    }
-
-    private function user(): User
-    {
-        $user = Auth::user();
-        abort_unless($user instanceof User, 403);
-
-        return $user;
     }
 }
