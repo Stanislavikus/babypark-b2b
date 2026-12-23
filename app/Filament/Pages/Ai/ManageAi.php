@@ -46,7 +46,7 @@ class ManageAi extends Page
     protected string $view = 'filament.pages.ai.manage-ai';
 
     #[Url]
-    public string $tab = 'connections';
+    public string $tab = 'processes';
 
     /** Provider lists are long; by default only models already in use or with a known price are shown. */
     public bool $showAllModels = false;
@@ -84,7 +84,7 @@ class ManageAi extends Page
     /** @return list<string> */
     protected function tabs(): array
     {
-        return $this->isPlatformOwner() ? ['connections', 'workspaces', 'usage'] : ['connections', 'usage'];
+        return $this->isPlatformOwner() ? ['processes', 'connections', 'workspaces', 'usage'] : ['processes', 'connections', 'usage'];
     }
 
     /** @return array<Action> */
@@ -372,6 +372,19 @@ class ManageAi extends Page
             'limit' => $settings->get($workspace->id)?->platform_limit_usd,
             'spent' => $this->spentOnPlatform((string) $workspace->id),
         ]);
+    }
+
+    /**
+     * The path of a product from its data to a finished text. Only steps with a page work.
+     *
+     * @return array<string, class-string<Page>|null>
+     */
+    protected function processes(): array
+    {
+        return [
+            'data' => null, 'name' => null, 'category' => null, 'specs' => null, 'keywords' => ManageKeywords::class,
+            'questions' => null, 'reviews' => null, 'content' => null, 'facts' => null,
+        ];
     }
 
     /** @return Collection<int, AiConnection> */

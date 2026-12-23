@@ -80,6 +80,33 @@
                 </table>
             </div>
         </x-filament::section>
+    @elseif ($tab === 'processes')
+        <x-filament::section :description="__('ai.process.hint')" :heading="__('ai.tabs.processes')">
+            <div class="overflow-x-auto">
+                <table class="w-full">
+                    <tbody>
+                        @foreach ($this->processes() as $process => $page)
+                            <tr class="border-t border-gray-200 dark:border-gray-700">
+                                <td class="{{ $cell }}">
+                                    <span class="block font-medium">{{ $loop->iteration }}. {{ __('ai.process.' . $process . '.name') }}</span>
+                                    <span class="text-gray-600 dark:text-gray-400">{{ __('ai.process.' . $process . '.about') }}</span>
+                                </td>
+                                <td class="{{ $cell }}">
+                                    <x-filament::badge :color="$page === null ? 'gray' : 'warning'">
+                                        {{ $page === null ? __('ai.process.planned') : __('ai.process.demo') }}
+                                    </x-filament::badge>
+                                </td>
+                                <td class="{{ $cell }}">
+                                    @if ($page !== null)
+                                        <x-filament::link :href="$page::getUrl()">{{ __('ai.process.open') }}</x-filament::link>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </x-filament::section>
     @elseif ($tab === 'workspaces' && $owner)
         <x-filament::section>
             <p class="mb-3 text-sm text-gray-600 dark:text-gray-400">{{ __('ai.workspaces.hint') }}</p>

@@ -33,7 +33,7 @@ final class ManageAiTest extends AiTestCase
             self::ANTHROPIC => Http::response($this->anthropicAnswer()),
         ]);
 
-        $page = Livewire::actingAs($this->owner)->test(ManageAi::class)
+        $page = Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->assertSee(__('ai.connections.empty'))
             ->callAction('connect', ['driver' => 'anthropic', 'label' => 'Main', 'api_key' => ' '.self::KEY.' '])
             ->assertHasNoActionErrors()
@@ -73,10 +73,10 @@ final class ManageAiTest extends AiTestCase
         $this->aiModel();
         Http::fake([self::MODELS => Http::response(['type' => 'error', 'error' => ['type' => 'authentication_error']], 401)]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'anthropic', 'label' => 'Second', 'api_key' => 'test-key-not-real-bad'])
             ->assertNotified(AiFailure::InvalidKey->message());
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('replaceKey', ['api_key' => 'test-key-not-real-bad'], ['connection' => AiConnection::query()->sole()->id])
             ->assertNotified(AiFailure::InvalidKey->message());
 
@@ -88,7 +88,7 @@ final class ManageAiTest extends AiTestCase
     {
         Http::fake([self::GEMINI => Http::response(['error' => ['code' => 400, 'details' => [['reason' => 'API_KEY_INVALID']]]], 400)]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'gemini', 'label' => 'Google', 'api_key' => self::KEY])
             ->assertNotified(AiFailure::InvalidKey->message());
     }
@@ -99,7 +99,7 @@ final class ManageAiTest extends AiTestCase
         $model = $this->aiModel();
         Http::fake([self::MODELS => Http::response(['data' => [['id' => 'claude-next', 'display_name' => 'Next']]])]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->call('check', $model->ai_connection_id)
             ->assertNotified(__('ai.notifications.check_ok'));
 
@@ -116,10 +116,10 @@ final class ManageAiTest extends AiTestCase
         $label = $this->aiModel()->aiConnection->label;
         Http::fake();
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'anthropic', 'label' => $label, 'api_key' => self::KEY])
             ->assertHasActionErrors(['label']);
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('platformSettings', ['is_enabled' => true, 'budget_total_usd' => null])
             ->assertHasActionErrors(['budget_total_usd']);
         Http::assertNothingSent();
@@ -130,7 +130,7 @@ final class ManageAiTest extends AiTestCase
     {
         $other = $this->staff([WorkspacePermissions::MANAGE_PRODUCTS]);
 
-        Livewire::actingAs($other)->test(ManageAi::class)->assertForbidden();
+        Livewire::actingAs($other)->test(ManageAi::class, ['tab' => 'connections'])->assertForbidden();
 
         $this->expectException(AuthorizationException::class);
         app(AiConnectionService::class)->updateWorkspace($other, $this->workspace, true, '10');
@@ -142,7 +142,7 @@ final class ManageAiTest extends AiTestCase
         $model = $this->aiModel();
         $this->budget(null, platformLimit: '3');
 
-        Livewire::actingAs($this->manager)->test(ManageAi::class)
+        Livewire::actingAs($this->manager)->test(ManageAi::class, ['tab' => 'connections'])
             ->assertSee('Anthropic (Claude)')
             ->assertSee(__('ai.connections.platform_hint'))
             ->assertDontSee($model->aiConnection->label)
@@ -155,7 +155,7 @@ final class ManageAiTest extends AiTestCase
             ->assertHasNoActionErrors();
 
         // Hidden actions cannot be mounted, so their forms never read another workspace or the connection.
-        $page = Livewire::actingAs($this->manager)->test(ManageAi::class);
+        $page = Livewire::actingAs($this->manager)->test(ManageAi::class, ['tab' => 'connections']);
         foreach ([
             ['workspaceLimit', ['workspace' => $this->otherWorkspace()->id]],
             ['replaceKey', ['connection' => $model->ai_connection_id]],
@@ -209,7 +209,7 @@ final class ManageAiTest extends AiTestCase
     {
         $foreign = $this->aiModel(key: 'test-key-not-real-other', ownedBy: $this->otherWorkspace());
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)->assertSee(__('ai.connections.empty'));
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])->assertSee(__('ai.connections.empty'));
 
         $this->expectException(ModelNotFoundException::class);
         app(AiConnectionService::class)->setConnectionEnabled($this->owner, $foreign->ai_connection_id, false);
@@ -221,7 +221,7 @@ final class ManageAiTest extends AiTestCase
         $other = $this->otherWorkspace();
         $this->budget(null, platformLimit: '7');
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->set('tab', 'workspaces')
             ->assertSee($this->workspace->name)
             ->assertSee('$7.00')
@@ -240,7 +240,7 @@ final class ManageAiTest extends AiTestCase
             'tasks' => [['status_code' => 20000, 'result' => [['money' => ['total' => 50, 'balance' => 12.5]]]]],
         ])]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'dataforseo', 'label' => 'Demand', 'login' => 'user', 'password' => self::KEY])
             ->assertHasNoActionErrors()
             ->assertNotified(__('ai.notifications.data_checked'))
@@ -258,7 +258,7 @@ final class ManageAiTest extends AiTestCase
     {
         Http::fake(['api.dataforseo.com/*' => Http::response(['status_code' => $code, 'tasks' => null], $status)]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'dataforseo', 'label' => 'Demand', 'login' => 'user', 'password' => self::KEY])
             ->assertNotified($expected->message());
 
@@ -281,7 +281,7 @@ final class ManageAiTest extends AiTestCase
     {
         Http::fake();
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'serper', 'label' => 'Questions', 'api_key' => self::KEY])
             ->assertHasNoActionErrors()
             ->assertNotified(__('ai.notifications.data_unchecked'))
@@ -297,7 +297,7 @@ final class ManageAiTest extends AiTestCase
             ['id' => 'gpt-6-luna'], ['id' => 'gpt-6-image'], ['id' => 'text-embedding-4'], ['id' => 'gpt-4o-mini-tts'],
         ]])]);
 
-        Livewire::actingAs($this->owner)->test(ManageAi::class)
+        Livewire::actingAs($this->owner)->test(ManageAi::class, ['tab' => 'connections'])
             ->callAction('connect', ['driver' => 'openai', 'label' => 'GPT', 'api_key' => self::KEY])
             ->assertHasNoActionErrors();
 

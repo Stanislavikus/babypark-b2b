@@ -1,0 +1,2200 @@
+{
+ "note": "Invented numbers for the demonstration. The demand part has the shape of the DataForSEO Google Ads search volume answer.",
+ "products": [
+  {
+   "key": "known_model",
+   "name": "Коляска Cybex Priam",
+   "case": "known_model",
+   "types": [
+    "коляска",
+    "візок"
+   ],
+   "brands": [
+    "Cybex",
+    "Сайбекс"
+   ],
+   "models": [
+    "Priam",
+    "Пріам",
+    "Приам"
+   ],
+   "other_brands": [
+    "Anex",
+    "Joolz",
+    "Bugaboo"
+   ],
+   "other_models": [
+    "Mios",
+    "Gazelle",
+    "Balios"
+   ],
+   "other_variant_values": [],
+   "taken_phrases": [],
+   "candidates": [
+    {
+     "phrase": "коляска cybex priam",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "Коляска  Cybex Priam",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam коляска",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска cybex priam купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam ціна",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "візок cybex priam 2 в 1",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "коляска пріам купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam чи mios",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "як скласти cybex priam",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam люлька",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam rose gold рама",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam дощовик",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam колір хакі",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска cybex mios",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "прогулянкова коляска",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска cybex",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска anex",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam ремонт",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "автокрісло 0-13",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска cybex priam",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "коляска cybex priam купить",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam отзывы",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam или bugaboo fox",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "сайбекс приам",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam каляска",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex priam запчасти",
+     "language": "ru",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex priam olx",
+     "language": "ru",
+     "source": "competitors"
+    },
+    {
+     "phrase": "+380 44 123 45 67 cybex priam",
+     "language": "ru",
+     "source": "competitors"
+    }
+   ],
+   "demand": {
+    "status_code": 20000,
+    "status_message": "Ok.",
+    "tasks_count": 2,
+    "tasks_error": 0,
+    "tasks": [
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 18,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "uk",
+       "keywords": [
+        "коляска cybex priam",
+        "коляска  cybex priam",
+        "cybex priam коляска",
+        "коляска cybex priam купити",
+        "cybex priam ціна",
+        "візок cybex priam 2 в 1",
+        "коляска пріам купити",
+        "cybex priam чи mios",
+        "як скласти cybex priam",
+        "cybex priam люлька",
+        "cybex priam rose gold рама",
+        "cybex priam дощовик",
+        "cybex priam колір хакі",
+        "коляска cybex mios",
+        "прогулянкова коляска",
+        "коляска cybex",
+        "коляска anex",
+        "cybex priam ремонт",
+        "автокрісло 0-13"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "коляска cybex priam",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 320,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 320
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 320
+         }
+        ]
+       },
+       {
+        "keyword": "коляска  cybex priam",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 320,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 320
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 320
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam коляска",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 320,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 320
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 320
+         }
+        ]
+       },
+       {
+        "keyword": "коляска cybex priam купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 140,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 140
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 140
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam ціна",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 90,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 90
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 90
+         }
+        ]
+       },
+       {
+        "keyword": "візок cybex priam 2 в 1",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 40,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 40
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 40
+         }
+        ]
+       },
+       {
+        "keyword": "коляска пріам купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 20,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 20
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 20
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam чи mios",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 30,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 30
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 30
+         }
+        ]
+       },
+       {
+        "keyword": "як скласти cybex priam",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 50,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 50
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 50
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam люлька",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "cybex priam дощовик",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 0,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 0
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 0
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam колір хакі",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 5,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 5
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 5
+         }
+        ]
+       },
+       {
+        "keyword": "коляска cybex mios",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 480,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 480
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 480
+         }
+        ]
+       },
+       {
+        "keyword": "прогулянкова коляска",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 5400,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 5400
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 5400
+         }
+        ]
+       },
+       {
+        "keyword": "коляска cybex",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 1900,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 1900
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 1900
+         }
+        ]
+       },
+       {
+        "keyword": "коляска anex",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 880,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 880
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 880
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam ремонт",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "автокрісло 0-13",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 720,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 720
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 720
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 8,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "ru",
+       "keywords": [
+        "коляска cybex priam",
+        "коляска cybex priam купить",
+        "cybex priam отзывы",
+        "cybex priam или bugaboo fox",
+        "сайбекс приам",
+        "cybex priam каляска",
+        "cybex priam запчасти",
+        "cybex priam olx"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "коляска cybex priam",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 260,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 260
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 260
+         }
+        ]
+       },
+       {
+        "keyword": "коляска cybex priam купить",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 170,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 170
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 170
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam отзывы",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 70,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 70
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 70
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam или bugaboo fox",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 10,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 10
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 10
+         }
+        ]
+       },
+       {
+        "keyword": "сайбекс приам",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 30,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 30
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 30
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam каляска",
+        "spell": "cybex priam коляска",
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 260,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 260
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 260
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam запчасти",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 20,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 20
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 20
+         }
+        ]
+       },
+       {
+        "keyword": "cybex priam olx",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 40,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 40
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 40
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "new_model",
+   "name": "Коляска Joolz Aer 2",
+   "case": "new_model",
+   "types": [
+    "коляска",
+    "візок"
+   ],
+   "brands": [
+    "Joolz"
+   ],
+   "models": [
+    "Aer2",
+    "Аер 2"
+   ],
+   "other_brands": [
+    "Anex",
+    "Cybex",
+    "Bugaboo"
+   ],
+   "other_models": [
+    "Hub",
+    "Day",
+    "Geo"
+   ],
+   "other_variant_values": [],
+   "taken_phrases": [],
+   "candidates": [
+    {
+     "phrase": "коляска joolz aer2",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer 2",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer2 купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer 2 ціна",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer2 вага",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "як скласти joolz aer2",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "легка коляска для літака",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "joolz hub",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "коляска joolz aer2",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer2 купить",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "joolz aer2 отзывы",
+     "language": "ru",
+     "source": "autocomplete"
+    }
+   ],
+   "demand": {
+    "status_code": 20000,
+    "status_message": "Ok.",
+    "tasks_count": 1,
+    "tasks_error": 0,
+    "tasks": [
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 7,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "uk",
+       "keywords": [
+        "коляска joolz aer2",
+        "joolz aer 2",
+        "joolz aer2 купити",
+        "joolz aer 2 ціна",
+        "joolz aer2 вага",
+        "як скласти joolz aer2",
+        "легка коляска для літака",
+        "joolz hub"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "коляска joolz aer2",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "joolz aer 2",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "joolz aer2 купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "joolz aer2 вага",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "як скласти joolz aer2",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       },
+       {
+        "keyword": "легка коляска для літака",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 210,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 210
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 210
+         }
+        ]
+       },
+       {
+        "keyword": "joolz hub",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 90,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 90
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 90
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "variant",
+   "name": "Автокрісло Cybex Sirona, чорне",
+   "case": "variant",
+   "types": [
+    "автокрісло",
+    "автокресло"
+   ],
+   "brands": [
+    "Cybex"
+   ],
+   "models": [
+    "Sirona",
+    "Сірона"
+   ],
+   "other_brands": [
+    "Maxi-Cosi",
+    "Britax"
+   ],
+   "other_models": [
+    "Solution",
+    "Pallas"
+   ],
+   "other_variant_values": [
+    "бежеве",
+    "бежевое",
+    "синє",
+    "синее"
+   ],
+   "taken_phrases": [
+    {
+     "phrase": "автокрісло cybex sirona",
+     "product": "Автокрісло Cybex Sirona, бежеве",
+     "relation": "variant"
+    }
+   ],
+   "candidates": [
+    {
+     "phrase": "автокрісло cybex sirona",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex sirona купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex sirona чорне",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "автокрісло cybex sirona бежеве",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex sirona синє",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "автокрісло britax",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "cybex sirona чи pallas",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "як встановити cybex sirona",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "автокресло cybex sirona",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex sirona цена",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "cybex sirona краш тест",
+     "language": "ru",
+     "source": "competitors"
+    }
+   ],
+   "demand": {
+    "status_code": 20000,
+    "status_message": "Ok.",
+    "tasks_count": 2,
+    "tasks_error": 0,
+    "tasks": [
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 8,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "uk",
+       "keywords": [
+        "автокрісло cybex sirona",
+        "cybex sirona купити",
+        "cybex sirona чорне",
+        "автокрісло cybex sirona бежеве",
+        "cybex sirona синє",
+        "автокрісло britax",
+        "cybex sirona чи pallas",
+        "як встановити cybex sirona"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "автокрісло cybex sirona",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 590,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 590
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 590
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 210,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 210
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 210
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona чорне",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 20,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 20
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 20
+         }
+        ]
+       },
+       {
+        "keyword": "автокрісло cybex sirona бежеве",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 30,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 30
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 30
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona синє",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 0,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 0
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 0
+         }
+        ]
+       },
+       {
+        "keyword": "автокрісло britax",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 390,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 390
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 390
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona чи pallas",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 10,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 10
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 10
+         }
+        ]
+       },
+       {
+        "keyword": "як встановити cybex sirona",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 70,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 70
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 70
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 3,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "ru",
+       "keywords": [
+        "автокресло cybex sirona",
+        "cybex sirona цена",
+        "cybex sirona краш тест"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "автокресло cybex sirona",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 480,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 480
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 480
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona цена",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 110,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 110
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 110
+         }
+        ]
+       },
+       {
+        "keyword": "cybex sirona краш тест",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": null,
+        "competition_index": null,
+        "search_volume": null,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": null
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "no_brand",
+   "name": "Дерев'яний стільчик для годування",
+   "case": "no_brand",
+   "types": [
+    "стільчик для годування",
+    "стілець для годування",
+    "стульчик для кормления"
+   ],
+   "brands": [],
+   "models": [],
+   "other_brands": [
+    "Stokke",
+    "Chicco"
+   ],
+   "other_models": [],
+   "other_variant_values": [],
+   "taken_phrases": [
+    {
+     "phrase": "стільчик для годування",
+     "product": "Стільчики для годування",
+     "relation": "category"
+    }
+   ],
+   "candidates": [
+    {
+     "phrase": "стільчик для годування",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "дерев'яний стільчик для годування",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "дерев’яний стільчик для годування",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "стільчик для годування дерев'яний купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "стільчик для годування stokke",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "який стільчик для годування кращий",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "скатертина на стіл",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "стільчик для годування б/у",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "деревянный стульчик для кормления",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "стульчик для кормления купить",
+     "language": "ru",
+     "source": "autocomplete"
+    }
+   ],
+   "demand": {
+    "status_code": 20000,
+    "status_message": "Ok.",
+    "tasks_count": 2,
+    "tasks_error": 1,
+    "tasks": [
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 8,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "uk",
+       "keywords": [
+        "стільчик для годування",
+        "дерев'яний стільчик для годування",
+        "дерев’яний стільчик для годування",
+        "стільчик для годування дерев'яний купити",
+        "стільчик для годування stokke",
+        "який стільчик для годування кращий",
+        "скатертина на стіл",
+        "стільчик для годування б/у"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "стільчик для годування",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 6600,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 6600
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 6600
+         }
+        ]
+       },
+       {
+        "keyword": "дерев'яний стільчик для годування",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 390,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 390
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 390
+         }
+        ]
+       },
+       {
+        "keyword": "дерев’яний стільчик для годування",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 390,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 390
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 390
+         }
+        ]
+       },
+       {
+        "keyword": "стільчик для годування дерев'яний купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 50,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 50
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 50
+         }
+        ]
+       },
+       {
+        "keyword": "стільчик для годування stokke",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 320,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 320
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 320
+         }
+        ]
+       },
+       {
+        "keyword": "який стільчик для годування кращий",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 140,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 140
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 140
+         }
+        ]
+       },
+       {
+        "keyword": "скатертина на стіл",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 1300,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 1300
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 1300
+         }
+        ]
+       },
+       {
+        "keyword": "стільчик для годування б/у",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 110,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 110
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 110
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "demo",
+      "status_code": 40202,
+      "status_message": "Rate limit per minute exceeded.",
+      "result_count": 0,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "ru",
+       "keywords": [
+        "деревянный стульчик для кормления",
+        "стульчик для кормления купить"
+       ]
+      },
+      "result": null
+     }
+    ]
+   }
+  },
+  {
+   "key": "other_category",
+   "name": "Кавоварка Philips LatteGo",
+   "case": "other_category",
+   "types": [
+    "кавоварка",
+    "кавомашина",
+    "кофеварка",
+    "кофемашина"
+   ],
+   "brands": [
+    "Philips"
+   ],
+   "models": [
+    "LatteGo"
+   ],
+   "other_brands": [
+    "DeLonghi",
+    "Krups"
+   ],
+   "other_models": [
+    "Saeco"
+   ],
+   "other_variant_values": [],
+   "taken_phrases": [],
+   "candidates": [
+    {
+     "phrase": "кавомашина philips lattego",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "philips lattego купити",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "philips lattego ціна",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "кавомашина delonghi",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "кавомашина",
+     "language": "uk",
+     "source": "competitors"
+    },
+    {
+     "phrase": "як почистити philips lattego",
+     "language": "uk",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "кофемашина philips lattego",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "philips lattego отзывы",
+     "language": "ru",
+     "source": "autocomplete"
+    },
+    {
+     "phrase": "ремонт кофемашин philips",
+     "language": "ru",
+     "source": "competitors"
+    }
+   ],
+   "demand": {
+    "status_code": 20000,
+    "status_message": "Ok.",
+    "tasks_count": 2,
+    "tasks_error": 0,
+    "tasks": [
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 6,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "uk",
+       "keywords": [
+        "кавомашина philips lattego",
+        "philips lattego купити",
+        "philips lattego ціна",
+        "кавомашина delonghi",
+        "кавомашина",
+        "як почистити philips lattego"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "кавомашина philips lattego",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 880,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 880
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 880
+         }
+        ]
+       },
+       {
+        "keyword": "philips lattego купити",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 170,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 170
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 170
+         }
+        ]
+       },
+       {
+        "keyword": "philips lattego ціна",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 90,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 90
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 90
+         }
+        ]
+       },
+       {
+        "keyword": "кавомашина delonghi",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 2400,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 2400
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 2400
+         }
+        ]
+       },
+       {
+        "keyword": "кавомашина",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 9900,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 9900
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 9900
+         }
+        ]
+       },
+       {
+        "keyword": "як почистити philips lattego",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "uk",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 110,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 110
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 110
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "demo",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result_count": 3,
+      "data": {
+       "api": "keywords_data",
+       "function": "search_volume",
+       "se": "google_ads",
+       "location_code": 2804,
+       "language_code": "ru",
+       "keywords": [
+        "кофемашина philips lattego",
+        "philips lattego отзывы",
+        "ремонт кофемашин philips"
+       ]
+      },
+      "result": [
+       {
+        "keyword": "кофемашина philips lattego",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 720,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 720
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 720
+         }
+        ]
+       },
+       {
+        "keyword": "philips lattego отзывы",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 50,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 50
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 50
+         }
+        ]
+       },
+       {
+        "keyword": "ремонт кофемашин philips",
+        "spell": null,
+        "location_code": 2804,
+        "language_code": "ru",
+        "search_partners": false,
+        "competition": "HIGH",
+        "competition_index": 80,
+        "search_volume": 90,
+        "low_top_of_page_bid": null,
+        "high_top_of_page_bid": null,
+        "cpc": null,
+        "monthly_searches": [
+         {
+          "year": 2026,
+          "month": 11,
+          "search_volume": 90
+         },
+         {
+          "year": 2026,
+          "month": 10,
+          "search_volume": 90
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}
