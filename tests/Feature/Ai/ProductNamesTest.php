@@ -457,6 +457,13 @@ final class ProductNamesTest extends AiTestCase
             array_map(static fn (NameResult $variant): string => $variant->names['uk'], $result->variants),
         );
         $this->assertNotContains('no_field', self::problems($result));
+
+        $third = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'sku' => 'V-3']);
+        $this->fill($third, 'c_ram', 16);
+        $result = (new NameComposer($settings))->compose(app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]);
+        $this->assertSame('Коляска Cybex Priam', $result->names['uk'], 'One variant has no weight.');
+        $this->assertCount(3, $result->variants);
+        $this->assertArrayHasKey('c_weight', app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]->axes);
     }
 
     #[Test]
@@ -477,6 +484,10 @@ final class ProductNamesTest extends AiTestCase
         $this->assertSame('Коляска Cybex Priam Аполло Леопард «восьминіг», 92/98', $result->names['uk'], 'A word with a field that has no place in the rule is not lost.');
         $this->assertSame('Cybex Kinderwagen Priam Аполло Leopard „Oktopus“, 92/98', $result->names['de']);
         $this->assertSame(['Немає в наявності', 'НОВИНКА'], $result->facts->removed);
+
+        $waiting = $this->compose(new NameProduct('1', 'Коляска Priam Cotton', 'Cybex', 'Priam'), ['values' => [$word('Cotton')]]);
+        $this->assertNull($waiting->names['de'], 'A word to translate is not copied, even in Latin letters.');
+        $this->assertContains('words_untranslated', self::problems($waiting));
 
         $order = ['type', 'brand', 'extra', 'field:pattern', 'tail'];
         $placed = $this->compose($product, [...$settings, 'blocks' => array_fill_keys(NameSettings::languages(), $order)]);

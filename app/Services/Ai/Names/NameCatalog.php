@@ -116,7 +116,9 @@ final class NameCatalog
     {
         $colors = array_intersect_key($colors, $variants->keyBy('id')->all());
         $common = $product->fields;
-        $axes = count(array_unique($colors)) > 1 ? ['color' => array_values(array_unique($colors))] : [];
+        // A value that some variants lack is not common to them.
+        $differ = static fn (array $texts): bool => $texts !== [] && (count(array_unique($texts)) > 1 || count($texts) < $variants->count());
+        $axes = $differ($colors) ? ['color' => array_values(array_unique($colors))] : [];
         $byCode = [];
         foreach ($variants as $variant) {
             foreach ($fields[$variant->id] ?? [] as $code => $field) {
@@ -124,9 +126,13 @@ final class NameCatalog
             }
         }
         foreach ($byCode as $code => $values) {
-            $texts = array_values(array_unique(array_map(static fn (NameField $field): string => $field->text, $values)));
-            if (count($texts) > 1) {
-                $axes[$code] = $texts;
+            if (isset($product->fields[$code])) {
+                $values += array_fill_keys($variants->modelKeys(), $product->fields[$code]);
+            }
+            $texts = array_map(static fn (NameField $field): string => $field->text, $values);
+            if ($differ($texts)) {
+                $axes[$code] = array_values(array_unique($texts));
+                $byCode[$code] = $values;
                 unset($common[$code]);
             } else {
                 $common[$code] = reset($values);
@@ -141,7 +147,7 @@ final class NameCatalog
             // A stored name belongs to the product.
             'values' => [],
             'source' => $product->original(),
-            'fields' => [...$common, ...array_intersect_key($fields[$variant->id] ?? [], $axes)],
+            'fields' => [...$common, ...array_filter(array_map(static fn (array $values): ?NameField => $values[$variant->id] ?? null, array_intersect_key($byCode, $axes)))],
             'axes' => $axes,
             'isVariant' => true,
         ]))->values()->all();

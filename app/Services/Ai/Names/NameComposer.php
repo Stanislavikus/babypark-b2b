@@ -45,7 +45,7 @@ final class NameComposer
         $brand = filled($product->brand) ? $product->brand : $facts->brand;
         $model = filled($product->model) ? $product->model : $facts->model;
         // Several colours belong to variants, not to the name of the whole product.
-        $severalColors = count($product->colors) > 1;
+        $severalColors = (! $product->isVariant && isset($product->axes['color'])) || count($product->colors) > 1;
         $label = count($product->colors) === 1 ? $product->colors[0] : null;
         $fieldColor = $label === null ? null : $this->parser->color($label);
         // The colour field takes part only when the shop says it can be relied on, or when it tells one variant from another.
@@ -290,9 +290,10 @@ final class NameComposer
             return $value->texts[$locale];
         }
         $row = $this->values->row($value->text);
-        $texts = $row === null ? [] : self::rowTexts($row, $value->text);
+        // A word of the dictionary waits for its translation, whatever letters it is written in.
+        $texts = $row === null ? self::ownTexts($value->text) : self::rowTexts($row, $value->text);
 
-        return $texts[$locale] ?? self::ownTexts($value->text)[$locale] ?? null;
+        return $texts[$locale] ?? null;
     }
 
     private static function isCyrillic(string $text): bool
