@@ -402,14 +402,36 @@ class Stage30LiveSafetyDocumentationContractTest extends TestCase
     }
 
     #[Test]
+    public function magento_create_is_documented_once_and_keeps_its_protections(): void
+    {
+        $section = (string) preg_replace('/\s+/', ' ', $this->stage30ContractSection());
+
+        $this->assertStringContainsString('**updates linked Products and creates missing ones**', $section);
+        $this->assertStringContainsString('**Superseded — LINK/UPDATE-ONLY freeze (2026-09-14):**', $section);
+        $this->assertStringNotContainsString('V1 is **LINK/UPDATE-ONLY**', $section);
+
+        foreach ([
+            'a fresh bounded Product GET must prove that the SKU is missing',
+            'is never adopted, updated or recreated by SKU',
+            'exactly one Product POST, no blind PUT, no automatic retry after an ambiguous answer',
+            'a reconciliation GET must prove the controlled state before the `platform_created` link is stored',
+            'never replaces merchant confirmation of a pre-existing remote Product',
+        ] as $protection) {
+            $this->assertStringContainsString($protection, $section);
+        }
+    }
+
+    #[Test]
     public function ux_contract_documents_merchant_first_live_section(): void
     {
         $content = File::get(base_path('docs/CONNECTOR_INTEGRATION_UX_CONTRACT.md'));
 
         $this->assertStringContainsString('## 17. Merchant First-Live UX (Resolved — Stage 3-0)', $content);
         $this->assertStringContainsString('ManageAdobeProductsExportPreview', $content);
-        $this->assertStringContainsString("Оновити пов'язані товари в Adobe Commerce?", $content);
-        $this->assertStringContainsString('Products / Export / Live V1 is **LINK/UPDATE-ONLY**', $content);
+        $this->assertStringContainsString('Передати товари в Adobe Commerce?', $content);
+        $this->assertStringContainsString('**updates linked Products and creates missing', $content);
+        $this->assertStringNotContainsString('is **LINK/UPDATE-ONLY**', $content);
+        $this->assertStringContainsString('without a confirmed link is never overwritten', $content);
         $this->assertStringContainsString('ConnectorSyncOperationSupport(Products, Export, Live) === true', $content);
         $this->assertStringContainsString('No merchant surface may bypass `ConnectorSyncOperationSupport`', $content);
         $this->assertStringContainsString('bounded truthful support flip completed on 2026-09-19', $content);

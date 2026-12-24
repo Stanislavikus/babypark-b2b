@@ -34,7 +34,7 @@ class Stage3ER1ImplementationTruthDocumentationTest extends TestCase
             $content,
         );
         $this->assertStringContainsString(
-            'Product CREATE remains unsupported',
+            'Product CREATE is supported since 2026-09-24 (Simple) and 2026-09-25 (bounded Configurable)',
             $content,
         );
     }

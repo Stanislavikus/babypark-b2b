@@ -7454,7 +7454,7 @@ Independently reviewable after 2A architecture is established.
 > **Historical implementation-status block.** The Stage 3A–3E status text below
 > records the pre-certification sequence. Current public support truth is defined
 > later by **Live support truth [Resolved — 2026-09-19]**: Products/Export/Live =
-> true, Products/Import/Live = false, Product CREATE unsupported.
+> true, Products/Import/Live = false, Product CREATE = true since 2026-09-24/25.
 
 **Stage 3-0 — Live Safety, Identity & First-Live Contract** — **Done (docs contract)**
 
@@ -8909,28 +8909,34 @@ state. Do not implement one shared mutating `execute(..., dryRun=true)` path.
 
 ##### Create / update / reconciliation
 
-**Resolved — Magento V1 capability freeze (2026-09-14):** Adobe Commerce
-Products / Export / Live V1 is **LINK/UPDATE-ONLY**. A consequential Product write
-requires an already-existing Magento Product plus trusted `ExternalRecordLink` /
-ENTITY TRUST for that exact logical remote entity. V1 performs **no Product
-POST/create**, no blind PUT, no automatic adoption, and no connector-created Product
-provenance. A local Product for which no existing remote Magento Product can be
-safely established is **not executable in Magento V1**; the merchant must first
-create/establish the Product in Magento and then complete the normal link review.
+**Resolved — Magento V1 write capability (2026-09-14, extended 2026-09-24 and 2026-09-25):**
+Adobe Commerce Products / Export / Live V1 **updates linked Products and creates missing ones**
+on the standard moduleless path:
 
-CREATE is not a hidden fallback and is not implied by the word "Export". Any future
-Magento Product CREATE capability is a separate version/capability decision that
-requires a new Stop-and-Amend, create-specific ambiguity/idempotency/concurrency
-contract, and real-target certification. Do not add `SystemConfirmedViaCreate` (or
-equivalent provenance) to V1.
+- **Linked UPDATE** — an existing Magento Product is changed only through a trusted
+  `ExternalRecordLink` / ENTITY TRUST for that exact logical remote entity.
+- **Simple Product CREATE** — real-target verified 2026-09-24
+  (`magento_v1_simple_create_certification_2026_09_24.json`).
+- **Configurable-family CREATE/resume** — bounded, real-target verified 2026-09-25
+  (`magento_v1_configurable_create_certification_2026_09_25.json`).
 
-**Historical [Resolved] no-link create (invalidated):** the prior contract assumed
-GET known-missing + POST + reconciliation could prove create ownership. Magento
-primary-source research and Security/Concurrency arbitration showed that stock
-Product save semantics plus SKU/concurrency behavior do not provide the atomic
-create-only identity proof required by this project. The exact-SKU postcondition and
-entity-bound safeguards remain load-bearing for linked UPDATE; they do not resurrect
-no-link CREATE.
+Protections that apply to every CREATE and are not weakened by this capability:
+
+- a fresh bounded Product GET must prove that the SKU is missing;
+- an existing remote Product without trusted correspondence is never adopted, updated or
+  recreated by SKU: the flow stops for link review;
+- exactly one Product POST, no blind PUT, no automatic retry after an ambiguous answer;
+- the response must return the exact SKU and a logical `entity_id`, and a reconciliation GET
+  must prove the controlled state before the `platform_created` link is stored;
+- `platform_created` never replaces merchant confirmation of a pre-existing remote Product;
+- a Product deleted in Magento is not recreated automatically (E13a, E13b);
+- CREATE covers Products only. Magento categories and attributes are not created by this path.
+
+**Superseded — LINK/UPDATE-ONLY freeze (2026-09-14):** V1 originally performed no Product
+CREATE, because stock Product save semantics and SKU concurrency gave no atomic create-only
+proof. The Stop-and-Amend required for CREATE was done on 2026-09-24/25 with the bounded
+protocol and certifications above. The reasoning stays valid as the reason for the
+protections; the ban itself is no longer in force.
 
 **Link-first (frozen):** merchant-confirmed linking establishes ENTITY TRUST with
 fresh entity-bound read during confirmation, informed confirmation, and persisted
@@ -8952,16 +8958,16 @@ semantics to writes.
 
 ##### Configurable Product execution
 
-Adobe V1 must support normal platform configurable/multi-variant Product **only
-for an already-existing linked Magento family**. Current Preview operation ordering
-is **not** frozen as Live ordering. Every participating parent/child Product identity
-required for a consequential V1 mutation must be established under the Stage 3E
-link-first contract; V1 must not create a missing parent or missing child as a
-fallback. Expected dependency shape is therefore: resolve/verify trusted child
-identities → update linked child simple records → resolve/verify the trusted existing
-parent → update the linked parent → ensure only certified configurable option/link
-mutations → verify/reconcile as required. Missing/ambiguous family identity fails
-closed into per-item link/remediation state. Real Adobe validation is required for
+Adobe V1 supports normal platform configurable/multi-variant Products, both for an
+already-existing linked Magento family and, since 2026-09-25, through the bounded
+moduleless CREATE/resume path for a missing parent or missing children. Current Preview
+operation ordering is **not** frozen as Live ordering. Expected dependency shape:
+resolve/verify trusted child identities → update linked or create missing child simple
+records → resolve/verify the trusted existing parent or create the missing one → ensure
+only certified configurable option/link mutations → verify/reconcile as required. A
+participant that exists in Magento without trusted correspondence, or whose identity is
+ambiguous, fails closed into per-item link/remediation state and is never replaced by a
+CREATE. Real Adobe validation is required for
 final command order. No Adobe bulk/async write transport in V1 — synchronous Adobe
 transport through the existing connector queue runtime.
 

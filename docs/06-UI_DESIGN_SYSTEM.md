@@ -2054,7 +2054,8 @@ Contract (Resolved — Stage 3-0)**; `docs/CONNECTOR_INTEGRATION_UX_CONTRACT.md`
 **Current status [Resolved — 2026-09-19]:** the bounded Stage 3E real-target
 certification and truthful support flip are complete for standard moduleless
 Magento V1. Products / Export / Live is **true**; Products / Import / Live remains
-**false**; Product CREATE remains unsupported. Historical Stage 3D-2 shipped the
+**false**; Product CREATE is supported since 2026-09-24 (Simple) and 2026-09-25 (bounded
+Configurable). Historical Stage 3D-2 shipped the
 merchant Live UI/read model while support was false and kept consequential action
 non-actionable until that completed Stage 3E flip.
 
@@ -2074,11 +2075,11 @@ Summary rules for first-Live UI on `ManageAdobeProductsExportPreview`:
   non-actionable; current exposure still never bypasses
   `ConnectorSyncOperationSupport`.
 - **Separate authority** — `run_sync_preview` never implies `run_sync_live`.
-- **Magento V1 is link/update-only** — consequential V1 Live mutates only already-existing, trusted-linked Magento Products; never imply that a missing remote Product will be created. Future CREATE is a separate capability/version decision.
+- **Magento V1 updates and creates** — Live changes trusted-linked Magento Products and creates Products proven missing there (Simple since 2026-09-24, bounded Configurable since 2026-09-25). Supersedes the link/update-only rule of 2026-09-14. Never adopt an existing remote Product by SKU.
 - **Target context** — before confirmation, show the merchant-facing Magento account plus configured store/store-view context in approved vocabulary; an account-scoped link must never look global.
-- **Honest confirmation** — merchant copy must state this is a real external **update** of linked Products and Product data/identity will be re-checked immediately before write. Preview summary is guidance, not a frozen Live payload.
-- **Scope counts** — confirmation shows currently eligible linked updates plus blocked/identity-review counts; do not invent CREATE intent/counts for V1.
-- **Blocked Products** — explain that Products still not ready during the fresh Live check will not be changed externally. If the remote Product does not exist, explain that V1 cannot create it.
+- **Honest confirmation** — merchant copy must state this is a real external change of Products in the store and Product data/identity will be re-checked immediately before write. Preview summary is guidance, not a frozen Live payload.
+- **Scope counts** — confirmation shows currently eligible Products plus blocked/identity-review counts; do not show a mutation the runtime does not perform.
+- **Blocked Products** — explain that Products still not ready during the fresh Live check will not be changed externally. A remote Product with the same SKU but no confirmed link is never overwritten: explain that the link needs review.
 - **Running state** — honest queued/running; optional processed Product count from
   persisted outcomes; no fake percentage progress bar.
 - **Completed vocabulary** — *Синхронізовано* / *Не передано* / *Частково
@@ -2118,16 +2119,16 @@ Progressive-disclosure rules:
   task list;
 - configuration/data remediation comes first in the causal journey; identity review
   cannot make a Preview-blocked Product ready;
-- if no safe existing Magento Product can be confirmed, tell the merchant that V1
-  updates existing linked Products only and cannot create the missing Product.
+- a Product proven missing in Magento is created when its create checks pass; a Product that
+  exists there without a confirmed link waits for the merchant's review.
 
 Magento V1 page composition should therefore read as one causal flow: Preview totals
 → aggregated setup blockers → item-specific Product/Variant/Pricing problems →
 actionable identity exceptions (only when Live support is truthful/relevant) → Live
-update action/result. Do not render the historical Preview table and Entity Trust
-table as two equally prominent merchant task queues. V1 action headings use update
-semantics (*Оновлення товарів у Magento*), not generic transfer wording that implies
-CREATE support.
+transfer action/result. Do not render the historical Preview table and Entity Trust
+table as two equally prominent merchant task queues. Action
+headings use transfer wording (*Передати в Magento*), because the action both updates
+and creates Products.
 
 Summary rules for unlinked or trust-insufficient Products in the Live surface:
 
