@@ -15,6 +15,14 @@ for a non-technical user to operate without special training.
 
 ---
 
+## CAPABILITIES.md and DECISIONS.md
+
+Read both first. `CAPABILITIES.md` lists what the platform already has: screens, services, data, state and the decision behind
+each. `DECISIONS.md` lists what the owner approved, proposed or replaced, and links to the full texts described below.
+They are indexes: details stay in the linked documents.
+
+---
+
 ## 00-WHY.md
 
 Explains why the platform exists.
