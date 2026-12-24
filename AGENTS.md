@@ -33,6 +33,7 @@ checked in one line and go on.
   a manual step.
 - Data of one company is never visible to another.
 - Values corrected by a person are not overwritten by a machine.
+- Reports to the owner are short: the result, what is needed from them, a link (ADR-098). Details stay in documents.
 - Paid AI requests go only through `App\Services\Ai\AiGateway` and need the owner's permission.
 
 ## In the same pull request

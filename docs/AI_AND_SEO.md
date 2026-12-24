@@ -10,7 +10,7 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
 | Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
-| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Not built: no field definitions, no transfer |
+| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Not built: field definitions and transfer |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
 
