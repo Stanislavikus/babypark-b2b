@@ -97,11 +97,11 @@ If a file is missing, inaccessible, outdated, or inconsistent with the task, the
 
 ---
 
-## Reuse Gate [Proposed, 2026-12-24]
+## Reuse Gate [Resolved, 2026-12-24]
 
 It applies to concepts and mock-ups as well as to code, because a parallel system starts in a concept.
 
-1. Every proposal begins with the table "Need / Already there / Reuse, extend, replace or new / Why" from `AGENTS.md`, filled from
+1. Every proposal begins with the IDs of the capabilities and decisions it is about, then the table "Need / Already there / Reuse, extend, replace or new / Why" from `AGENTS.md`, filled from
    `CAPABILITIES.md` and checked in code. Without it the proposal is returned, not discussed. A small fix inside one existing
    capability only names the row that was checked.
 2. "Replace" names the approved decision it changes, the benefit, the cost, what happens to saved data and what is removed. A better

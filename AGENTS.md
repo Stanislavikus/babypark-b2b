@@ -9,10 +9,12 @@ Working branch: `develop`. Labels of the interface are Ukrainian.
 
 ## Before any concept, mock-up, task or code
 
-1. Open `docs/CAPABILITIES.md`: everything the platform already has, one row per capability.
+1. Open `docs/CAPABILITIES.md`: everything the platform already has, one row per capability,
+   and "Current work": what is unfinished, what comes next and what is not allowed yet.
 2. Open the decision linked in each row you touch (`docs/DECISIONS.md` lists them all), and the code named there. The code shows
    what runs, the decision shows what was approved. When they differ, say so with the file and line; do not pick one silently.
-3. Start the proposal with this table. A proposal without it is not ready to be shown to the owner:
+3. The first line of any research, concept or task names the IDs it is about, for example `CH-001, ADR-026`, or says
+   "no existing ID" and which rows were checked. Then comes this table. A proposal without it is not ready to be shown to the owner:
 
    | Need | Already there (row, screen, class) | Reuse / extend / replace / new | Why |
    |---|---|---|---|
@@ -36,9 +38,10 @@ checked in one line and go on.
 ## In the same pull request
 
 - A new screen, model or service folder: add or extend its row in `docs/CAPABILITIES.md`. The test suite fails without it.
+- An unfinished thing that got finished, approved or started: update "Current work" in `docs/CAPABILITIES.md`.
 - A new or changed decision of the owner: write it in `docs/DECISIONS.md` and in the document linked there, with the date, and mark
   the one it replaces as superseded. A decision found only in a chat or a project file is still in force: write it down, do not
-  design it again. This repository is public, so write the rule and not the conversation, prices or names of suppliers.
+  design it again. An opinion of a model or a developer is `proposed`, never `approved`. This repository is public, so write the rule and not the conversation, prices or names of suppliers.
 - Work that somebody else can continue: what is done, what is left and why is in the pull request, not only in the chat.
 - Tests that were really run, with their output. Never merge into `develop` without the owner's OK.
 
