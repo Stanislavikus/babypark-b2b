@@ -248,6 +248,10 @@ final class NameComposer
         $fields = array_map(static fn (NameField $field): array => [$field], $product->fields);
         $extra = array_map(static fn (string $word): NameField => self::freeWord($word), $facts->extra);
         foreach ($facts->values as $row) {
+            // The supplier name speaks of one variant: it says nothing about a value that differs between them.
+            if (isset($product->axes[$row['field']]) || isset($product->differing[$row['field']])) {
+                continue;
+            }
             $field = new NameField($row['found'], self::rowTexts($row, $row['found']));
             if ($row['field'] !== '' && in_array(AiNameBlock::FIELD.$row['field'], $used, true)) {
                 // A field filled in the product is more exact than a word of the name.

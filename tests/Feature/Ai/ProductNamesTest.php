@@ -485,6 +485,26 @@ final class ProductNamesTest extends AiTestCase
     }
 
     #[Test]
+    public function a_word_of_the_supplier_does_not_bring_back_a_value_that_differs(): void
+    {
+        $settings = [
+            'blocks' => array_fill_keys(NameSettings::languages(), ['type', 'brand', 'model', 'field:c_material', 'extra']),
+            'values' => [[...NameSettings::newWord('бавовна'), 'words' => array_fill_keys(NameSettings::languages(), 'бавовна'), 'also' => 'бавовняна', 'field' => 'c_material']],
+        ];
+        $values = ['c_material' => ['Бавовна', 'Поліестер']];
+        $name = 'Коляска Priam бавовняна';
+
+        $this->assertSame('Коляска Cybex Priam, бавовна', $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam'), $settings)->names['uk']);
+        $common = $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', differing: $values), $settings);
+        $this->assertSame('Коляска Cybex Priam', $common->names['uk']);
+        $this->assertContains('field_differs', self::problems($common));
+
+        $variant = $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', axes: $values, isVariant: true), $settings);
+        $this->assertNull($variant->names['uk'], 'The word is not the value of this variant.');
+        $this->assertContains('no_field', self::problems($variant));
+    }
+
+    #[Test]
     public function words_of_the_shop_are_translated_kept_removed_or_put_into_a_field(): void
     {
         $word = static fn (string $uk, string $kind = 'translate', string $field = '', string $de = ''): array => [
