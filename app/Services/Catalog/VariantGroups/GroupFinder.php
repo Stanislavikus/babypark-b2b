@@ -112,8 +112,9 @@ final class GroupFinder
         if (count(array_filter($items, static fn (GroupItem $item): bool => $item->isGroup())) > 1) {
             $report(Problem::SeveralGroups);
         }
+        usort($problems, static fn (array $a, array $b): int => $b['problem']->needsDecision() <=> $a['problem']->needsDecision());
 
-        return new GroupProposal(self::fingerprint($items, $roles, $axes), $items, $common, $axes, array_values($problems), $fromSource);
+        return new GroupProposal(self::fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource);
     }
 
     /**
@@ -209,12 +210,15 @@ final class GroupFinder
         foreach (array_diff($codes, $axes) as $code) {
             $role = Role::tryFrom($byCode[$code] ?? '');
             $values = array_map(static fn (GroupItem $item): ?GroupValue => $item->values[$code] ?? null, $items);
-            if (in_array($role, [Role::Match, Role::Ignore], true) || count(array_unique(array_column(array_filter($values), 'key'))) < 2) {
+            // An empty field of a card is not a difference, but a word that only one of the names has is.
+            $isRead = array_any($values, static fn (?GroupValue $value): bool => $value?->from === VariantGroupTrust::Name);
+            $compared = array_map(static fn (?GroupValue $value): string => $value->key ?? '', $isRead ? $values : array_filter($values));
+            if (in_array($role, [Role::Match, Role::Ignore], true) || count(array_unique($compared)) < 2) {
                 continue;
             }
             $field = $this->fields[GroupSettings::fieldCode($code) ?? ''] ?? null;
             $problem = match (true) {
-                $field === null => $role === Role::Differ ? null : Problem::OutsideRule,
+                $field === null, $isRead => $role === Role::Differ ? null : Problem::OutsideRule,
                 $field->onVariant => null,
                 $role === Role::Differ => Problem::NotOnVariant,
                 default => Problem::SharedDiffers,

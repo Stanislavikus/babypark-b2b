@@ -108,6 +108,24 @@ final class VariantGroupsTest extends AiTestCase
     }
 
     #[Test]
+    public function a_difference_read_from_the_name_is_shown_until_the_rule_has_a_place_for_it(): void
+    {
+        $this->dictionary(['комбінезон'], fields: ['pattern' => ['леопард', 'мамонт']]);
+        foreach (['синій 80/86', 'леопард 92/98', 'мамонт 92/98'] as $name) {
+            $this->product('Комбінезон One '.$name, 'Alpha');
+        }
+
+        $problem = $this->problems($this->find()->proposals[0], VariantGroupProblem::OutsideRule)[0];
+        $this->assertSame(['field:pattern', '… / леопард / мамонт'], [$problem['code'], $problem['detail']]);
+
+        $roles = GroupSettings::withRole(GroupSettings::defaults()['roles'], 'field:pattern', VariantGroupRole::Choose);
+        [$group] = $this->find(['roles' => $roles])->proposals;
+        $this->assertSame([], $this->problems($group, VariantGroupProblem::OutsideRule));
+        $this->assertSame([], $this->problems($group, VariantGroupProblem::SameChoice));
+        $this->assertSame('Комбінезон Alpha One', $this->names($group)['common']);
+    }
+
+    #[Test]
     public function a_disagreement_between_the_card_and_the_name_is_always_shown(): void
     {
         $this->dictionary(['мікроскоп'], colors: ['шавлія']);
@@ -435,14 +453,19 @@ final class VariantGroupsTest extends AiTestCase
      * @param  list<string>  $types
      * @param  list<string>  $values
      * @param  list<string>  $colors
+     * @param  array<string, list<string>>  $fields  words that are values of a field
      * @return list<string> ids of the types
      */
-    private function dictionary(array $types, array $values = [], array $colors = []): array
+    private function dictionary(array $types, array $values = [], array $colors = [], array $fields = []): array
     {
         $words = static fn (array $words): array => array_map(static fn (string $word): array => [
             ...NameSettings::newWord($word), 'without_model' => true, 'words' => array_fill_keys(NameSettings::languages(), $word),
         ], $words);
-        $settings = ['types' => $words($types), 'values' => $words($values), 'colors' => [...NameSettings::defaults()['colors'], ...$words($colors)]];
+        $free = $words($values);
+        foreach ($fields as $code => $own) {
+            array_push($free, ...array_map(static fn (array $word): array => [...$word, 'field' => $code], $words($own)));
+        }
+        $settings = ['types' => $words($types), 'values' => $free, 'colors' => [...NameSettings::defaults()['colors'], ...$words($colors)]];
         $draft = ProcessVersions::of(NameSettings::class)->saveDraft($this->manager, $this->workspace, $settings);
         ProcessVersions::of(NameSettings::class)->activate($this->manager, $this->workspace, $draft->id);
 

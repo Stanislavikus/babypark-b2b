@@ -1916,7 +1916,7 @@
     "variant_groups.characteristic.type": "Вид товара",
     "variant_groups.characteristic.brand": "Бренд",
     "variant_groups.characteristic.model": "Модель",
-    "variant_groups.characteristic.words": "Слова словаря без поля",
+    "variant_groups.characteristic.words": "Серия или исполнение",
     "variant_groups.characteristic.color": "Цвет",
     "variant_groups.characteristic.size": "Размер или объём",
     "variant_groups.problem.value_conflict": "карточка и название противоречат друг другу",

@@ -1935,7 +1935,7 @@
     "variant_groups.characteristic.type": "Kind of product",
     "variant_groups.characteristic.brand": "Brand",
     "variant_groups.characteristic.model": "Model",
-    "variant_groups.characteristic.words": "Dictionary words without a field",
+    "variant_groups.characteristic.words": "Series or version",
     "variant_groups.characteristic.color": "Colour",
     "variant_groups.characteristic.size": "Size or volume",
     "variant_groups.problem.value_conflict": "the card and the name contradict each other",

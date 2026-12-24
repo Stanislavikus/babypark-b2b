@@ -2096,7 +2096,7 @@
     "variant_groups.characteristic.type": "Вид товару",
     "variant_groups.characteristic.brand": "Бренд",
     "variant_groups.characteristic.model": "Модель",
-    "variant_groups.characteristic.words": "Слова словника без поля",
+    "variant_groups.characteristic.words": "Серія або виконання",
     "variant_groups.characteristic.color": "Колір",
     "variant_groups.characteristic.size": "Розмір або обсяг",
     "variant_groups.problem.value_conflict": "картка і назва суперечать одна одній",

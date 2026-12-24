@@ -127,7 +127,7 @@ final readonly class GroupSettings implements ProcessSettings
     /** A brand or a kind of product alone would put the whole assortment of a brand into one product. */
     public static function isTooWide(array $roles): bool
     {
-        return array_diff(self::codes($roles, VariantGroupRole::Match), ['type', 'brand', 'words']) === [];
+        return array_diff(self::codes($roles, VariantGroupRole::Match), ['type', 'brand']) === [];
     }
 
     /**

@@ -74,7 +74,7 @@
                                     @php $value = $unit->values[$code] ?? null; @endphp
                                     <td class="{{ $cell }}">
                                         @if ($value === null)
-                                            <x-filament::badge class="w-fit" color="danger">{{ __('variant_groups.empty') }}</x-filament::badge>
+                                            <span class="whitespace-nowrap font-medium text-danger-600 dark:text-danger-400">{{ __('variant_groups.empty') }}</span>
                                         @else
                                             {{ $value->text }}
                                             <span class="block text-xs text-gray-600 dark:text-gray-400">{{ __('variant_groups.from.' . $value->from->value) }}</span>

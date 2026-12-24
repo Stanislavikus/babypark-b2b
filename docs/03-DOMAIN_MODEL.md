@@ -10237,6 +10237,24 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Open:** the platform sends names only for cards with `prep_state = prep`, so a new approved name of a prepared product never reaches Odoo, not even as a suggestion. The change needs the owner's approval.
 
+### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
+
+Separate cards of one model, as a source sends them, may become variants of one product. Stage 1 only proposes groups and
+shows them on «Каталог → Групи варіантів». It changes no product, link, name, Odoo record or channel.
+
+- Order of evidence: records the source itself calls variants of one product; a field with a ready group code, compared only
+  within its data source; the rule of the shop. Similar or composed names never make a group.
+- The rule gives a characteristic one of four roles: it identifies the common product, the buyer chooses by it, it may differ
+  between variants, or it is ignored. The rule is a versioned setting with a common part and own rules per kind of product.
+  Brand, model, series, colour and size have no special meaning in code.
+- A product without a value the rule needs is not grouped by itself.
+- A difference between values does not make a choice. For an existing product the choices are its declared
+  `ProductVariantAxis` rows. Combinations nobody has are never created.
+- A disagreement between the card and the supplier name is always shown, whichever of the two the shop trusts.
+- A declined proposal is kept by a fingerprint of its products, compared values and rule, and returns when any of them changes.
+
+Merging, archiving, ungrouping and writing names are **not** decided here; they need a separate approval.
+
 ### Price resolver priority
 
 **Resolved.**
