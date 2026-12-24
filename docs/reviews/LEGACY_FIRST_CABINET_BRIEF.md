@@ -136,7 +136,7 @@ Use category stock_display_threshold:
 
 Create app/Services/SyncService.php with methods:
 - syncProducts() — GET /api/v1/products
-- syncStocks() — GET /api/v1/stocks  
+- syncStocks() — GET /api/v1/stocks
 - syncPrices() — GET /api/v1/prices
 - syncContractors() — GET /api/v1/contractors
 - syncOrderStatuses() — GET /api/v1/orders/statuses
