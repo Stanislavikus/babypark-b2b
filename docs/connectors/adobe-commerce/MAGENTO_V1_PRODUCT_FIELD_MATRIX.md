@@ -28,7 +28,7 @@ manifest.
 - trusted Receive uses `AdobeProductDocumentReader` (stock `GET /V1/products/{sku}`)
   - trusted existing-family configurable children use the stock Simple GET→PUT→GET writer only when fresh Product GET proves media-role label materialization safety; otherwise they fail closed before PUT
   - no duplicate Product GET transport, OAuth signer, or request factory exists
-  - trusted stock `PUT /V1/products/{sku}` consequential writer is public for the certified merchant-confirmed Export Live V1 scope; Product CREATE remains unsupported and Import Live remains false
+  - trusted stock `PUT /V1/products/{sku}` consequential writer is public for the certified merchant-confirmed Export Live V1 scope; Product CREATE is supported since 2026-09-24 (Simple) and 2026-09-25 (bounded Configurable); Import Live remains false
 
 ## Source-derived coverage
 
