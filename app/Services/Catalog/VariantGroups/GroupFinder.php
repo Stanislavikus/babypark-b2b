@@ -121,7 +121,7 @@ final class GroupFinder
         }
         usort($problems, static fn (array $a, array $b): int => $b['problem']->needsDecision() <=> $a['problem']->needsDecision());
 
-        return new GroupProposal(self::fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource);
+        return new GroupProposal($this->fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource);
     }
 
     /**
@@ -148,6 +148,18 @@ final class GroupFinder
      */
     private function reportOrigin(string $code, array $values, callable $report): void
     {
+        $isConflict = $this->reportConflict($code, $values, $report);
+        if (! $isConflict && $code !== 'type' && array_any($values, static fn (?GroupValue $value): bool => $value?->from === VariantGroupTrust::Name)) {
+            $report(Problem::ReadFromName, $code, self::texts($values));
+        }
+    }
+
+    /**
+     * @param  list<GroupValue|null>  $values
+     * @param  callable(Problem, string, string): void  $report
+     */
+    private function reportConflict(string $code, array $values, callable $report): bool
+    {
         $conflicts = array_filter($values, static fn (?GroupValue $value): bool => $value?->other !== null);
         if ($conflicts !== []) {
             $report(Problem::ValueConflict, $code, implode('; ', array_unique(array_map(
@@ -156,9 +168,9 @@ final class GroupFinder
                     : ['name' => $value->other, 'card' => $value->text]),
                 $conflicts,
             ))));
-        } elseif ($code !== 'type' && array_any($values, static fn (?GroupValue $value): bool => $value?->from === VariantGroupTrust::Name)) {
-            $report(Problem::ReadFromName, $code, self::texts($values));
         }
+
+        return $conflicts !== [];
     }
 
     /**
@@ -235,10 +247,15 @@ final class GroupFinder
         foreach (array_diff($codes, $axes) as $code) {
             $role = Role::tryFrom($byCode[$code] ?? '');
             $values = array_map(static fn (GroupItem $item): ?GroupValue => $item->values[$code] ?? null, $items);
+            if (in_array($role, [Role::Match, Role::Ignore], true)) {
+                continue;
+            }
+            // Equal in all products and still doubtful, when the names say something else.
+            $this->reportConflict($code, $values, $report);
             // An empty field of a card is not a difference, but a word that only one of the names has is.
             $isRead = array_any($values, static fn (?GroupValue $value): bool => $value?->from === VariantGroupTrust::Name);
             $compared = array_map(static fn (?GroupValue $value): string => $value->key ?? '', $isRead ? $values : array_filter($values));
-            if (in_array($role, [Role::Match, Role::Ignore], true) || count(array_unique($compared)) < 2) {
+            if (count(array_unique($compared)) < 2) {
                 continue;
             }
             $field = $this->fields[GroupSettings::fieldCode($code) ?? ''] ?? null;
@@ -259,20 +276,21 @@ final class GroupFinder
      * @param  list<array{code: string, role: string}>  $roles
      * @param  list<string>  $axes
      */
-    private static function fingerprint(array $items, array $roles, array $axes): string
+    private function fingerprint(array $items, array $roles, array $axes): string
     {
         $match = GroupSettings::codes($roles, Role::Match);
         $value = static fn (?GroupValue $value): array => [$value->key ?? null, $value?->other === null ? null : GroupValue::key($value->other)];
         $facts = array_map(static fn (GroupItem $item): array => [
             $item->id,
             $item->sourceCode?->key,
+            $item->cardTypeId,
             array_map(static fn (string $code): array => $value($item->values[$code] ?? null), $match),
             array_map(static fn (GroupUnit $unit): array => [
                 $unit->id, array_map(static fn (string $code): array => $value($unit->values[$code] ?? null), $axes),
             ], $item->units),
         ], $items);
 
-        return hash('sha256', json_encode([$match, $axes, $facts], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$match, $axes, $this->settings['card_types'][$items[0]->typeId ?? ''] ?? null, $facts], JSON_THROW_ON_ERROR));
     }
 
     /** @param list<GroupValue|null> $values */

@@ -146,6 +146,22 @@ final class VariantGroupsTest extends AiTestCase
     }
 
     #[Test]
+    public function a_disagreement_is_shown_for_a_characteristic_the_rule_does_not_name(): void
+    {
+        $this->dictionary(['мікроскоп'], fields: ['material' => ['метал']]);
+        foreach (['синій', 'рожевий'] as $color) {
+            $this->fill($this->product('Мікроскоп Alpha One, метал, '.$color, 'Alpha'), 'material', 'дерево');
+        }
+
+        [$group] = $this->find()->proposals;
+        $this->assertSame('у назві «метал», у картці «дерево»', $this->problems($group, VariantGroupProblem::ValueConflict)[0]['detail']);
+        $this->assertSame('decide', $group->state());
+
+        $ignored = GroupSettings::withRole(GroupSettings::defaults()['roles'], 'field:material', VariantGroupRole::Ignore);
+        $this->assertSame([], $this->problems($this->find(['roles' => $ignored])->proposals[0], VariantGroupProblem::ValueConflict));
+    }
+
+    #[Test]
     public function a_name_that_holds_the_model_of_the_card_confirms_it_and_its_rest_is_shown(): void
     {
         $this->dictionary(['мікроскоп']);
@@ -171,6 +187,7 @@ final class VariantGroupsTest extends AiTestCase
         $this->assertNotEmpty($this->problems($this->find()->proposals[0], VariantGroupProblem::CardTypeUnchecked));
         $this->assertSame('seats', $this->problems($this->find(['card_types' => [$types[0] => $toys->id]])->proposals[0], VariantGroupProblem::CardTypeWrong)[0]['detail']);
         $right = $this->find(['card_types' => [$types[0] => $seats->id]])->proposals[0];
+        $this->assertNotSame($this->find(['card_types' => [$types[0] => $toys->id]])->proposals[0]->fingerprint, $right->fingerprint, 'A corrected type brings a declined proposal back.');
         $this->assertSame([], array_filter($right->problems, static fn (array $item): bool => str_starts_with($item['problem']->value, 'card_type')));
     }
 
