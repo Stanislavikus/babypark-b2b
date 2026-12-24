@@ -14,7 +14,8 @@ final readonly class NameProduct
      * @param  string|null  $source  name given by the supplier, never changed by the platform
      * @param  array<string, NameValue>  $values  language => stored name
      * @param  array<string, NameField>  $fields  code => value of a matrix field
-     * @param  array<string, list<string>>  $axes  code => values that differ between variants, as they are stored
+     * @param  array<string, list<string>>  $axes  code => values of a declared choice of the buyer, as they are stored
+     * @param  array<string, list<string>>  $differing  code => values that differ between variants without being a choice
      * @param  list<self>  $variants  the same product with the values of one variant; empty when there is nothing to choose
      * @param  bool  $isVariant  one variant: its own values are its difference and belong to its name
      */
@@ -30,6 +31,7 @@ final readonly class NameProduct
         public array $values = [],
         public array $fields = [],
         public array $axes = [],
+        public array $differing = [],
         public array $variants = [],
         public bool $isVariant = false,
     ) {}

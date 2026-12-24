@@ -45,7 +45,7 @@ final class NameComposer
         $brand = filled($product->brand) ? $product->brand : $facts->brand;
         $model = filled($product->model) ? $product->model : $facts->model;
         // Several colours belong to variants, not to the name of the whole product.
-        $severalColors = (! $product->isVariant && isset($product->axes['color'])) || count($product->colors) > 1;
+        $severalColors = (! $product->isVariant && isset($product->axes['color'])) || isset($product->differing['color']) || count($product->colors) > 1;
         $label = count($product->colors) === 1 ? $product->colors[0] : null;
         $fieldColor = $label === null ? null : $this->parser->color($label);
         // The colour field takes part only when the shop says it can be relied on, or when it tells one variant from another.
@@ -77,12 +77,28 @@ final class NameComposer
             'tail' => $facts->tail !== [],
             'sku' => filled($product->sku),
         ];
+        $unchosen = $outside = [];
+        // What differs without being a choice of the buyer is in no name, and a person has to know it.
+        foreach ($product->isVariant ? [] : array_keys($product->differing) as $code) {
+            if (in_array($code === 'color' ? $code : AiNameBlock::FIELD.$code, $used, true)) {
+                $unchosen[] = $code;
+            }
+        }
+        foreach (array_keys($product->axes) as $code) {
+            $block = $code === 'color' ? $code : AiNameBlock::FIELD.$code;
+            if (! in_array($block, $used, true)) {
+                $outside[] = $code;
+            } elseif ($product->isVariant && ! ($code === 'color' ? $has['color'] : isset($fields[$code]))) {
+                // Without the value it is chosen by, a variant has no name of its own.
+                $report(AiNameProblem::NoField, $code);
+            }
+        }
         // A part the rule of this type does not use is not asked for.
         foreach (array_intersect($this->settings['required'], $used) as $block) {
             $code = AiNameBlock::fieldCode($block);
             if ($code !== null) {
                 // What differs between variants is in their names, not in the common one.
-                if (! isset($fields[$code]) && ($product->isVariant || ! isset($product->axes[$code]))) {
+                if (! isset($fields[$code]) && ! isset($product->axes[$code]) && ! isset($product->differing[$code])) {
                     $report(AiNameProblem::NoField, $code);
                 }
             } elseif (! $has[$block] && ! ($block === 'model' && ($facts->type['without_model'] ?? false)) && ! ($block === 'color' && $severalColors)) {
@@ -109,6 +125,12 @@ final class NameComposer
         }
         if (($facts->type['note'] ?? '') !== '') {
             $report(AiNameProblem::TypeDisputed, self::form($facts->type, NameSettings::languages()[0]));
+        }
+        foreach ($unchosen as $code) {
+            $report(AiNameProblem::FieldDiffers, $code);
+        }
+        foreach ($outside as $code) {
+            $report(AiNameProblem::ChoiceOutsideRule, $code);
         }
         $dropped = self::droppedFromType($facts->type);
         if ($dropped !== '') {
@@ -151,7 +173,7 @@ final class NameComposer
                     $written[] = $this->withAffixes($block, $texts[$block], $locale);
                 }
             }
-            foreach ($product->axes as $code => $values) {
+            foreach ([...$product->axes, ...$product->differing] as $code => $values) {
                 foreach ($values as $value) {
                     $written[] = $this->withAffixes(AiNameBlock::FIELD.$code, $value, $locale);
                 }
@@ -206,7 +228,7 @@ final class NameComposer
     {
         $used = array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($this->settings)));
         $known = array_map(static fn (NameField $field): string => $field->text, array_values(array_intersect_key($product->fields, array_flip($used))));
-        foreach (array_diff_key($product->axes, ['color' => true]) as $values) {
+        foreach (array_diff_key([...$product->axes, ...$product->differing], ['color' => true]) as $values) {
             array_push($known, ...$values);
         }
 

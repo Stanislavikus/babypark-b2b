@@ -182,6 +182,11 @@ class ManageNames extends ProcessPage
         return $code === null ? AiNameBlock::from($block)->label() : ($this->fields()[$code] ?? __('ai.names.field_missing', ['code' => $code]));
     }
 
+    protected function fieldLabel(string $code): string
+    {
+        return $code === 'color' ? AiNameBlock::Color->label() : ($this->fields()[$code] ?? $code);
+    }
+
     /** @return list<string> parts of the shown rule whose look can be changed */
     protected function shownBlocks(): array
     {

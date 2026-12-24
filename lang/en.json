@@ -1844,6 +1844,8 @@
     "ai.name_problem.words_untranslated": "no translation",
     "ai.name_problem.type_shortened": "the type is shorter than the supplier wrote, lost",
     "ai.name_problem.same_name": "the same name for other products, count",
+    "ai.name_problem.field_differs": "values of variants differ, not a choice",
+    "ai.name_problem.choice_outside_rule": "the choice has no place in the rule",
     "ai.names.rule_hint": "Drag a part to change the order. An empty field is skipped. Supplier words are those the rule did not recognise.",
     "ai.names.add_field": "Add a product field",
     "ai.names.choose_field": "Choose a field of the matrix",

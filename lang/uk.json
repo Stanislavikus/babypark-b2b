@@ -2005,6 +2005,8 @@
     "ai.name_problem.words_untranslated": "немає перекладу",
     "ai.name_problem.type_shortened": "тип коротший, ніж у постачальника, зникло",
     "ai.name_problem.same_name": "така сама назва в інших товарів, кількість",
+    "ai.name_problem.field_differs": "різні значення у варіантів, не характеристика вибору",
+    "ai.name_problem.choice_outside_rule": "характеристики вибору немає у правилі",
     "ai.names.rule_hint": "Перетягніть блок, щоб змінити порядок. Порожнє поле пропускається. Слова постачальника: те, чого правило не розпізнало.",
     "ai.names.add_field": "Додати поле товару",
     "ai.names.choose_field": "Виберіть поле з матриці",

@@ -66,7 +66,7 @@ final class GroupNames
 
         $product = $proposal->items[0]->product;
 
-        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), 'colors' => [], 'axes' => [], 'variants' => []]));
+        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), 'colors' => [], 'axes' => [], 'differing' => [], 'variants' => []]));
     }
 
     /** @return list<string> fields the rules of names use */
