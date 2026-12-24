@@ -24,6 +24,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | AI-003, ADR-014 | Names are composed and compared on a screen; the parsing result is not stored | Structure of groups, then the owner's approval to write names | Writing composed names into products or channels |
 | ADR-035 | The approved name reaches a card in preparation | Offer a later name of a prepared card to the employee in Odoo | Overwriting the name of a prepared card |
 | AI-005, ADR-024, ADR-026 | A person confirms every category, mapping and value | The owner decides on the concept and on exact matches accepted by a rule | AI or a rule accepting by itself |
+| ADR-030 | Categories of a source are stored; a channel maps only the categories of the platform | Choose a source on the existing mapping screen of the channel (CH-004) | A second screen or tree for mapping |
 | AI-004, ADR-052, ADR-053, ADR-054 | Keywords work on demonstration data, no SEO text is generated | Real keyword data, then descriptions, each after the owner's permission | Paid requests |
 | ADR-048, ADR-049, ADR-059 | Settings of content are not designed per channel, category, brand and product | The owner decides which setting wins and whether operations are chosen one by one | Building these settings |
 | ADR-015, ADR-016, ADR-019 | Completeness by weights, units of numbers and the archive of originals are not built | Approved, no date set | Another solution for the same need |
