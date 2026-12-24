@@ -9,6 +9,8 @@ What the owner has decided about the platform, in one list. Every record has a p
 - An approved decision stays in force even when its detailed text is missing in `docs/`: that is a documentation gap to close.
 - A better solution than an approved one is welcome. Propose it openly as a replacement; after the owner's approval add a new
   record and mark the old one `superseded` in the same pull request. Records are never deleted and numbers are never reused.
+- A new record takes the next number after the highest one, in whichever section it belongs. A proposal of a model or a developer is
+  `proposed` until the owner approves it in words.
 - Decisions about single product fields are in [CANONICAL_PRODUCT_FIELD_REGISTRY.md](CANONICAL_PRODUCT_FIELD_REGISTRY.md)
   (`DEC-…`), known gaps in [IMPLEMENTATION_GAPS.md](IMPLEMENTATION_GAPS.md) (`GAP-…`). They are not repeated here.
 - This repository is public: no internal conversations, prices, suppliers' data, personal data or server addresses.
@@ -58,7 +60,7 @@ What the owner has decided about the platform, in one list. Every record has a p
 |---|---|---|---|---|---|---|
 | ADR-030 | Any system can be a source. Categories of the platform are the categories of the B2B channel. In each channel a person picks a source, then maps its categories to those of the channel | approved | 2026-12-16 | Amends ADR-031 where it said that the platform tree leads all channels | SRC-001, SRC-004, CAT-007, SYS-005 | here |
 | ADR-031 | Every channel has its own category map, confirmed by a person; dangerous changes are previewed; archive instead of delete | approved | 2026-12-13 | | CAT-007, CH-004 | [architecture](reviews/CATEGORY_CLASSIFICATION_ARCHITECTURE_2026_10_07.md) |
-| ADR-032 | Odoo is read on a schedule with a regular full check; changes made in Odoo later do not overwrite prepared data | approved | 2026-12-16 | No incoming web hook at the start. The key of a link is the record of the source, not the SKU | SRC-001, SRC-002 | here |
+| ADR-032 | Odoo is read on a schedule with a regular full check; changes made in Odoo later do not overwrite prepared data | approved | 2026-12-16 | No incoming web hook at the start (a technical choice, may be added later). The key of a link is the record of the source, not the SKU | SRC-001, SRC-002 | here |
 | ADR-033 | New products of Odoo wait in a queue; automatic intake is a setting of the source, off by default | approved | 2026-12-16 | Unclear brand, category or identity goes to a person | SRC-002 | here |
 | ADR-034 | Purchase prices, costs and suppliers' prices are never read by the platform | approved | 2026-12-16 | Only fields of an allow list are requested | SRC-002 | here |
 | ADR-035 | The approved Ukrainian name is made in the platform and returned to the working name of the Odoo card | approved | 2026-12-21 | Only an approved name, by an explicit action. Other languages and SEO texts are not sent. Do not design the transport again. Odoo writes the first name of a card in preparation itself; a later one is offered to an employee for confirmation. Not built: the platform does not send the later name yet | SRC-003 | [text](03-DOMAIN_MODEL.md#approved-product-name-is-returned-to-odoo-resolved--2026-12-21-confirmed-2026-12-23) |
@@ -88,12 +90,13 @@ What the owner has decided about the platform, in one list. Every record has a p
 | ADR-050 | Names have their own rules per language and product type, from any field of the matrix; other languages are composed, not translated from a ready name | approved | 2026-12-23 | Preview only: writing names into products needs a separate approval and waits for the structure of groups | AI-003 | [names](AI_AND_SEO.md#product-names-process) |
 | ADR-051 | A common card has no choices of the buyer in its name; the name of a variant has them | approved | 2026-12-23 | Only a declared choice counts, a mere difference does not | AI-003, CAT-002 | [names](AI_AND_SEO.md#product-names-process) |
 | ADR-052 | SEO texts follow their own rules per language | approved | 2026-12-22 | Not built | AI-002 | [AI and SEO](AI_AND_SEO.md#module-registry) |
-| ADR-053 | SEO operations are chosen with checkboxes, languages included | approved | 2026-12-24 | Not built. Set once in settings; a choice per product is an exception | AI-002 | here |
+| ADR-053 | The languages of SEO texts are chosen with checkboxes, for one product and for a list | approved | 2026-12-23 | Not built. Set once in settings; a choice per product is an exception. Which texts and checks to run: ADR-059 | AI-002 | here |
 | ADR-054 | The depth of SEO texts is chosen by category and by brand | approved | 2026-12-24 | Not built. Which wins when both are set: ADR-049 | AI-002, CAT-008 | here |
 | ADR-055 | The proven algorithms of the earlier SEO scripts are reused step by step after the audit; research and sources are kept | approved | 2026-12-22 | No blind copy, no complete rewrite, no separate server without approval | AI-004 | [keywords](AI_AND_SEO.md#keywords-process-demonstration-data) |
 | ADR-056 | A setting of an AI process can be seen, tried on a product, compared and returned to an earlier version; the platform sets the standard and a shop changes only its own | approved | 2026-12-22 | The protection against invented facts and the spending limit cannot be switched off | AI-002 | [AI and SEO](AI_AND_SEO.md#keywords-process-demonstration-data) |
 | ADR-057 | Keys, owners, use and limits of AI are separated for the platform and each shop | approved | 2026-12-23 | Paid requests need the owner's permission. Own keys of shops exist in the structure only | AI-001 | [text](AI_AND_SEO.md#whose-key-who-uses-it-whose-budget-resolved-2026-12-23) |
 | ADR-058 | Technical SEO of the shop site is a separate Magento project | approved | 2026-12-22 | The platform does not depend on extensions of the site | | [AI and SEO](AI_AND_SEO.md#module-registry) |
+| ADR-059 | Single SEO operations (texts, FAQ, reviews, checks) are switched on with checkboxes instead of the levels basic, standard and extended | proposed | 2026-12-24 | Waits for the owner. A level by category and brand (ADR-054) is approved; whether it stays or becomes a ready set of checkboxes is open | AI-002 | here |
 
 ## Replaced decisions
 
