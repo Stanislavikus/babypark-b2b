@@ -13,6 +13,21 @@ One row = one capability. Extend the row you find; add a row only when none fits
   could not be extended.
 - `tests/Unit/CapabilityRegistryTest.php` fails when a screen, a model or a service folder is missing here, or a name or link is dead.
 
+## Current work
+
+Everything that is decided but not finished, or not decided yet. What is not listed here is either built or not planned.
+The test fails when an unfinished capability or decision is missing here, and when a finished one is still listed.
+
+| Open | Today | Next step | Not allowed until then |
+|---|---|---|---|
+| CAT-003, ADR-021 | Groups of variants are proposed on a screen | The owner decides on a scheme of merging and splitting | Merging or splitting products |
+| AI-003, ADR-014 | Names are composed and compared on a screen; the parsing result is not stored | Structure of groups, then the owner's approval to write names | Writing composed names into products or channels |
+| ADR-035 | The approved name reaches a card in preparation | Offer a later name of a prepared card to the employee in Odoo | Overwriting the name of a prepared card |
+| AI-005, ADR-024, ADR-026 | A person confirms every category, mapping and value | The owner decides on the concept and on exact matches accepted by a rule | AI or a rule accepting by itself |
+| AI-004, ADR-052, ADR-053, ADR-054 | Keywords work on demonstration data, no SEO text is generated | Real keyword data, then descriptions, each after the owner's permission | Paid requests |
+| ADR-048, ADR-049, ADR-059 | Settings of content are not designed per channel, category, brand and product | The owner decides which setting wins and whether operations are chosen one by one | Building these settings |
+| ADR-015, ADR-016, ADR-019 | Completeness by weights, units of numbers and the archive of originals are not built | Approved, no date set | Another solution for the same need |
+
 ## Catalogue
 
 | ID | Capability | State | Screen | Code | Data | Uses | Decision | Checked before adding |
