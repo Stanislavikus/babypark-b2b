@@ -199,8 +199,9 @@ Primary CTA concept:
 
 `Вибрати товари для Magento`
 
-Do not use `Add to Magento` / `Додати в Magento` for selection membership: Magento V1 does not
-create missing remote Products and such wording falsely implies a remote create operation.
+Do not use `Add to Magento` / `Додати в Magento` for selection membership: joining the channel
+sends nothing, and such wording falsely implies a remote create operation. Products proven missing in Magento are created only
+by the confirmed transfer (since 2026-09-24/25).
 
 ### Two entry points, one operation
 
