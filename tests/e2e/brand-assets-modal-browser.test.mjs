@@ -34,6 +34,12 @@ test('Brand Media accepts real Chromium file drop near the dashed edge and nativ
     assert.ok(bounds && bounds.width > 200 && bounds.height > 180);
     const x = Math.round(bounds.x + 12);
     const y = Math.round(bounds.y + 12);
+    // FilePond mounts asynchronously after the zone is visible: a drop is possible only once its surface is there.
+    await page.waitForFunction(
+      ([px, py]) => document.elementFromPoint(px, py)?.closest('.filepond--root'),
+      [x, y],
+      { timeout: 15_000 },
+    ).catch(() => {});
     await area.evaluate(node => {
       window.__babyparkDropEvents = [];
       for (const name of ['dragenter', 'dragover', 'drop']) {
