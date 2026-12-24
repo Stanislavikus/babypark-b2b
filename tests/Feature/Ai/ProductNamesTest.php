@@ -23,6 +23,7 @@ use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
 use App\Models\Workspace;
 use App\Services\Ai\Names\DemoNames;
@@ -428,42 +429,79 @@ final class ProductNamesTest extends AiTestCase
     }
 
     #[Test]
-    public function what_differs_between_variants_is_in_their_names_and_not_in_the_common_one(): void
+    public function only_a_declared_choice_tells_variants_apart(): void
     {
         $this->seed(FieldDefinitionSeeder::class);
-        $this->field('c_ram', AttributeDataType::Number, FieldAssignmentLevel::ProductVariant);
-        $this->field('c_weight', AttributeDataType::Number, FieldAssignmentLevel::ProductVariant);
+        foreach (['c_ram', 'c_weight', 'c_country'] as $code) {
+            $this->field($code, $code === 'c_country' ? AttributeDataType::Text : AttributeDataType::Number, FieldAssignmentLevel::ProductVariant);
+        }
         FieldDefinition::query()->where('code', 'color')->sole()->update(['validation_rules' => ['options' => [
             ['code' => 'black', 'labels' => ['uk' => 'Чорний']], ['code' => 'white', 'labels' => ['uk' => 'Білий']],
         ]]]);
         $product = $this->product('Коляска Priam 16 ГБ, 2 кг');
-        foreach ([[16, 'black'], [32, 'white']] as $index => [$ram, $color]) {
+        foreach ([[16, 2, 'black', 'Китай'], [32, 3, 'white', null]] as $index => [$ram, $weight, $color, $country]) {
             $variant = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'sku' => 'V-'.$index]);
-            $this->fill($variant, 'c_ram', $ram);
-            $this->fill($variant, 'c_weight', 2);
-            $this->fill($variant, 'color', $color);
+            foreach (array_filter(['c_ram' => $ram, 'c_weight' => $weight, 'color' => $color, 'c_country' => $country]) as $code => $value) {
+                $this->fill($variant, $code, $value);
+            }
         }
         $unit = static fn (string $text): array => ['separator' => 'comma', 'suffix' => array_fill_keys(NameSettings::languages(), $text)];
-        $settings = app(DemoNames::class)->settings(NameSettings::normalize([
-            'blocks' => array_fill_keys(NameSettings::languages(), ['type', 'brand', 'model', 'color', 'field:c_ram', 'field:c_weight', 'tail']),
+        $settings = static fn (array $blocks): array => app(DemoNames::class)->settings(NameSettings::normalize([
+            'blocks' => array_fill_keys(NameSettings::languages(), ['type', 'brand', 'model', ...$blocks, 'tail']),
             'required' => ['type', 'field:c_ram'],
             'block_options' => ['field:c_ram' => $unit('ГБ'), 'field:c_weight' => $unit('кг')],
         ]));
+        $blocks = ['color', 'field:c_ram', 'field:c_weight', 'field:c_country'];
+        $compose = fn (array $blocks): NameResult => (new NameComposer($settings($blocks)))
+            ->compose(app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight', 'c_country'])[0]);
+        $differs = static fn (NameResult $result): array => array_column(array_filter(
+            $result->problems, static fn (array $item): bool => $item['problem'] === AiNameProblem::FieldDiffers,
+        ), 'detail');
 
-        $result = (new NameComposer($settings))->compose(app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]);
-        $this->assertSame('Коляска Cybex Priam, 2 кг', $result->names['uk']);
+        $undeclared = $compose($blocks);
+        $this->assertSame([], $undeclared->variants, 'A difference alone makes no choice.');
+        $this->assertSame('Коляска Cybex Priam', $undeclared->names['uk']);
+        $this->assertEqualsCanonicalizing(['color', 'c_ram', 'c_weight', 'c_country'], $differs($undeclared));
+
+        $this->choose($product, 'color', 'c_ram');
+        $result = $compose($blocks);
+        $this->assertSame('Коляска Cybex Priam', $result->names['uk']);
         $this->assertSame(
-            ['Коляска Cybex Priam, чорна, 16 ГБ, 2 кг', 'Коляска Cybex Priam, біла, 32 ГБ, 2 кг'],
-            array_map(static fn (NameResult $variant): string => $variant->names['uk'], $result->variants),
+            ['Коляска Cybex Priam, чорна, 16 ГБ', 'Коляска Cybex Priam, біла, 32 ГБ'],
+            array_map(static fn (NameResult $variant): ?string => $variant->names['uk'], $result->variants),
         );
+        $this->assertEqualsCanonicalizing(['c_weight', 'c_country'], $differs($result));
         $this->assertNotContains('no_field', self::problems($result));
+        $this->assertContains('choice_outside_rule', self::problems($compose(['color'])));
+
+        $page = Livewire::actingAs($this->owner)->withQueryParams(['product' => (string) $product->id])->test(ManageNames::class);
+        $page->call('addField', 'c_weight')->assertSee(__('ai.name_problem.field_differs').': c_weight поле');
 
         $third = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'sku' => 'V-3']);
-        $this->fill($third, 'c_ram', 16);
-        $result = (new NameComposer($settings))->compose(app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]);
-        $this->assertSame('Коляска Cybex Priam', $result->names['uk'], 'One variant has no weight.');
-        $this->assertCount(3, $result->variants);
-        $this->assertArrayHasKey('c_weight', app(NameCatalog::class)->products($this->workspace, 1, codes: ['c_ram', 'c_weight'])[0]->axes);
+        $this->fill($third, 'c_ram', 64);
+        $last = $compose($blocks)->variants[2];
+        $this->assertNull($last->names['uk'], 'A variant without its colour gets no name.');
+        $this->assertContains('no_field', self::problems($last));
+    }
+
+    #[Test]
+    public function a_word_of_the_supplier_does_not_bring_back_a_value_that_differs(): void
+    {
+        $settings = [
+            'blocks' => array_fill_keys(NameSettings::languages(), ['type', 'brand', 'model', 'field:c_material', 'extra']),
+            'values' => [[...NameSettings::newWord('бавовна'), 'words' => array_fill_keys(NameSettings::languages(), 'бавовна'), 'also' => 'бавовняна', 'field' => 'c_material']],
+        ];
+        $values = ['c_material' => ['Бавовна', 'Поліестер']];
+        $name = 'Коляска Priam бавовняна';
+
+        $this->assertSame('Коляска Cybex Priam, бавовна', $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam'), $settings)->names['uk']);
+        $common = $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', differing: $values), $settings);
+        $this->assertSame('Коляска Cybex Priam', $common->names['uk']);
+        $this->assertContains('field_differs', self::problems($common));
+
+        $variant = $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', axes: $values, isVariant: true), $settings);
+        $this->assertNull($variant->names['uk'], 'The word is not the value of this variant.');
+        $this->assertContains('no_field', self::problems($variant));
     }
 
     #[Test]
@@ -527,6 +565,17 @@ final class ProductNamesTest extends AiTestCase
         app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
             AttributeScope::WorkspaceCustom, $code, ['uk' => $code.' поле'], $type, $level, 'characteristics', null, true,
         ));
+    }
+
+    private function choose(Product $product, string ...$codes): void
+    {
+        foreach ($codes as $order => $code) {
+            $binding = FieldBinding::query()->where('object_type', FieldObjectType::ProductVariant)
+                ->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+            ProductVariantAxis::query()->create([
+                'workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'field_binding_id' => $binding->id, 'sort_order' => $order,
+            ]);
+        }
     }
 
     private function fill(Product|ProductVariant $target, string $code, mixed $value): void

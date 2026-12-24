@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductLocalizedValueProvenance;
 use App\Models\ProductVariant;
+use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
 use App\Models\VariantFieldValue;
 use App\Models\Workspace;
@@ -76,7 +77,13 @@ final class NameCatalog
         $models = $this->values('model', static fn (array $bindings): Collection => ProductFieldValue::query()
             ->whereIn('field_binding_id', $bindings)->whereIn('product_id', $keys)->pluck('value_text', 'product_id'));
         $colors = $this->colors($keys, $this->locales->primary($workspace));
-        [$fields, $variantFields] = $this->fieldValues($keys, array_intersect_key($this->fields($workspace), array_flip($codes)));
+        $choices = $this->choices($keys);
+        $chosen = $choices->flatten(1)->filter(static fn (FieldBinding $binding): bool => $binding->fieldDefinition->code !== 'color');
+        [$fields, $variantFields] = $this->fieldValues(
+            $keys,
+            [...array_intersect_key($this->fields($workspace), array_flip($codes)), ...$chosen->pluck('fieldDefinition')->keyBy('code')->all()],
+            $chosen->pluck('id')->unique()->values()->all(),
+        );
         $variants = ProductVariant::query()->whereIn('product_id', $keys)->orderBy('id')->get(['id', 'product_id', 'sku', 'barcode_ean'])->groupBy('product_id');
         $sources = $this->sources($keys);
         $locales = $this->locales->enabled($workspace);
@@ -101,54 +108,58 @@ final class NameCatalog
             $variants->get($product->id, collect()),
             $variantFields,
             $colors,
+            $choices->get($product->id, collect())->pluck('fieldDefinition.code')->all(),
         ))->values()->all();
     }
 
     /**
-     * A value common to all variants belongs to the product. Values that differ leave the common name and go to the names
-     * of the variants.
+     * Only a declared choice (`ProductVariantAxis`) tells variants apart: it leaves the common name and goes to the names
+     * of the variants. Any other value that differs, or that some variants lack, stays out of both and is reported.
      *
      * @param  Collection<int, ProductVariant>  $variants
      * @param  array<int, array<string, NameField>>  $fields  by variant
      * @param  array<int, string>  $colors  by variant
+     * @param  list<string>  $choices  codes of the declared choices
      */
-    private static function withVariants(NameProduct $product, Collection $variants, array $fields, array $colors): NameProduct
+    private static function withVariants(NameProduct $product, Collection $variants, array $fields, array $colors, array $choices): NameProduct
     {
         $colors = array_intersect_key($colors, $variants->keyBy('id')->all());
         $common = $product->fields;
-        // A value that some variants lack is not common to them.
-        $differ = static fn (array $texts): bool => $texts !== [] && (count(array_unique($texts)) > 1 || count($texts) < $variants->count());
-        $axes = $differ($colors) ? ['color' => array_values(array_unique($colors))] : [];
-        $byCode = [];
+        $own = $axes = $differing = [];
+        $texts = ['color' => $colors];
         foreach ($variants as $variant) {
             foreach ($fields[$variant->id] ?? [] as $code => $field) {
-                $byCode[$code][$variant->id] = $field;
+                $own[$code][$variant->id] = $field;
             }
         }
-        foreach ($byCode as $code => $values) {
-            if (isset($product->fields[$code])) {
-                $values += array_fill_keys($variants->modelKeys(), $product->fields[$code]);
-            }
-            $texts = array_map(static fn (NameField $field): string => $field->text, $values);
-            if ($differ($texts)) {
-                $axes[$code] = array_values(array_unique($texts));
-                $byCode[$code] = $values;
-                unset($common[$code]);
-            } else {
-                $common[$code] = reset($values);
+        foreach ($own as $code => $values) {
+            // A value of the whole product holds for a variant without its own.
+            $own[$code] = isset($common[$code]) ? $values + array_fill_keys($variants->modelKeys(), $common[$code]) : $values;
+            $texts[$code] = array_map(static fn (NameField $field): string => $field->text, $own[$code]);
+        }
+        foreach ([...$texts, ...array_diff_key(array_fill_keys($choices, []), $texts)] as $code => $values) {
+            $distinct = array_values(array_unique($values));
+            if (in_array($code, $choices, true)) {
+                $axes[$code] = $distinct;
+            } elseif (count($distinct) > 1 || ($values !== [] && count($values) < $variants->count())) {
+                $differing[$code] = $distinct;
+            } elseif (isset($own[$code])) {
+                $common[$code] = reset($own[$code]);
             }
         }
+        $common = array_diff_key($common, $axes, $differing);
         $names = $axes === [] || $product->original() === null ? [] : $variants->map(static fn (ProductVariant $variant): NameProduct => new NameProduct(...[
             ...get_object_vars($product),
             'key' => (string) $variant->id,
             'sku' => $variant->sku,
             'codes' => array_values(array_filter([...$product->codes, $product->sku, $variant->barcode_ean], filled(...))),
-            'colors' => isset($colors[$variant->id]) ? [$colors[$variant->id]] : [],
+            'colors' => isset($colors[$variant->id]) && ! isset($differing['color']) ? [$colors[$variant->id]] : [],
             // A stored name belongs to the product.
             'values' => [],
             'source' => $product->original(),
-            'fields' => [...$common, ...array_filter(array_map(static fn (array $values): ?NameField => $values[$variant->id] ?? null, array_intersect_key($byCode, $axes)))],
+            'fields' => [...$common, ...array_filter(array_map(static fn (array $values): ?NameField => $values[$variant->id] ?? null, array_intersect_key($own, $axes)))],
             'axes' => $axes,
+            'differing' => $differing,
             'isVariant' => true,
         ]))->values()->all();
 
@@ -157,8 +168,20 @@ final class NameCatalog
             'colors' => array_values(array_unique($colors)),
             'fields' => $common,
             'axes' => $axes,
+            'differing' => $differing,
             'variants' => $names,
         ]);
+    }
+
+    /**
+     * @param  list<int>  $products
+     * @return Collection<int, Collection<int, FieldBinding>> declared choices by product
+     */
+    private function choices(array $products): Collection
+    {
+        return ProductVariantAxis::query()->whereIn('product_id', $products)->with('fieldBinding.fieldDefinition')->orderBy('sort_order')->get()
+            ->groupBy('product_id')
+            ->map(static fn (Collection $axes): Collection => $axes->pluck('fieldBinding')->filter()->values());
     }
 
     /** @param Builder<FieldBinding> $query */
@@ -174,15 +197,17 @@ final class NameCatalog
     /**
      * @param  list<int>  $products
      * @param  array<string, FieldDefinition>  $definitions  by code
+     * @param  list<string>  $chosen  bindings of declared choices: buyers see them whatever the field says
      * @return array{0: array<int, array<string, NameField>>, 1: array<int, array<string, NameField>>} by product, by variant
      */
-    private function fieldValues(array $products, array $definitions): array
+    private function fieldValues(array $products, array $definitions, array $chosen): array
     {
         if ($definitions === []) {
             return [[], []];
         }
         $byId = array_column($definitions, null, 'id');
-        $bindings = FieldBinding::query()->whereIn('field_definition_id', array_keys($byId))->where(self::allowed(...))->pluck('field_definition_id', 'id');
+        $bindings = FieldBinding::query()->whereIn('field_definition_id', array_keys($byId))
+            ->where(static fn (Builder $query) => $query->where(self::allowed(...))->orWhereIn('id', $chosen))->pluck('field_definition_id', 'id');
         $read = function (Collection $rows, string $owner) use ($bindings, $byId): array {
             $result = [];
             foreach ($rows as $row) {

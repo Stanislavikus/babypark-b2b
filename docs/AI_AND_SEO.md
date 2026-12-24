@@ -86,8 +86,11 @@ A name is composed from product fields by a rule. No AI and no request is involv
   field of the matrix (`field:<code>`), fields that the shop created itself included. A part has a separator and a text
   before and after it per language, may be required for a type, and is left out when the product has no value. Offered fields
   are active text, number and choice fields that buyers may see (`NameCatalog::fields()`): costs and service fields never.
-- **Group and variants.** The name of a product that has variants holds only what all its variants share. A variant name adds
-  the values that tell the variants apart. A product with one variant has one name with everything the rule asks for.
+- **Group and variants.** Only a declared choice of the buyer (`ProductVariantAxis`) tells variants apart: it is left out of
+  the common name and added to the names of variants. A difference between values is not a choice: weights that differ, or a
+  country filled in one variant only, stay out of both names and are reported (`field_differs`). A variant without a value
+  of a declared choice has no name (`no_field`); a choice the rule has no part for is a warning (`choice_outside_rule`).
+  A product with nothing to choose has one name with everything the rule asks for.
 - **Original text.** `NameProduct::original()` is the supplier name kept with the source record
   (`source_snapshot.origin_supplier_name`). The current name of a source is not used: it can be a name the platform sent
   there. Without a supplier name the current product name is read, but never one with provenance `ai_accepted`: a composed

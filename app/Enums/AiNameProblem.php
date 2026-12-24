@@ -33,6 +33,10 @@ enum AiNameProblem: string
     case WordsUntranslated = 'words_untranslated';
     /** The dictionary shows a shorter type than the supplier wrote. */
     case TypeShortened = 'type_shortened';
+    /** Values of variants differ, or some variants have none, but the buyer does not choose by them. */
+    case FieldDiffers = 'field_differs';
+    /** The buyer chooses by a value the rule has no place for. */
+    case ChoiceOutsideRule = 'choice_outside_rule';
     /** Another product gets the same name. */
     case SameName = 'same_name';
 
@@ -46,6 +50,12 @@ enum AiNameProblem: string
         return __('ai.name_problem.'.$this->value);
     }
 
+    /** The detail is a code of a field, not a text. */
+    public function isAboutField(): bool
+    {
+        return in_array($this, [self::NoField, self::FieldDiffers, self::ChoiceOutsideRule], true);
+    }
+
     /** Some data is missing, so there is no name in at least one language. */
     public function isMissingData(): bool
     {
@@ -53,6 +63,7 @@ enum AiNameProblem: string
             self::TypeDisputed, self::ColorUnknown, self::ColorUnconfirmed, self::ColorFieldDiffers,
             self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong,
             self::WordsUntranslated, self::TypeShortened, self::SameName,
+            self::FieldDiffers, self::ChoiceOutsideRule,
         ], true);
     }
 }

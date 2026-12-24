@@ -1825,6 +1825,8 @@
     "ai.name_problem.words_untranslated": "нет перевода",
     "ai.name_problem.type_shortened": "тип короче, чем у поставщика, пропало",
     "ai.name_problem.same_name": "такое же название у других товаров, количество",
+    "ai.name_problem.field_differs": "разные значения у вариантов, не характеристика выбора",
+    "ai.name_problem.choice_outside_rule": "характеристики выбора нет в правиле",
     "ai.names.rule_hint": "Перетащите блок, чтобы изменить порядок. Пустое поле пропускается. Слова поставщика: то, что правило не распознало.",
     "ai.names.add_field": "Добавить поле товара",
     "ai.names.choose_field": "Выберите поле из матрицы",
