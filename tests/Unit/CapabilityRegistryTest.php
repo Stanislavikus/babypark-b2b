@@ -193,6 +193,20 @@ class CapabilityRegistryTest extends TestCase
         }
     }
 
+    #[Test]
+    public function agents_get_the_registry_at_the_start_and_it_stays_short(): void
+    {
+        $claude = (string) file_get_contents($this->root().'/CLAUDE.md');
+        $agents = (string) file_get_contents($this->root().'/AGENTS.md');
+
+        $this->assertStringContainsString('@AGENTS.md', $claude);
+        $this->assertStringContainsString('@'.self::CAPABILITIES, $claude);
+        $this->assertStringContainsString(self::CAPABILITIES, $agents);
+        $this->assertStringContainsString(self::DECISIONS, $agents);
+        $this->assertLessThanOrEqual(200, count(file($this->root().'/AGENTS.md')), 'Agents follow short instructions. Move details to docs/.');
+        $this->assertLessThanOrEqual(24_000, filesize($this->root().'/'.self::CAPABILITIES), 'Keep one line per capability. Move details to the linked document.');
+    }
+
     /** @param list<string> $expected */
     private function assertRegistered(array $expected, string $column, string $what): void
     {

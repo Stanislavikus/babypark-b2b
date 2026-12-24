@@ -81,14 +81,11 @@ The AI must not:
 
 ## Mandatory Reading Order
 
-For strategic, architectural, database, domain, security, payment, connector, import/export, order, pricing, availability, or B2B-related tasks, the AI must read the project documents in this order:
-
-1. `00-WHY.md`
-2. `01-PRODUCT_VISION.md`
-3. `02-ATTRIBUTE_DICTIONARY.md`
-4. `03-DOMAIN_MODEL.md`
-5. `04-ARCHITECTURE_PRINCIPLES.md`
-6. `05-AI_WORKING_AGREEMENT.md`
+1. `AGENTS.md`, `CAPABILITIES.md` and `DECISIONS.md`: always, before any concept, mock-up, task or code.
+2. The decision linked in every registry row the task touches, and the code named in that row.
+3. `04-ARCHITECTURE_PRINCIPLES.md` → Architecture Review Checklist, for Strict Alignment tasks.
+4. For product scope: `00-WHY.md` and `01-PRODUCT_VISION.md`. For fields: `02-ATTRIBUTE_DICTIONARY.md`. For a domain rule: the
+   linked section of `03-DOMAIN_MODEL.md`, not the whole file.
 
 When the task touches Connector/Sync seams, also read
 `08-CONNECTOR_SYNC_RUNTIME_ATLAS.md` as a current-state locator. The Atlas is
@@ -97,6 +94,24 @@ not normative. Verify the listed owner in code before modification.
 The AI must not rely on a memorized summary if the actual files are available.
 
 If a file is missing, inaccessible, outdated, or inconsistent with the task, the AI must say so and ask for the file or for human clarification.
+
+---
+
+## Reuse Gate [Proposed, 2026-12-24]
+
+It applies to concepts and mock-ups as well as to code, because a parallel system starts in a concept.
+
+1. Every proposal begins with the table "Need / Already there / Reuse, extend, replace or new / Why" from `AGENTS.md`, filled from
+   `CAPABILITIES.md` and checked in code. Without it the proposal is returned, not discussed. A small fix inside one existing
+   capability only names the row that was checked.
+2. "Replace" names the approved decision it changes, the benefit, the cost, what happens to saved data and what is removed. A better
+   solution is welcome; two solutions side by side are not.
+3. The owner approves a replacement in words. The old record in `DECISIONS.md` then becomes `superseded` with a link to the new one
+   in the same pull request.
+4. A new screen, model or service folder updates `CAPABILITIES.md` in the same pull request. `CapabilityRegistryTest` runs in the
+   required check `mysql-tests`, so without the update the pull request cannot be merged.
+5. A decision of the owner made in a chat is written into `DECISIONS.md` before the work that relies on it is called done.
+   An approved decision that is missing there is a documentation gap and stays in force.
 
 ---
 
