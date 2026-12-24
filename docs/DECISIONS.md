@@ -58,7 +58,7 @@ What the owner has decided about the platform, in one list. Every record has a p
 
 | ID | Decision | Status | Date | Limits, and what is not decided | Capabilities | Full text |
 |---|---|---|---|---|---|---|
-| ADR-030 | Any system can be a source. Categories of the platform are the categories of the B2B channel. In each channel a person picks a source, then maps its categories to those of the channel | approved | 2026-12-16 | Amends ADR-031 where it said that the platform tree leads all channels | SRC-001, SRC-004, CAT-007, SYS-005 | here |
+| ADR-030 | Any system can be a source. Categories of the platform are the categories of the B2B channel. In each channel a person picks a source, then maps its categories to those of the channel | approved | 2026-12-16 | Amends ADR-031 where it said that the platform tree leads all channels. Not built: a channel maps only the categories of the platform, the choice of a source is missing | SRC-001, SRC-004, CAT-007, SYS-005 | here |
 | ADR-031 | Every channel has its own category map, confirmed by a person; dangerous changes are previewed; archive instead of delete | approved | 2026-12-13 | | CAT-007, CH-004 | [architecture](reviews/CATEGORY_CLASSIFICATION_ARCHITECTURE_2026_10_07.md) |
 | ADR-032 | Odoo is read on a schedule with a regular full check; changes made in Odoo later do not overwrite prepared data | approved | 2026-12-16 | No incoming web hook at the start (a technical choice, may be added later). The key of a link is the record of the source, not the SKU | SRC-001, SRC-002 | here |
 | ADR-033 | New products of Odoo wait in a queue; automatic intake is a setting of the source, off by default | approved | 2026-12-16 | Unclear brand, category or identity goes to a person | SRC-002 | here |
