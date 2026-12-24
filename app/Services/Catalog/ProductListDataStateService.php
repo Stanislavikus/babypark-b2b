@@ -11,6 +11,9 @@ use Illuminate\Support\Collection;
 
 final class ProductListDataStateService
 {
+    /** Without these a product is not complete, whatever else is filled. The other basic checks are recommended. */
+    private const array REQUIRED_BASIC = ['Назва', 'Категорія'];
+
     public function __construct(
         private readonly ProductCompletenessService $productCompletenessService,
         private readonly ProductMediaReadService $productMediaReadService,
@@ -69,18 +72,20 @@ final class ProductListDataStateService
             'Медіа' => $mediaUrls !== [],
         ];
 
-        $basicFilled = count(array_filter($basicChecks));
-        $basicTotal = count($basicChecks);
-
         $structureFilled = $structure?->filledCount ?? 0;
         $structureTotal = $structure?->requiredCount ?? 0;
         $missingProduct = $structure !== null ? count($structure->missingProductBindingIds) : 0;
         $missingVariant = $structure !== null ? count($structure->missingVariantCells) : 0;
 
-        $pooledTotal = $basicTotal + $structureTotal;
-        $percentage = $pooledTotal === 0
-            ? 100
-            : (int) round((($basicFilled + $structureFilled) / $pooledTotal) * 100);
+        $requiredBasic = array_intersect_key($basicChecks, array_flip(self::REQUIRED_BASIC));
+        $recommended = array_diff_key($basicChecks, $requiredBasic);
+
+        $percentage = $this->percentage(
+            requiredFilled: count(array_filter($requiredBasic)) + $structureFilled,
+            requiredTotal: count($requiredBasic) + $structureTotal,
+            recommendedFilled: count(array_filter($recommended)),
+            recommendedTotal: count($recommended),
+        );
 
         $redIssues = [];
         if (! $basicChecks['Назва']) {
@@ -137,7 +142,32 @@ final class ProductListDataStateService
             redIssueCount: count($redIssues),
             yellowIssueCount: count($yellowIssues),
             missing: $missing,
+            attributesFilled: $structureFilled,
+            attributesTotal: $structureTotal,
+            missingAttributes: $structureMissingLabels,
         );
+    }
+
+    /**
+     * Completeness with a ceiling (ADR-015): required data leads up to the ceiling, only then
+     * recommended data adds the rest. A product without a required value never looks almost ready.
+     */
+    private function percentage(int $requiredFilled, int $requiredTotal, int $recommendedFilled, int $recommendedTotal): int
+    {
+        $requiredShare = (int) config('product_completeness.required_share');
+
+        if ($requiredFilled < $requiredTotal) {
+            return min(
+                (int) config('product_completeness.incomplete_ceiling'),
+                (int) round($requiredShare * $requiredFilled / $requiredTotal),
+            );
+        }
+
+        if ($recommendedTotal === 0) {
+            return 100;
+        }
+
+        return $requiredShare + (int) round((100 - $requiredShare) * $recommendedFilled / $recommendedTotal);
     }
 
     /**

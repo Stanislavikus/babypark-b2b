@@ -8,9 +8,6 @@ use App\Enums\SyncPreviewMerchantPageState;
 
 final readonly class ProductChannelWorkbenchReadModel
 {
-    /**
-     * @param  list<array<string, mixed>>  $configurationAttentionRows
-     */
     public function __construct(
         public ProductChannelWorkbenchPanelState $panelState,
         public SyncPreviewMerchantPageState $previewPageState,
@@ -33,8 +30,6 @@ final readonly class ProductChannelWorkbenchReadModel
         public ?int $liveSynchronizedCount,
         public ?int $liveNotAppliedCount,
         public ?int $liveNeedsAttentionCount,
-        public array $configurationAttentionRows,
-        public int $configurationAttentionAffectedProductCount,
         public bool $previewEligible,
         public bool $liveEligible,
         public int $readyAwaitingTrustCount,

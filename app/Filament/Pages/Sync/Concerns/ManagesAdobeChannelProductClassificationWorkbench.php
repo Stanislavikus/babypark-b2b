@@ -96,13 +96,11 @@ trait ManagesAdobeChannelProductClassificationWorkbench
                 return;
             }
 
-            $productIds = $records->pluck('id')
-                ->map(static fn ($id): int => (int) $id)
-                ->values()
-                ->all();
-
-            $this->pageClassificationsByProductId = app(AdobeProductClassificationReadService::class)
-                ->resolveForProductIds($account, $productIds);
+            // Already read together with the problems of the same rows.
+            $this->pageClassificationsByProductId = array_intersect_key(
+                $this->pageProblemIndex()->classifications,
+                $records->keyBy('id')->all(),
+            );
 
             $externalCategoryIds = collect($this->pageClassificationsByProductId)
                 ->flatMap(static fn (AdobeProductEffectiveClassification $item): array => $item->externalCategoryIds)

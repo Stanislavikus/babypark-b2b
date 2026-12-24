@@ -39,6 +39,17 @@
           </x-filament::button>
         @endif
 
+        @if ($canManageSelection && $configurationId !== null)
+          <x-filament::button
+            size="sm"
+            color="gray"
+            wire:click="mountAction('newProductsRule')"
+            data-testid="product-channel-new-products-rule"
+          >
+            {{ __('product_channels.workbench.new_products.button.'.$this->newProductsRule()->mode->value) }}
+          </x-filament::button>
+        @endif
+
         @if ($canRunPreview)
           @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
           <span
@@ -118,7 +129,6 @@
       'readinessNotCheckedCount' => $readinessNotCheckedCount,
       'readinessReadyAwaitingTrustCount' => $readinessReadyAwaitingTrustCount,
       'readinessFilter' => $readinessFilter,
-      'configurationAttentionRows' => $configurationAttentionRows,
       'liveCompletedAtLabel' => $liveCompletedAtLabel,
       'liveSynchronizedCount' => $liveSynchronizedCount,
       'liveNotAppliedCount' => $liveNotAppliedCount,
@@ -153,6 +163,8 @@
     @endif
 
     @if ($selectedProductCount > 0)
+      @include('filament.pages.sync.partials.product-channel-problem-views')
+
       {{ $this->table }}
     @endif
 

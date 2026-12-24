@@ -8,6 +8,7 @@ use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
 use App\Filament\Pages\Sync\Concerns\ManagesAdobeChannelProductClassificationWorkbench;
+use App\Filament\Pages\Sync\Concerns\ManagesChannelProductProblems;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
 use App\Models\Brand;
@@ -74,6 +75,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     use InteractsWithActions;
     use InteractsWithTable;
     use ManagesAdobeChannelProductClassificationWorkbench;
+    use ManagesChannelProductProblems;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
     use ResolvesMagentoWorkbenchTabAccess;
 
@@ -147,11 +149,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     public ?int $liveNotAppliedCount = null;
 
     public ?int $liveNeedsAttentionCount = null;
-
-    /** @var list<array<string, mixed>> */
-    public array $configurationAttentionRows = [];
-
-    public int $configurationAttentionAffectedProductCount = 0;
 
     #[Url(as: 'readiness')]
     public ?string $readinessFilter = null;
@@ -237,6 +234,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         }
 
         $this->readinessFilter = ($this->readinessFilter === $filter) ? null : $filter;
+        $this->problemFilter = null;
         $this->updatedReadinessFilter();
     }
 
@@ -467,6 +465,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
+                    ->visible(fn (): bool => ! $this->isProblemView())
                     ->toggleable(),
                 ViewColumn::make('magento_attribute_set_classification')
                     ->label(__('product_channels.workbench.columns.magento_attribute_set'))
@@ -474,7 +473,43 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
+                    ->visible(fn (): bool => ! $this->isProblemView())
                     ->toggleable(),
+                TextColumn::make('data_state')
+                    ->label(__('products.columns.data_state'))
+                    ->state(fn (Product $record): ?string => ($state = $this->dataStateForProduct($record)) === null ? null : $state->percentage.'%')
+                    ->badge()
+                    ->color(fn (Product $record): string => match ($this->dataStateForProduct($record)?->band) {
+                        'red' => 'danger',
+                        'yellow' => 'warning',
+                        default => 'success',
+                    })
+                    ->description(fn (Product $record): ?string => ($state = $this->dataStateForProduct($record)) === null || $state->attributesTotal === 0
+                        ? null
+                        : __('product_channels.workbench.problems.attributes', ['filled' => $state->attributesFilled, 'total' => $state->attributesTotal]))
+                    ->placeholder('—')
+                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->toggleable(),
+                TextColumn::make('problem_current')
+                    ->label(__('product_channels.workbench.problems.columns.current'))
+                    ->state(fn (Product $record): string => $this->currentValueLabel($record))
+                    ->color('gray')
+                    ->wrap()
+                    ->visible(fn (): bool => $this->isProblemView()),
+                TextColumn::make('problem_proposed')
+                    ->label(__('product_channels.workbench.problems.columns.proposed'))
+                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->proposedLabel)
+                    ->weight('medium')
+                    ->placeholder(__('product_channels.workbench.problems.no_proposal'))
+                    ->wrap()
+                    ->visible(fn (): bool => $this->isProblemView()),
+                TextColumn::make('problem_reason')
+                    ->label(__('product_channels.workbench.problems.columns.reason'))
+                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->reason)
+                    ->placeholder('—')
+                    ->color('gray')
+                    ->wrap()
+                    ->visible(fn (): bool => $this->isProblemView()),
                 TextColumn::make('preview_outcome')
                     ->label(__('product_channels.workbench.readiness.columns.readiness'))
                     ->badge()
@@ -493,12 +528,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                         SyncPreviewOutcome::Blocked->value => 'danger',
                         default => 'gray',
                     }),
-                ViewColumn::make('readiness_fix')
-                    ->label(__('product_channels.workbench.readiness.columns.fix'))
-                    ->view('filament.pages.sync.partials.product-channel-readiness-fix-cell')
-                    ->viewData(fn (Product $record): array => [
-                        'row' => $this->worklistRowForProduct((string) $record->id),
-                    ])
+                ViewColumn::make('problems')
+                    ->label(__('product_channels.workbench.problems.columns.problems'))
+                    ->view('filament.pages.sync.partials.product-channel-problems-cell')
+                    ->viewData(fn (Product $record): array => $this->problemCellData($record))
+                    ->action(function (Product $record): void {
+                        $this->mountTableAction('productProblems', (string) $record->getKey());
+                    })
                     ->toggleable(),
                 TextColumn::make('is_linked')
                     ->label(__('product_channels.workbench.publication.columns.in_magento'))
@@ -508,6 +544,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->badge()
                     ->sortable()
                     ->color(fn (mixed $state): string => $state ? 'success' : 'gray')
+                    ->visible(fn (): bool => ! $this->isProblemView())
                     ->toggleable(),
                 TextColumn::make('is_active')
                     ->label(__('product_channels.columns.status'))
@@ -570,6 +607,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordUrl(null)
             ->recordAction('openProduct')
             ->bulkActions([
+                $this->acceptSelectedProposalsAction(),
                 BulkAction::make('transferSelectedToMagentoBulk')
                     ->label(__('product_channels.workbench.transfer.selected.action'))
                     ->icon('heroicon-o-paper-airplane')
@@ -710,18 +748,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->color('warning')
                     ->visible(fn (Product $record): bool => $this->productRecordNeedsEntityTrust($record))
                     ->url(fn (): string => ManageAdobeProductsExportPreview::getUrl(['account' => $this->accountId])),
-                Action::make('readinessDetails')
-                    ->label(__('product_channels.workbench.readiness.actions.details'))
-                    ->icon('heroicon-o-clipboard-document-check')
-                    ->iconButton()
-                    ->tooltip(__('product_channels.workbench.readiness.actions.details'))
-                    ->color('gray')
-                    ->visible(fn (Product $record): bool => $this->worklistRowForProduct((string) $record->id) !== null
-                        && (($this->worklistRowForProduct((string) $record->id)['findings'] ?? []) !== []))
-                    ->modalHeading(__('product_channels.workbench.readiness.actions.details'))
-                    ->modalContent(fn (Product $record): HtmlString => $this->readinessDetailsHtml($record))
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel(__('product_channels.workbench.readiness.actions.close')),
+                $this->productProblemsAction(),
             ])
             ->recordActionsColumnLabel(view('filament.pages.sync.partials.product-workbench-action-column-label'))
             ->recordActionsAlignment('start')
@@ -926,7 +953,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         $query->selectRaw("{$readinessSeveritySql} as readiness_severity", $readinessSeverityBindings);
 
-        $query = $this->filterByReadiness($query, $this->readinessFilter);
+        $query = $this->filterByProblem($this->filterByReadiness($query, $this->readinessFilter));
 
         if ($trustedLinkedProductIds === []) {
             return $query->selectRaw('0 AS is_linked');
@@ -1049,6 +1076,11 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         $this->refreshWorkbenchPresentation($user);
         $this->resetPageWorklistPresentation();
+
+        // A running check changes nothing in the products, so the page does not read them again on every poll.
+        if (! $this->readinessPollActive || $this->problemFigures === []) {
+            $this->refreshProblemSummary();
+        }
     }
 
     private function refreshWorkbenchPresentation(User $user): void
@@ -1087,8 +1119,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->liveSynchronizedCount = $workbench->liveSynchronizedCount;
         $this->liveNotAppliedCount = $workbench->liveNotAppliedCount;
         $this->liveNeedsAttentionCount = $workbench->liveNeedsAttentionCount;
-        $this->configurationAttentionRows = $workbench->configurationAttentionRows;
-        $this->configurationAttentionAffectedProductCount = $workbench->configurationAttentionAffectedProductCount;
     }
 
     private function currentWorkbenchReadModel(User $user): ProductChannelWorkbenchReadModel
@@ -1193,6 +1223,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->pageWorklistRowsLoading = false;
         $this->entityTrustPendingByProductId = null;
         $this->resetPageClassificationPresentation();
+        $this->resetProblemIndexes();
     }
 
     /**
@@ -1319,19 +1350,6 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         }
 
         return $flags;
-    }
-
-    private function readinessDetailsHtml(Product $record): HtmlString
-    {
-        $row = $this->worklistRowForProduct((string) $record->id);
-
-        if ($row === null) {
-            return new HtmlString('<p class="text-sm text-gray-500">—</p>');
-        }
-
-        return new HtmlString(view('filament.pages.sync.partials.product-channel-readiness-details', [
-            'row' => $row,
-        ])->render());
     }
 
     public function addProductsAction(): Action

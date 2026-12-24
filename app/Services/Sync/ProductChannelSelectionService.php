@@ -6,11 +6,14 @@ use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
 use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
+use App\Models\SyncConfigurationProductExclusion;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class ProductChannelSelectionService
 {
@@ -68,7 +71,13 @@ final class ProductChannelSelectionService
     ): SyncConfiguration {
         [$configuration, $account] = $this->resolveWritableContext($actor, $workspace, $configurationId);
 
-        return $this->selectionService->add($account, (string) $configuration->id, $productIds);
+        $ids = $this->ids($productIds);
+
+        return DB::transaction(function () use ($workspace, $configuration, $account, $ids): SyncConfiguration {
+            $this->exclusions($workspace, $configuration)->whereIntegerInRaw('product_id', $ids)->delete();
+
+            return $this->selectionService->add($account, (string) $configuration->id, $ids);
+        });
     }
 
     /** @param iterable<int|string> $productIds */
@@ -80,7 +89,38 @@ final class ProductChannelSelectionService
     ): SyncConfiguration {
         [$configuration, $account] = $this->resolveWritableContext($actor, $workspace, $configurationId);
 
-        return $this->selectionService->remove($account, (string) $configuration->id, $productIds);
+        $ids = $this->ids($productIds);
+
+        return DB::transaction(function () use ($actor, $workspace, $configuration, $account, $ids): SyncConfiguration {
+            $removed = array_intersect($this->selectionService->selectedProductIds($configuration), $ids);
+            $result = $this->selectionService->remove($account, (string) $configuration->id, $ids);
+
+            // Remembered, so that the rule for new products does not bring the product back.
+            foreach ($removed as $productId) {
+                SyncConfigurationProductExclusion::withoutWorkspaceScope()->updateOrCreate(
+                    ['workspace_id' => $workspace->id, 'sync_configuration_id' => $configuration->id, 'product_id' => $productId],
+                    ['excluded_by' => $actor->id],
+                );
+            }
+
+            return $result;
+        });
+    }
+
+    /**
+     * @param  iterable<int|string>  $productIds
+     * @return list<int>
+     */
+    private function ids(iterable $productIds): array
+    {
+        return array_map('intval', is_array($productIds) ? array_values($productIds) : iterator_to_array($productIds, false));
+    }
+
+    private function exclusions(Workspace $workspace, SyncConfiguration $configuration): Builder
+    {
+        return SyncConfigurationProductExclusion::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('sync_configuration_id', $configuration->id);
     }
 
     /** @return array{0: SyncConfiguration, 1: ConnectorAccount} */

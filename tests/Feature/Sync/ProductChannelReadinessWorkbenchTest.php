@@ -180,8 +180,13 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
 
         session()->put('tables.'.md5(ManageAdobeProductsChannel::class).'_per_page', 10);
 
-        Livewire::actingAs($this->actor)
+        $component = Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+
+        // The details of the check are read when the problems of a product are opened, not for the table.
+        $this->assertNull($spy->receivedProductIds);
+
+        $component->mountTableAction('productProblems', $component->instance()->getTableRecords()->first());
 
         $this->assertIsArray($spy->receivedProductIds);
         $this->assertGreaterThan(0, count($spy->receivedProductIds));
