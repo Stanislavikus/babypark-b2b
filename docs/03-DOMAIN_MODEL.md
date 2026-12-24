@@ -10235,7 +10235,9 @@ This decision is closed and must not be reopened without a documentation-level d
 6. Existing protections stay: `expected_name` against a stale write, `request_id` against a repeated one, a name locked by an employee, no loop back into the platform. By the E-3a contract Odoo applies a name directly once, on a card in preparation; a later different name becomes a suggestion for an employee.
 7. The original text comes from the source record ("Multilingual product content" §7). A product without one must have its first name preserved before a composed name is written for the first time. No existing mechanism keeps it: provenance stores no text, and the write journal covers only products linked to Odoo.
 
-**Open:** the platform sends names only for cards with `prep_state = prep`, so a new approved name of a prepared product never reaches Odoo, not even as a suggestion. The change needs the owner's approval.
+**Decided, not built yet:** Odoo itself writes the first name of a card in preparation; a later name is offered to an employee for confirmation (rule 6). The platform does not send that later name so far: `OdooWriteBackGate::prepStateAllowsName()` lets only cards with `prep_state = prep` through. This is a gap in the code, not an open question for the owner.
+
+**Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
 
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 
