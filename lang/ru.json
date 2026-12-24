@@ -1924,6 +1924,7 @@
     "variant_groups.problem.nothing_to_choose": "Нет характеристики, по которой покупатель выбирал бы",
     "variant_groups.problem.same_choice": "Одинаковое сочетание характеристик, возможно, это дубли",
     "variant_groups.problem.source_differs": "источник объединяет эти товары, но значения разные",
+    "variant_groups.problem.source_separates": "Источник даёт этим товарам разные коды группы",
     "variant_groups.problem.several_groups": "Здесь уже несколько общих карточек",
     "variant_groups.problem.card_type_wrong": "Тип товара в карточке не соответствует определённому",
     "variant_groups.problem.card_types_differ": "В карточках разные типы товара",

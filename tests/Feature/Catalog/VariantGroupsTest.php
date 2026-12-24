@@ -247,16 +247,48 @@ final class VariantGroupsTest extends AiTestCase
 
         $children = [$this->product('A', 'Alpha'), $this->product('B', 'Beta')];
         foreach ($children as $index => $child) {
-            SourceRecord::query()->create([
-                'workspace_id' => $this->workspace->id, 'data_source_id' => $erp->id, 'external_model' => 'item.variant', 'external_id' => 'v'.$index,
-                'parent_external_id' => 'p1', 'product_variant_id' => $child->variants()->sole()->id, 'source_state' => SourceRecordState::cases()[0],
-                'intake_state' => SourceRecordIntakeState::cases()[0], 'source_hash' => str_repeat('a', 64), 'source_snapshot' => [],
-                'first_seen_at' => now(), 'last_seen_at' => now(),
-            ]);
+            $this->sourceRecord($erp, $child, 'v'.$index, 'p1');
         }
         [$group] = $this->find()->proposals;
         $this->assertSame(array_column($children, 'id'), $group->productIds());
         $this->assertNotEmpty(array_filter($this->problems($group, VariantGroupProblem::SourceDiffers), static fn (array $item): bool => $item['code'] === 'brand'));
+    }
+
+    #[Test]
+    public function different_group_codes_of_one_source_are_a_conflict_even_when_the_rule_sees_one_model(): void
+    {
+        $this->dictionary(['коляска']);
+        $this->field('c_parent', AttributeDataType::Text);
+        $source = $this->source('ERP');
+        $products = array_map(function (string $color, string $code) use ($source): Product {
+            $product = $this->product('Коляска AIR-X, '.$color, 'Alpha');
+            $product->forceFill(['data_source_id' => $source->id])->save();
+            $this->fill($product, 'c_parent', $code);
+
+            return $product;
+        }, ['синій', 'рожевий'], ['GROUP-100', 'GROUP-200']);
+
+        [$group] = $this->find(['group_field' => 'c_parent'])->proposals;
+        $this->assertSame('GROUP-100 / GROUP-200', $this->problems($group, VariantGroupProblem::SourceSeparates)[0]['detail']);
+        $this->assertSame('decide', $group->state());
+
+        // The parent record of a separate card is the card itself, not a word about a group.
+        foreach ($products as $index => $product) {
+            $this->sourceRecord($source, $product, 'v'.$index, 'own'.$index);
+        }
+        $this->assertNotEmpty($this->problems($this->find(['group_field' => 'c_parent'])->proposals[0], VariantGroupProblem::SourceSeparates));
+        [$plain] = $this->find()->proposals;
+        $this->assertSame([], $this->problems($plain, VariantGroupProblem::SourceSeparates));
+        $this->assertNotSame($plain->fingerprint, $group->fingerprint);
+
+        // The same words of two sources are not compared.
+        $products[1]->forceFill(['data_source_id' => $this->source('Other')->id])->save();
+        $this->assertSame([], $this->problems($this->find(['group_field' => 'c_parent'])->proposals[0], VariantGroupProblem::SourceSeparates));
+
+        // One code in the field is a group of the source, whatever its records are.
+        $products[1]->forceFill(['data_source_id' => $source->id])->save();
+        $this->fill($products[1], 'c_parent', 'GROUP-100');
+        $this->assertTrue($this->find(['group_field' => 'c_parent'])->proposals[0]->fromSource);
     }
 
     /**
@@ -535,6 +567,16 @@ final class VariantGroupsTest extends AiTestCase
     {
         $type = $target instanceof ProductVariant ? FieldObjectType::ProductVariant : FieldObjectType::Product;
         app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, $type, is_int($target) ? $target : $target->id, $this->binding($code, $type)->id, $value);
+    }
+
+    private function sourceRecord(DataSource $source, Product $product, string $id, string $parent): void
+    {
+        SourceRecord::query()->create([
+            'workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'external_model' => 'item.variant', 'external_id' => $id,
+            'parent_external_id' => $parent, 'product_variant_id' => $product->variants()->sole()->id, 'source_state' => SourceRecordState::cases()[0],
+            'intake_state' => SourceRecordIntakeState::cases()[0], 'source_hash' => str_repeat('a', 64), 'source_snapshot' => [],
+            'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
     }
 
     private function source(string $name): DataSource

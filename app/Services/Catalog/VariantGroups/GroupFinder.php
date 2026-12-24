@@ -22,13 +22,19 @@ final class GroupFinder
     public function find(array $items): GroupResult
     {
         $bySource = [];
-        foreach ($items as $item) {
-            if ($item->sourceGroup !== null) {
-                $bySource[$item->sourceGroup][] = $item;
+        $taken = [];
+        // Records of the source are more exact than a code in a field of the card.
+        foreach ([static fn (GroupItem $item): ?string => $item->sourceGroup, static fn (GroupItem $item): ?string => $item->sourceCode?->key] as $sourceKey) {
+            $groups = [];
+            foreach ($items as $item) {
+                if (! isset($taken[$item->id]) && $sourceKey($item) !== null) {
+                    $groups[$sourceKey($item)][] = $item;
+                }
             }
+            $groups = array_values(array_filter($groups, static fn (array $group): bool => count($group) > 1));
+            array_push($bySource, ...$groups);
+            $taken += array_flip(array_column(array_merge(...$groups), 'id'));
         }
-        $bySource = array_filter($bySource, static fn (array $group): bool => count($group) > 1);
-        $taken = array_flip(array_column(array_merge(...array_values($bySource)), 'id'));
 
         $byRule = [];
         $incomplete = [];
@@ -46,7 +52,7 @@ final class GroupFinder
         $byRule = array_filter($byRule, static fn (array $group): bool => count($group) > 1);
 
         return new GroupResult([
-            ...array_map(fn (array $group): GroupProposal => $this->proposal($group, true), array_values($bySource)),
+            ...array_map(fn (array $group): GroupProposal => $this->proposal($group, true), $bySource),
             ...array_map(fn (array $group): GroupProposal => $this->proposal($group, false), array_values($byRule)),
         ], $incomplete);
     }
@@ -106,6 +112,7 @@ final class GroupFinder
             }
             $this->reportOrigin($code, $values, $report);
         }
+        $this->reportSourceCodes($items, $report);
         $this->reportChoices($axes, $units, $report);
         $this->reportCards($items, $report);
         $this->reportRest($items, $roles, $axes, $report);
@@ -115,6 +122,24 @@ final class GroupFinder
         usort($problems, static fn (array $a, array $b): int => $b['problem']->needsDecision() <=> $a['problem']->needsDecision());
 
         return new GroupProposal(self::fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource);
+    }
+
+    /**
+     * Codes of different sources cannot be compared; two codes of one source mean it keeps these products apart.
+     *
+     * @param  list<GroupItem>  $items
+     * @param  callable(Problem, string, string): void  $report
+     */
+    private function reportSourceCodes(array $items, callable $report): void
+    {
+        $bySource = [];
+        foreach (array_filter(array_column($items, 'sourceCode')) as $code) {
+            $bySource[strstr($code->key, '|', true)][$code->key] = $code->text;
+        }
+        $different = array_filter($bySource, static fn (array $codes): bool => count($codes) > 1);
+        if ($different !== []) {
+            $report(Problem::SourceSeparates, '', implode('; ', array_map(static fn (array $codes): string => implode(' / ', $codes), $different)));
+        }
     }
 
     /**
@@ -240,6 +265,7 @@ final class GroupFinder
         $value = static fn (?GroupValue $value): array => [$value->key ?? null, $value?->other === null ? null : GroupValue::key($value->other)];
         $facts = array_map(static fn (GroupItem $item): array => [
             $item->id,
+            $item->sourceCode?->key,
             array_map(static fn (string $code): array => $value($item->values[$code] ?? null), $match),
             array_map(static fn (GroupUnit $unit): array => [
                 $unit->id, array_map(static fn (string $code): array => $value($unit->values[$code] ?? null), $axes),

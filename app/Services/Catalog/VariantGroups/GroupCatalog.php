@@ -88,7 +88,7 @@ final class GroupCatalog
         [$fields, $variantFields] = $this->values($workspace, $cards, $variants->flatten(1)->pluck('id')->all(), $primary);
         $types = ProductType::query()->get(['id', 'localized_labels', 'is_default'])->keyBy('id');
         $images = $this->images($ids);
-        $sourceGroups = $this->sourceGroups($cards, $fields, $settings['group_field']);
+        $sourceGroups = $this->sourceGroups($cards);
         $axes = $this->axes($ids);
         $parser = new NameParser($nameSettings, $this->names->brands($workspace));
         $trust = VariantGroupTrust::from($settings['trust']);
@@ -134,7 +134,8 @@ final class GroupCatalog
             }
             $items[] = new GroupItem(
                 $id, $product, $facts, $typeId, $isSimple ? $units[0]->values : $shared, $units,
-                $images[$id] ?? null, $cardType?->id, $cardTypeLabel, $sourceGroups[$id] ?? null, $axes[$id] ?? [],
+                $images[$id] ?? null, $cardType?->id, $cardTypeLabel, $sourceGroups[$id] ?? null,
+                self::sourceCode($card, $fields[$id][$settings['group_field']] ?? null), $axes[$id] ?? [],
                 $isModelConfirmed ? [$facts->model, ...$facts->extra] : $facts->extra,
             );
         }
@@ -321,31 +322,27 @@ final class GroupCatalog
     }
 
     /**
-     * What the source itself says: variants of one of its products, or a field that holds the code of the parent product.
-     * A code means something only within its source.
+     * What the source itself says: its records are variants of one of its products. A parent with one variant says nothing
+     * about others: in Odoo every separate card has its own.
      *
      * @param  Collection<int, Product>  $products
-     * @param  array<int, array<string, GroupValue>>  $fields
      * @return array<int, string>
      */
-    private function sourceGroups(Collection $products, array $fields, string $groupField): array
+    private function sourceGroups(Collection $products): array
     {
-        $groups = SourceRecord::query()
+        return SourceRecord::query()
             ->whereNotNull('parent_external_id')
             ->whereIn('product_variant_id', ProductVariant::query()->select('id')->whereIn('product_id', $products->keys()))
             ->with('productVariant:id,product_id')
             ->get(['id', 'workspace_id', 'data_source_id', 'parent_external_id', 'product_variant_id'])
             ->mapWithKeys(static fn (SourceRecord $record): array => [
-                $record->productVariant->product_id => 'record|'.$record->data_source_id.'|'.$record->parent_external_id,
+                $record->productVariant->product_id => $record->data_source_id.'|'.$record->parent_external_id,
             ])->all();
-        foreach ($groupField === '' ? [] : $products as $product) {
-            $code = $fields[$product->id][$groupField] ?? null;
-            if ($code !== null) {
-                $groups[$product->id] ??= 'field|'.$product->data_source_id.'|'.$code->key;
-            }
-        }
+    }
 
-        return $groups;
+    private static function sourceCode(Product $product, ?GroupValue $code): ?GroupValue
+    {
+        return $code === null ? null : new GroupValue($code->text, $product->data_source_id.'|'.$code->key);
     }
 
     /**

@@ -13,6 +13,8 @@ enum VariantGroupProblem: string
     case SameChoice = 'same_choice';
     /** The source calls them one product, the rule sees different ones. */
     case SourceDiffers = 'source_differs';
+    /** One source gives them different codes of the parent product. */
+    case SourceSeparates = 'source_separates';
     case SeveralGroups = 'several_groups';
     /** The product type of the card is not the one the shop expects for this kind of product. */
     case CardTypeWrong = 'card_type_wrong';
@@ -39,6 +41,7 @@ enum VariantGroupProblem: string
     {
         return in_array($this, [
             self::ValueConflict, self::ChoiceMissing, self::NothingToChoose, self::SameChoice, self::SourceDiffers,
+            self::SourceSeparates,
             self::SeveralGroups, self::CardTypeWrong, self::CardTypesDiffer,
         ], true);
     }

@@ -1943,6 +1943,7 @@
     "variant_groups.problem.nothing_to_choose": "There is nothing for the buyer to choose by",
     "variant_groups.problem.same_choice": "The same combination of choices, these may be duplicates",
     "variant_groups.problem.source_differs": "the source joins these products, but the values differ",
+    "variant_groups.problem.source_separates": "The source gives these products different group codes",
     "variant_groups.problem.several_groups": "There are several common cards already",
     "variant_groups.problem.card_type_wrong": "The product type on the card does not match the recognised one",
     "variant_groups.problem.card_types_differ": "The cards have different product types",

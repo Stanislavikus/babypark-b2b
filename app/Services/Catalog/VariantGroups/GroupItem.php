@@ -13,6 +13,7 @@ final readonly class GroupItem
      * @param  array<string, GroupValue>  $values  by characteristic
      * @param  list<GroupUnit>  $units
      * @param  string|null  $sourceGroup  the same for products their source calls variants of one product
+     * @param  GroupValue|null  $sourceCode  code of the parent product; the key holds the source too, a code means nothing outside it
      * @param  list<string>  $axes  declared choices of a product that already has variants
      * @param  list<string>  $unknownWords  words of the name no rule can place
      */
@@ -27,6 +28,7 @@ final readonly class GroupItem
         public ?string $cardTypeId = null,
         public ?string $cardType = null,
         public ?string $sourceGroup = null,
+        public ?GroupValue $sourceCode = null,
         public array $axes = [],
         public array $unknownWords = [],
     ) {}

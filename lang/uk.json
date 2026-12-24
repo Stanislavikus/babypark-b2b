@@ -2104,6 +2104,7 @@
     "variant_groups.problem.nothing_to_choose": "Немає характеристики, за якою покупець вибирав би",
     "variant_groups.problem.same_choice": "Однакове поєднання характеристик, можливо, це дублі",
     "variant_groups.problem.source_differs": "джерело об’єднує ці товари, але значення різні",
+    "variant_groups.problem.source_separates": "Джерело дає цим товарам різні коди групи",
     "variant_groups.problem.several_groups": "Тут уже кілька спільних карток",
     "variant_groups.problem.card_type_wrong": "Тип товару в картці не відповідає визначеному",
     "variant_groups.problem.card_types_differ": "У картках різні типи товару",
