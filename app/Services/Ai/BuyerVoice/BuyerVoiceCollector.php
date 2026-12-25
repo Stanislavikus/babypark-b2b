@@ -3,7 +3,7 @@
 namespace App\Services\Ai\BuyerVoice;
 
 use App\Enums\AiFailure;
-use App\Enums\BuyerVoiceKind;
+use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
 use App\Models\AiConnection;
 use App\Models\BuyerVoiceLookup;
@@ -24,18 +24,23 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Collects reviews and questions about models from the internet, with their sources. Works in short steps: `start()` sends
- * searches that were never sent, `advance()` picks up prepared answers. Both may be called again at any time.
+ * Collects reviews of models from the internet with their sources, in short steps that may be repeated at any time.
+ *
+ * One product has the same number and the same reviews in every country, so another country is asked only while the product
+ * is not found. The search goes by name and then by barcode, in the country of the shop and then in one more.
  */
 final class BuyerVoiceCollector
 {
     public const TASK = 'buyer_voice';
 
-    /** Language in which people of a country are asked. */
-    public const LANGUAGES = ['UA' => 'uk', 'PL' => 'pl', 'DE' => 'de', 'CZ' => 'cs', 'RO' => 'ro', 'GB' => 'en', 'US' => 'en'];
+    /** Paid by ten. Twenty show the same picture as fifty. */
+    public const REVIEWS = 20;
 
     /** Newest products looked through for models. */
     private const NEWEST = 500;
+
+    /** Longer than that the service does not prepare reviews. */
+    private const ORDER_HOURS = 2;
 
     /** The service takes at most 100 tasks in one request. */
     private const BATCH = 100;
@@ -50,113 +55,182 @@ final class BuyerVoiceCollector
      * Different models of the given products. The model is read by the one parser of names.
      *
      * @param  list<int>|null  $productIds
-     * @return array{models: array<string, VoiceModel>, unknown: list<string>} names of products without a brand or a model
+     * @return array{models: array<string, VoiceModel>, products: array<int, string>, unknown: list<string>} key of the model by product, names of products without a brand or a model
      */
     public function models(Workspace $workspace, int $limit, ?array $productIds = null): array
     {
         $parser = new NameParser(ProcessVersions::of(NameSettings::class)->settings($workspace), $this->catalog->brands($workspace));
-        $models = $unknown = [];
+        $models = $products = $unknown = [];
 
-        foreach ($this->catalog->products($workspace, self::NEWEST, $productIds) as $product) {
+        foreach ($this->catalog->products($workspace, max(self::NEWEST, count($productIds ?? [])), $productIds) as $product) {
             if (count($models) >= $limit) {
                 break;
             }
             $facts = $parser->parse($product->original() ?? $product->name, $product);
-            $model = VoiceModel::of($product->brand ?? $facts->brand, $product->model ?? $facts->model);
+            $barcode = array_find(array_map(VoiceMarket::barcode(...), $product->codes), static fn (?string $code): bool => $code !== null);
+            $model = VoiceModel::of($product->brand ?? $facts->brand, $product->model ?? $facts->model, $barcode, $product->original() ?? $product->name);
             if ($model === null) {
                 $unknown[] = $product->name;
             } else {
                 $models[$model->key] ??= $model;
+                $products[(int) $product->key] = $model->key;
             }
         }
 
-        return ['models' => $models, 'unknown' => $unknown];
+        return ['models' => $models, 'products' => $products, 'unknown' => $unknown];
     }
 
-    /** The most a run may cost: every model found and every wanted review returned. */
-    public static function estimate(int $models, int $countries, int $reviews): string
+    /** The most the search may cost: every model is found at the last step and has every wanted review. */
+    public static function estimate(int $models): string
     {
-        $one = bcadd(bcadd(DataEndpoint::ShoppingSearch->cost(1), DataEndpoint::WebSearch->cost(1), 6), DataEndpoint::ShoppingReviews->cost(self::units($reviews)), 6);
+        $steps = 2 * count(BuyerVoiceSearch::cases());
 
-        return bcmul($one, (string) ($models * $countries), 6);
+        return bcmul(bcadd(DataEndpoint::ShoppingSearch->cost($steps), DataEndpoint::ShoppingReviews->cost(self::units()), 6), (string) $models, 6);
     }
 
     /**
+     * Picks up prepared answers and sends what has to be asked next.
+     *
      * @param  array<string, VoiceModel>  $models
-     * @param  list<string>  $countries
+     * @return int how many models are still waiting for an answer
      *
      * @throws AiCallFailed when nothing more can be sent; what was sent stays saved
      */
-    public function start(Workspace $workspace, array $models, array $countries, string $limitUsd): void
-    {
-        // Planned in the same portions as sent, so a refusal leaves nothing planned and forgotten.
-        foreach ($countries as $country) {
-            foreach (array_chunk($models, self::BATCH, true) as $portion) {
-                $lookups = $this->plan($workspace, BuyerVoiceKind::Reviews, $portion, $country);
-                if ($lookups !== []) {
-                    $this->send($workspace, DataEndpoint::ShoppingSearch, $lookups, BuyerVoiceState::Searching, 1, $limitUsd, static fn (BuyerVoiceLookup $lookup): array => [
-                        'keyword' => $models[$lookup->model_key]->query(),
-                    ]);
-                }
-            }
-            foreach ($models as $model) {
-                foreach ($this->plan($workspace, BuyerVoiceKind::Questions, [$model], $country) as $lookup) {
-                    $this->ask($workspace, $lookup, $model, $limitUsd);
-                }
-            }
-        }
-    }
-
-    /**
-     * @return int how many answers are still being prepared
-     *
-     * @throws AiCallFailed
-     */
-    public function advance(Workspace $workspace, int $reviews, string $limitUsd): int
+    public function advance(Workspace $workspace, array $models): int
     {
         $found = [];
-        foreach ($this->lookups($workspace)->filter(static fn (BuyerVoiceLookup $lookup): bool => $lookup->state->isWaiting()) as $lookup) {
+        foreach ($this->lookups($workspace, $models)->filter(static fn (BuyerVoiceLookup $lookup): bool => $lookup->state->isWaiting()) as $lookup) {
             if ($lookup->state === BuyerVoiceState::Reading) {
                 $this->readReviews($workspace, $lookup);
-            } elseif ($this->readProduct($workspace, $lookup)) {
+            } elseif ($this->readProduct($workspace, $lookup, $models[$lookup->model_key])) {
                 $found[$lookup->country][] = $lookup;
             }
         }
         foreach ($found as $lookups) {
-            foreach (array_chunk($lookups, self::BATCH) as $chunk) {
+            // Two models may lead to one product: the second one takes its reviews on the next run.
+            foreach (array_chunk(collect($lookups)->unique('found_id')->values()->all(), self::BATCH) as $chunk) {
                 // Taken only now, so a refusal leaves no other portion taken and forgotten.
-                $chunk = array_values(array_filter($chunk, $this->claim(...)));
+                $chunk = array_values(array_filter($chunk, fn (BuyerVoiceLookup $lookup): bool => ! $this->reuse($lookup) && ! $this->isOrdered($lookup) && $this->claim($lookup)));
                 if ($chunk !== []) {
-                    $this->send($workspace, DataEndpoint::ShoppingReviews, $chunk, BuyerVoiceState::Reading, self::units($reviews), $limitUsd, static fn (BuyerVoiceLookup $lookup): array => [
+                    $this->send($workspace, DataEndpoint::ShoppingReviews, $chunk, BuyerVoiceState::Reading, self::units(), static fn (BuyerVoiceLookup $lookup): array => [
                         'gid' => $lookup->found_id,
-                        'depth' => self::units($reviews) * 10,
+                        'depth' => self::REVIEWS,
                     ]);
                 }
             }
         }
+        $this->search($workspace, $models);
 
-        return $this->lookups($workspace)->filter(static fn (BuyerVoiceLookup $lookup): bool => $lookup->state->isWaiting())->count();
-    }
-
-    /** @return Collection<int, BuyerVoiceLookup> */
-    public function lookups(Workspace $workspace): Collection
-    {
-        return BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
-            ->withCount('records')->orderBy('model_key')->orderBy('country')->get();
+        return $this->lookups($workspace, $models)->filter(static fn (BuyerVoiceLookup $lookup): bool => $lookup->state->isWaiting())->pluck('model_key')->unique()->count();
     }
 
     /**
-     * Saves what is about to be paid for. A model asked before in this country is left out.
+     * @param  array<string, VoiceModel>|null  $models
+     * @return Collection<int, BuyerVoiceLookup> in the order they were asked
+     */
+    public function lookups(Workspace $workspace, ?array $models = null): Collection
+    {
+        return BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->when($models !== null, static fn ($query) => $query->whereIn('model_key', array_map(strval(...), array_keys($models))))
+            ->withCount('records')->orderBy('model_key')->orderBy('created_at')->orderBy('id')->get();
+    }
+
+    /**
+     * Reviews of a model, whichever lookup has paid for them.
+     *
+     * @return Collection<int, BuyerVoiceRecord>
+     */
+    public function reviews(Workspace $workspace, string $modelKey): Collection
+    {
+        $product = BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->where('model_key', $modelKey)->where('state', BuyerVoiceState::Done)->value('found_id');
+
+        return BuyerVoiceRecord::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->whereIn('buyer_voice_lookup_id', BuyerVoiceLookup::withoutWorkspaceScope()->select('id')
+                ->where('workspace_id', $workspace->id)->where('found_id', $product ?? ''))
+            ->orderBy('created_at')->orderBy('id')->get()
+            ->unique(static fn (BuyerVoiceRecord $record): string => mb_strtolower($record->text))->take(self::REVIEWS)->values();
+    }
+
+    /** @param array<string, VoiceModel> $models */
+    private function search(Workspace $workspace, array $models): void
+    {
+        $main = (string) ProcessVersions::of(KeywordSettings::class)->settings($workspace)['country'];
+        $asked = $this->lookups($workspace, $models)->groupBy('model_key');
+        $next = [];
+        foreach ($models as $key => $model) {
+            $step = $this->nextStep($workspace, $model, $asked->get($key) ?? new Collection, $main);
+            if ($step !== null) {
+                $next[$step[0]][$step[1]->value][$key] = $model;
+            }
+        }
+        foreach ($next as $country => $searches) {
+            foreach ($searches as $by => $wanted) {
+                foreach (array_chunk($wanted, self::BATCH, true) as $portion) {
+                    // Planned in the same portions as sent, so a refusal leaves nothing planned and forgotten.
+                    $lookups = $this->plan($workspace, $portion, $country, BuyerVoiceSearch::from($by));
+                    if ($lookups !== []) {
+                        $this->send($workspace, DataEndpoint::ShoppingSearch, $lookups, BuyerVoiceState::Searching, 1, static fn (BuyerVoiceLookup $lookup): array => [
+                            'keyword' => $lookup->search_by === BuyerVoiceSearch::Barcode ? $models[$lookup->model_key]->barcode : $models[$lookup->model_key]->query(),
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  Collection<int, BuyerVoiceLookup>  $asked
+     * @return array{string, BuyerVoiceSearch}|null null when the model is found, is being looked for or cannot be looked for any more
+     */
+    private function nextStep(Workspace $workspace, VoiceModel $model, Collection $asked, string $main): ?array
+    {
+        if ($asked->contains(static fn (BuyerVoiceLookup $lookup): bool => ! in_array($lookup->state, [BuyerVoiceState::NotFound, BuyerVoiceState::Nothing, BuyerVoiceState::Failed], true))) {
+            return null;
+        }
+        $searches = array_filter(BuyerVoiceSearch::cases(), static fn (BuyerVoiceSearch $by): bool => $by === BuyerVoiceSearch::Barcode
+            ? $model->barcode !== null
+            : ! $model->isAccessory);
+        // The second country is chosen once: what other models have shown in the meantime does not add a third.
+        $second = $asked->pluck('country')->first(static fn (string $country): bool => $country !== $main);
+        foreach ([$main, fn (): ?string => $second ?? $this->secondCountry($workspace, $model, $main)] as $country) {
+            $country = $country instanceof \Closure ? $country() : $country;
+            if ($country === null || ! VoiceMarket::isKnown($country)) {
+                continue;
+            }
+            foreach ($searches as $by) {
+                if (! $asked->contains(static fn (BuyerVoiceLookup $lookup): bool => $lookup->country === $country && $lookup->search_by === $by)) {
+                    return [$country, $by];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Where products of the brand were found before, else where its barcode was registered, else nowhere. */
+    private function secondCountry(Workspace $workspace, VoiceModel $model, string $main): ?string
+    {
+        $known = BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->where('brand', $model->brand)->where('state', BuyerVoiceState::Done)->where('country', '!=', $main)
+            ->pluck('country')->countBy()->sortDesc()->keys()->first();
+        $registered = VoiceMarket::ofBarcode($model->barcode);
+
+        return $known ?? ($registered === $main ? null : $registered);
+    }
+
+    /**
+     * Saves what is about to be paid for. A step asked before is left out.
      *
      * @param  array<string, VoiceModel>  $models
      * @return list<BuyerVoiceLookup>
      */
-    private function plan(Workspace $workspace, BuyerVoiceKind $kind, array $models, string $country): array
+    private function plan(Workspace $workspace, array $models, string $country, BuyerVoiceSearch $by): array
     {
         $planned = [];
         foreach ($models as $model) {
             $lookup = BuyerVoiceLookup::withoutWorkspaceScope()->createOrFirst(
-                ['workspace_id' => $workspace->id, 'kind' => $kind, 'country' => $country, 'model_key' => $model->key],
+                ['workspace_id' => $workspace->id, 'model_key' => $model->key, 'country' => $country, 'search_by' => $by],
                 ['brand' => $model->brand, 'model' => $model->model, 'state' => BuyerVoiceState::Planned],
             );
             if ($lookup->wasRecentlyCreated) {
@@ -171,12 +245,12 @@ final class BuyerVoiceCollector
      * @param  list<BuyerVoiceLookup>  $lookups  of one country
      * @param  callable(BuyerVoiceLookup): array<string, mixed>  $body
      */
-    private function send(Workspace $workspace, DataEndpoint $endpoint, array $lookups, BuyerVoiceState $state, int $units, string $limitUsd, callable $body): void
+    private function send(Workspace $workspace, DataEndpoint $endpoint, array $lookups, BuyerVoiceState $state, int $units, callable $body): void
     {
-        $answer = $this->paid($workspace, $endpoint, $lookups, $units * count($lookups), $limitUsd, array_map(static fn (BuyerVoiceLookup $lookup): array => [
+        $answer = $this->paid($workspace, $endpoint, $lookups, $units * count($lookups), array_map(static fn (BuyerVoiceLookup $lookup): array => [
             ...$body($lookup),
-            'location_code' => KeywordSettings::COUNTRIES[$lookup->country],
-            'language_code' => self::LANGUAGES[$lookup->country],
+            'location_code' => VoiceMarket::location($lookup->country),
+            'language_code' => VoiceMarket::language($lookup->country),
             // Tells the answers apart: their order is not promised.
             'tag' => $lookup->id,
         ], $lookups));
@@ -191,22 +265,12 @@ final class BuyerVoiceCollector
         }
     }
 
-    private function ask(Workspace $workspace, BuyerVoiceLookup $lookup, VoiceModel $model, string $limitUsd): void
-    {
-        $answer = $this->paid($workspace, DataEndpoint::WebSearch, [$lookup], 1, $limitUsd, [
-            'q' => $model->query(),
-            'gl' => strtolower($lookup->country),
-            'hl' => self::LANGUAGES[$lookup->country],
-        ]);
-        $this->store($lookup, ShoppingAnswer::questions($answer));
-    }
-
     /**
      * @param  list<BuyerVoiceLookup>  $lookups  marked as failed when the request fails
      * @param  array<mixed>  $body
      * @return array<string, mixed>
      */
-    private function paid(Workspace $workspace, DataEndpoint $endpoint, array $lookups, int $units, string $limitUsd, array $body): array
+    private function paid(Workspace $workspace, DataEndpoint $endpoint, array $lookups, int $units, array $body): array
     {
         try {
             return $this->gateway->data(new DataCall(
@@ -216,7 +280,6 @@ final class BuyerVoiceCollector
                 endpoint: $endpoint,
                 body: $body,
                 estimateUsd: $endpoint->cost($units),
-                taskLimitUsd: $limitUsd,
             ));
         } catch (AiCallFailed $failure) {
             foreach ($lookups as $lookup) {
@@ -238,6 +301,27 @@ final class BuyerVoiceCollector
             : $lookup->update(['state' => BuyerVoiceState::Searching]);
     }
 
+    /** Another model or country may have paid for the reviews of the same product already. */
+    private function reuse(BuyerVoiceLookup $lookup): bool
+    {
+        $isPaid = BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $lookup->workspace_id)
+            ->where('found_id', $lookup->found_id)->where('state', BuyerVoiceState::Done)->exists();
+        if ($isPaid) {
+            $lookup->update(['state' => BuyerVoiceState::Done, 'task_id' => null]);
+        }
+
+        return $isPaid;
+    }
+
+    /** Reviews of the same product are on their way for another model: they are taken when they come. */
+    private function isOrdered(BuyerVoiceLookup $lookup): bool
+    {
+        return BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $lookup->workspace_id)->whereKeyNot($lookup->id)
+            ->where('found_id', $lookup->found_id)->whereIn('state', [BuyerVoiceState::Ordering, BuyerVoiceState::Reading])
+            // An order lost with its worker does not hold the others for ever.
+            ->where('updated_at', '>', now()->subHours(self::ORDER_HOURS))->exists();
+    }
+
     /** Only one of several runs gets the lookup. */
     private function claim(BuyerVoiceLookup $lookup): bool
     {
@@ -249,13 +333,13 @@ final class BuyerVoiceCollector
     }
 
     /** @return bool whether reviews of the found product are to be read */
-    private function readProduct(Workspace $workspace, BuyerVoiceLookup $lookup): bool
+    private function readProduct(Workspace $workspace, BuyerVoiceLookup $lookup, VoiceModel $model): bool
     {
         $answer = $this->prepared($workspace, DataEndpoint::ShoppingSearch, $lookup);
         if ($answer === null) {
             return false;
         }
-        $product = ShoppingAnswer::product($answer, VoiceModel::of($lookup->brand, $lookup->model));
+        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by);
         $lookup->fill(['found_id' => $product['id'] ?? null, 'found_title' => $product['title'] ?? null, 'found_reviews' => $product['reviews'] ?? null]);
 
         if (($product['reviews'] ?? 0) > 0) {
@@ -318,8 +402,8 @@ final class BuyerVoiceCollector
             ?? throw new AiCallFailed(AiFailure::ConnectionDisabled);
     }
 
-    private static function units(int $reviews): int
+    private static function units(): int
     {
-        return max(1, intdiv($reviews + 9, 10));
+        return intdiv(self::REVIEWS + 9, 10);
     }
 }

@@ -5,17 +5,31 @@ namespace App\Services\Ai\BuyerVoice;
 /** A brand and a model as buyers search for them, and the check that a found title is about the same model. */
 final readonly class VoiceModel
 {
-    private function __construct(public string $brand, public string $model, public string $key) {}
+    /** «A cover for …»: what stands before the brand is an accessory of the model and not the model. */
+    private const FOR = '(?:для|до|for|für|do|dla|pro|per|pour|para|voor|pentru|till|til)';
 
-    public static function of(?string $brand, ?string $model): ?self
+    private function __construct(public string $brand, public string $model, public string $key, public ?string $barcode, public bool $isAccessory) {}
+
+    /** @param string|null $name name of the product: tells an accessory of a model from the model itself */
+    public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null): ?self
     {
         $brand = trim((string) $brand);
         $model = trim((string) $model);
         [$brandKey, $modelKey] = [self::words($brand), self::words($model)];
 
-        return $brandKey === '' || $modelKey === '' || mb_strlen($brandKey.$modelKey) > 180
-            ? null
-            : new self(mb_substr($brand, 0, 120), mb_substr($model, 0, 160), $brandKey.'|'.$modelKey);
+        if ($brandKey === '' || $modelKey === '' || mb_strlen($brandKey.$modelKey) > 160) {
+            return null;
+        }
+        $isAccessory = $name !== null && preg_match('/(?<!\p{L})(?:для|for|für|dla|pour|para|per|voor)(?!\p{L}).*'.preg_quote(self::normalize($brand), '/').'/u', self::normalize($name)) === 1;
+
+        return new self(
+            mb_substr($brand, 0, 120),
+            mb_substr($model, 0, 160),
+            // Reviews of the model itself must not be shown at its bag or cover.
+            $brandKey.'|'.$modelKey.($isAccessory ? '#'.$barcode : ''),
+            $barcode,
+            $isAccessory,
+        );
     }
 
     public function query(): string
@@ -27,7 +41,14 @@ final readonly class VoiceModel
     /** Both the brand and the whole model must stand in the title; «Air-X», «Air X» and «AirX» are the same. */
     public function isNamedIn(string $title): bool
     {
-        return self::holds($title, $this->brand) && self::holds($title, $this->model);
+        return $this->isOfBrand($title) && self::holds($title, $this->model);
+    }
+
+    /** Enough for a product found by its barcode: shops spell the model in their own way. */
+    public function isOfBrand(string $title): bool
+    {
+        return self::holds($title, $this->brand)
+            && ($this->isAccessory || preg_match('/(?<!\p{L})'.self::FOR.' '.preg_quote(self::normalize($this->brand), '/').'(?!\p{L})/u', self::normalize($title)) !== 1);
     }
 
     private static function holds(string $text, string $words): bool
