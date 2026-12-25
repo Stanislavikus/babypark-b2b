@@ -132,6 +132,32 @@ final class AdobeProductCommandRequestFactory
         );
     }
 
+    /** @param array<string, string> $texts by attribute code; nothing else of the product is named, so nothing else changes in this store view */
+    public function buildPutStoreViewTexts(
+        AdobePaaSRequestContext $context,
+        string $sku,
+        array $texts,
+        OAuth1SigningContext $signingContext,
+    ): RequestInterface {
+        $product = ['sku' => $sku];
+
+        foreach ($texts as $code => $text) {
+            if ($code === 'name') {
+                $product['name'] = $text;
+            } else {
+                $product['custom_attributes'][] = ['attribute_code' => $code, 'value' => $text];
+            }
+        }
+
+        return $this->buildSignedRequest(
+            'PUT',
+            $context,
+            '/V1/products/'.rawurlencode($sku),
+            json_encode(['product' => $product], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            $signingContext,
+        );
+    }
+
     public function buildGetConfigurableOptions(
         AdobePaaSRequestContext $context,
         string $parentSku,

@@ -64,6 +64,23 @@
       </x-filament::section>
     @endif
 
+    @if ($this->storeViewLanguagesAction->isVisible())
+      <x-filament::section>
+        <div class="flex flex-wrap items-center justify-between gap-3" data-testid="channel-store-view-languages">
+          <div class="text-sm">
+            <p class="font-medium text-gray-950 dark:text-white">{{ __('product_channels.workbench.languages.heading') }}</p>
+            <p class="text-gray-600 dark:text-gray-300">
+              @php($shopLanguages = $this->storeViewLanguages())
+              {{ $shopLanguages === []
+                ? __('product_channels.workbench.languages.now_none')
+                : __('product_channels.workbench.languages.now', ['list' => implode(', ', array_map(fn ($code, $locale) => $code.' ('.$locale.')', array_keys($shopLanguages), $shopLanguages))]) }}
+            </p>
+          </div>
+          {{ $this->storeViewLanguagesAction }}
+        </div>
+      </x-filament::section>
+    @endif
+
     <form wire:submit="save" novalidate>
       {{ $this->form }}
 

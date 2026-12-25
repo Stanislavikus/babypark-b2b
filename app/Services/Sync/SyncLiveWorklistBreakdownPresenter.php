@@ -45,6 +45,10 @@ final class SyncLiveWorklistBreakdownPresenter
             $lines[] = $categoryLine;
         }
 
+        foreach ($parsed['language_lines'] as $languageLine) {
+            $lines[] = $languageLine;
+        }
+
         $stockLine = $this->stockLine($parsed);
         if ($stockLine !== null) {
             $lines[] = $stockLine;
@@ -67,6 +71,7 @@ final class SyncLiveWorklistBreakdownPresenter
      *     command_entries: list<array{reason: ?string, applied: string, warning_codes: list<string>}>,
      *     media_entries: list<array{reason: string, applied: string}>,
      *     category_reasons: list<string>,
+     *     language_lines: list<string>,
      *     direct_reasons: list<string>
      * }
      */
@@ -76,6 +81,7 @@ final class SyncLiveWorklistBreakdownPresenter
             'command_entries' => [],
             'media_entries' => [],
             'category_reasons' => [],
+            'language_lines' => [],
             'direct_reasons' => [],
         ];
 
@@ -122,6 +128,16 @@ final class SyncLiveWorklistBreakdownPresenter
                         'applied' => $applied,
                     ];
                 }
+
+                continue;
+            }
+
+            if (str_starts_with($code, 'store_view_texts_')) {
+                $parsed['language_lines'][] = __('sync_live.breakdown.'.($code === 'store_view_texts_applied' ? 'language.applied' : 'language.not_applied'), [
+                    'store' => (string) ($finding['subject'] ?? ''),
+                    'locale' => (string) ($context['locale'] ?? ''),
+                    'reason' => $this->reasonText($context['reason_code'] ?? null),
+                ]);
 
                 continue;
             }
