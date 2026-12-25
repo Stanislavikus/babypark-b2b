@@ -2157,6 +2157,7 @@
     "buyer_voice.obstacle.used_goods": "Not fit for buyers: many reviews are about used or refurbished items.",
     "buyer_voice.proof": "What proves it",
     "buyer_voice.no_unit": ":field: the unit is not given",
+    "buyer_voice.no_translation": ":field: the value is not translated",
     "buyer_voice.not_translated": "The characteristic is not translated into this language",
     "buyer_voice.yes": "yes",
     "buyer_voice.no": "no",

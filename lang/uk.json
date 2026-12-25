@@ -2318,6 +2318,7 @@
     "buyer_voice.obstacle.used_goods": "Для показу покупцям не підходить: багато відгуків про вживані чи відновлені товари.",
     "buyer_voice.proof": "Чим підтверджено",
     "buyer_voice.no_unit": ":field: не вказано одиницю виміру",
+    "buyer_voice.no_translation": ":field: значення не перекладено",
     "buyer_voice.not_translated": "Характеристику не перекладено цією мовою",
     "buyer_voice.yes": "так",
     "buyer_voice.no": "ні",

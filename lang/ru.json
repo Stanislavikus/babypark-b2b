@@ -2138,6 +2138,7 @@
     "buyer_voice.obstacle.used_goods": "Для показа покупателям не подходит: много отзывов о подержанных или восстановленных товарах.",
     "buyer_voice.proof": "Чем подтверждено",
     "buyer_voice.no_unit": ":field: не указана единица измерения",
+    "buyer_voice.no_translation": ":field: значение не переведено",
     "buyer_voice.not_translated": "Характеристика не переведена на этот язык",
     "buyer_voice.yes": "да",
     "buyer_voice.no": "нет",
