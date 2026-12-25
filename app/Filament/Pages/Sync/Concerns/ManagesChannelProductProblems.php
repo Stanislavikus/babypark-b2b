@@ -36,23 +36,20 @@ use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Url;
 
 /**
- * Two views of the same table and the same data: by product (all problems of one product)
- * and by problem (one problem of all products, with the value now and the proposed one).
+ * Problems of the products in one table (ADR-093). Without a chosen problem it is a list of products with all
+ * their problems; a problem chosen above it leaves its products and shows the value now and the proposed one.
  */
 trait ManagesChannelProductProblems
 {
-    #[Url(as: 'view')]
-    public string $workbenchView = 'products';
-
-    /** Key of a problem, "kind:…" or "proposals". */
+    /** Key of a problem or "proposals". */
     #[Url(as: 'problem')]
     public ?string $problemFilter = null;
 
     /** @var list<array<string, mixed>> */
     public array $problemGroups = [];
 
-    /** @var array<string, int> products per figure of the summary */
-    public array $problemFigures = [];
+    /** null = not counted yet */
+    public ?int $productsWithProposals = null;
 
     public int $awaitingCheckCount = 0;
 
@@ -62,36 +59,17 @@ trait ManagesChannelProductProblems
 
     private bool $pageProblemIndexLoading = false;
 
-    public function setWorkbenchView(string $view): void
-    {
-        if (! in_array($view, ['products', 'problems'], true)) {
-            return;
-        }
-
-        $this->workbenchView = $view;
-        $this->readinessFilter = null;
-        $this->problemFilter = $view === 'problems' ? ($this->problemGroups[0]['key'] ?? null) : null;
-        $this->afterProblemFilterChanged();
-    }
-
+    /** The table is the same, a second click shows all products again. */
     public function setProblemFilter(?string $filter): void
     {
-        // In the view by problem one problem is always open; in the view by product a second click clears the figure.
-        $this->problemFilter = $this->workbenchView === 'products' && $this->problemFilter === $filter ? null : $filter;
+        $this->problemFilter = $this->problemFilter === $filter ? null : $filter;
         $this->readinessFilter = null;
         $this->afterProblemFilterChanged();
-    }
-
-    /** A figure of the summary only filters the table by product. */
-    public function showFigure(string $figure): void
-    {
-        $this->workbenchView = 'products';
-        $this->setProblemFilter($figure);
     }
 
     public function isProblemView(): bool
     {
-        return $this->workbenchView === 'problems';
+        return $this->openProblem() !== null;
     }
 
     /** @return ?array<string, mixed> */
@@ -102,9 +80,7 @@ trait ManagesChannelProductProblems
 
     private function openProblemKind(): ?ProductChannelProblemKind
     {
-        return $this->isProblemView()
-            ? ProductChannelProblemKind::tryFrom((string) ($this->openProblem()['kind'] ?? ''))
-            : null;
+        return ProductChannelProblemKind::tryFrom((string) ($this->openProblem()['kind'] ?? ''));
     }
 
     private function afterProblemFilterChanged(): void
@@ -121,17 +97,11 @@ trait ManagesChannelProductProblems
         $index = $this->channelProblemIndex();
 
         $this->problemGroups = array_values(array_map(static fn ($group): array => $group->toSummary(), $index->groups));
-        $this->problemFigures = collect([
-            'kind:'.ProductChannelProblemKind::Category->value => $index->productIdsOfKind(ProductChannelProblemKind::Category),
-            'kind:'.ProductChannelProblemKind::Photo->value => $index->productIdsOfKind(ProductChannelProblemKind::Photo),
-            'kind:'.ProductChannelProblemKind::Characteristic->value => $index->productIdsOfKind(ProductChannelProblemKind::Characteristic),
-            'proposals' => $index->productIdsWithProposals(),
-        ])->map(static fn (array $ids): int => count($ids))->all();
+        $this->productsWithProposals = count($index->proposals);
         $this->awaitingCheckCount = count($index->awaitingCheckProductIds);
 
-        if ($this->isProblemView() && $this->openProblem() === null) {
-            $this->problemFilter = $this->problemGroups[0]['key'] ?? null;
-        } elseif (! $this->isProblemView() && $this->problemFilter !== null && $index->productIdsForFilter($this->problemFilter) === []) {
+        // The last product with this problem is done.
+        if ($this->problemFilter !== null && $index->productIdsForFilter($this->problemFilter) === []) {
             $this->problemFilter = null;
         }
     }
@@ -199,6 +169,24 @@ trait ManagesChannelProductProblems
         return $this->problemFilter === null || $this->problemFilter === ''
             ? $query
             : $query->whereIntegerInRaw('products.id', $this->channelProblemIndex()->productIdsForFilter($this->problemFilter));
+    }
+
+    /** Worst first: what stops the transfer weighs more than any number of advices. */
+    private function sortByProblems(Builder $query, string $direction): Builder
+    {
+        $order = $this->channelProblemIndex()->productIdsFromWorst();
+
+        if ($order === []) {
+            return $query;
+        }
+
+        $cases = implode(' ', array_map(
+            static fn (int $place, array $ids): string => 'WHEN products.id IN ('.implode(',', array_map('intval', $ids)).') THEN '.$place,
+            array_keys($order),
+            $order,
+        ));
+
+        return $query->orderByRaw('CASE '.$cases.' ELSE '.count($order).' END '.($direction === 'desc' ? 'desc' : 'asc'));
     }
 
     private function dataStateForProduct(Product $product): ?ProductListDataStateSummary
@@ -317,7 +305,7 @@ trait ManagesChannelProductProblems
             BulkAction::make('acceptProposalsBulk'),
             fn (): array => array_map('intval', $this->getSelectedTableRecords()->modelKeys()),
         )
-            ->visible(fn (): bool => $this->canManageSelection && ($this->problemFigures['proposals'] ?? 0) > 0)
+            ->visible(fn (): bool => $this->canManageSelection && $this->productsWithProposals > 0)
             ->label(__('product_channels.workbench.problems.accept_selected'))
             ->deselectRecordsAfterCompletion();
     }

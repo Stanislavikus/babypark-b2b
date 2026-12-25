@@ -151,7 +151,9 @@
     @endif
 
     @if ($selectedProductCount > 0)
-      @include('filament.pages.sync.partials.product-channel-problem-views')
+      @if (($open = $this->openProblem()) !== null)
+        @include('filament.pages.sync.partials.product-channel-open-problem', ['open' => $open])
+      @endif
 
       {{ $this->table }}
     @endif

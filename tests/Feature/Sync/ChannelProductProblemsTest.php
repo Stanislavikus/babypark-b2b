@@ -77,7 +77,7 @@ final class ChannelProductProblemsTest extends TestCase
     }
 
     #[Test]
-    public function both_views_read_the_same_five_hundred_problems(): void
+    public function the_list_and_a_chosen_problem_read_the_same_five_hundred_problems(): void
     {
         $products = $this->products(100, fn (): array => ['photo', 'description', 'power']);
         $index = $this->index();
@@ -89,16 +89,11 @@ final class ChannelProductProblemsTest extends TestCase
         $this->assertSame([100], array_values(array_unique(array_map(fn ($group): int => count($group->productIds), $index->groups))));
 
         $this->page()
-            ->assertSet('problemFigures', [
-                'kind:category' => 100,
-                'kind:photo' => 100,
-                'kind:characteristic' => 100,
-                'proposals' => 100,
-            ])
-            ->assertSee('5 проблем')
-            ->call('setWorkbenchView', 'problems')
+            ->assertSet('productsWithProposals', 100)
             ->assertCount('problemGroups', 5)
-            ->assertSet('problemFilter', 'category:missing')
+            ->assertDontSee('Чому і звідки')
+            ->call('setProblemFilter', 'category:missing')
+            ->assertSee('Чому і звідки')
             ->assertSee('Не заповнено: Потужність')
             ->assertSee('Інструменти &gt; Дрилі', false)
             ->assertSee('Система підібрала значення для 100 із 100 товарів')
@@ -111,19 +106,32 @@ final class ChannelProductProblemsTest extends TestCase
     }
 
     #[Test]
-    public function a_figure_of_the_summary_only_filters_the_same_table(): void
+    public function a_problem_above_the_table_only_filters_it(): void
     {
         $this->mapToolCategories($this->account);
         $products = $this->products(6, fn (int $number): array => $number < 2 ? ['photo'] : []);
 
         $this->page()
-            ->assertSet('problemFigures.kind:photo', 2)
-            ->call('showFigure', 'kind:photo')
-            ->assertSet('workbenchView', 'products')
+            ->call('setProblemFilter', 'data:photo')
             ->assertCanSeeTableRecords(array_slice($products, 0, 2))
             ->assertCanNotSeeTableRecords(array_slice($products, 2))
-            ->call('showFigure', 'kind:photo')
+            ->call('setProblemFilter', 'data:photo')
             ->assertCanSeeTableRecords($products);
+    }
+
+    #[Test]
+    public function the_column_of_problems_sorts_by_what_stops_the_transfer(): void
+    {
+        $this->mapToolCategories($this->account);
+        $problems = [[], ['photo', 'description'], ['power'], ['photo'], ['power', 'photo']];
+        $products = $this->products(5, fn (int $number): array => $problems[$number]);
+        $worstFirst = [$products[4], $products[2], $products[1], $products[3], $products[0]];
+
+        $this->page()
+            ->sortTable('problems')
+            ->assertCanSeeTableRecords($worstFirst, inOrder: true)
+            ->sortTable('problems', 'desc')
+            ->assertCanSeeTableRecords(array_reverse($worstFirst), inOrder: true);
     }
 
     #[Test]
@@ -132,7 +140,7 @@ final class ChannelProductProblemsTest extends TestCase
         $products = $this->products(100, fn (): array => ['photo']);
 
         $page = $this->page()
-            ->call('setWorkbenchView', 'problems')
+            ->call('setProblemFilter', 'category:missing')
             ->mountAction('acceptShownProposals')
             ->assertMountedActionModalSee('Назва збігається з категорією товару «Дрилі» на 100%')
             ->callMountedAction()
@@ -145,10 +153,10 @@ final class ChannelProductProblemsTest extends TestCase
         $this->assertSame(0, ConnectorCategoryMapping::withoutWorkspaceScope()->count());
         $this->assertSame(0, AdobeProductAttributeSetOverride::withoutWorkspaceScope()->count());
 
-        $page->assertSet('problemFilter', 'set:missing')
+        $page->assertSet('problemFilter', null)
+            ->call('setProblemFilter', 'set:missing')
             ->callAction('acceptShownProposals')
-            ->assertSet('problemFigures.proposals', 0)
-            ->assertSet('problemFigures.kind:category', 0);
+            ->assertSet('productsWithProposals', 0);
 
         $this->assertSame(100, AdobeProductAttributeSetOverride::withoutWorkspaceScope()->count());
         $this->assertSame(['data:photo'], array_keys($this->index()->groups));
@@ -160,7 +168,7 @@ final class ChannelProductProblemsTest extends TestCase
         $this->products(20, fn (): array => []);
 
         $this->page()
-            ->call('setWorkbenchView', 'problems')
+            ->call('setProblemFilter', 'category:missing')
             ->mountAction('acceptShownProposals')
             ->assertMountedActionModalSeeHtml('Категорія «Дрилі» → Інструменти &gt; Дрилі. Товарів цієї категорії в каналі: 2.')
             ->setActionData(['as_rule' => true])
@@ -183,8 +191,7 @@ final class ChannelProductProblemsTest extends TestCase
         $this->products(10, fn (): array => []);
 
         $this->page()
-            ->call('setWorkbenchView', 'problems')
-            ->assertSet('problemFilter', 'set:missing')
+            ->call('setProblemFilter', 'set:missing')
             ->callAction('acceptShownProposals', ['as_rule' => true]);
 
         $this->assertSame(10, ConnectorCategoryMapping::withoutWorkspaceScope()->where('adobe_product_attribute_set_id', $this->toolSet->id)->count());
@@ -246,7 +253,7 @@ final class ChannelProductProblemsTest extends TestCase
     public function what_changed_during_the_comparison_is_not_written(): void
     {
         $this->products(10, fn (): array => []);
-        $page = $this->page()->call('setWorkbenchView', 'problems')->mountAction('acceptShownProposals');
+        $page = $this->page()->call('setProblemFilter', 'category:missing')->mountAction('acceptShownProposals');
 
         AdobeProductCategory::withoutWorkspaceScope()->where('external_category_id', '100')->update(['is_active' => false]);
 
@@ -293,7 +300,7 @@ final class ChannelProductProblemsTest extends TestCase
         ]);
 
         $this->page()
-            ->call('setWorkbenchView', 'problems')
+            ->call('setProblemFilter', 'category:missing')
             ->assertActionHidden('acceptShownProposals')
             ->call('acceptProductProposal', $product->id, 'category')
             ->assertNotified(__('product_channels.workbench.bulk.unauthorized'));
@@ -330,7 +337,7 @@ final class ChannelProductProblemsTest extends TestCase
         $openQueries = count(DB::getQueryLog());
 
         $startedAt = microtime(true);
-        $page->call('setWorkbenchView', 'problems');
+        $page->call('setProblemFilter', $page->get('problemGroups')[0]['key']);
         $switchMs = (microtime(true) - $startedAt) * 1000;
         DB::disableQueryLog();
 
@@ -339,7 +346,11 @@ final class ChannelProductProblemsTest extends TestCase
         $confirmations = 0;
         $startedAt = microtime(true);
 
-        while (($page->get('problemFigures')['proposals'] ?? 0) > 0) {
+        while (($open = collect($page->get('problemGroups'))->firstWhere('proposals', '>', 0)) !== null) {
+            if ($page->get('problemFilter') !== $open['key']) {
+                $page->call('setProblemFilter', $open['key']);
+            }
+
             $page->callAction('acceptShownProposals');
             $confirmations++;
             $this->assertLessThanOrEqual(2, $confirmations, 'A category and a set are two decisions, however many products there are.');

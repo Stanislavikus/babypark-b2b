@@ -7,9 +7,13 @@
     </span>
   @else
     <div class="flex flex-wrap items-center gap-1">
-      <x-filament::badge :color="$blocking > 0 ? 'danger' : 'warning'">
-        {{ trans_choice('product_channels.workbench.problems.count', count($groups), ['count' => count($groups)]) }}
-      </x-filament::badge>
+      @foreach (['blocking' => ['danger', $blocking], 'advice' => ['warning', count($groups) - $blocking]] as $level => [$color, $count])
+        @if ($count > 0)
+          <x-filament::badge :color="$color" :tooltip="__('product_channels.workbench.problems.'.$level)">
+            {{ $count }}<span class="sr-only"> {{ __('product_channels.workbench.problems.'.$level) }}</span>
+          </x-filament::badge>
+        @endif
+      @endforeach
       @if ($hasProposal)
         <x-filament::badge color="success">{{ __('product_channels.workbench.problems.has_proposal') }}</x-filament::badge>
       @endif
