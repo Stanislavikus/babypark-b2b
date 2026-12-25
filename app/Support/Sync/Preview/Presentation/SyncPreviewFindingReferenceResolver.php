@@ -154,8 +154,7 @@ final class SyncPreviewFindingReferenceResolver
             SyncPreviewFindingCode::AdobeCreateAttributeMetadataIncomplete,
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration,
-            SyncPreviewFindingCode::PriceOwnedBySource,
-            SyncPreviewFindingCode::DefaultSetRequiresStrollerColor => new SyncPreviewFindingReference(
+            SyncPreviewFindingCode::PriceOwnedBySource => new SyncPreviewFindingReference(
                 code: $code,
                 fieldBindingId: null,
                 variantId: null,

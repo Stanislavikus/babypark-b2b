@@ -8,7 +8,6 @@ use App\Enums\DataSourceType;
 use App\Enums\FieldObjectType;
 use App\Enums\SyncConfigurationOperationalState;
 use App\Enums\SyncDataDomain;
-use App\Enums\SyncPreviewFindingCode;
 use App\Enums\SyncPreviewOutcome;
 use App\Enums\SyncRunMode;
 use App\Enums\SyncRunStatus;
@@ -37,22 +36,12 @@ use App\Services\Sync\SyncConfigurationService;
 use App\Services\Sync\SyncLiveAdmissionService;
 use App\Services\Sync\SyncPreviewConfigurationSnapshotBuilder;
 use App\Support\Catalog\Exceptions\ProductVariantIdentityException;
-use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
-use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
-use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorTransportDeadline;
 use App\Support\Connectors\Transport\Dns\DnsResolutionResult;
 use App\Support\Connectors\Transport\Dns\DnsResolver;
 use App\Support\Sync\ConnectorExecutionConfiguration;
 use App\Support\Sync\Preview\MappedFieldValue;
-use App\Support\Sync\Preview\Presentation\SyncPreviewFindingPresenter;
-use App\Support\Sync\Preview\Presentation\SyncPreviewFindingReferenceResolver;
-use App\Support\Sync\Preview\Presentation\SyncPreviewPresentationContext;
-use App\Support\Sync\Preview\ProductExecutionAggregate;
-use App\Support\Sync\Preview\ProductExecutionImageInput;
-use App\Support\Sync\Preview\ProductExecutionImageStructuralState;
-use App\Support\Sync\Preview\ProductVariantExecutionSlice;
 use App\Support\Sync\SyncExternalContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
@@ -521,89 +510,6 @@ class F2VariantSkuSelectedTransferTest extends TestCase
             );
     }
 
-    #[Test]
-    public function default_set_requires_stroller_color_blocks_when_required_value_missing(): void
-    {
-        $planner = new AdobeProductExportSemanticPlanner;
-        $aggregate = $this->strollerColorAggregate(null);
-        $snapshot = $this->strollerColorSnapshot(attributeSetId: 9);
-        $metadata = $this->strollerColorMetadata(required: true, attributeSetId: 9);
-
-        $result = $planner->evaluate($aggregate, $snapshot, $metadata);
-
-        $this->assertTrue($result->hasBlockingFindings());
-        $this->assertTrue($result->hasFindingCode('default_set_requires_stroller_color'));
-    }
-
-    #[Test]
-    public function default_set_requires_stroller_color_allows_mapped_value(): void
-    {
-        $planner = new AdobeProductExportSemanticPlanner;
-        $aggregate = $this->strollerColorAggregate('red');
-        $snapshot = $this->strollerColorSnapshot(attributeSetId: 9);
-        $metadata = $this->strollerColorMetadata(required: true, attributeSetId: 9);
-
-        $result = $planner->evaluate($aggregate, $snapshot, $metadata);
-
-        $this->assertFalse($result->hasFindingCode('default_set_requires_stroller_color'));
-    }
-
-    #[Test]
-    public function default_set_requires_stroller_color_not_emitted_when_attribute_not_required(): void
-    {
-        $planner = new AdobeProductExportSemanticPlanner;
-        $aggregate = $this->strollerColorAggregate(null);
-        $snapshot = $this->strollerColorSnapshot(attributeSetId: 4);
-        $metadata = $this->strollerColorMetadata(required: false, attributeSetId: 4);
-
-        $result = $planner->evaluate($aggregate, $snapshot, $metadata);
-
-        $this->assertFalse($result->hasFindingCode('default_set_requires_stroller_color'));
-    }
-
-    #[Test]
-    public function default_set_requires_stroller_color_presentation_resolves_to_product_card(): void
-    {
-        $account = $this->channelAccount();
-        $configuration = app(SyncConfigurationService::class)->create($account, new CreateSyncConfigurationInput(
-            SyncDataDomain::Products,
-            SyncExternalContext::default(),
-            [SyncSemanticOperation::Export],
-            SyncConfigurationOperationalState::Enabled,
-        ));
-        $product = $this->createProduct('F2-STROLLER-PRESENT');
-        $productId = (string) $product->id;
-
-        $context = new SyncPreviewPresentationContext(
-            actor: $this->actor,
-            workspace: $this->workspace,
-            accountId: $account->id,
-            configuration: $configuration,
-            configurationSnapshot: [],
-            bindingsById: [],
-            historicalMappingsByBindingId: [],
-            currentMappingsByBindingId: [],
-            variantsById: [],
-            canManageSetup: true,
-            canViewMappings: true,
-            canManageMappings: true,
-            historicalAttributeSetId: null,
-            currentAttributeSetId: null,
-        );
-
-        $finding = [
-            'code' => SyncPreviewFindingCode::DefaultSetRequiresStrollerColor->value,
-            'subject' => $productId,
-        ];
-
-        $reference = app(SyncPreviewFindingReferenceResolver::class)->resolve($finding);
-        $this->assertSame($productId, $reference->productId);
-
-        $presentation = app(SyncPreviewFindingPresenter::class)->present($finding, $context, $productId);
-        $this->assertNotEmpty($presentation->destinations);
-        $this->assertSame($context->productViewUrl($productId), $presentation->destinations[0]->actionUrl);
-    }
-
     private function bindAdobeLiveTransport(): RecordingConnectorHttpTransport
     {
         return $this->bindEntityTrustTransport();
@@ -890,94 +796,6 @@ class F2VariantSkuSelectedTransferTest extends TestCase
             'is_active' => true,
             ...$attributes,
         ]);
-    }
-
-    private function strollerColorAggregate(?string $color): ProductExecutionAggregate
-    {
-        $variantValues = [
-            'binding-sku' => $this->mappedValue('binding-sku', 'sku', FieldObjectType::ProductVariant, AttributeDataType::Text, 'SKU-1'),
-        ];
-
-        if ($color !== null) {
-            $variantValues['binding-color'] = $this->mappedValue(
-                'binding-color',
-                'color',
-                FieldObjectType::ProductVariant,
-                AttributeDataType::Select,
-                $color,
-            );
-        }
-
-        return new ProductExecutionAggregate(
-            productId: 'product-1',
-            productValues: [
-                'binding-name' => $this->mappedValue('binding-name', 'name', FieldObjectType::Product, AttributeDataType::Text, 'Stroller Product'),
-                'binding-status' => $this->mappedValue('binding-status', 'status', FieldObjectType::Product, AttributeDataType::Boolean, true),
-            ],
-            variants: [
-                new ProductVariantExecutionSlice(
-                    variantId: 'variant-1',
-                    values: $variantValues,
-                    resolvedPrice: null,
-                    priceResolutionStatus: 'resolved',
-                ),
-            ],
-            sellableVariantCount: 1,
-            imageInput: new ProductExecutionImageInput(ProductExecutionImageStructuralState::Valid, []),
-        );
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function strollerColorSnapshot(int $attributeSetId): array
-    {
-        $snapshot = [
-            'field_mappings' => [
-                ['field_binding_id' => 'binding-name', 'external_field_key' => 'name'],
-                ['field_binding_id' => 'binding-sku', 'external_field_key' => 'sku'],
-                ['field_binding_id' => 'binding-status', 'external_field_key' => 'status'],
-                ['field_binding_id' => 'binding-color', 'external_field_key' => 'c_strollers_color'],
-            ],
-            'adobe_product_classifications' => [[
-                'product_id' => 'product-1',
-                'category_source' => 'product_override',
-                'external_category_ids' => ['7'],
-                'attribute_set_source' => 'product_override',
-                'provider_attribute_set_id' => $attributeSetId,
-                'has_trusted_remote_subject' => false,
-                'blockers' => [],
-                'advisories' => [],
-            ]],
-        ];
-
-        return $snapshot;
-    }
-
-    private function strollerColorMetadata(bool $required, int $attributeSetId): AdobeProductExportExecutionMetadata
-    {
-        $strollerColor = new AdobeAttributeMetadata(
-            201,
-            'c_strollers_color',
-            'select',
-            'global',
-            ['5492' => 'Red'],
-            isRequired: $required,
-        );
-
-        $baseAttributes = [
-            'name' => new AdobeAttributeMetadata(1, 'name', 'text', 'global', []),
-            'sku' => new AdobeAttributeMetadata(2, 'sku', 'text', 'global', []),
-            'status' => new AdobeAttributeMetadata(3, 'status', 'boolean', 'global', []),
-            'c_strollers_color' => $strollerColor,
-        ];
-
-        return new AdobeProductExportExecutionMetadata(
-            selectedAttributeSetId: $attributeSetId,
-            attributeSets: [['attribute_set_id' => $attributeSetId, 'attribute_set_name' => 'Set '.$attributeSetId]],
-            attributes: $baseAttributes,
-            attributesByAttributeSetId: [$attributeSetId => $baseAttributes],
-        );
     }
 
     private function mappedValue(

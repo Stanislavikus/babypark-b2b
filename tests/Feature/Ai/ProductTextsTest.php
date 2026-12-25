@@ -131,6 +131,15 @@ final class ProductTextsTest extends AiTestCase
     }
 
     #[Test]
+    public function a_title_names_the_brand_once(): void
+    {
+        $this->facts();
+        $this->answer(['meta_title' => 'Стіл Nordo Oak 140 | Nordo']);
+
+        $this->assertContains(['field' => 'meta_title', 'locale' => 'uk', 'reason' => 'repeated_brand'], $this->writer->draft($this->workspace, $this->product)->rejected);
+    }
+
+    #[Test]
     public function a_word_of_another_language_does_not_pass_but_a_brand_does(): void
     {
         $this->facts();

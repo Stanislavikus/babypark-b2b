@@ -9,8 +9,8 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Platform connections (AI models, DataForSEO, Serper), limits, usage | Platform | «Налаштування» → «ШІ та SEO» | Built (SEO-1a, SEO-1b stage 1) |
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
-| Descriptions, meta titles and meta descriptions written from characteristics | Platform | Console command, no screen yet | Built (`ProductTextWriter`), not run on real products: paid requests need the owner's permission |
-| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Fields are in the matrix and suggested for Magento; a person confirms the mapping once. The language of the shop is transferred, other store views are not |
+| Descriptions, meta titles and meta descriptions written from characteristics | Platform | Console command, no screen yet | Built (`ProductTextWriter`), tried on test products: paid requests need the owner's permission |
+| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Fields are in the matrix and suggested for Magento; a person confirms the mapping once. The language of the main shop is transferred; other store views get their language once it is chosen in the settings of the channel (ADR-107, not certified yet) |
 | Reviews of buyers: search, analysis, questions and answers | Platform | Card and list of products | Works for staff: products and channels are not changed |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
@@ -178,7 +178,7 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - One paid request covers all missing texts in all languages of the shop. The model gets names, brand, category and filled
   characteristics, nothing else. It writes in each language, it does not translate.
 - Only empty fields are ordered and written; a text of a person is never replaced, also when it appears during the request.
-- Checked here, not by the model: every number must stand in the given data, no word in the letters of another language except names, length limits, no foreign markup (the platform
+- Checked here, not by the model: every number must stand in the given data, no word in the letters of another language except names, the brand once in a title, length limits, no foreign markup (the platform
   builds the HTML). A text that fails is left out with a reason.
 - Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.
 - The texts are kept in `product_preparations` and are taken back by the same undo as the other prepared values.

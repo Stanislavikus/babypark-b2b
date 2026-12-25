@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Connectors\AdobePaaS;
 
+use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Sync\AdobeProductExportSetupService;
 use App\Services\Sync\SyncConfigurationReachabilityService;
 use App\Services\Sync\SyncConfigurationService;
@@ -167,6 +168,7 @@ class AdobeProductExportSetupServiceTest extends TestCase
             app(SyncConfigurationReachabilityService::class),
             $reader,
             app(SyncConfigurationService::class),
+            app(ContentLocaleResolver::class),
         );
     }
 }

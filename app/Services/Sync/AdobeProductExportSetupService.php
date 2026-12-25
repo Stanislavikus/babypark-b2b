@@ -4,6 +4,7 @@ namespace App\Services\Sync;
 
 use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionConfiguration;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportMetadataReader;
@@ -17,6 +18,7 @@ final class AdobeProductExportSetupService
         private readonly SyncConfigurationReachabilityService $reachabilityService,
         private readonly AdobeProductExportMetadataReader $metadataReader,
         private readonly SyncConfigurationService $configurationService,
+        private readonly ContentLocaleResolver $contentLocales,
     ) {}
 
     public function ensureProductsExportConfiguration(ConnectorAccount $account): SyncConfiguration
@@ -58,7 +60,10 @@ final class AdobeProductExportSetupService
             return $this->configurationService->updateConnectorExecutionConfiguration(
                 $account,
                 $locked->id,
-                ConnectorExecutionConfiguration::fromPayload($adobeConfiguration->toPayload()),
+                ConnectorExecutionConfiguration::fromPayload([
+                    ...$locked->connectorExecutionConfiguration()->payload(),
+                    ...$adobeConfiguration->toPayload(),
+                ]),
             );
         });
     }
@@ -106,7 +111,42 @@ final class AdobeProductExportSetupService
             return $this->configurationService->updateConnectorExecutionConfiguration(
                 $account,
                 $locked->id,
-                ConnectorExecutionConfiguration::fromPayload($adobeConfiguration->toPayload()),
+                ConnectorExecutionConfiguration::fromPayload([
+                    ...$locked->connectorExecutionConfiguration()->payload(),
+                    ...$adobeConfiguration->toPayload(),
+                ]),
+            );
+        });
+    }
+
+    /** @param array<string, string> $locales language by store view code */
+    public function persistStoreViewLocales(ConnectorAccount $account, array $locales): SyncConfiguration
+    {
+        $enabled = $this->contentLocales->enabled((string) $account->workspace_id);
+
+        if (array_diff($locales, $enabled) !== []) {
+            throw ConnectorExecutionConfigurationValidationException::invalidPayload('store_view_locales must use languages of the company.');
+        }
+
+        return DB::transaction(function () use ($account, $locales): SyncConfiguration {
+            $configuration = SyncConfiguration::withoutWorkspaceScope()
+                ->where('id', $this->reachabilityService->ensureProductsExportConfiguration($account)->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $payload = $configuration->connectorExecutionConfiguration()->payload();
+            unset($payload['store_view_locales']);
+
+            if ($locales !== []) {
+                $payload['store_view_locales'] = $locales;
+            }
+
+            // Refuses a wrong store view code before anything is saved.
+            AdobeProductExportExecutionConfiguration::storeViewLocalesFrom($payload);
+
+            return $this->configurationService->updateConnectorExecutionConfiguration(
+                $account,
+                $configuration->id,
+                ConnectorExecutionConfiguration::fromPayload($payload),
             );
         });
     }

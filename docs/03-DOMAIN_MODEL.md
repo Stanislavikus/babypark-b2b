@@ -7248,6 +7248,12 @@ This amends the E12 freeze ("multiple store views are out of Magento V1"; "local
 - Clearing a translation in a locale context is unsupported in the first release (fail closed with a finding).
 - **Certification gate (before any Live use):** on `B2BTEST-*` products in at least one non-default store view, prove with raw-EAV evidence (P-10 method) that the PUT writes only the sent attributes at that store id, materializes no untouched store/website overrides, and does not change `url_key` or create URL rewrites.
 
+**Built 2026-12-25, proposed as ADR-107, switched off until the certification gate has passed.** `AdobeProductStoreViewTextExecutor` runs after the product, its photos and categories. It differs from the text above in three points:
+
+- The choice of languages is the key `store_view_locales` of `sync_configurations.connector_execution_configuration`, not a table: it belongs to the settings of the channel, is part of its revision, and a change of it asks for a new check.
+- A text is written also for a store view whose website the product is not assigned to. Magento keeps it and shows it once the product is assigned; the platform never changes the assignment.
+- There is no separate operation in the preview. The result per store view is in the report of the transfer.
+
 PO-2 remains open for later merchant-configurable independent contexts.
 
 #### E13. Deactivation / removal semantics
