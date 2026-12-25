@@ -505,7 +505,7 @@ class GovernedDynamicFieldValueWriterTest extends TestCase
 
         $this->expectException(InvalidSelectOptionException::class);
 
-        $this->writer->set($this->workspace->id, FieldObjectType::ProductVariant, $variant->id, $binding->id, 'red');
+        $this->writer->set($this->workspace->id, FieldObjectType::ProductVariant, $variant->id, $binding->id, 'no_such_color');
     }
 
     public function test_set_select_rejects_display_label_instead_of_code(): void

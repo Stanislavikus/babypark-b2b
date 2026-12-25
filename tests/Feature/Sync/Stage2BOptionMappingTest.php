@@ -87,6 +87,11 @@ class Stage2BOptionMappingTest extends TestCase
         $this->seed(ConnectorFoundationSeeder::class);
         $this->seed(WorkspaceRbacPermissionSeeder::class);
         $this->seedFieldDefinitions();
+        // Two values are enough to tell a listed one from an unknown one.
+        FieldDefinition::withoutWorkspaceScope()->whereNull('workspace_id')->where('code', 'color')->sole()->update(['validation_rules' => ['options' => [
+            ['code' => 'blue', 'labels' => ['uk' => 'Синій']],
+            ['code' => 'pink', 'labels' => ['uk' => 'Рожевий']],
+        ]]]);
         $this->configureSyncSupportProfile([
             [SyncDataDomain::Products, SyncSemanticOperation::Import],
             [SyncDataDomain::Products, SyncSemanticOperation::Export],

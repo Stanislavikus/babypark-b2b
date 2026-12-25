@@ -932,8 +932,7 @@ bindings are semantic mapping targets, but the GAP-029 Receive WRITE allowlist r
 Product `name` and `description` only.
 
 Remaining canonical registration gates are explicit: `unit` still has contradictory
-Product/Variant ownership; `meta_title` and `meta_description` still require SEO
-localization/storage alignment; `product_highlights` still lacks an approved localized
+Product/Variant ownership; `product_highlights` still lacks an approved localized
 multi-value text representation/write contract; and `age_group` / `gender` remain
 blocked by GAP-022. Product column bindings for `depth_mm`, `width_mm`, and `height_mm`
 do not resolve or add the separately gated Variant bindings.

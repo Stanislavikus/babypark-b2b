@@ -162,7 +162,7 @@ class AdobeProductAttributeClassifierTest extends TestCase
         }
     }
 
-    public function test_verified_deferred_channel_decision_recognizes_meta_fields_without_claiming_verified_mapping(): void
+    public function test_meta_fields_have_a_verified_channel_mapping(): void
     {
         $classifier = app(AdobeProductAttributeClassifier::class);
 
@@ -180,8 +180,8 @@ class AdobeProductAttributeClassifierTest extends TestCase
 
             $this->assertSame(ConnectorSchemaFieldDisposition::CanonicalPlatform, $decision->disposition, $key);
             $this->assertSame($key, $decision->canonicalCode, $key);
-            $this->assertSame('channel_deferred', $decision->mappingStrategy, $key);
-            $this->assertSame('verified_channel_decision_deferred', $decision->reasonCode, $key);
+            $this->assertSame('verified_channel_mapping_rule', $decision->mappingStrategy, $key);
+            $this->assertSame('verified_canonical_mapping', $decision->reasonCode, $key);
         }
     }
 

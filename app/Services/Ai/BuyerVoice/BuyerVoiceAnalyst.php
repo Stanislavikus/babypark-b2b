@@ -6,8 +6,6 @@ use App\Enums\AiFailure;
 use App\Enums\AttributeDataType;
 use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceState;
-use App\Models\AiConnection;
-use App\Models\AiModel;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\BuyerVoiceRecord;
@@ -16,6 +14,7 @@ use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
+use App\Services\Ai\AiModelChoice;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Localization\ContentLocaleResolver;
@@ -187,7 +186,7 @@ final class BuyerVoiceAnalyst
     /** The most one model with one product may cost. Null when no model may be used. */
     public function estimate(Workspace $workspace): ?string
     {
-        $model = $this->model($workspace);
+        $model = AiModelChoice::for($workspace);
 
         return $model === null ? null : AiCost::of($model, 60_000, 3 * self::MAX_OUTPUT);
     }
@@ -418,7 +417,7 @@ final class BuyerVoiceAnalyst
     private function ask(Workspace $workspace, string $instructions, string $prompt, Closure $schema, ?int $productId = null): array
     {
         $call = new AiCall(
-            model: $this->model($workspace) ?? throw new AiCallFailed(AiFailure::ModelDisabled),
+            model: AiModelChoice::for($workspace) ?? throw new AiCallFailed(AiFailure::ModelDisabled),
             workspaceId: (string) $workspace->id,
             task: BuyerVoiceCollector::TASK,
             instructions: $instructions,
@@ -434,19 +433,6 @@ final class BuyerVoiceAnalyst
             // The thinking has used up the limit: the next attempt is usually shorter.
             return $failure->reason === AiFailure::InvalidOutput ? $this->gateway->run($call)->data : throw $failure;
         }
-    }
-
-    /** A model of the shop itself goes first, then the cheapest one that is switched on. */
-    private function model(Workspace $workspace): ?AiModel
-    {
-        return AiModel::query()
-            ->whereIn('ai_connection_id', AiConnection::usableBy((string) $workspace->id)->where('is_enabled', true)->select('id'))
-            ->where('is_enabled', true)->whereNotNull('input_price_per_mtok')->whereNotNull('output_price_per_mtok')
-            ->with('aiConnection:id,workspace_id')->get()
-            ->sortBy([
-                static fn (AiModel $a, AiModel $b): int => ($a->aiConnection->workspace_id === null) <=> ($b->aiConnection->workspace_id === null),
-                static fn (AiModel $a, AiModel $b): int => (float) $a->output_price_per_mtok <=> (float) $b->output_price_per_mtok,
-            ])->first();
     }
 
     /** @param Collection<int, BuyerVoiceRecord> $reviews */

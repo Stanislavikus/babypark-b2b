@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Catalog;
 
+use App\Enums\AttributeDataType;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Enums\ProductLifecycleStatus;
@@ -9,14 +10,19 @@ use App\Filament\Pages\Ai\ManageNames;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\DataSource;
+use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductFieldValue;
 use App\Models\ProductPreparation;
+use App\Models\ProductVariant;
 use App\Models\SourceRecord;
+use App\Models\VariantFieldValue;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Localization\LocalizedWriteContext;
 use App\Services\Localization\ProductLocalizedValueWriter;
+use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -153,6 +159,93 @@ final class ProductPreparationTest extends AiTestCase
         $product = $this->card('Дриль модель GSB-13, т.м. Bosch');
 
         $this->prepare();
+        $this->assertNull($product->refresh()->category_id);
+    }
+
+    #[Test]
+    public function a_new_card_gets_the_characteristics_its_name_states(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish($this->settings([
+            'prepare_since' => now()->subMinute()->toIso8601String(),
+            'values' => [[
+                ...NameSettings::newWord('ударний'), 'id' => 'impact', 'field' => 'style',
+                'words' => ['uk' => 'ударний', 'ru' => 'ударный', 'en' => 'impact', 'de' => 'Schlag'],
+            ]],
+        ]));
+        $product = $this->card('Дриль модель GSB-13 RED ударний, т.м. Bosch');
+        $other = $this->card('Дриль модель GSB-14 RED, т.м. Bosch');
+        $variants = [];
+        foreach ([$product, $other, $other] as $owner) {
+            $variants[] = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $owner->id, 'sku' => Str::random(10)]);
+        }
+
+        $this->prepare();
+        $this->assertSame('GSB-13', $this->productValue($product, 'model'));
+        $this->assertSame('ударний', $this->productValue($product, 'style'));
+        $this->assertSame(['red'], VariantFieldValue::query()->pluck('value_text')->all());
+        $this->assertSame($variants[0]->id, VariantFieldValue::query()->sole()->variant_id);
+        // Of which variant the name speaks is unknown.
+        $this->assertSame('GSB-14', $this->productValue($other, 'model'));
+
+        // A value a person has changed since is kept by an undo.
+        ProductFieldValue::query()->where('product_id', $product->id)->where('value_text', 'GSB-13')->update(['value_text' => 'GSB 13 RE']);
+        app(ProductPreparationService::class)->undo($this->workspace, ProductPreparation::query()->where('product_id', $product->id)->sole(), $this->manager);
+        $this->assertSame('GSB 13 RE', $this->productValue($product, 'model'));
+        $this->assertNull($this->productValue($product, 'style'));
+        $this->assertSame(0, VariantFieldValue::query()->count());
+        $this->assertSame(0, $this->prepare());
+    }
+
+    #[Test]
+    public function a_doubtful_name_fills_no_characteristics(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $product = $this->card('Дриль GSB-13, невідоме слово, т.м. Bosch');
+
+        $this->prepare();
+        $this->assertNull($this->productValue($product, 'model'));
+    }
+
+    #[Test]
+    public function a_value_the_field_refuses_does_not_stop_the_other_values(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        FieldDefinition::withoutWorkspaceScope()->where('code', 'style')->sole()->update(['data_type' => AttributeDataType::Number]);
+        $this->publish($this->settings([
+            'prepare_since' => now()->subMinute()->toIso8601String(),
+            'values' => [[...NameSettings::newWord('01'), 'id' => 'series', 'field' => 'style', 'kind' => 'keep']],
+        ]));
+        $product = $this->card('Дриль модель GSB-13 01, т.м. Bosch');
+        $next = $this->card('Дриль модель GSB-14, т.м. Bosch');
+
+        $plan = app(ProductPreparationService::class)->plan($this->workspace, [$product->id], NameSettings::normalize(ProcessVersions::of(NameSettings::class)->settings($this->workspace)))[0];
+        $this->assertArrayHasKey('field.style', $plan->fields);
+        $this->assertSame(2, $this->prepare());
+        $this->assertSame($this->drills->id, $product->refresh()->category_id);
+        $this->assertSame('GSB-13', $this->productValue($product, 'model'));
+        $this->assertNull($this->productValue($product, 'style'));
+        $this->assertSame($this->drills->id, $next->refresh()->category_id);
+    }
+
+    private function productValue(Product $product, string $code): ?string
+    {
+        return ProductFieldValue::query()->where('product_id', $product->id)
+            ->whereHas('fieldBinding.fieldDefinition', static fn ($query) => $query->where('code', $code))->value('value_text');
+    }
+
+    #[Test]
+    public function the_command_shows_fills_and_takes_back(): void
+    {
+        $this->publish($this->settings());
+        $product = $this->card('Дриль модель GSB-13, т.м. Bosch');
+
+        $this->artisan('products:prepare', ['ids' => [$product->id]])->expectsOutputToContain('Дриль Bosch GSB-13')->assertSuccessful();
+        $this->assertNull($product->refresh()->category_id);
+        $this->artisan('products:prepare', ['ids' => [$product->id], '--apply' => $this->manager->id])->assertSuccessful();
+        $this->assertSame($this->drills->id, $product->refresh()->category_id);
+        $this->artisan('products:prepare', ['ids' => [$product->id], '--undo' => $this->manager->id])->assertSuccessful();
         $this->assertNull($product->refresh()->category_id);
     }
 
