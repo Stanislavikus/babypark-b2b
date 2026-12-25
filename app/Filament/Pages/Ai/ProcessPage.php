@@ -8,10 +8,14 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\Process\ProcessSettings;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Support\Fields\FieldDefinitionGovernance;
+use App\Support\Platform\ProcessSource;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Support\Enums\Width;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
@@ -68,6 +72,7 @@ abstract class ProcessPage extends Page
     protected function getHeaderActions(): array
     {
         return [
+            $this->codeAction(),
             Action::make('discardDraft')
                 ->label(__('ai.keywords.actions.discard'))
                 ->color('gray')
@@ -99,6 +104,41 @@ abstract class ProcessPage extends Page
                     $this->notify('published');
                 }),
         ];
+    }
+
+    /** For the platform owner only, and only to read: a mistake here must not be able to stop the server. */
+    private function codeAction(): Action
+    {
+        return Action::make('processCode')
+            ->label(__('ai.code.action'))
+            ->tooltip(__('ai.code.action'))
+            ->icon('heroicon-o-code-bracket')
+            ->iconButton()
+            ->color('gray')
+            ->visible(fn (): bool => FieldDefinitionGovernance::isPlatformOwner($this->user()))
+            ->slideOver()
+            ->modalWidth(Width::FiveExtraLarge)
+            ->modalHeading(fn (): string => __('ai.code.heading', ['process' => $this->getTitle()]))
+            ->modalDescription(__('ai.code.description'))
+            ->modalContent(fn (): View => view('filament.pages.ai.partials.process-code', [
+                'process' => static::settingsClass()::process(),
+                'files' => ProcessSource::of(static::class, static::settingsClass(), ProcessVersions::class)->files(),
+                'release' => ProcessSource::release(),
+                'versions' => $this->versionsInForce(),
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel(__('ai.code.close'));
+    }
+
+    /** @return list<AiProcessVersion> a version keeps only what differs from the level below, so both levels may be in force */
+    private function versionsInForce(): array
+    {
+        $workspace = $this->levelWorkspace();
+
+        return array_values(array_filter([
+            $this->version(AiProcessVersionStatus::Active),
+            $workspace === null ? null : $this->versions()->find(null, AiProcessVersionStatus::Active),
+        ]));
     }
 
     public function activateVersionAction(): Action
