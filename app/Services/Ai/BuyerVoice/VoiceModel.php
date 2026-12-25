@@ -51,6 +51,25 @@ final readonly class VoiceModel
             && ($this->isAccessory || preg_match('/(?<!\p{L})'.self::FOR.' '.preg_quote(self::normalize($this->brand), '/').'(?!\p{L})/u', self::normalize($title)) !== 1);
     }
 
+    /**
+     * The title names a generation, version or year that our model does not: «T14 G2» is not simply «T14».
+     *
+     * @param  string  $model  our model or its key
+     */
+    public static function namesAnotherVersion(string $title, string $model): bool
+    {
+        $words = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+        preg_match_all(
+            '/(?<![\p{L}\d])(?:g(\d{1,2})|'.$words.' ?(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)? ?'.$words.'|(20[12]\d))(?![\p{L}\d])/u',
+            self::normalize($title),
+            $found,
+            PREG_SET_ORDER,
+        );
+        preg_match_all('/\d+/', $model, $ours);
+
+        return array_diff(array_map(static fn (array $match): string => (string) end($match), $found), $ours[0]) !== [];
+    }
+
     private static function holds(string $text, string $words): bool
     {
         $pattern = implode(' ?', array_map(

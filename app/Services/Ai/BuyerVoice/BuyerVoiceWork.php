@@ -167,9 +167,9 @@ final class BuyerVoiceWork
             ->where(static fn (Builder $query) => $query->whereNotNull('failure')
                 ->orWhere(static fn (Builder $query) => $query->whereNull('themes')->where('updated_at', '<', $lost)))
             ->delete();
-        // The shop has added a language since.
+        // The shop has added a language since, or the instructions have become better.
         $languages = $this->locales->enabled($workspace);
         BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', $modelKeys)->get()
-            ->reject(static fn (BuyerVoiceInsight $insight): bool => $insight->isWrittenIn($languages))->each->delete();
+            ->reject(static fn (BuyerVoiceInsight $insight): bool => $insight->isCurrent() && $insight->isWrittenIn($languages))->each->delete();
     }
 }

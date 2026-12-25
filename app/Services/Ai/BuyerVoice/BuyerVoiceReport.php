@@ -59,7 +59,7 @@ final readonly class BuyerVoiceReport
         };
     }
 
-    /** @return list<array{is_like: bool, texts: array<string, string>, question: string, is_safety: bool, reviews: list<int>}> */
+    /** @return list<array{is_like: bool, texts: array<string, string>, question: string, is_safety: bool, reviews: list<int>, quotes?: list<string>}> */
     public function themes(bool $isLike): array
     {
         return array_values(array_filter($this->insight?->themes ?? [], static fn (array $theme): bool => $theme['is_like'] === $isLike));
@@ -70,7 +70,8 @@ final readonly class BuyerVoiceReport
     {
         return match (true) {
             $this->insight === null, $this->insight->isFitForBuyers() => null,
-            $this->insight->is_doubtful => 'doubtful',
+            ! $this->insight->isCurrent() => 'outdated',
+            $this->insight->doubt !== null => $this->insight->doubt->value,
             $this->insight->reviews < BuyerVoiceInsight::MIN_REVIEWS => 'few_reviews',
             $this->insight->shops < BuyerVoiceInsight::MIN_SHOPS => 'one_shop',
             default => 'no_repeats',

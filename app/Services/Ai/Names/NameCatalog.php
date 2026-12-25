@@ -23,6 +23,7 @@ use App\Services\Localization\TranslationStateResolver;
 use App\Services\Sync\FieldDefinitionOptionCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Lang;
 
 /** Products of a workspace as the name process sees them. Reads only. */
 final class NameCatalog
@@ -41,15 +42,16 @@ final class NameCatalog
     /**
      * Fields a rule may use: short values of a product or its variants, except those the platform hides from buyers.
      *
+     * @param  bool  $withYesNo  also fields «Yes/No»: they answer a question but have no place in a name
      * @return array<string, FieldDefinition> by code
      */
-    public function fields(?Workspace $workspace): array
+    public function fields(?Workspace $workspace, bool $withYesNo = false): array
     {
         return FieldDefinition::query()
             ->where(static fn ($query) => $query->whereNull('workspace_id')
                 ->when($workspace !== null, static fn ($query) => $query->orWhere('workspace_id', $workspace->id)))
             ->where('status', AttributeStatus::Active)
-            ->whereIn('data_type', self::FIELD_TYPES)
+            ->whereIn('data_type', $withYesNo ? [...self::FIELD_TYPES, AttributeDataType::Boolean] : self::FIELD_TYPES)
             // Parts of every name already.
             ->whereNotIn('code', ['model', 'color'])
             ->whereHas('fieldBindings', self::allowed(...))
@@ -81,7 +83,7 @@ final class NameCatalog
         $chosen = $choices->flatten(1)->filter(static fn (FieldBinding $binding): bool => $binding->fieldDefinition->code !== 'color');
         [$fields, $variantFields] = $this->fieldValues(
             $keys,
-            [...array_intersect_key($this->fields($workspace), array_flip($codes)), ...$chosen->pluck('fieldDefinition')->keyBy('code')->all()],
+            [...array_intersect_key($this->fields($workspace, withYesNo: true), array_flip($codes)), ...$chosen->pluck('fieldDefinition')->keyBy('code')->all()],
             $chosen->pluck('id')->unique()->values()->all(),
         );
         $variants = ProductVariant::query()->whereIn('product_id', $keys)->orderBy('id')->get(['id', 'product_id', 'sku', 'barcode_ean'])->groupBy('product_id');
@@ -231,6 +233,14 @@ final class NameCatalog
     private function field(FieldDefinition $definition, ?string $text, ?string $number, ?array $json): ?NameField
     {
         $languages = NameSettings::languages();
+        if ($definition->data_type === AttributeDataType::Boolean) {
+            $words = is_numeric($number) ? array_filter(array_map(
+                static fn (string $locale): ?string => Lang::hasForLocale('buyer_voice.yes', $locale) ? __((float) $number === 0.0 ? 'buyer_voice.no' : 'buyer_voice.yes', locale: $locale) : null,
+                array_combine($languages, $languages),
+            )) : [];
+
+            return $words === [] ? null : new NameField($words[$languages[0]] ?? reset($words), $words);
+        }
         if (in_array($definition->data_type, [AttributeDataType::Number, AttributeDataType::Decimal], true)) {
             $number = $number ?? $text;
             if (! is_numeric($number)) {
