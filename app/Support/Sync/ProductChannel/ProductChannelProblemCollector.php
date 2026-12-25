@@ -62,7 +62,7 @@ final class ProductChannelProblemCollector
                 title: $problem['title'],
                 isBlocking: $problem['blocking'],
                 productIds: $ids,
-                proposalCount: count(array_filter($ids, static fn (int $id): bool => isset($proposals[$id][$problem['kind']->value]))),
+                proposalCount: count(array_filter($ids, static fn (int $id): bool => ($proposals[$id][$problem['kind']->value] ?? null)?->canBeConfirmedInBulk() === true)),
                 details: $this->detailsOf($key),
             );
         }

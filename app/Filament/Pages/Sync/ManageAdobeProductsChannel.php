@@ -9,9 +9,11 @@ use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
 use App\Filament\Pages\Sync\Concerns\ManagesAdobeChannelProductClassificationWorkbench;
+use App\Filament\Pages\Sync\Concerns\ManagesChannelCorrections;
 use App\Filament\Pages\Sync\Concerns\ManagesChannelProductProblems;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
+use App\Filament\Tables\ChannelProductPickerTable;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
@@ -48,6 +50,7 @@ use Filament\Actions\Contracts\HasActions;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TableSelect;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -76,6 +79,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     use InteractsWithActions;
     use InteractsWithTable;
     use ManagesAdobeChannelProductClassificationWorkbench;
+    use ManagesChannelCorrections;
     use ManagesChannelProductProblems;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
     use ResolvesMagentoWorkbenchTabAccess;
@@ -87,6 +91,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     protected Width|string|null $maxContentWidth = Width::Full;
 
     protected string $view = 'filament.pages.sync.manage-adobe-products-channel';
+
+    /** Only what one request to the server can carry; a person who needs more repeats the choice or sets the rule for new products. */
+    private const int MAX_ADDED_AT_ONCE = 5000;
 
     #[Locked]
     public string $accountId;
@@ -334,13 +341,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         if (! $workbench->canTransfer) {
             $reason = ProductChannelTransferDisabledReason::tryFrom((string) $workbench->transferDisabledReason?->value);
+            $this->refreshChannelState($user); // the page may have been open for long, the reason is the one of now
 
             Notification::make()
                 ->warning()
                 ->title($this->transferBlockedNotificationMessage($reason))
                 ->body($this->transferDisabledTooltip())
                 ->send();
-            $this->refreshChannelState($user);
 
             return;
         }
@@ -467,7 +474,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 ViewColumn::make('magento_attribute_set_classification')
                     ->label(__('product_channels.workbench.columns.magento_attribute_set'))
@@ -475,7 +482,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('data_state')
                     ->label(__('products.columns.data_state'))
@@ -490,7 +497,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                         ? null
                         : __('product_channels.workbench.problems.attributes', ['filled' => $state->attributesFilled, 'total' => $state->attributesTotal]))
                     ->placeholder('—')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('seo_state')
                     ->label(__('product_channels.workbench.problems.completeness.seo_column'))
@@ -504,7 +511,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     })
                     ->tooltip(fn (Product $record): ?string => $this->seoTooltip($record))
                     ->placeholder('—')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('problem_details')
                     ->label(fn (): string => ($this->openProblem()['kind'] ?? null) === ProductChannelProblemKind::Characteristic->value
@@ -519,24 +526,27 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->visible(fn (): bool => $this->showsProblemDetails()),
                 TextColumn::make('problem_current')
                     ->label(__('product_channels.workbench.problems.columns.current'))
-                    ->state(fn (Product $record): string => $this->currentValueLabel($record))
+                    ->state(fn (Product $record): array => $this->currentValueLabels($record))
+                    ->listWithLineBreaks()
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('problem_proposed')
                     ->label(__('product_channels.workbench.problems.columns.proposed'))
-                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->proposedLabel)
+                    ->state(fn (Product $record): array => $this->comparedLines($record, 'proposedLabel'))
+                    ->listWithLineBreaks()
                     ->weight('medium')
                     ->placeholder(__('product_channels.workbench.problems.no_proposal'))
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('problem_reason')
                     ->label(__('product_channels.workbench.problems.columns.reason'))
-                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->reason)
+                    ->state(fn (Product $record): array => array_values(array_unique(array_column($this->comparedProposals($record), 'reason'))))
+                    ->listWithLineBreaks()
                     ->placeholder('—')
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('preview_outcome')
                     ->label(__('product_channels.workbench.readiness.columns.readiness'))
                     ->badge()
@@ -572,7 +582,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->badge()
                     ->sortable()
                     ->color(fn (mixed $state): string => $state ? 'success' : 'gray')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('is_active')
                     ->label(__('product_channels.columns.status'))
@@ -636,6 +646,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordAction('openProduct')
             ->bulkActions([
                 $this->acceptSelectedProposalsAction(),
+                $this->rejectSelectedProposalsAction(),
                 BulkAction::make('transferSelectedToMagentoBulk')
                     ->label(__('product_channels.workbench.transfer.selected.action'))
                     ->icon('heroicon-o-paper-airplane')
@@ -1385,29 +1396,28 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         return Action::make('addProducts')
             ->label(__('product_channels.workbench.add_products.action'))
             ->visible(fn (): bool => $this->canManageSelection)
-            ->slideOver()
+            ->modalWidth(Width::SevenExtraLarge)
+            ->stickyModalHeader()
+            ->stickyModalFooter()
+            ->modalHeading(__('product_channels.workbench.add_products.heading'))
+            ->modalDescription(__('product_channels.workbench.add_products.description'))
             ->modalSubmitActionLabel(__('product_channels.workbench.add_products.submit'))
             ->schema([
-                Select::make('product_ids')
-                    ->label(__('product_channels.workbench.add_products.field_label'))
+                TableSelect::make('product_ids')
+                    ->hiddenLabel()
+                    ->tableConfiguration(ChannelProductPickerTable::class)
+                    ->tableArguments(fn (): array => [
+                        'workspace' => (string) $this->resolveSyncDataSetupLandingWorkspace()->id,
+                        'configuration' => $this->configurationId,
+                    ])
                     ->multiple()
-                    ->searchable()
-                    ->noSearchResultsMessage(__('product_channels.workbench.add_products.no_search_results'))
-                    ->getSearchResultsUsing(fn (string $search): array => $this->addProductsSearchOptions($search))
-                    ->getOptionLabelsUsing(fn (array $values): array => $this->addProductsOptionLabels($values))
                     ->required()
-                    ->maxItems(200),
+                    ->validationMessages(['required' => __('product_channels.workbench.add_products.nothing_selected')])
+                    ->maxItems(self::MAX_ADDED_AT_ONCE),
             ])
             ->action(function (array $data): void {
                 $this->addProductsToChannel($data['product_ids'] ?? []);
-            })
-            ->modalFooterActions(fn (Action $action): array => [
-                $action->getModalSubmitAction(),
-                Action::make('openFullCatalog')
-                    ->label(__('product_channels.workbench.add_products.open_full_catalog'))
-                    ->color('gray')
-                    ->action(fn () => $this->selectProducts()),
-            ]);
+            });
     }
 
     public function transferToMagentoAction(): Action
@@ -1447,7 +1457,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         $workspaceMatchCount = Product::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)
-            ->whereIn('id', $normalizedIds)
+            ->whereIntegerInRaw('id', $normalizedIds)
             ->count();
 
         if ($workspaceMatchCount !== count($normalizedIds)) {
@@ -1456,9 +1466,9 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ]);
         }
 
-        if (count($normalizedIds) > 200) {
+        if (count($normalizedIds) > self::MAX_ADDED_AT_ONCE) {
             throw ValidationException::withMessages([
-                'product_ids' => __('product_channels.workbench.add_products.limit_exceeded'),
+                'product_ids' => __('product_channels.workbench.add_products.limit_exceeded', ['limit' => self::MAX_ADDED_AT_ONCE]),
             ]);
         }
 
@@ -1486,76 +1496,12 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $normalizedIds,
         );
 
-        $this->refreshChannelState($user);
+        $this->refreshChannelAfterChange($user);
 
         Notification::make()
             ->success()
             ->title(__('product_channels.workbench.add_products.added'))
             ->send();
-    }
-
-    /** @return array<string, string> */
-    private function addProductsSearchOptions(string $search): array
-    {
-        $term = trim($search);
-
-        if ($term === '') {
-            return [];
-        }
-
-        $workspaceId = $this->resolveSyncDataSetupLandingWorkspace()->id;
-        $selectedIds = $this->configurationId === null
-            ? []
-            : SyncConfigurationProductSelection::withoutWorkspaceScope()
-                ->where('workspace_id', $workspaceId)
-                ->where('sync_configuration_id', $this->configurationId)
-                ->pluck('product_id')
-                ->all();
-
-        $like = '%'.addcslashes($term, '%_\\').'%';
-
-        return Product::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)
-            ->when($selectedIds !== [], fn (Builder $query) => $query->whereNotIn('products.id', $selectedIds))
-            ->where(function (Builder $inner) use ($like): void {
-                $inner->where('name', 'like', $like)
-                    ->orWhere('sku', 'like', $like)
-                    ->orWhereHas('brand', fn (Builder $brandQuery): Builder => $brandQuery->where('name', 'like', $like))
-                    ->orWhereHas('variants', function (Builder $variantQuery) use ($like): void {
-                        $variantQuery
-                            ->where('is_active', true)
-                            ->where('sku', 'like', $like);
-                    });
-            })
-            ->orderBy('name')
-            ->limit(50)
-            ->get()
-            ->mapWithKeys(fn (Product $product): array => [
-                (string) $product->id => trim(($product->sku ?? '—').' — '.$product->name),
-            ])
-            ->all();
-    }
-
-    /**
-     * @param  list<int|string>  $values
-     * @return array<string, string>
-     */
-    private function addProductsOptionLabels(array $values): array
-    {
-        if ($values === []) {
-            return [];
-        }
-
-        $workspaceId = $this->resolveSyncDataSetupLandingWorkspace()->id;
-
-        return Product::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)
-            ->whereIn('id', $values)
-            ->get()
-            ->mapWithKeys(fn (Product $product): array => [
-                (string) $product->id => trim(($product->sku ?? '—').' — '.$product->name),
-            ])
-            ->all();
     }
 
     /**

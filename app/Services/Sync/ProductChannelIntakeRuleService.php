@@ -183,7 +183,7 @@ final class ProductChannelIntakeRuleService
         }
 
         try {
-            return $this->runStarter->startPreview($actor, $workspace, (string) $account->id) === AdobeProductsExportRunStartResult::Started;
+            return $this->runStarter->startPreview($actor, $workspace, (string) $account->id, onlyChanged: true) === AdobeProductsExportRunStartResult::Started;
         } catch (AuthorizationException) {
             return false;
         }
@@ -207,7 +207,7 @@ final class ProductChannelIntakeRuleService
      * @param  list<int>  $categoryIds
      * @return list<int>
      */
-    private function withSubcategories(string $workspaceId, array $categoryIds): array
+    public function withSubcategories(string $workspaceId, array $categoryIds): array
     {
         $childrenByParent = Category::withoutWorkspaceScope()
             ->where('workspace_id', $workspaceId)

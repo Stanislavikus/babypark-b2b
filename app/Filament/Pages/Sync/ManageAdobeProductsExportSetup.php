@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Sync;
 
+use App\Filament\Pages\Sync\Concerns\ManagesNewProductsRule;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Models\User;
 use App\Models\Workspace;
@@ -31,6 +32,7 @@ use Throwable;
 class ManageAdobeProductsExportSetup extends Page implements HasForms
 {
     use InteractsWithForms;
+    use ManagesNewProductsRule;
     use RequiresFreshWorkspaceSyncConfigurationPermission;
     use ResolvesMagentoWorkbenchTabAccess;
 
@@ -80,6 +82,11 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
     public function getTitle(): string|Htmlable
     {
         return __('sync_data_setup.adobe_products_export.title');
+    }
+
+    public function getHeading(): string|Htmlable|null
+    {
+        return null;
     }
 
     public function mount(string $account): void

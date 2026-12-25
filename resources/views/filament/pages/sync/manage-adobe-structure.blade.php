@@ -17,32 +17,16 @@
   @endphp
 
   <div class="space-y-4" data-testid="magento-structure-page">
+    <x-filament.product-workbench-header :account-name="$accountName" />
     @include('filament.pages.sync.partials.product-workbench-shell', [
       'activeView' => 'structure',
+      'activeSection' => $activeTab,
       'accountId' => $accountId,
       'canAccessSetup' => $canAccessWorkbenchSetup,
       'canAccessStructure' => $canAccessWorkbenchStructure,
       'canAccessAttributes' => $canAccessWorkbenchAttributes,
       'workbenchAttributesUrl' => $workbenchAttributesUrl,
     ])
-
-  <x-filament::section>
-      <p class="text-sm text-gray-700 dark:text-gray-200" data-testid="magento-structure-context">
-        {{ __('magento_structure.context', ['platform' => $platformName, 'account' => $accountName]) }}
-      </p>
-    </x-filament::section>
-
-    <x-filament::tabs>
-      <x-filament::tabs.item :active="$activeTab === 'categories'" wire:click="switchTab('categories')">
-        {{ __('magento_structure.tabs.categories') }}
-      </x-filament::tabs.item>
-      <x-filament::tabs.item :active="$activeTab === 'attribute_sets'" wire:click="switchTab('attribute_sets')">
-        {{ __('magento_structure.tabs.attribute_sets') }}
-      </x-filament::tabs.item>
-      <x-filament::tabs.item :active="$activeTab === 'refresh'" wire:click="switchTab('refresh')">
-        {{ __('magento_structure.tabs.refresh') }}
-      </x-filament::tabs.item>
-    </x-filament::tabs>
 
     @if ($activeTab === 'categories')
       <div class="grid gap-4 lg:grid-cols-[1fr_20rem]">

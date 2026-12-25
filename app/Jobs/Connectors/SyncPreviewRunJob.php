@@ -7,6 +7,7 @@ use App\Models\ConnectorAccount;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
 use App\Models\SyncRunItem;
+use App\Services\Sync\SyncPreviewResultReuseService;
 use App\Services\Sync\SyncProductSelectionStore;
 use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
 use App\Support\Sync\Preview\SyncPreviewConnectorCapabilityResolver;
@@ -127,6 +128,16 @@ class SyncPreviewRunJob implements ShouldQueue
             return array_map(static fn (int $id): string => (string) $id, $descriptor->productIds);
         });
 
+        $capability = $capabilityResolver->resolve($account);
+        $runContext = $capability->prepareRun(
+            $this->workspaceId,
+            $this->connectorAccountId,
+            $snapshot,
+        );
+        $reuse = app(SyncPreviewResultReuseService::class);
+        $signatures = $reuse->signaturesFor($this->workspaceId, $this->connectorAccountId, $productIds, $snapshot, $capability, $runContext);
+        $productIds = $reuse->keepUnchanged($run, $productIds, $signatures);
+
         $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot);
         $returnedProductIds = array_map(
             static fn ($aggregate): string => $aggregate->productId,
@@ -141,17 +152,10 @@ class SyncPreviewRunJob implements ShouldQueue
             );
         }
 
-        $capability = $capabilityResolver->resolve($account);
-        $runContext = $capability->prepareRun(
-            $this->workspaceId,
-            $this->connectorAccountId,
-            $snapshot,
-        );
-
         foreach ($aggregates as $aggregate) {
             $result = $capability->planProduct($aggregate, $snapshot, $runContext);
 
-            DB::transaction(function () use ($run, $aggregate, $result): void {
+            DB::transaction(function () use ($run, $aggregate, $result, $signatures): void {
                 SyncRunItem::withoutWorkspaceScope()->create([
                     'id' => (string) Str::uuid(),
                     'workspace_id' => $run->workspace_id,
@@ -162,6 +166,7 @@ class SyncPreviewRunJob implements ShouldQueue
                         static fn ($finding) => $finding->toArray(),
                         $result->findings,
                     ),
+                    ...($signatures[(int) $aggregate->productId] ?? []),
                 ]);
             });
         }
@@ -188,6 +193,8 @@ class SyncPreviewRunJob implements ShouldQueue
         if (! $completed) {
             throw new \RuntimeException('Preview run was not in running state during completion transition.');
         }
+
+        $reuse->forgetReplacedRuns($run);
     }
 
     private function terminalizeFailedRun(): void

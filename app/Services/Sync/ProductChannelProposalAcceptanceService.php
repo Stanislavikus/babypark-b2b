@@ -2,8 +2,11 @@
 
 namespace App\Services\Sync;
 
+use App\Enums\ChannelCorrectionKind;
 use App\Enums\ProductChannelProblemKind;
 use App\Models\AdobeProductAttributeSet;
+use App\Models\ChannelCorrection;
+use App\Models\ChannelProposalRejection;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
@@ -21,11 +24,12 @@ final class ProductChannelProposalAcceptanceService
     public function __construct(
         private readonly AdobeProductClassificationMutationService $classificationMutationService,
         private readonly ConnectorCategoryMappingMutationService $categoryMappingMutationService,
+        private readonly ChannelCorrectionHistoryService $history,
     ) {}
 
     /**
      * @param  array<int, array<string, ProductChannelProposal>>  $proposals  by product and kind
-     * @return array{accepted: int, skipped: int}
+     * @return array{accepted: int, skipped: int, problems: int, correction: ?ChannelCorrection}
      */
     public function accept(
         User $actor,
@@ -33,12 +37,16 @@ final class ProductChannelProposalAcceptanceService
         ConnectorAccount $account,
         array $proposals,
         bool $asRule = false,
+        ChannelCorrectionKind $kind = ChannelCorrectionKind::Confirmed,
     ): array {
+        $correction = $this->history->begin($actor, $workspace, $account, $kind);
+
         if ($asRule) {
-            $this->saveRules($actor, $workspace, $account, $proposals);
+            $this->history->track($correction, [], $this->categoriesOfRules($proposals), fn () => $this->saveRules($actor, $workspace, $account, $proposals));
         }
 
         $accepted = 0;
+        $problems = 0;
         $skipped = 0;
         $sets = $this->attributeSets($workspace, $account, $proposals);
 
@@ -49,30 +57,99 @@ final class ProductChannelProposalAcceptanceService
                 ->get()
                 ->keyBy('id');
 
-            foreach ($chunk as $productId => $byKind) {
-                $product = $products->get($productId);
+            $this->history->track($correction, array_keys($chunk), [], function () use ($actor, $workspace, $account, $chunk, $products, $asRule, $sets, &$accepted, &$skipped, &$problems): void {
+                foreach ($chunk as $productId => $byKind) {
+                    $product = $products->get($productId);
 
-                if (! $product instanceof Product) {
-                    $skipped++;
+                    if (! $product instanceof Product) {
+                        $skipped++;
 
-                    continue;
-                }
-
-                try {
-                    foreach ($byKind as $proposal) {
-                        // An exception of the product would hide the rule, so the rule takes its place.
-                        $followsRule = $asRule && $proposal->masterCategoryId !== null;
-                        $this->write($actor, $workspace, $account, $product, $proposal, $followsRule, $sets);
+                        continue;
                     }
 
-                    $accepted++;
-                } catch (AdobeProductClassificationException) {
-                    $skipped++;
+                    try {
+                        foreach ($byKind as $proposal) {
+                            // An exception of the product would hide the rule, so the rule takes its place.
+                            $followsRule = $asRule && $proposal->masterCategoryId !== null;
+                            $this->write($actor, $workspace, $account, $product, $proposal, $followsRule, $sets);
+                            $problems++;
+                        }
+
+                        $accepted++;
+                    } catch (AdobeProductClassificationException) {
+                        $skipped++;
+                    }
+                }
+            }, $this->reasons($chunk));
+        }
+
+        return [
+            'accepted' => $accepted,
+            'skipped' => $skipped,
+            'problems' => $problems,
+            'correction' => $this->history->finish($correction, $accepted, $problems),
+        ];
+    }
+
+    /**
+     * The rejected values are not proposed for these products again.
+     *
+     * @param  array<int, array<string, ProductChannelProposal>>  $proposals  by product and kind
+     */
+    public function reject(User $actor, Workspace $workspace, ConnectorAccount $account, array $proposals): ?ChannelCorrection
+    {
+        $correction = $this->history->begin($actor, $workspace, $account, ChannelCorrectionKind::Rejected);
+        $count = 0;
+
+        foreach (array_chunk($proposals, 500, true) as $chunk) {
+            $this->history->track($correction, array_keys($chunk), [], function () use ($workspace, $account, $chunk, &$count): void {
+                foreach ($chunk as $productId => $byKind) {
+                    foreach ($byKind as $kind => $proposal) {
+                        ChannelProposalRejection::withoutWorkspaceScope()->firstOrCreate([
+                            'workspace_id' => $workspace->id,
+                            'connector_account_id' => $account->id,
+                            'product_id' => $productId,
+                            'field' => $kind,
+                            'proposed_value' => $proposal->proposedValue,
+                        ]);
+                        $count++;
+                    }
+                }
+            });
+        }
+
+        return $this->history->finish($correction, count($proposals), $count);
+    }
+
+    /**
+     * @param  array<int, array<string, ProductChannelProposal>>  $proposals
+     * @return array<int, array<string, string>>
+     */
+    private function reasons(array $proposals): array
+    {
+        return array_map(
+            static fn (array $byKind): array => array_map(static fn (ProductChannelProposal $proposal): string => $proposal->reason, $byKind),
+            $proposals,
+        );
+    }
+
+    /**
+     * @param  array<int, array<string, ProductChannelProposal>>  $proposals
+     * @return list<int>
+     */
+    private function categoriesOfRules(array $proposals): array
+    {
+        $ids = [];
+
+        foreach ($proposals as $byKind) {
+            foreach ($byKind as $proposal) {
+                if ($proposal->masterCategoryId !== null) {
+                    $ids[$proposal->masterCategoryId] = true;
                 }
             }
         }
 
-        return ['accepted' => $accepted, 'skipped' => $skipped];
+        return array_keys($ids);
     }
 
     /** @param  array<string, AdobeProductAttributeSet>  $sets */

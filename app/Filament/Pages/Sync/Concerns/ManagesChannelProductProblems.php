@@ -2,20 +2,17 @@
 
 namespace App\Filament\Pages\Sync\Concerns;
 
-use App\Enums\ProductChannelIntakeMode;
+use App\Enums\ChannelCorrectionKind;
 use App\Enums\ProductChannelProblemKind;
-use App\Models\Brand;
+use App\Enums\ProductChannelProposalLevel;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\Product;
-use App\Models\SyncConfiguration;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\User;
-use App\Services\Sync\ProductChannelIntakeRuleService;
 use App\Services\Sync\ProductChannelProblemReadService;
 use App\Services\Sync\ProductChannelProposalAcceptanceService;
 use App\Support\Catalog\ProductListDataStateSummary;
-use App\Support\Sync\ProductChannel\ProductChannelIntakeRule;
 use App\Support\Sync\ProductChannel\ProductChannelProblemDetail;
 use App\Support\Sync\ProductChannel\ProductChannelProblemIndex;
 use App\Support\Sync\ProductChannel\ProductChannelProposal;
@@ -24,10 +21,8 @@ use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
-use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Width;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
@@ -42,11 +37,11 @@ use Livewire\Attributes\Url;
  */
 trait ManagesChannelProductProblems
 {
-    /** Key of a problem or "proposals". */
+    /** Key of a problem, or "level:" with a level of the corrections. */
     #[Url(as: 'problem')]
     public ?string $problemFilter = null;
 
-    /** One empty field or one value inside the open problem. */
+    /** One empty field or one value inside the open problem, one decision inside the open level. */
     #[Url(as: 'field')]
     public ?string $problemDetail = null;
 
@@ -100,6 +95,14 @@ trait ManagesChannelProductProblems
         return collect($this->problemGroups)->firstWhere('key', $this->problemFilter);
     }
 
+    /** The table shows the value now next to the proposed one. */
+    public function comparesValues(): bool
+    {
+        return $this->isProblemView()
+            ? ! $this->showsProblemDetails()
+            : in_array($this->openLevel(), [ProductChannelProposalLevel::Exact, ProductChannelProposalLevel::Confirm], true);
+    }
+
     private function openProblemKind(): ?ProductChannelProblemKind
     {
         return ProductChannelProblemKind::tryFrom((string) ($this->openProblem()['kind'] ?? ''));
@@ -121,6 +124,7 @@ trait ManagesChannelProductProblems
         $this->problemGroups = array_values(array_map(static fn ($group): array => $group->toSummary(), $index->groups));
         $this->productsWithProposals = count($index->proposals);
         $this->awaitingCheckCount = count($index->awaitingCheckProductIds);
+        $this->refreshCorrectionSummary($index);
 
         // The last product with this problem is done.
         if ($this->problemFilter !== null && $index->productIdsForFilter($this->problemFilter) === []) {
@@ -246,7 +250,7 @@ trait ManagesChannelProductProblems
             'productId' => $productId,
             'namesDetails' => $this->showsProblemDetails(), // a column of their own already names them
             'groups' => $index->groupsForProduct($productId),
-            'hasProposal' => isset($index->proposals[$productId]),
+            'hasProposal' => array_filter($index->proposals[$productId] ?? [], static fn (ProductChannelProposal $proposal): bool => $proposal->canBeConfirmedInBulk()) !== [],
             'awaitingCheck' => in_array($productId, $index->awaitingCheckProductIds, true),
         ];
     }
@@ -259,22 +263,50 @@ trait ManagesChannelProductProblems
         return array_column($group?->detailsForProduct((int) $product->id) ?? [], 'label');
     }
 
-    private function openProblemProposal(Product $product): ?ProductChannelProposal
+    /** @return list<ProductChannelProposal> what the comparison shows for this product */
+    private function comparedProposals(Product $product): array
     {
         $kind = $this->openProblemKind();
+        $level = $this->openLevel();
 
-        return $kind === null ? null : ($this->pageProblemIndex()->proposals[(int) $product->id][$kind->value] ?? null);
+        return array_values(array_filter(
+            $this->pageProblemIndex()->proposals[(int) $product->id] ?? [],
+            fn (ProductChannelProposal $proposal): bool => $kind !== null ? $proposal->kind === $kind : $proposal->level === $level && $this->isOpenDecision($proposal),
+        ));
     }
 
-    /** The value now, for a problem without a proposal too. */
-    private function currentValueLabel(Product $product): string
+    /** @return list<string> one line per value; a level can hold the category and the set of one product */
+    private function comparedLines(Product $product, string $property): array
     {
+        return array_map(function (ProductChannelProposal $proposal) use ($property): string {
+            $text = $proposal->{$property} ?? __('product_channels.workbench.problems.empty_value');
+
+            return $this->openLevel() === null ? $text : __('product_channels.workbench.corrections.fields.'.$proposal->kind->value).': '.$text;
+        }, $this->comparedProposals($product));
+    }
+
+    private function isOpenDecision(ProductChannelProposal $proposal): bool
+    {
+        return $this->problemDetail === null || $this->problemDetail === '' || $proposal->decision() === $this->problemDetail;
+    }
+
+    /**
+     * The value now, for a problem without a proposal too.
+     *
+     * @return list<string>
+     */
+    private function currentValueLabels(Product $product): array
+    {
+        if (($lines = $this->comparedLines($product, 'currentLabel')) !== [] && $this->openProblemKind() !== ProductChannelProblemKind::Category) {
+            return $lines;
+        }
+
         $chips = $this->openProblemKind() === ProductChannelProblemKind::Category
             ? ($this->classificationPresentationForProduct((string) $product->id)['category_chips'] ?? [])
             : [];
 
-        return $this->openProblemProposal($product)?->currentLabel
-            ?? ($chips !== [] ? implode(', ', $chips) : __('product_channels.workbench.problems.empty_value'));
+        return [($this->comparedProposals($product)[0] ?? null)?->currentLabel
+            ?? ($chips !== [] ? implode(', ', $chips) : __('product_channels.workbench.problems.empty_value'))];
     }
 
     private function productProblemsAction(): Action
@@ -332,7 +364,10 @@ trait ManagesChannelProductProblems
     /** One value of one product, from the side panel of the product. */
     public function acceptProductProposal(int $productId, string $kind): void
     {
-        $this->acceptProposals($this->proposalsFor([$productId], ProductChannelProblemKind::tryFrom($kind)));
+        // A person looks at this one product, so a proposal with a doubt can be accepted here too.
+        $proposal = $this->channelProblemIndex()->proposals[$productId][$kind] ?? null;
+
+        $this->acceptProposals($proposal === null ? [] : [$productId => [$kind => $proposal]]);
     }
 
     private function acceptSelectedProposalsAction(): BulkAction
@@ -341,7 +376,7 @@ trait ManagesChannelProductProblems
             BulkAction::make('acceptProposalsBulk'),
             fn (): array => array_map('intval', $this->getSelectedTableRecords()->modelKeys()),
         )
-            ->visible(fn (): bool => $this->canManageSelection && $this->productsWithProposals > 0)
+            ->visible(fn (): bool => $this->canManageSelection && $this->productsWithProposals > 0 && $this->openLevel() !== ProductChannelProposalLevel::Individual)
             ->label(__('product_channels.workbench.problems.accept_selected'))
             ->deselectRecordsAfterCompletion();
     }
@@ -353,10 +388,10 @@ trait ManagesChannelProductProblems
             Action::make('acceptShownProposals'),
             fn (): array => $this->shownProductIds(),
         )
-            ->visible(fn (): bool => $this->canManageSelection)
+            ->visible(fn (): bool => $this->canManageSelection && $this->openLevel() !== ProductChannelProposalLevel::Individual)
             ->label(fn (): string => trans_choice(
                 'product_channels.workbench.problems.accept_shown',
-                $count = count($this->proposalsFor($this->shownProductIds(), $this->openProblemKind())),
+                $count = count($this->proposalsFor($this->shownProductIds())),
                 ['count' => $count],
             ))
             ->size('sm');
@@ -384,7 +419,7 @@ trait ManagesChannelProductProblems
             ->modalHeading(__('product_channels.workbench.problems.accept_heading'))
             ->modalSubmitActionLabel(__('product_channels.workbench.problems.accept_submit'))
             ->fillForm(fn (): array => [
-                'shown' => $this->proposalsFingerprint($this->proposalsFor($productIds(), $this->openProblemKind())),
+                'shown' => $this->proposalsFingerprint($this->proposalsFor($productIds())),
                 'as_rule' => false,
             ])
             ->schema([
@@ -398,7 +433,7 @@ trait ManagesChannelProductProblems
                     ->visible(fn (): bool => $this->ruleConditions($productIds()) !== []),
             ])
             ->action(function (array $data) use ($productIds): void {
-                $proposals = $this->proposalsFor($productIds(), $this->openProblemKind());
+                $proposals = $this->proposalsFor($productIds());
 
                 if ($this->proposalsFingerprint($proposals) !== ($data['shown'] ?? null)) {
                     Notification::make()->warning()->title(__('product_channels.workbench.problems.changed_meanwhile'))->send();
@@ -411,20 +446,21 @@ trait ManagesChannelProductProblems
     }
 
     /**
+     * What the table compares for these products. A proposal with a doubt is never confirmed together with others.
+     *
      * @param  list<int>  $productIds
      * @return array<int, array<string, ProductChannelProposal>>
      */
-    private function proposalsFor(array $productIds, ?ProductChannelProblemKind $kind): array
+    private function proposalsFor(array $productIds): array
     {
-        $proposals = array_intersect_key($this->channelProblemIndex()->proposals, array_flip($productIds));
-
-        if ($kind === null) {
-            return $proposals;
-        }
+        $kind = $this->openProblemKind();
+        $level = $this->openLevel();
 
         return array_filter(array_map(
-            static fn (array $byKind): array => array_intersect_key($byKind, [$kind->value => true]),
-            $proposals,
+            fn (array $byKind): array => array_filter($byKind, fn (ProductChannelProposal $proposal): bool => $proposal->canBeConfirmedInBulk()
+                && ($kind === null || $proposal->kind === $kind)
+                && ($level === null || ($proposal->level === $level && $this->isOpenDecision($proposal)))),
+            array_intersect_key($this->channelProblemIndex()->proposals, array_flip($productIds)),
         ));
     }
 
@@ -445,8 +481,11 @@ trait ManagesChannelProductProblems
     }
 
     /** @param  array<int, array<string, ProductChannelProposal>>  $proposals */
-    private function acceptProposals(array $proposals, bool $asRule = false): void
-    {
+    private function acceptProposals(
+        array $proposals,
+        bool $asRule = false,
+        ChannelCorrectionKind $correctionKind = ChannelCorrectionKind::Confirmed,
+    ): void {
         $user = Auth::user();
         abort_unless($user instanceof User, 403);
 
@@ -463,6 +502,7 @@ trait ManagesChannelProductProblems
                 $this->channelConnectorAccount(),
                 $proposals,
                 $asRule,
+                $correctionKind,
             );
         } catch (AuthorizationException) {
             Notification::make()->warning()->title(__('product_channels.workbench.bulk.unauthorized'))->send();
@@ -471,11 +511,24 @@ trait ManagesChannelProductProblems
         }
 
         $this->flushCachedTableRecords();
-        $this->refreshChannelState($user);
+        $this->refreshChannelAfterChange($user);
+        $correction = $result['correction'];
 
         Notification::make()
-            ->status($result['accepted'] > 0 ? 'success' : 'warning')
-            ->title(__('product_channels.workbench.problems.accepted', ['count' => $result['accepted']]))
+            ->status($correction !== null ? 'success' : 'warning')
+            ->title($correction !== null ? $this->correctionText($correction) : __('product_channels.workbench.problems.nothing_to_accept'))
+            ->actions($correction === null ? [] : [
+                Action::make('viewCorrection')
+                    ->label(__('product_channels.workbench.corrections.view'))
+                    ->button()
+                    ->dispatch('open-channel-correction', ['correction' => $correction->id])
+                    ->close(),
+                Action::make('undoCorrection')
+                    ->label(__('product_channels.workbench.corrections.undo'))
+                    ->color('gray')
+                    ->dispatch('undo-channel-correction', ['correction' => $correction->id])
+                    ->close(),
+            ])
             ->body($result['skipped'] > 0 ? __('product_channels.workbench.bulk.skipped_products', ['count' => $result['skipped']]) : null)
             ->send();
     }
@@ -483,7 +536,7 @@ trait ManagesChannelProductProblems
     /** @param  list<int>  $productIds */
     private function comparisonHtml(array $productIds): HtmlString
     {
-        $proposals = $this->proposalsFor($productIds, $this->openProblemKind());
+        $proposals = $this->proposalsFor($productIds);
         $rows = [];
 
         foreach ($proposals as $byKind) {
@@ -510,7 +563,7 @@ trait ManagesChannelProductProblems
     {
         $conditions = [];
 
-        foreach ($this->proposalsFor($productIds, $this->openProblemKind()) as $byKind) {
+        foreach ($this->proposalsFor($productIds) as $byKind) {
             foreach ($byKind as $kind => $proposal) {
                 if ($proposal->masterCategoryId !== null) {
                     $conditions[$proposal->masterCategoryId]['name'] = (string) $proposal->masterCategoryName;
@@ -545,82 +598,5 @@ trait ManagesChannelProductProblems
                 'count' => (int) ($counts[$categoryId] ?? 0),
             ])))
             ->implode('<br>'));
-    }
-
-    public function newProductsRuleAction(): Action
-    {
-        return Action::make('newProductsRule')
-            ->label(__('product_channels.workbench.new_products.action'))
-            ->visible(fn (): bool => $this->canManageSelection && $this->configurationId !== null)
-            ->slideOver()
-            ->modalHeading(__('product_channels.workbench.new_products.heading'))
-            ->modalDescription(__('product_channels.workbench.new_products.description'))
-            ->modalSubmitActionLabel(__('product_channels.workbench.new_products.submit'))
-            ->fillForm(function (): array {
-                $rule = $this->newProductsRule();
-
-                return [
-                    'mode' => $rule->mode->value,
-                    'category_ids' => $rule->categoryIds,
-                    'brand_ids' => $rule->brandIds,
-                ];
-            })
-            ->schema([
-                Radio::make('mode')
-                    ->hiddenLabel()
-                    ->options(ProductChannelIntakeMode::options())
-                    ->live()
-                    ->required(),
-                Select::make('category_ids')
-                    ->label(__('product_channels.workbench.new_products.categories'))
-                    ->helperText(__('product_channels.workbench.new_products.categories_help'))
-                    ->multiple()
-                    ->searchable()
-                    ->options(fn (): array => $this->workspaceNames(Category::withoutWorkspaceScope()))
-                    ->visible(fn (Get $get): bool => $get('mode') === ProductChannelIntakeMode::Conditions->value),
-                Select::make('brand_ids')
-                    ->label(__('product_channels.workbench.new_products.brands'))
-                    ->helperText(__('product_channels.workbench.new_products.brands_help'))
-                    ->multiple()
-                    ->searchable()
-                    ->options(fn (): array => $this->workspaceNames(Brand::withoutWorkspaceScope()))
-                    ->visible(fn (Get $get): bool => $get('mode') === ProductChannelIntakeMode::Conditions->value),
-            ])
-            ->action(function (array $data): void {
-                $user = Auth::user();
-                abort_unless($user instanceof User && $this->configurationId !== null, 403);
-
-                app(ProductChannelIntakeRuleService::class)->save(
-                    $user,
-                    $this->resolveSyncDataSetupLandingWorkspace(),
-                    $this->configurationId,
-                    ProductChannelIntakeMode::from((string) $data['mode']),
-                    array_map('intval', $data['category_ids'] ?? []),
-                    array_values($data['brand_ids'] ?? []),
-                );
-
-                Notification::make()->success()->title(__('product_channels.workbench.new_products.saved'))->send();
-            });
-    }
-
-    public function newProductsRule(): ProductChannelIntakeRule
-    {
-        $configuration = $this->configurationId === null ? null : SyncConfiguration::withoutWorkspaceScope()
-            ->where('workspace_id', $this->resolveSyncDataSetupLandingWorkspace()->id)
-            ->find($this->configurationId);
-
-        return $configuration === null
-            ? new ProductChannelIntakeRule
-            : app(ProductChannelIntakeRuleService::class)->ruleFor($configuration);
-    }
-
-    /** @return array<int|string, string> */
-    private function workspaceNames(Builder $query): array
-    {
-        return $query
-            ->where('workspace_id', $this->resolveSyncDataSetupLandingWorkspace()->id)
-            ->orderBy('name')
-            ->pluck('name', 'id')
-            ->all();
     }
 }

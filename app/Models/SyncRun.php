@@ -34,6 +34,7 @@ class SyncRun extends Model
         'queue_dispatch_confirmed_at',
         'writer_deadline_at',
         'recoverable_after',
+        'only_changed',
     ];
 
     protected function casts(): array
@@ -49,6 +50,7 @@ class SyncRun extends Model
             'queue_dispatch_confirmed_at' => 'datetime',
             'writer_deadline_at' => 'datetime',
             'recoverable_after' => 'datetime',
+            'only_changed' => 'boolean',
         ];
     }
 

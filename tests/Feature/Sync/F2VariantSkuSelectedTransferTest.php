@@ -506,9 +506,12 @@ class F2VariantSkuSelectedTransferTest extends TestCase
         $this->createCompletedPreviewRun($configuration, $products);
         $extra = $this->createProduct('F2-STALE-BLOCK');
 
-        Livewire::actingAs($this->actor)
-            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
-            ->callAction('addProducts', ['product_ids' => [$extra->id]])
+        $page = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+        // Added by somebody else while the page is open.
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$extra->id]);
+
+        $page
             ->call('startMagentoTransfer')
             ->assertNotified(
                 Notification::make()

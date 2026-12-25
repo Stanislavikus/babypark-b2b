@@ -162,6 +162,11 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         return __('sync_mappings.title');
     }
 
+    public function getHeading(): string|Htmlable|null
+    {
+        return $this->showMagentoWorkbenchShell ? null : parent::getHeading();
+    }
+
     public function mount(string $account, string $configuration): void
     {
         $workspace = $this->resolveMappingWorkspace();

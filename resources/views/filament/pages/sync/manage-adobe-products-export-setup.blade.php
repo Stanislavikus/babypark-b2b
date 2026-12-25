@@ -1,5 +1,6 @@
 <x-filament-panels::page>
   <div class="space-y-4">
+    <x-filament.product-workbench-header :account-name="$accountName" />
     @include('filament.pages.sync.partials.product-workbench-shell', [
       'activeView' => 'setup',
       'accountId' => $accountId,
@@ -51,11 +52,17 @@
       </div>
     </x-filament::section>
 
-    <p class="text-sm">
-      <x-filament::link :href="\App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId])" data-testid="sync-data-setup-structure-link">
-        {{ __('magento_structure.actions.open_structure') }}
-      </x-filament::link>
-    </p>
+    @if ($this->newProductsRuleAction->isVisible())
+      <x-filament::section>
+        <div class="flex flex-wrap items-center justify-between gap-3" data-testid="channel-new-products-rule">
+          <div class="text-sm">
+            <p class="font-medium text-gray-950 dark:text-white">{{ __('product_channels.workbench.new_products.heading') }}</p>
+            <p class="text-gray-600 dark:text-gray-300">{{ __('product_channels.workbench.new_products.now.'.$this->newProductsRule()->mode->value) }}</p>
+          </div>
+          {{ $this->newProductsRuleAction }}
+        </div>
+      </x-filament::section>
+    @endif
 
     <form wire:submit="save" novalidate>
       {{ $this->form }}

@@ -39,17 +39,6 @@
           </x-filament::button>
         @endif
 
-        @if ($canManageSelection && $configurationId !== null)
-          <x-filament::button
-            size="sm"
-            color="gray"
-            wire:click="mountAction('newProductsRule')"
-            data-testid="product-channel-new-products-rule"
-          >
-            {{ __('product_channels.workbench.new_products.button.'.$this->newProductsRule()->mode->value) }}
-          </x-filament::button>
-        @endif
-
         @if ($canRunPreview)
           @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
           <span
@@ -153,6 +142,8 @@
     @if ($selectedProductCount > 0)
       @if (($open = $this->openProblem()) !== null)
         @include('filament.pages.sync.partials.product-channel-open-problem', ['open' => $open])
+      @elseif (($level = $this->openLevel()) !== null)
+        @include('filament.pages.sync.partials.product-channel-open-level', ['level' => $level])
       @endif
 
       {{ $this->table }}

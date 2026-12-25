@@ -194,7 +194,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     }
 
     #[Test]
-    public function add_products_search_finds_workspace_products_before_export_configuration_exists(): void
+    public function products_are_added_before_an_export_configuration_exists(): void
     {
         $account = $this->channelAccount();
         $product = $this->createProduct('WB-NOCONF-ADD');
@@ -210,15 +210,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $component = Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertSet('configurationId', null);
-
-        $page = $component->instance();
-        $this->assertInstanceOf(ManageAdobeProductsChannel::class, $page);
-
-        $search = new \ReflectionMethod(ManageAdobeProductsChannel::class, 'addProductsSearchOptions');
-        $search->setAccessible(true);
-
-        $options = $search->invoke($page, 'WB-NOCONF-ADD');
-        $this->assertArrayHasKey((string) $product->id, $options);
 
         $component
             ->callAction('addProducts', ['product_ids' => [$product->id]])
@@ -237,9 +228,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             'sync_configuration_id' => $configuration->id,
             'product_id' => $product->id,
         ]);
-
-        $optionsAfter = $search->invoke($component->instance(), 'WB-NOCONF-ADD');
-        $this->assertArrayNotHasKey((string) $product->id, $optionsAfter);
     }
 
     #[Test]
@@ -413,7 +401,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     }
 
     #[Test]
-    public function adding_product_marks_workbench_stale_and_disables_transfer(): void
+    public function adding_a_product_checks_it_at_once_and_disables_transfer_meanwhile(): void
     {
         $account = $this->channelAccount();
         $configuration = $this->createProductsExportConfiguration($account);
@@ -427,7 +415,10 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             ->callAction('addProducts', ['product_ids' => [$extra->id]])
             ->assertSet('readinessCanTransfer', false)
             ->assertSet('readinessNotCheckedCount', 1)
-            ->assertSet('readinessTransferDisabledReason', ProductChannelTransferDisabledReason::Stale->value);
+            // The answers of the last check stay on the screen.
+            ->assertSet('readinessReadyCount', 1)
+            ->assertSet('readinessTransferDisabledReason', ProductChannelTransferDisabledReason::ActiveRun->value);
+        $this->assertTrue(SyncRun::withoutWorkspaceScope()->where('status', 'queued')->sole()->only_changed);
     }
 
     #[Test]
@@ -695,9 +686,12 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $this->createCompletedPreviewRun($configuration, $products);
         $extra = $this->createProduct('WB-TRANSFER-BLOCKED');
 
-        Livewire::actingAs($this->actor)
-            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
-            ->callAction('addProducts', ['product_ids' => [$extra->id]])
+        $page = Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsChannel::class, ['account' => $account->id]);
+        // Added by somebody else while the page is open.
+        app(ProductChannelSelectionService::class)->add($this->actor, $this->workspace, $configuration->id, [$extra->id]);
+
+        $page
             ->call('startMagentoTransfer')
             ->assertNotified(__('product_channels.workbench.transfer.notifications.blocked_stale'));
     }

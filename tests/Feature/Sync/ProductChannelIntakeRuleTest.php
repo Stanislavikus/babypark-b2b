@@ -10,6 +10,7 @@ use App\Enums\SyncRunStatus;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Pages\Sync\ManageAdobeProductsExportSetup;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\Product;
@@ -217,16 +218,20 @@ final class ProductChannelIntakeRuleTest extends TestCase
     }
 
     #[Test]
-    public function the_rule_is_set_on_the_page_of_the_channel(): void
+    public function the_rule_is_set_in_the_settings_of_the_channel_and_not_above_the_table(): void
     {
         app()->setLocale('uk');
 
         Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $this->account->id])
-            ->assertSee('Нові товари: вручну')
+            ->assertDontSee('newProductsRule');
+
+        Livewire::actingAs($this->actor)
+            ->test(ManageAdobeProductsExportSetup::class, ['account' => $this->account->id])
+            ->assertSee('Зараз: ні, товари вибирає людина')
             ->callAction('newProductsRule', ['mode' => 'conditions', 'category_ids' => [$this->toolCategories['Дрилі']->id]])
             ->assertHasNoActionErrors()
-            ->assertSee('Нові товари: за умовами');
+            ->assertSee('Зараз: так, за категорією або брендом');
 
         $this->assertSame([$this->toolCategories['Дрилі']->id], $this->configuration->fresh()->new_products_rule['category_ids']);
     }
