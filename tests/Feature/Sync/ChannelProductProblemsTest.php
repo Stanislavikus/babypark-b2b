@@ -303,6 +303,33 @@ final class ChannelProductProblemsTest extends TestCase
     }
 
     #[Test]
+    public function a_product_moved_to_another_category_during_the_comparison_needs_a_new_confirmation(): void
+    {
+        [$product] = $this->products(1, fn (): array => []);
+        $before = $this->index()->proposals[$product->id][ProductChannelProblemKind::Category->value];
+        $page = $this->page()->call('setProblemFilter', 'category:missing')->mountAction('acceptShownProposals');
+
+        $twin = $this->toolCategories['Дрилі']->replicate();
+        $twin->save();
+        $product->update(['category_id' => $twin->id]);
+        $this->assertSame($before->proposedValue, $this->index()->proposals[$product->id][ProductChannelProblemKind::Category->value]->proposedValue);
+
+        $page->callMountedAction(['as_rule' => true])
+            ->assertNotified(__('product_channels.workbench.problems.changed_meanwhile'));
+        $this->assertSame(0, ConnectorCategoryMapping::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    public function categories_stay_unavailable_when_the_store_has_none_left(): void
+    {
+        $this->mapToolCategories($this->account);
+        $this->products(1, fn (): array => []);
+        AdobeProductCategory::withoutWorkspaceScope()->update(['missing_since' => now(), 'is_active' => false]);
+
+        $this->assertSame(['category:unavailable'], array_keys($this->index()->groups));
+    }
+
+    #[Test]
     public function a_category_that_left_the_store_is_a_problem_with_the_value_now(): void
     {
         $this->mapToolCategories($this->account);

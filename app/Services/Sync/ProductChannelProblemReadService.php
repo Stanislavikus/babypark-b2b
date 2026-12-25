@@ -6,6 +6,7 @@ use App\Enums\ProductChannelProblemKind;
 use App\Enums\SyncPreviewFindingCode;
 use App\Enums\SyncPreviewOutcome;
 use App\Enums\SyncPreviewRemediationArea;
+use App\Models\AdobeProductCategory;
 use App\Models\ConnectorAccount;
 use App\Models\Product;
 use App\Models\SyncConfiguration;
@@ -76,6 +77,10 @@ final class ProductChannelProblemReadService
         }
 
         $available = $this->proposalReadService->availableCategories($account);
+        $structureIsKnown = $available->isNotEmpty() || AdobeProductCategory::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('connector_account_id', $account->id)
+            ->exists();
         $run = $this->completedRun($workspace, $runId);
         $collector = new ProductChannelProblemCollector;
         $states = [];
@@ -103,7 +108,7 @@ final class ProductChannelProblemReadService
                 $classification = $chunkClassifications[(string) $productId] ?? null;
                 $states[$productId] = $chunkStates[$productId];
 
-                [$categoryProblem, $setProblem] = $this->classificationProblems($classification, $available);
+                [$categoryProblem, $setProblem] = $this->classificationProblems($classification, $available, $structureIsKnown);
 
                 if ($categoryProblem !== null) {
                     $needsCategory[$productId] = true;
@@ -215,9 +220,10 @@ final class ProductChannelProblemReadService
 
     /**
      * @param  Collection<string, mixed>  $available
+     * @param  bool  $structureIsKnown  before the first reading of the store nothing can be called unavailable
      * @return array{0: ?string, 1: ?string}
      */
-    private function classificationProblems(?AdobeProductEffectiveClassification $classification, Collection $available): array
+    private function classificationProblems(?AdobeProductEffectiveClassification $classification, Collection $available, bool $structureIsKnown): array
     {
         if ($classification === null) {
             return ['missing', 'missing'];
@@ -225,7 +231,7 @@ final class ProductChannelProblemReadService
 
         $category = match (true) {
             $classification->externalCategoryIds === [] => 'missing',
-            $available->isNotEmpty() && ! $available->hasAny($classification->externalCategoryIds) => 'unavailable',
+            $structureIsKnown && ! $available->hasAny($classification->externalCategoryIds) => 'unavailable',
             default => null,
         };
 
