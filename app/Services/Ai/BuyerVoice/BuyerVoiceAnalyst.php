@@ -40,7 +40,7 @@ final class BuyerVoiceAnalyst
     private const QUOTE_LETTERS = 4;
 
     /** The model thinks at length over long reviews and pays for it from the same limit. */
-    private const MAX_OUTPUT = 24_000;
+    private const MAX_OUTPUT = 16_000;
 
     /** So many reviews of used goods, in percent, mean that the found page sells used goods. */
     private const USED_PERCENT = 20;
@@ -417,7 +417,7 @@ final class BuyerVoiceAnalyst
      */
     private function ask(Workspace $workspace, string $instructions, string $prompt, Closure $schema, ?int $productId = null): array
     {
-        return $this->gateway->run(new AiCall(
+        $call = new AiCall(
             model: $this->model($workspace) ?? throw new AiCallFailed(AiFailure::ModelDisabled),
             workspaceId: (string) $workspace->id,
             task: BuyerVoiceCollector::TASK,
@@ -427,7 +427,13 @@ final class BuyerVoiceAnalyst
             maxOutputTokens: self::MAX_OUTPUT,
             productId: $productId,
             promptVersion: self::VERSION,
-        ))->data;
+        );
+        try {
+            return $this->gateway->run($call)->data;
+        } catch (AiCallFailed $failure) {
+            // The thinking has used up the limit: the next attempt is usually shorter.
+            return $failure->reason === AiFailure::InvalidOutput ? $this->gateway->run($call)->data : throw $failure;
+        }
     }
 
     /** A model of the shop itself goes first, then the cheapest one that is switched on. */
