@@ -19,7 +19,13 @@
       @endif
     </dd>
     <dt class="text-gray-500 dark:text-gray-400">{{ __('ai.code.rules') }}</dt>
-    <dd>{{ $version === null ? __('ai.code.built_in') : __('ai.code.rules_version', ['number' => $version->version, 'date' => $version->published_at?->timezone(config('app.timezone'))->format('d.m.Y H:i') ?? '—']) }}</dd>
+    <dd>
+      @forelse ($versions as $version)
+        <span class="block">{{ __($version->workspace_id === null ? 'ai.code.rules_platform' : 'ai.code.rules_workspace', ['number' => $version->version, 'date' => $version->published_at?->timezone(config('app.timezone'))->format('d.m.Y H:i') ?? '—']) }}</span>
+      @empty
+        {{ __('ai.code.built_in') }}
+      @endforelse
+    </dd>
   </dl>
 
   <section class="space-y-2">

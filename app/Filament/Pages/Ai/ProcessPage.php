@@ -124,10 +124,21 @@ abstract class ProcessPage extends Page
                 'process' => static::settingsClass()::process(),
                 'files' => ProcessSource::of(static::class, static::settingsClass(), ProcessVersions::class)->files(),
                 'release' => ProcessSource::release(),
-                'version' => $this->version(AiProcessVersionStatus::Active),
+                'versions' => $this->versionsInForce(),
             ]))
             ->modalSubmitAction(false)
             ->modalCancelActionLabel(__('ai.code.close'));
+    }
+
+    /** @return list<AiProcessVersion> a version keeps only what differs from the level below, so both levels may be in force */
+    private function versionsInForce(): array
+    {
+        $workspace = $this->levelWorkspace();
+
+        return array_values(array_filter([
+            $this->version(AiProcessVersionStatus::Active),
+            $workspace === null ? null : $this->versions()->find(null, AiProcessVersionStatus::Active),
+        ]));
     }
 
     public function activateVersionAction(): Action
