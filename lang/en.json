@@ -2145,6 +2145,7 @@
     "buyer_voice.nothing_said": "Nothing is mentioned.",
     "buyer_voice.questions": "Questions and answers",
     "buyer_voice.answer_from": "From characteristics: :fields",
+    "buyer_voice.safety_theme": "concerns health or safety, check before showing it to buyers",
     "buyer_voice.safety": "concerns safety, check the answer",
     "buyer_voice.not_published": "Only staff can see this.",
     "buyer_voice.obstacle.doubtful": "Not fit for buyers: nearly all reviews come from one shop with the highest rating.",

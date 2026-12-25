@@ -2126,6 +2126,7 @@
     "buyer_voice.nothing_said": "Ничего не упоминают.",
     "buyer_voice.questions": "Вопросы и ответы",
     "buyer_voice.answer_from": "Из характеристик: :fields",
+    "buyer_voice.safety_theme": "касается здоровья или безопасности, проверьте перед показом покупателям",
     "buyer_voice.safety": "касается безопасности, проверьте ответ",
     "buyer_voice.not_published": "Видно только сотрудникам.",
     "buyer_voice.obstacle.doubtful": "Для показа покупателям не подходит: почти все отзывы из одного магазина и с высшей оценкой.",

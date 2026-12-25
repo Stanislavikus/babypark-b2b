@@ -70,7 +70,12 @@
                     <ul class="mt-2 space-y-2">
                         @forelse ($report->themes($isLike) as $theme)
                             <li class="flex items-start justify-between gap-3">
-                                <span>@include('filament.products.buyer-voice-text', ['texts' => $theme['texts']])</span>
+                                <span>
+                                    @include('filament.products.buyer-voice-text', ['texts' => $theme['texts']])
+                                    @if ($theme['is_safety'])
+                                        <span class="block text-xs text-warning-700 dark:text-warning-400">{{ __('buyer_voice.safety_theme') }}</span>
+                                    @endif
+                                </span>
                                 <span class="shrink-0 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
                                     {{ __('buyer_voice.repeated', ['count' => count($theme['reviews']), 'all' => $insight->reviews]) }}
                                 </span>

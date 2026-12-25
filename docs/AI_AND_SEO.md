@@ -194,7 +194,7 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
   delivery or a shop are not counted.
 - One request per product: questions of the reviews are answered from filled characteristics that buyers may see. The code drops
   an answer without a real characteristic or with a number that is not in the characteristics named. What stays unanswered is
-  shown as data the card lacks. The same card and the same reviews are not paid for twice.
+  shown as data the card lacks. A number without a unit is not an answer. The same card and the same reviews are not paid for twice.
 - The model is the shop's own one, else the cheapest one switched on with a price.
 - **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
   least 3. When 80 percent or more come from one shop and have the highest rating, the result is for staff only.

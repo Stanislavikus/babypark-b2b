@@ -402,7 +402,7 @@ final class BuyerVoiceTest extends AiTestCase
         $product = $this->drill('T-1');
         $this->aiModel();
         $this->fakeWork(
-            ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний <b>', 'Який момент?'), self::theme(false, [4], 'Слабка батарея', '')]],
+            ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний <b>', 'Який момент?'), ['is_safety' => true] + self::theme(false, [4], 'Слабка батарея', '')]],
             ['items' => [self::item('Який момент?', '', [], 'Крутний момент')]],
         );
         $this->actingAs($this->staff([WorkspacePermissions::MANAGE_PRODUCTS]));
@@ -416,6 +416,7 @@ final class BuyerVoiceTest extends AiTestCase
         Livewire::test(EditProduct::class, ['record' => $product->id])
             ->assertSee('Потужний &lt;b&gt;', false)
             ->assertSee('Слабка батарея')
+            ->assertSee(__('buyer_voice.safety_theme'))
             ->assertSee('Крутний момент')
             ->assertSee(__('buyer_voice.repeated', ['count' => 3, 'all' => 12]))
             ->assertSee(__('buyer_voice.not_published'));
