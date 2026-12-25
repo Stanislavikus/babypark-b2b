@@ -207,15 +207,27 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
 
 **Analysis** (`BuyerVoiceAnalyst`)
 
-- One request per model: what buyers like, what they complain about and what they would ask, in every language of the shop. Every
-  theme names its reviews; the code drops reviews that do not exist and themes without reviews. Reviews about another product,
-  delivery or a shop are not counted.
-- One request per product: questions of the reviews are answered from filled characteristics that buyers may see. The code drops
-  an answer without a real characteristic or with a number that is not in the characteristics named. What stays unanswered is
-  shown as data the card lacks. The same card and the same reviews are not paid for twice.
+- **Different reviews.** One text left in several shops counts once: spaces, line breaks, marks and letter case do not matter,
+  long texts are the same from 85 percent of common words (`ReviewText`). A review is read whole, up to 3000 characters.
+- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Every review that supports a statement
+  is given with its own words. The code drops words that do not stand in that review. Reviews about another product, delivery or a
+  shop, and about used or refurbished items, are not counted.
+- **Check**, a second request that sees only the statements and these words: it takes away reviews that say something else or less
+  and writes the texts of all languages from one statement, as opinions of buyers and not as properties of the product.
+  The words stay under each statement on the card, so a person can check it at a glance.
+- **Answers**, one request per product: the model only chooses characteristics that answer a question. The platform writes the
+  answer itself: name, value and nothing else, in the languages the shop has filled. So a wrong number, unit or a lost «not»
+  cannot appear. A measure without a unit, an option without a translation and a choice between variants are not answers. What
+  stays unanswered is shown as data the card lacks. The same card and the same reviews are not paid for twice.
+- **Limits of this.** A value of the card is taken as it is: where it came from is not stored for characteristics, so an error of a
+  supplier shows in the answer as well as in the table of characteristics. Fields kept in the product itself (net weight and sizes
+  of the package) are not used. Units belong to ADR-016.
+- A result knows the version of its instructions. An older one is not fit for buyers and is made again when a person asks.
 - The model is the shop's own one, else the cheapest one switched on with a price.
 - **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
-  least 3. When 80 percent or more come from one shop and have the highest rating, the result is for staff only.
+  least 3. For staff only (`BuyerVoiceDoubt`): 80 percent or more come from one shop and have the highest rating; 20 percent or more
+  are about used goods; the title found names a generation, version or year that our model does not. A statement about health or
+  safety never counts as fit by itself: a person confirms it.
 
 **Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
 ready, about three hours at most. A request without an answer is repeated only when a person asks again. "Not found" may be asked

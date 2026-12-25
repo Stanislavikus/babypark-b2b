@@ -21,6 +21,7 @@ use App\Services\Ai\Names\NameParser;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -136,20 +137,19 @@ final class BuyerVoiceCollector
     }
 
     /**
-     * Reviews of a model, whichever lookup has paid for them.
+     * Different reviews of a model, whichever lookup has paid for them.
      *
-     * @return Collection<int, BuyerVoiceRecord>
+     * @return BaseCollection<int, BuyerVoiceRecord>
      */
-    public function reviews(Workspace $workspace, string $modelKey): Collection
+    public function reviews(Workspace $workspace, string $modelKey): BaseCollection
     {
         $product = BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->where('model_key', $modelKey)->where('state', BuyerVoiceState::Done)->value('found_id');
 
-        return BuyerVoiceRecord::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+        return ReviewText::different(BuyerVoiceRecord::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->whereIn('buyer_voice_lookup_id', BuyerVoiceLookup::withoutWorkspaceScope()->select('id')
                 ->where('workspace_id', $workspace->id)->where('found_id', $product ?? ''))
-            ->orderBy('created_at')->orderBy('id')->get()
-            ->unique(static fn (BuyerVoiceRecord $record): string => mb_strtolower($record->text))->take(self::REVIEWS)->values();
+            ->orderBy('created_at')->orderBy('id')->get())->take(self::REVIEWS);
     }
 
     /** @param array<string, VoiceModel> $models */
