@@ -230,7 +230,8 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
   safety never counts as fit by itself: a person confirms it.
 
 **Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
-ready, about three hours at most. A request without an answer is repeated only when a person asks again. "Not found" may be asked
+ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a
+minute) and goes to the end of the queue, because checks and transfers of products use the same one. A request without an answer is repeated only when a person asks again. "Not found" may be asked
 again after 30 days.
 
 Rules for what comes next:

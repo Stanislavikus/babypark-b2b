@@ -501,6 +501,34 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function a_slow_model_does_not_hold_the_queue(): void
+    {
+        $products = [$this->drill('T-1'), $this->drill('T-2')];
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]], seconds: 20);
+        Queue::fake();
+        app(BuyerVoiceWork::class)->start($this->workspace, array_column($products, 'id'));
+        $ids = array_column($products, 'id');
+        app(BuyerVoiceWork::class)->advance($this->workspace, $ids);
+        app(BuyerVoiceWork::class)->advance($this->workspace, $ids);
+
+        $calls = [];
+        for ($run = 0; $run < 5 && $ids !== []; $run++) {
+            $before = $this->modelCalls();
+            Queue::fake();
+            (new PrepareBuyerVoiceJob((string) $this->workspace->id, $ids, 40))->handle(app(BuyerVoiceWork::class));
+            $calls[] = $this->modelCalls() - $before;
+            $next = Queue::pushed(PrepareBuyerVoiceJob::class);
+            $this->assertNull($next->first()?->delay, 'What is ready goes on without a pause.');
+            $ids = BuyerVoiceQuestions::withoutWorkspaceScope()->where('is_waiting', true)->pluck('product_id')->all();
+            $this->assertCount($ids === [] ? 0 : 1, $next, 'Steps of our own do not use up the runs left for the search service.');
+        }
+
+        $this->assertSame([2, 1, 1], $calls, 'The model, then each product.');
+        $this->assertSame(0, BuyerVoiceQuestions::withoutWorkspaceScope()->whereNotNull('failure')->count());
+    }
+
+    #[Test]
     public function a_product_in_work_is_not_taken_twice(): void
     {
         Queue::fake();
@@ -639,7 +667,7 @@ final class BuyerVoiceTest extends AiTestCase
     {
         $ids = BuyerVoiceQuestions::withoutWorkspaceScope()->where('is_waiting', true)->pluck('product_id')->all();
         for ($run = 0; $run < 6 && $ids !== []; $run++) {
-            $ids = app(BuyerVoiceWork::class)->advance($this->workspace, $ids);
+            $ids = app(BuyerVoiceWork::class)->advance($this->workspace, $ids)['waiting'];
         }
         $this->assertSame([], $ids);
     }
@@ -662,7 +690,7 @@ final class BuyerVoiceTest extends AiTestCase
      * @param  list<array<string, mixed>>|null  $reviews
      * @param  list<int>|null  $confirmed  numbers of reviews the check finds sufficient, null for all
      */
-    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false): void
+    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0): void
     {
         $checked = ['items' => array_map(static fn (array $theme, int $place): array => [
             'number' => $place + 1,
@@ -670,11 +698,15 @@ final class BuyerVoiceTest extends AiTestCase
             'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
             'is_safety' => $isSafety,
         ], $analysis['themes'], array_keys($analysis['themes']))];
-        Http::fake([self::ANTHROPIC => fn (Request $request) => Http::response($this->anthropicAnswer(json_encode(match (true) {
-            str_contains($request->body(), 'You read reviews') => $analysis,
-            str_contains($request->body(), 'You check statements') => $checked,
-            default => $answers,
-        }, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)))]);
+        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $answers, $seconds) {
+            $this->travel($seconds)->seconds();
+
+            return Http::response($this->anthropicAnswer(json_encode(match (true) {
+                str_contains($request->body(), 'You read reviews') => $analysis,
+                str_contains($request->body(), 'You check statements') => $checked,
+                default => $answers,
+            }, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+        }]);
         $this->fakeServices([self::DRILL], $reviews ?? self::reviews(12));
     }
 
