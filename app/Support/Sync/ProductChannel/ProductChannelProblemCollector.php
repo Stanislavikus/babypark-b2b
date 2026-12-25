@@ -7,16 +7,17 @@ use App\Enums\ProductChannelProblemKind;
 /** Turns "this product has this problem" into both readings: problems of a product, products of a problem. */
 final class ProductChannelProblemCollector
 {
-    /** @var array<string, array{kind: ProductChannelProblemKind, title: string, blocking: bool, action_label: ?string, action_url: ?string}> */
+    /** @var array<string, array{kind: ProductChannelProblemKind, title: string, blocking: bool}> */
     private array $problems = [];
 
     /** @var array<string, array<int, true>> */
     private array $productIds = [];
 
-    public function has(string $key): bool
-    {
-        return isset($this->problems[$key]);
-    }
+    /** @var array<string, array<string, ProductChannelProblemDetail>> by problem and detail */
+    private array $details = [];
+
+    /** @var array<string, array<string, array<int, true>>> */
+    private array $detailProductIds = [];
 
     public function add(
         int $productId,
@@ -24,22 +25,21 @@ final class ProductChannelProblemCollector
         ProductChannelProblemKind $kind,
         string $title,
         bool $isBlocking,
-        ?string $actionLabel = null,
-        ?string $actionUrl = null,
+        ?ProductChannelProblemDetail $detail = null,
     ): void {
         $this->problems[$key] ??= [
             'kind' => $kind,
             'title' => $title,
             'blocking' => $isBlocking,
-            'action_label' => $actionLabel,
-            'action_url' => $actionUrl,
         ];
-        $this->addKnown($productId, $key);
-    }
-
-    public function addKnown(int $productId, string $key): void
-    {
         $this->productIds[$key][$productId] = true;
+
+        if ($detail !== null) {
+            // The product type and the channel may name the same field; for a person it is one.
+            $detailKey = mb_strtolower($detail->label);
+            $this->details[$key][$detailKey] ??= $detail;
+            $this->detailProductIds[$key][$detailKey][$productId] = true;
+        }
     }
 
     /**
@@ -63,12 +63,29 @@ final class ProductChannelProblemCollector
                 isBlocking: $problem['blocking'],
                 productIds: $ids,
                 proposalCount: count(array_filter($ids, static fn (int $id): bool => isset($proposals[$id][$problem['kind']->value]))),
-                actionLabel: $problem['action_label'],
-                actionUrl: $problem['action_url'],
+                details: $this->detailsOf($key),
             );
         }
 
         return $groups;
+    }
+
+    /** @return list<ProductChannelProblemDetail> the most frequent first */
+    private function detailsOf(string $key): array
+    {
+        $details = [];
+
+        foreach ($this->details[$key] ?? [] as $detailKey => $detail) {
+            $details[] = $detail->forProducts(array_keys($this->detailProductIds[$key][$detailKey]));
+        }
+
+        usort($details, static fn (ProductChannelProblemDetail $left, ProductChannelProblemDetail $right): int => [
+            -count($left->productIds), $left->label,
+        ] <=> [
+            -count($right->productIds), $right->label,
+        ]);
+
+        return $details;
     }
 
     /** @return array<int, list<string>> */

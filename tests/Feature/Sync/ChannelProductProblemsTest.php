@@ -4,6 +4,8 @@ namespace Tests\Feature\Sync;
 
 use App\Enums\ProductChannelProblemKind;
 use App\Enums\SyncDataDomain;
+use App\Enums\SyncPreviewFindingCode;
+use App\Enums\SyncPreviewOutcome;
 use App\Enums\SyncRunMode;
 use App\Enums\SyncSemanticOperation;
 use App\Enums\UserRole;
@@ -16,6 +18,7 @@ use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
+use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\ProductChannelProblemReadService;
@@ -94,7 +97,7 @@ final class ChannelProductProblemsTest extends TestCase
             ->assertDontSee('Чому і звідки')
             ->call('setProblemFilter', 'category:missing')
             ->assertSee('Чому і звідки')
-            ->assertSee('Не заповнено: Потужність')
+            ->assertSee('Не заповнені атрибути')
             ->assertSee('Інструменти &gt; Дрилі', false)
             ->assertSee('Система підібрала значення для 100 із 100 товарів')
             ->assertActionHasLabel('acceptShownProposals', 'Порівняти й прийняти для 100 товарів')
@@ -117,6 +120,42 @@ final class ChannelProductProblemsTest extends TestCase
             ->assertCanNotSeeTableRecords(array_slice($products, 2))
             ->call('setProblemFilter', 'data:photo')
             ->assertCanSeeTableRecords($products);
+    }
+
+    #[Test]
+    public function hundreds_of_empty_attributes_stay_one_problem_and_the_table_names_them(): void
+    {
+        $this->mapToolCategories($this->account);
+        $products = $this->products(30, fn (): array => []);
+        $fields = fn (int $number): array => array_map(fn (int $field): string => 'Поле '.($number * 20 + $field), range(1, 20));
+
+        foreach ($products as $number => $product) {
+            SyncRunItem::withoutWorkspaceScope()->where('product_id', $product->id)->update([
+                'outcome' => SyncPreviewOutcome::Blocked->value,
+                'findings' => json_encode([[
+                    'code' => SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing->value,
+                    'subject' => $product->sku,
+                    'context' => ['attribute_codes' => 'x', 'attribute_labels' => implode(', ', ['Потужність', ...$fields($number)])],
+                ]]),
+            ]);
+        }
+
+        $index = $this->index();
+        $this->assertSame(['characteristic:blocking'], array_keys($index->groups));
+        $this->assertCount(601, $index->groups['characteristic:blocking']->details);
+        $this->assertSame('Потужність', $index->groups['characteristic:blocking']->details[0]->label);
+
+        $this->page()
+            ->assertCount('problemGroups', 1)
+            ->call('setProblemFilter', 'characteristic:blocking')
+            ->assertCanSeeTableRecords(array_slice($products, 0, 20))
+            ->assertTableColumnVisible('problem_details')
+            ->assertTableColumnHidden('problem_proposed')
+            ->set('problemDetail', 'Поле 41')
+            ->assertCanSeeTableRecords([$products[2]])
+            ->assertCanNotSeeTableRecords([$products[0], $products[1], $products[3]])
+            ->call('setProblemFilter', null)
+            ->assertSet('problemDetail', null);
     }
 
     #[Test]
@@ -239,7 +278,8 @@ final class ChannelProductProblemsTest extends TestCase
             ->assertTableColumnStateSet('data_state', '69%', $product)
             ->callTableColumnAction('problems', $product)
             ->assertMountedActionModalSee('Не вибрано категорію магазину')
-            ->assertMountedActionModalSee('Не заповнено: Потужність')
+            ->assertMountedActionModalSee('Не заповнені атрибути')
+            ->assertMountedActionModalSee('Потужність')
             ->assertMountedActionModalSee('Такий набір мають 4 із 4 товарів магазину')
             ->assertMountedActionModalSeeHtml('wire:click="acceptProductProposal('.$product->id.', \'category\')"')
             ->call('acceptProductProposal', $product->id, 'category');

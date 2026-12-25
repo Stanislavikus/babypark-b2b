@@ -12,9 +12,4 @@ enum ProductChannelProblemKind: string
     case Content = 'content';
     case Mapping = 'mapping';
     case Other = 'other';
-
-    public function label(): string
-    {
-        return __('product_channels.workbench.problems.kinds.'.$this->value);
-    }
 }

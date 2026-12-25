@@ -1,6 +1,7 @@
 <div class="divide-y divide-gray-100 text-sm dark:divide-white/5" data-testid="product-channel-product-problems">
   @foreach ($groups as $group)
     @php($proposal = $proposals[$group->kind->value] ?? null)
+    @php($details = $group->detailsForProduct((int) $product->id))
     <section class="space-y-2 py-3 first:pt-0" wire:key="product-problem-{{ $product->id }}-{{ $group->key }}">
       <div class="flex items-start gap-3">
         <span @class(['mt-1.5 size-2 shrink-0 rounded-full', 'bg-danger-500' => $group->isBlocking, 'bg-warning-500' => ! $group->isBlocking])></span>
@@ -10,9 +11,7 @@
             {{ __('product_channels.workbench.problems.'.($group->isBlocking ? 'blocking' : 'advice')) }}
           </p>
         </div>
-        @if ($proposal === null && $group->actionUrl !== null)
-          <x-filament::button tag="a" size="xs" color="gray" :href="$group->actionUrl">{{ $group->actionLabel }}</x-filament::button>
-        @elseif ($proposal === null && in_array($group->kind, [\App\Enums\ProductChannelProblemKind::Characteristic, \App\Enums\ProductChannelProblemKind::Photo, \App\Enums\ProductChannelProblemKind::Content], true))
+        @if ($proposal === null && in_array($group->kind, [\App\Enums\ProductChannelProblemKind::Characteristic, \App\Enums\ProductChannelProblemKind::Photo, \App\Enums\ProductChannelProblemKind::Content], true))
           <x-filament::button
             tag="a"
             size="xs"
@@ -23,6 +22,19 @@
           </x-filament::button>
         @endif
       </div>
+
+      @if ($details !== [])
+        <ul class="ml-5 flex flex-wrap gap-1">
+          @foreach ($details as $detail)
+            <li class="rounded-md bg-gray-100 px-2 py-1 text-xs text-gray-700 dark:bg-white/10 dark:text-gray-200">
+              {{ $detail->label }}
+              @if ($detail->actionUrl !== null)
+                <a href="{{ $detail->actionUrl }}" class="ml-1 text-primary-600 underline dark:text-primary-400">{{ $detail->actionLabel }}</a>
+              @endif
+            </li>
+          @endforeach
+        </ul>
+      @endif
 
       @if ($proposal !== null)
         <dl class="ml-5 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1 rounded-lg bg-gray-50 px-3 py-2 dark:bg-white/5">

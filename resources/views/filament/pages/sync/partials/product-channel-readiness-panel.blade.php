@@ -136,57 +136,41 @@
           'count' => $productsWithProposals,
         ]);
       }
-
-      // A shop may miss dozens of characteristics; the worst come first and an open one is never hidden.
-      $visible = 12;
-      $hidden = count($problems) - $visible;
-      $openIsHidden = collect($problems)->skip($visible)->contains('active', true);
     @endphp
-    <div class="flex flex-wrap gap-2" x-data="{ all: @js($openIsHidden) }" data-testid="product-channel-readiness-cards">
-      @foreach ([...$figures, null, ...$problems] as $place => $figure)
-        @if ($figure === null)
-          @if ($problems !== [])
-            <span class="mx-1 w-px self-stretch bg-gray-200 dark:bg-white/10" aria-hidden="true"></span>
-          @endif
-          @continue
-        @endif
-        <button
-          type="button"
-          wire:click="{{ $figure['click'] }}"
-          aria-pressed="{{ $figure['active'] ? 'true' : 'false' }}"
-          @if ($place > count($figures) + $visible) x-show="all" x-cloak @endif
-          @if ($figure['title'] !== null) title="{{ $figure['title'] }}" @endif
-          @class([
-            'rounded-lg border px-3 py-2 text-left text-xs transition',
-            'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $figure['active'],
-            'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $figure['active'],
-          ])
-          data-testid="product-channel-{{ $figure['id'] }}"
-        >
-          <span class="flex items-center gap-1.5 font-medium">
-            @if ($figure['light'] !== null)
-              <span class="size-2 shrink-0 rounded-full {{ $figure['light'] }}" aria-hidden="true"></span>
-            @endif
-            {{ $figure['label'] }}
-          </span>
-          <span class="block text-lg font-semibold tabular-nums">{{ $figure['count'] }}</span>
-          @if ($figure['title'] !== null)
-            <span class="sr-only">{{ $figure['title'] }}</span>
-          @endif
-        </button>
-      @endforeach
-      @if ($hidden > 0)
-        <button
-          type="button"
-          x-show="! all"
-          x-on:click="all = true"
-          class="self-center px-2 text-xs text-primary-600 underline dark:text-primary-400"
-          data-testid="product-channel-more-problems"
-        >
-          {{ __('product_channels.workbench.problems.more', ['count' => $hidden]) }}
-        </button>
-      @endif
-    </div>
+    {{-- Two questions, two rows: in what state the products are, and what is wrong with them. --}}
+    @foreach (['statuses' => $figures, 'problems' => $problems] as $row => $items)
+      @continue($items === [])
+      <div data-testid="product-channel-row-{{ $row }}">
+        <p class="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('product_channels.workbench.problems.rows.'.$row) }}</p>
+        <div class="flex flex-wrap gap-2">
+          @foreach ($items as $figure)
+            <button
+              type="button"
+              wire:click="{{ $figure['click'] }}"
+              aria-pressed="{{ $figure['active'] ? 'true' : 'false' }}"
+              @if ($figure['title'] !== null) title="{{ $figure['title'] }}" @endif
+              @class([
+                'rounded-lg border px-3 py-2 text-left text-xs transition',
+                'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $figure['active'],
+                'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $figure['active'],
+              ])
+              data-testid="product-channel-{{ $figure['id'] }}"
+            >
+              <span class="flex items-center gap-1.5 font-medium">
+                @if ($figure['light'] !== null)
+                  <span class="size-2 shrink-0 rounded-full {{ $figure['light'] }}" aria-hidden="true"></span>
+                @endif
+                {{ $figure['label'] }}
+              </span>
+              <span class="block text-lg font-semibold tabular-nums">{{ $figure['count'] }}</span>
+              @if ($figure['title'] !== null)
+                <span class="sr-only">{{ $figure['title'] }}</span>
+              @endif
+            </button>
+          @endforeach
+        </div>
+      </div>
+    @endforeach
   @endif
 
   @if ($awaitingCheckCount > 0)

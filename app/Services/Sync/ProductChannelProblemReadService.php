@@ -21,6 +21,7 @@ use App\Support\Sync\Preview\Presentation\SyncPreviewFindingPresenter;
 use App\Support\Sync\Preview\Presentation\SyncPreviewFindingReferenceResolver;
 use App\Support\Sync\Preview\Presentation\SyncPreviewPresentationContext;
 use App\Support\Sync\ProductChannel\ProductChannelProblemCollector;
+use App\Support\Sync\ProductChannel\ProductChannelProblemDetail;
 use App\Support\Sync\ProductChannel\ProductChannelProblemIndex;
 use Illuminate\Support\Collection;
 
@@ -255,16 +256,22 @@ final class ProductChannelProblemReadService
         }
     }
 
-    /** The product type and the channel may ask for the same characteristic; for a person it is one problem. */
+    /** One problem for all empty fields: a shop has hundreds of them, one product may miss twenty. */
     private function addCharacteristic(ProductChannelProblemCollector $collector, int $productId, string $label): void
     {
-        $collector->add(
-            $productId,
-            'characteristic:'.mb_strtolower(trim($label)),
-            ProductChannelProblemKind::Characteristic,
-            __('product_channels.workbench.problems.titles.characteristic', ['label' => trim($label)]),
-            true,
-        );
+        $this->addDetailed($collector, $productId, ProductChannelProblemKind::Characteristic, true, new ProductChannelProblemDetail(trim($label)));
+    }
+
+    private function addDetailed(
+        ProductChannelProblemCollector $collector,
+        int $productId,
+        ProductChannelProblemKind $kind,
+        bool $isBlocking,
+        ProductChannelProblemDetail $detail,
+    ): void {
+        $level = $isBlocking ? 'blocking' : 'advice';
+
+        $collector->add($productId, $kind->value.':'.$level, $kind, __('product_channels.workbench.problems.kinds.'.$kind->value.'.'.$level), $isBlocking, $detail);
     }
 
     /**
@@ -284,6 +291,7 @@ final class ProductChannelProblemReadService
         }
 
         $context = null;
+        $details = [];
 
         foreach ($entries as [$item, $code, $finding]) {
             $productId = (int) $item->product_id;
@@ -304,10 +312,11 @@ final class ProductChannelProblemReadService
                 continue;
             }
 
-            $key = 'check:'.$this->findingIdentity($code, $finding);
+            $isBlocking = $item->previewOutcome() === SyncPreviewOutcome::Blocked && ! in_array($code, self::ADVICE_CODES, true);
+            $identity = $this->findingIdentity($code, $finding);
 
-            if ($collector->has($key)) {
-                $collector->addKnown($productId, $key);
+            if (isset($details[$identity])) {
+                $this->addDetailed($collector, $productId, $this->findingKind($code), $isBlocking, $details[$identity]);
 
                 continue;
             }
@@ -321,15 +330,16 @@ final class ProductChannelProblemReadService
                     && ! in_array($destination->area, [SyncPreviewRemediationArea::ProductData, SyncPreviewRemediationArea::VariantData], true),
             );
 
-            $collector->add(
-                $productId,
-                $key,
-                $this->findingKind($code),
-                trim($presentation->summary.($presentation->fieldContext !== null ? ' · '.$presentation->fieldContext : '')),
-                $item->previewOutcome() === SyncPreviewOutcome::Blocked && ! in_array($code, self::ADVICE_CODES, true),
+            $isEmptyField = in_array($code, [SyncPreviewFindingCode::MissingMappedProductValue, SyncPreviewFindingCode::MissingMappedVariantValue], true)
+                && filled($presentation->fieldContext);
+            $details[$identity] = new ProductChannelProblemDetail(
+                $isEmptyField
+                    ? trim((string) $presentation->fieldContext)
+                    : trim($presentation->summary.(filled($presentation->fieldContext) ? ' · '.$presentation->fieldContext : '')),
                 $destination?->actionLabel,
                 $destination?->actionUrl,
             );
+            $this->addDetailed($collector, $productId, $this->findingKind($code), $isBlocking, $details[$identity]);
         }
     }
 
@@ -382,13 +392,13 @@ final class ProductChannelProblemReadService
         return match ($code) {
             SyncPreviewFindingCode::MissingMappedProductValue,
             SyncPreviewFindingCode::MissingMappedVariantValue,
-            SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing,
-            SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid => ProductChannelProblemKind::Characteristic,
+            SyncPreviewFindingCode::AdobeCreateRequiredAttributesMissing => ProductChannelProblemKind::Characteristic,
             SyncPreviewFindingCode::MalformedImageCollection,
             SyncPreviewFindingCode::MalformedImageDeclaration => ProductChannelProblemKind::Photo,
             SyncPreviewFindingCode::AdobeCreateAttributeSetUnavailable => ProductChannelProblemKind::AttributeSet,
             SyncPreviewFindingCode::MissingRequiredFieldMapping,
             SyncPreviewFindingCode::MissingOptionMapping,
+            SyncPreviewFindingCode::AdobeCreateAttributeOptionInvalid,
             SyncPreviewFindingCode::ExternalOptionMissingOrStale,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict,
             SyncPreviewFindingCode::MappedFieldAbsentFromSelectedSet,
