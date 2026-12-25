@@ -70,7 +70,22 @@
                     <ul class="mt-2 space-y-2">
                         @forelse ($report->themes($isLike) as $theme)
                             <li class="flex items-start justify-between gap-3">
-                                <span>@include('filament.products.buyer-voice-text', ['texts' => $theme['texts']])</span>
+                                <span>
+                                    @include('filament.products.buyer-voice-text', ['texts' => $theme['texts']])
+                                    @if ($theme['is_safety'])
+                                        <span class="block text-xs text-warning-700 dark:text-warning-400">{{ __('buyer_voice.safety_theme') }}</span>
+                                    @endif
+                                    @if (($theme['quotes'] ?? []) !== [])
+                                        <details class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                            <summary class="cursor-pointer">{{ __('buyer_voice.proof') }}</summary>
+                                            <ul class="mt-1 space-y-1">
+                                                @foreach ($theme['quotes'] as $quote)
+                                                    <li>«{{ $quote }}»</li>
+                                                @endforeach
+                                            </ul>
+                                        </details>
+                                    @endif
+                                </span>
                                 <span class="shrink-0 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
                                     {{ __('buyer_voice.repeated', ['count' => count($theme['reviews']), 'all' => $insight->reviews]) }}
                                 </span>
@@ -91,7 +106,7 @@
                         <div>
                             <dt class="font-medium">@include('filament.products.buyer-voice-text', ['texts' => $item['question']])</dt>
                             <dd class="mt-0.5">
-                                @include('filament.products.buyer-voice-text', ['texts' => $item['answer']])
+                                @include('filament.products.buyer-voice-text', ['texts' => array_replace(array_fill_keys($report->languages, __('buyer_voice.not_translated')), $item['answer'])])
                                 <div class="text-xs text-gray-500 dark:text-gray-400">
                                     {{ __('buyer_voice.answer_from', ['fields' => implode(', ', $item['facts'])]) }}
                                     @if ($item['is_safety'])
