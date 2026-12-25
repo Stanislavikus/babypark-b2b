@@ -81,6 +81,8 @@ final class StoreViewTextsTransferTest extends TestCase
 
     private bool $magentoIgnoresWrites = false;
 
+    private bool $magentoRefuses = false;
+
     private int $entityId = 501;
 
     protected function setUp(): void
@@ -202,6 +204,16 @@ final class StoreViewTextsTransferTest extends TestCase
 
         $this->assertSame(SyncLiveOutcome::Partial, $result->outcome);
         $this->assertSame('store_view_write_unverified', $result->findings[0]->context['reason_code']);
+    }
+
+    #[Test]
+    public function a_refusal_of_magento_is_told_apart_from_a_lost_write(): void
+    {
+        $this->magentoRefuses = true;
+        $this->text(LocalizedProductField::Name, 'en', 'Drill');
+        $this->chooseShops(self::SHOPS);
+
+        $this->assertSame('store_view_write_rejected', $this->transfer()->findings[0]->context['reason_code']);
     }
 
     #[Test]
@@ -364,6 +376,10 @@ final class StoreViewTextsTransferTest extends TestCase
         }
 
         if ($request->request->getMethod() === 'PUT') {
+            if ($this->magentoRefuses) {
+                return new ConnectorHttpResult(400, [], '{"message":"The \\"Manufacturer\\" attribute value is empty."}');
+            }
+
             $sent = json_decode((string) $request->request->getBody(), true)['product'];
 
             if (! $this->magentoIgnoresWrites) {

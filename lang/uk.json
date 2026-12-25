@@ -1537,6 +1537,7 @@
     "sync_live.breakdown.language.not_applied": "Тексти (:locale) для :store: не передано (:reason)",
     "sync_live.breakdown.reason.store_view_pre_read_failed": "Magento не віддав товар цього магазину",
     "sync_live.breakdown.reason.store_view_write_unverified": "Magento не підтвердив запис",
+    "sync_live.breakdown.reason.store_view_write_rejected": "Magento відмовив у записі; найчастіше в товарі там порожній обов’язковий атрибут",
     "sync_live.breakdown.reason.store_view_write_gate_closed": "передачу зупинено",
     "sync_live.breakdown.reason.store_view_trusted_link_required": "немає підтвердженого зв’язку з товаром Magento",
     "product_channels.workbench.new_products.action": "Змінити",

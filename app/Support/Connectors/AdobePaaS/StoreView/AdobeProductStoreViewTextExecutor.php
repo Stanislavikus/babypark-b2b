@@ -123,18 +123,22 @@ final class AdobeProductStoreViewTextExecutor
             return 'store_view_write_gate_closed';
         }
 
-        $this->remoteStateClient->putStoreViewTexts($context, $sku, $changed);
+        [$answer] = $this->remoteStateClient->putStoreViewTexts($context, $sku, $changed);
+        // A refusal has a cause a person can remove, usually a required attribute that is empty in Magento.
+        $unverified = $answer !== null && $answer->statusCode >= 400 && $answer->statusCode < 500
+            ? 'store_view_write_rejected'
+            : 'store_view_write_unverified';
 
         // The answer of a write is not proof, whatever it says: only the product read back is.
         $after = $this->read($context, $sku, $entityId);
 
         if ($after === null) {
-            return 'store_view_write_unverified';
+            return $unverified;
         }
 
         foreach ($changed as $code => $text) {
             if (! $this->matches($after, $code, $text)) {
-                return 'store_view_write_unverified';
+                return $unverified;
             }
         }
 
