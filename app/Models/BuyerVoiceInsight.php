@@ -34,6 +34,12 @@ class BuyerVoiceInsight extends Model
         return array_values(array_filter($this->themes ?? [], static fn (array $theme): bool => count($theme['reviews']) >= self::MIN_REPEATS));
     }
 
+    /** @param list<string> $languages */
+    public function isWrittenIn(array $languages): bool
+    {
+        return array_all($this->themes ?? [], static fn (array $theme): bool => array_diff($languages, array_keys($theme['texts'])) === []);
+    }
+
     public function isFitForBuyers(): bool
     {
         return ! $this->is_doubtful && $this->reviews >= self::MIN_REVIEWS && $this->shops >= self::MIN_SHOPS && $this->repeatedThemes() !== [];

@@ -39,6 +39,9 @@ final class BuyerVoiceCollector
     /** Newest products looked through for models. */
     private const NEWEST = 500;
 
+    /** Longer than that the service does not prepare reviews. */
+    private const ORDER_HOURS = 2;
+
     /** The service takes at most 100 tasks in one request. */
     private const BATCH = 100;
 
@@ -107,7 +110,7 @@ final class BuyerVoiceCollector
             // Two models may lead to one product: the second one takes its reviews on the next run.
             foreach (array_chunk(collect($lookups)->unique('found_id')->values()->all(), self::BATCH) as $chunk) {
                 // Taken only now, so a refusal leaves no other portion taken and forgotten.
-                $chunk = array_values(array_filter($chunk, fn (BuyerVoiceLookup $lookup): bool => ! $this->reuse($lookup) && $this->claim($lookup)));
+                $chunk = array_values(array_filter($chunk, fn (BuyerVoiceLookup $lookup): bool => ! $this->reuse($lookup) && ! $this->isOrdered($lookup) && $this->claim($lookup)));
                 if ($chunk !== []) {
                     $this->send($workspace, DataEndpoint::ShoppingReviews, $chunk, BuyerVoiceState::Reading, self::units(), static fn (BuyerVoiceLookup $lookup): array => [
                         'gid' => $lookup->found_id,
@@ -308,6 +311,15 @@ final class BuyerVoiceCollector
         }
 
         return $isPaid;
+    }
+
+    /** Reviews of the same product are on their way for another model: they are taken when they come. */
+    private function isOrdered(BuyerVoiceLookup $lookup): bool
+    {
+        return BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $lookup->workspace_id)->whereKeyNot($lookup->id)
+            ->where('found_id', $lookup->found_id)->whereIn('state', [BuyerVoiceState::Ordering, BuyerVoiceState::Reading])
+            // An order lost with its worker does not hold the others for ever.
+            ->where('updated_at', '>', now()->subHours(self::ORDER_HOURS))->exists();
     }
 
     /** Only one of several runs gets the lookup. */

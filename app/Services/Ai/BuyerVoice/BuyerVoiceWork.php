@@ -13,6 +13,7 @@ use App\Models\Workspace;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameProduct;
+use App\Services\Localization\ContentLocaleResolver;
 use Illuminate\Database\Eloquent\Builder;
 
 /** From a click to a result in the card: search, analysis of the model, answers for each product. */
@@ -34,6 +35,7 @@ final class BuyerVoiceWork
         private readonly BuyerVoiceCollector $collector,
         private readonly BuyerVoiceAnalyst $analyst,
         private readonly NameCatalog $catalog,
+        private readonly ContentLocaleResolver $locales,
     ) {}
 
     /**
@@ -165,5 +167,9 @@ final class BuyerVoiceWork
             ->where(static fn (Builder $query) => $query->whereNotNull('failure')
                 ->orWhere(static fn (Builder $query) => $query->whereNull('themes')->where('updated_at', '<', $lost)))
             ->delete();
+        // The shop has added a language since.
+        $languages = $this->locales->enabled($workspace);
+        BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', $modelKeys)->get()
+            ->reject(static fn (BuyerVoiceInsight $insight): bool => $insight->isWrittenIn($languages))->each->delete();
     }
 }

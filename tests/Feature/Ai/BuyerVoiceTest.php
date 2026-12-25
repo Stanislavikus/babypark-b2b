@@ -146,6 +146,24 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function reviews_already_ordered_under_another_model_are_waited_for(): void
+    {
+        $this->fakeServices([['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
+        $this->advance();
+        $this->advance();
+        $same = VoiceModel::of('Makita', 'DHP486 Z');
+        $this->advance($same);
+        $this->assertSame(1, $this->advance($same));
+        $orders = static fn (): int => Http::recorded(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'))->count();
+        $this->assertSame(1, $orders());
+
+        $this->advance();
+        $this->assertSame(0, $this->advance($same));
+        $this->assertSame(1, $orders());
+        $this->assertCount(2, $this->collector()->reviews($this->workspace, $same->key));
+    }
+
+    #[Test]
     public function an_accessory_is_searched_by_its_barcode_only(): void
     {
         $cover = VoiceModel::of('Makita', 'DHP 486', self::GERMAN, 'Чохол для Makita DHP 486');
@@ -328,6 +346,9 @@ final class BuyerVoiceTest extends AiTestCase
 
         $this->work($products);
         $this->assertSame(3, $this->modelCalls());
+        $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
+        $this->work([$products[0]]);
+        $this->assertSame(4, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
         $this->assertSame(['makita|dhp 486', 'makita|dhp 486'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
     }
 
