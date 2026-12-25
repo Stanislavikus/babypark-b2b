@@ -172,15 +172,17 @@ final class ProductPreparationService
                     continue;
                 }
 
-                $locale = substr($key, 5);
-                if (($product->name_translations[$locale] ?? null) !== $change['after']) {
+                // "name.uk", "meta_title.de"
+                [$code, $locale] = explode('.', $key, 2);
+                $field = LocalizedProductField::from($code);
+                if (($product->{$field->translationsColumn()}[$locale] ?? null) !== $change['after']) {
                     continue;
                 }
 
                 if ($change['before'] === null) {
-                    $this->names->clear($product, LocalizedProductField::Name, $locale);
+                    $this->names->clear($product, $field, $locale);
                 } else {
-                    $this->names->set($product, LocalizedProductField::Name, $locale, $change['before'], LocalizedValueOrigin::from($change['origin']), actorId: $actor->id);
+                    $this->names->set($product, $field, $locale, $change['before'], LocalizedValueOrigin::from($change['origin']), actorId: $actor->id);
                 }
                 $product->refresh();
                 $restored = true;

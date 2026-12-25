@@ -9,8 +9,8 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Platform connections (AI models, DataForSEO, Serper), limits, usage | Platform | «Налаштування» → «ШІ та SEO» | Built (SEO-1a, SEO-1b stage 1) |
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
-| Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
-| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Not built: field definitions and transfer |
+| Descriptions, meta titles and meta descriptions written from characteristics | Platform | Console command, no screen yet | Built (`ProductTextWriter`), not run on real products: paid requests need the owner's permission |
+| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Fields are in the matrix and suggested for Magento; a person confirms the mapping once. The language of the shop is transferred, other store views are not |
 | Search for reviews and questions of buyers | Platform | Console command, no screen yet | Trial: products and channels are not changed |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
@@ -170,6 +170,20 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - `shops_of_other_trades_need_only_settings` (laptop, table, cream) is the acceptance test of this process and must stay.
 - Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
 - Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.
+
+## Product texts process
+
+`App\Services\Ai\Texts\ProductTextWriter` writes the description, meta title and meta description of a product.
+
+- One paid request covers all missing texts in all languages of the shop. The model gets names, brand, category and filled
+  characteristics, nothing else. It writes in each language, it does not translate.
+- Only empty fields are ordered and written; a text of a person is never replaced, also when it appears during the request.
+- Checked here, not by the model: every number must stand in the given data, length limits, no foreign markup (the platform
+  builds the HTML). A text that fails is left out with a reason.
+- Fewer than 3 characteristics: no description is ordered, because it could only be invented.
+- The texts are kept in `product_preparations` and are taken back by the same undo as the other prepared values.
+- `php artisan products:write-texts {ids}` shows what is missing and the highest cost, `--pay` sends the requests, `--apply=<user>` writes.
+- Not built: use of keywords (waits for real demand data), a screen, a depth per category or brand (ADR-054).
 
 ## Reviews and questions of buyers
 

@@ -270,6 +270,20 @@ class FieldMappingSuggestionReadModelTest extends TestCase
     }
 
     #[Test]
+    public function adobe_seo_fields_are_suggested_for_the_seo_texts_of_a_product(): void
+    {
+        $account = $this->createSyncSupportAccount();
+        $configuration = $this->createProductsSyncConfiguration($account);
+        $this->publishAuthoritativeSnapshot($account, ['sku', 'meta_title', 'meta_description']);
+
+        $model = $this->project($account, $configuration);
+
+        foreach (['meta_title', 'meta_description'] as $code) {
+            $this->assertSame($code, $this->rowForCode($model, $code, FieldObjectType::Product)->suggestedExternalFieldKey);
+        }
+    }
+
+    #[Test]
     public function connector_without_registry_channel_yields_valid_projection_with_zero_suggestions(): void
     {
         $oneCDefinition = ConnectorDefinition::query()->where('code', '1c')->firstOrFail();

@@ -528,6 +528,8 @@ class FieldDefinitionSeeder extends Seeder
             ['depth_mm', AttributeDataType::Number, 'products.depth_mm', 'logistics', 280, false, ['en' => 'Depth', 'uk' => 'Глибина', 'ru' => 'Глубина']],
             ['width_mm', AttributeDataType::Number, 'products.width_mm', 'logistics', 290, false, ['en' => 'Width', 'uk' => 'Ширина', 'ru' => 'Ширина']],
             ['height_mm', AttributeDataType::Number, 'products.height_mm', 'logistics', 300, false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
+            ['meta_title', AttributeDataType::Text, 'products.meta_title', 'seo', 310, false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
+            ['meta_description', AttributeDataType::LongText, 'products.meta_description', 'seo', 320, false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
         ];
 
         return array_map(fn (array $field): array => [
