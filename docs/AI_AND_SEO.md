@@ -11,7 +11,7 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
 | Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
 | Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Not built: field definitions and transfer |
-| Search for reviews and questions of buyers | Platform | Console command, no screen yet | Trial: products and channels are not changed |
+| Reviews of buyers: search, analysis, questions and answers | Platform | Card and list of products | Works for staff: products and channels are not changed |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
 
@@ -156,24 +156,46 @@ A name is composed from product fields by a rule. No AI and no request is involv
 
 ## Reviews and questions of buyers
 
-Owner decisions of 2026-12-25 (ADR-100, ADR-101). Built is only the search: `php artisan buyer-voice:collect`.
+Owner decisions of 2026-12-25 (ADR-100, ADR-101). Works from the card of a product («Що кажуть покупці»), from the list of
+products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only staff sees the result.
 
-- **Once per model.** A lookup belongs to brand, model and country, so cards of one model in several colours share it, and
-  every language uses the same material. The model is read by `NameParser`. A model that was asked is not paid for again.
-- **The right model.** A found product counts only when its title holds the brand and the whole model as separate words. When
-  nothing matches, the state is "not found", never the nearest product.
-- **Two sources.** Full reviews come from Google Shopping (DataForSEO, by `gid`). Google questions ("People also ask") come from
-  Serper, only the question is kept. Fragments of search results are not reviews and are never counted as such.
-- **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the link and the name of the source are
-  saved, names of reviewers are not.
-- **Countries.** World brands are also searched in other countries. Texts keep their language; a translation is made later.
-- **Steps.** The first run sends searches, later runs pick up prepared answers. Without `--confirm` nothing is sent. `--max-usd`
-  limits all runs together. A request without an answer is not repeated by itself.
+**Search** (`BuyerVoiceCollector`)
+
+- **Once per model.** A lookup belongs to brand, model, country and the way of searching, so cards of one model in several
+  colours share it. The model is read by `NameParser`. An accessory («чохол для …») is another model and is searched by its
+  barcode only.
+- **Steps.** By name, then by barcode, in the main country of the shop (`KeywordSettings`); then the same in one more country.
+  The next step is paid for only while no product with reviews is found: the service gives one product the same number and the
+  same reviews in every country, so a second country adds nothing to a found product.
+- **The second country** is where products of the brand were found before, else where the barcode was registered (GS1 prefix, a
+  hint only, `VoiceMarket`), else none. There is no rule for a brand or a shop.
+- **The right model.** By name the title must hold the brand and the whole model as separate words; by barcode the brand is
+  enough. A title of a part for the model is refused. When nothing matches, the state is "not found", never the nearest product.
+- **20 reviews** are bought, by the number of the product (`gid`), once for a workspace.
+- **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the shop is saved, names of reviewers are not.
+
+**Analysis** (`BuyerVoiceAnalyst`)
+
+- One request per model: what buyers like, what they complain about and what they would ask, in every language of the shop. Every
+  theme names its reviews; the code drops reviews that do not exist and themes without reviews. Reviews about another product,
+  delivery or a shop are not counted.
+- One request per product: questions of the reviews are answered from filled characteristics that buyers may see. The code drops
+  an answer without a real characteristic or with a number that is not in the characteristics named. What stays unanswered is
+  shown as data the card lacks. The same card and the same reviews are not paid for twice.
+- The model is the shop's own one, else the cheapest one switched on with a price.
+- **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
+  least 3. When 80 percent or more come from one shop and have the highest rating, the result is for staff only.
+
+**Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
+ready, about three hours at most. A request without an answer is repeated only when a person asks again. "Not found" may be asked
+again after 30 days.
 
 Rules for what comes next:
 
-- The summary needs at least 5 reviews; every statement leads to its quotes and sources and is marked as made by AI.
-- Outside reviews never enter the shop's rating, `AggregateRating` markup or the Merchant Center feed: Google forbids it.
-- A question is published only with an answer from confirmed product data. A question without one becomes a missing
-  characteristic of the card. Fewer good questions are better than a full list.
+- Showing to buyers is a setting of each channel, off by default. The text goes through the existing mapping of fields; a missing
+  field never stops a product. Label: "Made by AI from N reviews of other shops whose authenticity we did not check".
+- An answer about safety is confirmed by a person.
+- Single outside reviews are never published, also not reworded, and never enter the shop's rating, `AggregateRating` markup or
+  the Merchant Center feed.
+- There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.

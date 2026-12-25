@@ -32,6 +32,7 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Models\VariantMedia;
 use App\Models\Workspace;
+use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Availability\MasterInventoryMutationService;
 use App\Services\Availability\MasterInventoryReadService;
 use App\Services\Catalog\BrandManager;
@@ -579,6 +580,20 @@ class ProductResource extends Resource
                                 ),
                             ])->key('characteristics_pending_actions'),
                         ]),
+
+                    Section::make(__('buyer_voice.title'))
+                        ->description(__('buyer_voice.description'))
+                        ->schema([
+                            Placeholder::make('workspace_buyer_voice')
+                                ->hiddenLabel()
+                                ->content(fn (Product $record): HtmlString => new HtmlString(view('filament.products.buyer-voice', [
+                                    'report' => BuyerVoiceReport::of(app(WorkspaceContext::class)->current(), (int) $record->getKey()),
+                                ])->render())),
+                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['buyer_voice']))
+                                ->key('product_buyer_voice_actions')->columnSpanFull(),
+                        ])
+                        ->visible(fn (?Product $record): bool => $record !== null)
+                        ->collapsible(),
 
                     Section::make('SEO та пошук')
                         ->description('SEO-поля заповнюються вручну. Підбір ключових слів і AI-опис підключимо пізніше.')

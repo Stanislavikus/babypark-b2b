@@ -4,21 +4,38 @@ namespace Tests\Feature\Ai;
 
 use App\Enums\AiFailure;
 use App\Enums\AiUsageOutcome;
-use App\Enums\BuyerVoiceKind;
+use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
+use App\Enums\FieldObjectType;
+use App\Filament\Resources\ProductResource\Pages\EditProduct;
+use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Models\AiConnection;
 use App\Models\AiUsageEntry;
 use App\Models\Brand;
+use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
+use App\Models\BuyerVoiceQuestions;
 use App\Models\BuyerVoiceRecord;
+use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Services\Ai\AiCallFailed;
+use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
+use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
+use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
+use App\Services\Ai\BuyerVoice\VoiceMarket;
 use App\Services\Ai\BuyerVoice\VoiceModel;
+use App\Services\Ai\DataCall;
+use App\Services\Ai\DataEndpoint;
+use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -33,84 +50,124 @@ final class BuyerVoiceTest extends AiTestCase
 
     private const READ = 'api.dataforseo.com/v3/merchant/google/reviews/task_get/advanced/*';
 
-    private const QUESTIONS = 'google.serper.dev/search';
+    /** A valid barcode registered in Germany. */
+    private const GERMAN = '4006381333931';
+
+    private const DRILL = ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7];
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->budget('10');
-        foreach (['dataforseo' => ['login' => 'l', 'password' => 'p'], 'serper' => ['api_key' => self::KEY]] as $driver => $credentials) {
-            AiConnection::query()->create(['driver' => $driver, 'label' => $driver, 'credentials' => $credentials, 'is_enabled' => true]);
-        }
+        AiConnection::query()->create(['driver' => 'dataforseo', 'label' => 'd', 'credentials' => ['login' => 'l', 'password' => 'p'], 'is_enabled' => true]);
+        $this->workspace->update(['content_primary_locale' => 'uk', 'content_locales' => ['uk', 'en']]);
     }
 
     #[Test]
-    public function reviews_and_questions_are_collected_with_sources_and_nothing_missing_is_made_up(): void
+    public function reviews_are_collected_with_sources_and_nothing_missing_is_made_up(): void
     {
         $this->fakeServices();
-        $this->start();
+        $this->assertSame([1, 1, 0], [$this->advance(), $this->advance(), $this->advance()], 'Found, then ordered, then read.');
 
-        $this->assertSame(1, $this->collector()->advance($this->workspace, 50, '1'), 'The reviews are ordered and not ready yet.');
-        $this->assertSame(0, $this->collector()->advance($this->workspace, 50, '1'));
-
-        $reviews = $this->lookup(BuyerVoiceKind::Reviews);
-        $this->assertSame([BuyerVoiceState::Done, 'g-2', 7], [$reviews->state, $reviews->found_id, $reviews->found_reviews]);
-        $records = $reviews->records()->orderBy('source_name')->get();
+        $lookup = $this->lookup();
+        $this->assertSame([BuyerVoiceState::Done, 'g-2', 7, 'UA'], [$lookup->state, $lookup->found_id, $lookup->found_reviews, $lookup->country]);
+        $records = $lookup->records()->orderBy('source_name')->get();
         $this->assertSame(['Bad battery, returned it.', 'Strong drill'], $records->pluck('text')->all(), 'A complaint is kept, an empty text and a repeat are not.');
         $this->assertSame(['1.00', null], $records->pluck('rating')->all(), 'A missing rating stays missing.');
-        $this->assertSame('shop-a.example', $records[0]->source_name);
         $this->assertStringNotContainsString('Ivan', $records->toJson(), 'Names of reviewers are not stored.');
 
-        $question = $this->lookup(BuyerVoiceKind::Questions)->records()->sole();
-        $this->assertSame(['Яка батарея підходить?', 'forum.example'], [$question->text, $question->source_name]);
-        $this->assertStringNotContainsString('чужа відповідь', $question->toJson(), 'An answer of another site is not taken.');
-    }
-
-    #[Test]
-    public function requests_name_the_country_and_the_ledger_has_the_real_cost(): void
-    {
-        $this->fakeServices();
-        $this->start();
-        $this->collector()->advance($this->workspace, 50, '1');
-
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), 'products/task_post')
-            && $request[0]['keyword'] === 'Makita DHP 486' && $request[0]['location_code'] === 2276 && $request[0]['language_code'] === 'de');
+            && $request[0]['keyword'] === 'Makita DHP 486' && $request[0]['location_code'] === 2804 && $request[0]['language_code'] === 'uk');
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post')
-            && $request[0]['gid'] === 'g-2' && $request[0]['depth'] === 50);
-        Http::assertSent(static fn (Request $request): bool => $request->url() === 'https://google.serper.dev/search'
-            && $request['gl'] === 'de' && $request->hasHeader('X-API-KEY', self::KEY));
+            && $request[0]['gid'] === 'g-2' && $request[0]['depth'] === 20);
         $this->assertSame(
-            ['shopping_reviews' => '0.003750', 'shopping_search' => '0.001000', 'web_search' => '0.002000'],
+            ['shopping_reviews' => '0.001500', 'shopping_search' => '0.001000'],
             AiUsageEntry::withoutWorkspaceScope()->orderBy('model_id')->pluck('cost_usd', 'model_id')->map(strval(...))->all(),
         );
-    }
 
-    #[Test]
-    public function a_model_is_paid_for_once_in_a_country(): void
-    {
-        $this->fakeServices();
-        $this->start();
         $sent = count(Http::recorded());
-        $this->start();
-
-        $this->assertCount($sent, Http::recorded());
+        $this->advance();
+        $this->assertCount($sent, Http::recorded(), 'A model is paid for once.');
     }
 
     #[Test]
-    public function the_limit_of_the_work_stops_requests_before_they_are_sent_and_they_can_be_sent_later(): void
+    public function the_search_goes_on_by_barcode_and_in_one_more_country_only_while_nothing_is_found(): void
+    {
+        $this->fakeServices([]);
+        $model = VoiceModel::of('Makita', 'DHP 486', self::GERMAN);
+        for ($run = 0; $run < 6; $run++) {
+            $this->advance($model);
+        }
+
+        $this->assertSame(
+            ['DE barcode', 'DE name', 'UA barcode', 'UA name'],
+            $this->asked(),
+        );
+        $this->assertSame(['Makita DHP 486', self::GERMAN, 'Makita DHP 486', self::GERMAN], $this->sentWords());
+    }
+
+    #[Test]
+    public function without_a_hint_no_other_country_is_paid_for(): void
+    {
+        $this->fakeServices([]);
+        $this->assertSame([1, 0], [$this->advance(), $this->advance()]);
+        $this->assertSame(['UA name'], $this->asked());
+    }
+
+    #[Test]
+    public function the_second_country_is_where_the_brand_was_found_before(): void
+    {
+        $this->fakeServices([]);
+        BuyerVoiceLookup::query()->create(['search_by' => BuyerVoiceSearch::Name, 'model_key' => 'makita|other', 'brand' => 'Makita', 'model' => 'Other', 'country' => 'PL', 'state' => BuyerVoiceState::Done, 'found_id' => 'g-0']);
+        $model = VoiceModel::of('Makita', 'DHP 486', self::GERMAN);
+        for ($run = 0; $run < 6; $run++) {
+            $this->advance($model);
+        }
+
+        $this->assertSame(['PL barcode', 'PL name', 'UA barcode', 'UA name'], $this->asked('makita|dhp 486'));
+    }
+
+    #[Test]
+    public function reviews_of_a_product_paid_for_under_another_model_are_not_ordered_again(): void
     {
         $this->fakeServices();
-        try {
-            $this->start('0.0005');
-            $this->fail('The limit must stop the request.');
-        } catch (AiCallFailed $failure) {
-            $this->assertSame(AiFailure::BudgetExceeded, $failure->reason);
-        }
-        Http::assertNothingSent();
-        $this->assertSame(0, BuyerVoiceLookup::withoutWorkspaceScope()->count());
+        $this->advance();
+        $this->advance();
+        $this->advance();
+        $same = VoiceModel::of('Makita', 'DHP486 Z');
+        Http::swap(new Factory);
+        $this->fakeServices([['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
 
-        $this->start();
-        $this->assertSame(2, BuyerVoiceLookup::withoutWorkspaceScope()->count());
+        $this->advance($same);
+        $this->assertSame(0, $this->advance($same));
+
+        Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'));
+        $this->assertCount(2, $this->collector()->reviews($this->workspace, $same->key));
+    }
+
+    #[Test]
+    public function an_accessory_is_searched_by_its_barcode_only(): void
+    {
+        $cover = VoiceModel::of('Makita', 'DHP 486', self::GERMAN, 'Чохол для Makita DHP 486');
+        $drill = VoiceModel::of('Makita', 'DHP 486', self::GERMAN, 'Дриль Makita DHP 486');
+        $this->assertNotSame($drill->key, $cover->key);
+        $this->fakeServices([]);
+        $this->advance($cover);
+        $this->assertSame([self::GERMAN], $this->sentWords());
+
+        $this->assertFalse($drill->isOfBrand('Bezug für Makita DHP 486'));
+        $this->assertTrue($cover->isOfBrand('Bezug für Makita DHP 486'));
+        $this->assertTrue($drill->isOfBrand('Makita Akku-Schlagbohrschrauber'));
+    }
+
+    #[Test]
+    public function only_a_worldwide_barcode_is_used(): void
+    {
+        $this->assertSame(self::GERMAN, VoiceMarket::barcode('4006381-333931'));
+        $this->assertSame('DE', VoiceMarket::ofBarcode(self::GERMAN));
+        $this->assertNull(VoiceMarket::barcode('4006381333932'), 'Mistyped.');
+        $this->assertNull(VoiceMarket::barcode('2000000000008'), 'Given out inside a shop.');
+        $this->assertNull(VoiceMarket::barcode('ART-486'));
     }
 
     #[Test]
@@ -118,91 +175,239 @@ final class BuyerVoiceTest extends AiTestCase
     {
         Http::fake([self::SEARCH => static fn () => throw new ConnectionException('timeout')]);
         try {
-            $this->start();
+            $this->advance();
             $this->fail('The failure must be reported.');
         } catch (AiCallFailed) {
         }
 
         $entry = AiUsageEntry::withoutWorkspaceScope()->sole();
         $this->assertSame([AiUsageOutcome::Timeout, '0.001000'], [$entry->outcome, (string) $entry->cost_usd]);
-        $this->assertSame(BuyerVoiceState::Failed, $this->lookup(BuyerVoiceKind::Reviews)->state);
+        $this->assertSame(BuyerVoiceState::Failed, $this->lookup()->state);
     }
 
     #[Test]
     public function reviews_ordered_by_another_run_are_not_paid_for_twice(): void
     {
         $this->fakeServices();
-        $this->start();
-        $ready = Http::response(['status_code' => 20000, 'tasks' => [['status_code' => 20000, 'result' => [['items' => [
-            ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7],
-        ]]]]]]);
+        $this->advance();
         // The other run takes the lookup while this one is still reading the found product.
         Http::swap(new Factory);
         Http::preventStrayRequests();
-        Http::fake([self::FOUND => function () use ($ready) {
-            BuyerVoiceLookup::withoutWorkspaceScope()->where('kind', BuyerVoiceKind::Reviews)->update(['state' => BuyerVoiceState::Reading, 'task_id' => 'other']);
+        Http::fake([self::FOUND => function () {
+            BuyerVoiceLookup::withoutWorkspaceScope()->update(['state' => BuyerVoiceState::Reading, 'task_id' => 'other']);
 
-            return $ready;
+            return Http::response(self::ready([self::DRILL]));
         }]);
+        $this->advance();
 
-        $this->collector()->advance($this->workspace, 50, '1');
-
-        $lookup = $this->lookup(BuyerVoiceKind::Reviews);
-        $this->assertSame([BuyerVoiceState::Reading, 'other'], [$lookup->state, $lookup->task_id]);
+        $this->assertSame([BuyerVoiceState::Reading, 'other'], [$this->lookup()->state, $this->lookup()->task_id]);
         Http::assertSentCount(1);
     }
 
     #[Test]
-    public function reviews_refused_by_the_limit_can_be_ordered_later(): void
+    public function work_refused_by_the_limit_can_go_on_later(): void
     {
         $this->fakeServices();
-        $this->start();
-        try {
-            $this->collector()->advance($this->workspace, 50, '0.0031');
-            $this->fail('The limit must stop the request.');
-        } catch (AiCallFailed $failure) {
-            $this->assertSame(AiFailure::BudgetExceeded, $failure->reason);
-        }
-        $this->assertSame(BuyerVoiceState::Searching, $this->lookup(BuyerVoiceKind::Reviews)->state);
+        $this->budget('0.0005');
+        $this->assertRefused();
+        Http::assertNothingSent();
+        $this->assertSame(0, BuyerVoiceLookup::withoutWorkspaceScope()->count());
 
-        $this->collector()->advance($this->workspace, 50, '1');
-        $this->assertSame(BuyerVoiceState::Reading, $this->lookup(BuyerVoiceKind::Reviews)->state);
+        $this->budget('0.002');
+        $this->advance();
+        $this->assertRefused();
+        $this->assertSame(BuyerVoiceState::Searching, $this->lookup()->state);
+
+        $this->budget('1');
+        $this->advance();
+        $this->assertSame(BuyerVoiceState::Reading, $this->lookup()->state);
     }
 
     #[Test]
     public function another_model_is_not_taken_for_ours(): void
     {
         $this->fakeServices([['type' => 'google_shopping_serp', 'title' => 'Makita DHP 487', 'gid' => 'g-9', 'reviews_count' => 900]]);
-        $this->start();
-        $this->assertSame(0, $this->collector()->advance($this->workspace, 50, '1'));
+        $this->advance();
+        $this->assertSame(0, $this->advance());
 
-        $this->assertSame(BuyerVoiceState::NotFound, $this->lookup(BuyerVoiceKind::Reviews)->state);
-        $this->assertSame(0, BuyerVoiceRecord::withoutWorkspaceScope()->where('buyer_voice_lookup_id', $this->lookup(BuyerVoiceKind::Reviews)->id)->count());
+        $this->assertSame(BuyerVoiceState::NotFound, $this->lookup()->state);
+        $this->assertSame(0, BuyerVoiceRecord::withoutWorkspaceScope()->count());
     }
 
     #[Test]
-    public function another_workspace_shares_neither_the_search_nor_the_records(): void
+    public function another_workspace_shares_neither_the_search_nor_the_reviews(): void
     {
         $this->fakeServices();
-        $this->start();
+        $this->advance();
+        $this->advance();
+        $this->advance();
         $other = $this->otherWorkspace();
 
-        $this->assertCount(2, $this->collector()->lookups($this->workspace));
         $this->assertCount(0, $this->collector()->lookups($other));
+        $this->assertCount(0, $this->collector()->reviews($other, self::model()->key));
+        $this->assertCount(2, $this->collector()->reviews($this->workspace, self::model()->key));
     }
 
     #[Test]
     public function the_command_pays_for_nothing_without_a_confirmation(): void
     {
         Http::fake();
-        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Makita', 'slug' => 'makita']);
-        foreach (['Червоний', 'Синій'] as $color) {
-            Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => 'T-'.$color, 'name' => 'Дриль Makita DHP 486 '.$color]);
-        }
+        $this->drill('T-1');
+        $this->drill('T-2');
 
         $this->artisan('buyer-voice:collect')->expectsOutputToContain('Models: 1. Without a brand or a model: 0.')->expectsOutputToContain('Nothing was sent')->assertSuccessful();
         Http::assertNothingSent();
-        $this->assertSame(0, AiUsageEntry::withoutWorkspaceScope()->count());
+        $this->assertSame(0, BuyerVoiceQuestions::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    public function reviews_become_themes_and_answers_that_are_checked(): void
+    {
+        $product = $this->drill('T-1', color: 'Синій');
+        $this->aiModel();
+        $this->fakeWork([
+            'ignored' => [12, 99],
+            'themes' => [
+                self::theme(true, [1, 2, 3, 12, 50], 'Потужний', 'Який крутний момент?'),
+                self::theme(false, [4], 'Слабка батарея', 'Скільки тримає батарея?'),
+                self::theme(true, [77], 'Вигадане', ''),
+            ],
+        ], ['items' => [
+            self::item('Яка вага?', 'Вага 1,8 кг.', ['no_such_field']),
+            self::item('Скільки тримає батарея?', '', [], 'Час роботи'),
+            self::item('Яка назва?', 'Це модель 999.', []),
+        ]]);
+
+        $this->work([$product]);
+
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $this->assertSame([11, 2, false], [$insight->reviews, $insight->shops, $insight->is_doubtful], 'A review about something else is not counted.');
+        $this->assertSame([[0, 1, 2], [3]], array_column($insight->themes, 'reviews'), 'Numbers of reviews that do not exist are dropped, a theme without reviews too.');
+        $this->assertTrue($insight->isFitForBuyers());
+        $this->assertSame(['Потужний'], array_column(array_column($insight->repeatedThemes(), 'texts'), 'uk'));
+
+        $questions = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $this->assertFalse($questions->is_waiting);
+        $this->assertNull($questions->failure);
+        $this->assertSame([], $questions->answered(), 'An answer without a real characteristic is not kept.');
+        $this->assertSame(['', 'Час роботи', ''], array_column($questions->unanswered(), 'missing'));
+    }
+
+    #[Test]
+    public function an_answer_is_kept_only_with_numbers_of_the_characteristics_it_names(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $binding = FieldBinding::query()->where('object_type', FieldObjectType::Product)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', 'material'))->sole();
+        app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::Product, $product->id, $binding->id, 'Сталь 3,50 мм');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Міцний', 'З чого корпус?')]], ['items' => [
+            self::item('З чого корпус?', 'DHP 486 має корпус зі сталі 3.5 мм.', ['material']),
+            self::item('Яка гарантія на корпус?', 'Сталь 3,5 мм, 12 місяців.', ['material']),
+        ]]);
+        $this->work([$product]);
+
+        $questions = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $this->assertSame(['З чого корпус?'], array_column(array_column($questions->answered(), 'question'), 'uk'));
+        $this->assertCount(1, $questions->unanswered());
+
+        app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::Product, $product->id, $binding->id, 'Сталь');
+        $this->work([$product]);
+        $this->assertSame(3, $this->modelCalls(), 'A changed characteristic makes new answers, the reviews are not analysed again.');
+    }
+
+    #[Test]
+    public function products_of_one_model_pay_for_one_analysis_and_nothing_is_paid_again(): void
+    {
+        $products = [$this->drill('T-1'), $this->drill('T-2')];
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', '', [], 'Момент')]]);
+
+        $this->work($products);
+        $this->assertSame(3, $this->modelCalls(), 'One analysis of the model and answers for each product.');
+
+        $this->work($products);
+        $this->assertSame(3, $this->modelCalls());
+        $this->assertSame(['makita|dhp 486', 'makita|dhp 486'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
+    }
+
+    #[Test]
+    public function reviews_of_one_shop_with_the_highest_rating_are_not_fit_for_buyers(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(
+            ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', '')]],
+            ['items' => []],
+            array_map(static fn (int $number): array => ['review_text' => 'Super '.$number, 'provided_by' => $number === 1 ? 'b.example' : 'a.example', 'rating' => ['value' => 5, 'rating_max' => 5]], range(1, 12)),
+        );
+        $this->work([$product]);
+
+        $this->assertSame('doubtful', BuyerVoiceReport::of($this->workspace, $product->id)->obstacle());
+        $this->assertSame(1, $this->modelCalls(), 'Without questions nothing is asked about the product.');
+    }
+
+    #[Test]
+    public function a_failure_is_shown_and_can_be_repeated_by_a_person(): void
+    {
+        $product = $this->drill('T-1');
+        $this->fakeWork(['ignored' => [], 'themes' => []], ['items' => []]);
+        $this->work([$product]);
+        $this->assertSame(AiFailure::ModelDisabled, BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->failure);
+
+        $this->aiModel();
+        $this->work([$product]);
+        $this->assertNull(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->failure);
+        $this->assertNotNull(BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes);
+    }
+
+    #[Test]
+    public function a_product_in_work_is_not_taken_twice(): void
+    {
+        Queue::fake();
+        $product = $this->drill('T-1');
+        $work = app(BuyerVoiceWork::class);
+
+        $this->assertSame([1, 0], [$work->start($this->workspace, [$product->id]), $work->start($this->workspace, [$product->id])]);
+        Queue::assertPushedOn('connectors', PrepareBuyerVoiceJob::class);
+        $this->travel(31)->minutes();
+        $this->assertSame(1, $work->start($this->workspace, [$product->id]), 'Work lost with its worker can be started again.');
+        $this->assertSame(0, $work->start($this->otherWorkspace(), [$product->id]));
+    }
+
+    #[Test]
+    public function the_card_starts_the_work_and_shows_the_result(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(
+            ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний <b>', 'Який момент?'), self::theme(false, [4], 'Слабка батарея', '')]],
+            ['items' => [self::item('Який момент?', '', [], 'Крутний момент')]],
+        );
+        $this->actingAs($this->staff([WorkspacePermissions::MANAGE_PRODUCTS]));
+
+        Livewire::test(EditProduct::class, ['record' => $product->id])
+            ->assertSee(__('buyer_voice.empty.not_asked'))
+            ->callAction([['name' => 'buyer_voice', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]]);
+        $this->assertSame(1, BuyerVoiceQuestions::withoutWorkspaceScope()->count());
+
+        $this->runJobs();
+        Livewire::test(EditProduct::class, ['record' => $product->id])
+            ->assertSee('Потужний &lt;b&gt;', false)
+            ->assertSee('Слабка батарея')
+            ->assertSee('Крутний момент')
+            ->assertSee(__('buyer_voice.repeated', ['count' => 3, 'all' => 12]))
+            ->assertSee(__('buyer_voice.not_published'));
+    }
+
+    #[Test]
+    public function a_search_service_that_names_no_price_is_counted_by_its_credits(): void
+    {
+        $connection = AiConnection::query()->create(['driver' => 'serper', 'label' => 's', 'credentials' => ['api_key' => self::KEY], 'is_enabled' => true]);
+        Http::fake(['google.serper.dev/search' => Http::response(['credits' => 2])]);
+        app(AiGateway::class)->data(new DataCall($connection, (string) $this->workspace->id, 'keywords', DataEndpoint::WebSearch, ['q' => 'x'], DataEndpoint::WebSearch->cost(1)));
+
+        $this->assertSame('0.002000', (string) AiUsageEntry::withoutWorkspaceScope()->sole()->cost_usd);
     }
 
     #[Test]
@@ -221,6 +426,12 @@ final class BuyerVoiceTest extends AiTestCase
         yield 'longer number' => ['Makita', 'DHP48', 'Makita DHP486', false];
         yield 'other brand' => ['Bosch', 'DHP486', 'Makita DHP486', false];
         yield 'part of a word' => ['Anex', 'Air', 'Anex Airport bag', false];
+        yield 'a part for it' => ['Makita', 'DHP486', 'Akku für Makita DHP486', false];
+    }
+
+    private static function model(): VoiceModel
+    {
+        return VoiceModel::of('Makita', 'DHP 486');
     }
 
     private function collector(): BuyerVoiceCollector
@@ -228,46 +439,131 @@ final class BuyerVoiceTest extends AiTestCase
         return app(BuyerVoiceCollector::class);
     }
 
-    private function start(string $limit = '1'): void
+    private function advance(?VoiceModel $model = null): int
     {
-        $model = VoiceModel::of('Makita', 'DHP 486');
-        $this->collector()->start($this->workspace, [$model->key => $model], ['DE'], $limit);
+        $model ??= self::model();
+
+        return $this->collector()->advance($this->workspace, [$model->key => $model]);
     }
 
-    private function lookup(BuyerVoiceKind $kind): BuyerVoiceLookup
+    private function assertRefused(): void
     {
-        return BuyerVoiceLookup::withoutWorkspaceScope()->where('kind', $kind)->sole();
+        try {
+            $this->advance();
+            $this->fail('The limit must stop the request.');
+        } catch (AiCallFailed $failure) {
+            $this->assertSame(AiFailure::BudgetExceeded, $failure->reason);
+        }
     }
 
-    /** @param list<array<string, mixed>>|null $products */
-    private function fakeServices(?array $products = null): void
+    private function lookup(): BuyerVoiceLookup
+    {
+        return BuyerVoiceLookup::withoutWorkspaceScope()->sole();
+    }
+
+    /** @return list<string> */
+    private function asked(?string $modelKey = null): array
+    {
+        return BuyerVoiceLookup::withoutWorkspaceScope()->when($modelKey !== null, static fn ($query) => $query->where('model_key', $modelKey))
+            ->get()->map(static fn (BuyerVoiceLookup $lookup): string => $lookup->country.' '.$lookup->search_by->value)->sort()->values()->all();
+    }
+
+    /** @return list<string> */
+    private function sentWords(): array
+    {
+        return Http::recorded(static fn (Request $request): bool => str_ends_with($request->url(), 'products/task_post'))
+            ->map(static fn (array $pair): string => $pair[0][0]['keyword'])->values()->all();
+    }
+
+    private function modelCalls(): int
+    {
+        return Http::recorded(static fn (Request $request): bool => str_contains($request->url(), 'anthropic'))->count();
+    }
+
+    private function drill(string $sku, string $color = ''): Product
+    {
+        $brand = Brand::query()->firstOrCreate(['workspace_id' => $this->workspace->id, 'slug' => 'makita'], ['name' => 'Makita']);
+
+        return Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => $sku, 'name' => trim('Дриль Makita DHP 486 '.$color)]);
+    }
+
+    /** @param list<Product> $products */
+    private function work(array $products): void
+    {
+        Queue::fake();
+        app(BuyerVoiceWork::class)->start($this->workspace, array_map(static fn (Product $product): int => $product->id, $products));
+        $this->runJobs();
+    }
+
+    private function runJobs(): void
+    {
+        $ids = BuyerVoiceQuestions::withoutWorkspaceScope()->where('is_waiting', true)->pluck('product_id')->all();
+        for ($run = 0; $run < 6 && $ids !== []; $run++) {
+            $ids = app(BuyerVoiceWork::class)->advance($this->workspace, $ids);
+        }
+        $this->assertSame([], $ids);
+    }
+
+    /** @return array<string, mixed> */
+    private static function theme(bool $isLike, array $reviews, string $text, string $question): array
+    {
+        return ['is_like' => $isLike, 'reviews' => $reviews, 'texts' => ['uk' => $text, 'en' => 'en '.$text], 'question' => $question, 'is_safety' => false];
+    }
+
+    /** @return array<string, mixed> */
+    private static function item(string $question, string $answer, array $facts, string $missing = ''): array
+    {
+        return ['question' => ['uk' => $question, 'en' => 'en '.$question], 'answer' => ['uk' => $answer, 'en' => $answer], 'facts' => $facts, 'missing' => $missing, 'is_safety' => false];
+    }
+
+    /**
+     * @param  array<string, mixed>  $analysis
+     * @param  array<string, mixed>  $answers
+     * @param  list<array<string, mixed>>|null  $reviews
+     */
+    private function fakeWork(array $analysis, array $answers, ?array $reviews = null): void
+    {
+        $reviews ??= array_map(static fn (int $number): array => ['review_text' => 'Review '.$number, 'provided_by' => $number % 2 === 0 ? 'a.example' : 'b.example'], range(1, 12));
+        Http::fake([self::ANTHROPIC => fn (Request $request) => Http::response($this->anthropicAnswer(json_encode(
+            str_contains($request->body(), 'You read reviews') ? $analysis : $answers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
+        )))]);
+        $this->fakeServices([self::DRILL], $reviews);
+    }
+
+    /** @param list<array<string, mixed>> $items */
+    private static function ready(array $items): array
+    {
+        return ['status_code' => 20000, 'tasks' => [['status_code' => 20000, 'result' => [['items' => $items]]]]];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>|null  $products
+     * @param  list<array<string, mixed>>|null  $reviews
+     */
+    private function fakeServices(?array $products = null, ?array $reviews = null): void
     {
         $created = static fn (float $cost) => static fn (Request $request) => Http::response([
             'status_code' => 20000,
             'cost' => $cost,
             'tasks' => array_map(static fn (array $task): array => ['id' => 'task-1', 'status_code' => 20100, 'data' => $task], $request->data()),
         ]);
-        $ready = static fn (array $items): array => ['status_code' => 20000, 'tasks' => [['status_code' => 20000, 'result' => [['items' => $items]]]]];
 
         Http::fake([
             self::SEARCH => $created(0.001),
-            self::FOUND => Http::response($ready($products ?? [
+            self::FOUND => Http::response(self::ready($products ?? [
                 ['type' => 'google_shopping_serp', 'title' => 'Makita DHP 486 Z', 'gid' => 'g-1', 'reviews_count' => 2],
                 ['type' => 'google_shopping_carousel', 'title' => 'Popular', 'items' => [
                     ['title' => 'Makita DHP486', 'gid' => 'g-2', 'product_rating' => ['votes_count' => 7]],
                     ['title' => 'Bosch GSB 18', 'gid' => 'g-3', 'reviews_count' => 500],
                 ]],
             ])),
-            self::REVIEWS => $created(0.00375),
-            self::READ => Http::response($ready([
+            self::REVIEWS => $created(0.0015),
+            self::READ => Http::response(self::ready($reviews ?? [
                 ['review_text' => 'Strong drill', 'provided_by' => 'shop-b.example', 'author' => 'Ivan'],
                 ['review_text' => 'Bad battery, returned it.', 'provided_by' => 'shop-a.example', 'url' => 'https://shop-a.example/1', 'rating' => ['value' => 1, 'rating_max' => 5]],
                 ['review_text' => 'Strong drill', 'provided_by' => 'shop-b.example'],
                 ['review_text' => ' ', 'rating' => ['value' => 5, 'rating_max' => 5]],
             ])),
-            self::QUESTIONS => Http::response(['credits' => 2, 'peopleAlsoAsk' => [
-                ['question' => 'Яка батарея підходить?', 'snippet' => 'чужа відповідь', 'link' => 'https://forum.example/q'],
-            ]]),
         ]);
     }
 }
