@@ -6,6 +6,7 @@ use App\Enums\DataSourceType;
 use App\Enums\SourceSyncCursorState;
 use App\Models\DataSource;
 use App\Models\SourceSyncCursor;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
@@ -34,6 +35,7 @@ final class OdooReadJob implements ShouldQueue
         OdooCategoryReader $categoryReader,
         OdooAutoIntakeService $autoIntakeService,
         OdooBrandMappingService $brandMapping,
+        ProductPreparationService $preparation,
     ): void {
         $source = DataSource::withoutWorkspaceScope()->whereKey($this->dataSourceId)->first();
 
@@ -53,6 +55,7 @@ final class OdooReadJob implements ShouldQueue
 
         $autoIntakeService->runForSource($source->fresh(), dryRun: false);
         $brandMapping->fillProducts($source);
+        $preparation->prepareNew($source->workspace()->firstOrFail(), (string) $source->id);
     }
 
     public function continuationScope(): ?string

@@ -70,6 +70,9 @@
                                 <th class="{{ $cell }} min-w-64 font-medium">{{ __('ai.names.also') }}</th>
                                 @if ($dictionary === 'types')
                                     <th class="{{ $cell }} min-w-28 font-medium">{{ __('ai.names.without_model') }}</th>
+                                    @if ($this->categories() !== [])
+                                        <th class="{{ $cell }} min-w-48 font-medium">{{ __('ai.names.category') }}</th>
+                                    @endif
                                     <th class="{{ $cell }} min-w-64 font-medium">{{ __('ai.names.note') }}</th>
                                 @elseif ($dictionary === 'values')
                                     <th class="{{ $cell }} min-w-48 font-medium">{{ __('ai.names.word_kind') }}</th>
@@ -111,6 +114,18 @@
                                         <td class="p-1 text-center">
                                             <x-filament::input.checkbox wire:model.live="{{ $path }}.without_model" :aria-label="__('ai.names.without_model')" />
                                         </td>
+                                        @if ($this->categories() !== [])
+                                            <td class="p-1">
+                                                <x-filament::input.wrapper>
+                                                    <x-filament::input.select wire:model.live="{{ $path }}.category" :aria-label="__('ai.names.category')">
+                                                        <option value="">{{ __('ai.names.no_category') }}</option>
+                                                        @foreach ($this->categories() as $id => $name)
+                                                            <option value="{{ $id }}">{{ $name }}</option>
+                                                        @endforeach
+                                                    </x-filament::input.select>
+                                                </x-filament::input.wrapper>
+                                            </td>
+                                        @endif
                                         <td class="p-1">
                                             <x-filament::input.wrapper>
                                                 <x-filament::input type="text" maxlength="500" wire:model.blur="{{ $path }}.note" :aria-label="__('ai.names.note')" />
@@ -542,6 +557,15 @@
                                 <span class="block {{ $muted }}">{{ __('ai.names.hints.trust_color_field') }}</span>
                             </span>
                         </label>
+                        @if ($this->levelWorkspace() !== null)
+                            <label class="flex items-start gap-2">
+                                <x-filament::input.checkbox class="mt-0.5" wire:click="togglePreparation" :checked="$settings['prepare_since'] !== ''" />
+                                <span>
+                                    {{ __('ai.names.fields.prepare_since') }}
+                                    <span class="block {{ $muted }}">{{ __('ai.names.hints.prepare_since') }}</span>
+                                </span>
+                            </label>
+                        @endif
                     </div>
                 </x-filament::section>
             </div>
