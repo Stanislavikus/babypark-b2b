@@ -57,9 +57,13 @@ final class ProductTextsTest extends AiTestCase
             'description_paragraphs' => ['Стіл із дуба в стилі лофт.'], 'description_points' => ['Матеріал: дуб', 'Смуга 4 мм'],
             'meta_title' => 'Стіл Nordo Oak 140', 'meta_description' => 'Стіл Nordo Oak 140 із дуба.',
         ];
+        $latin = [
+            'description_paragraphs' => ['Nordo Oak 140 table.'], 'description_points' => ['Stripe: 4 mm'],
+            'meta_title' => 'Nordo Oak 140 table', 'meta_description' => 'Nordo Oak 140 table.',
+        ];
         $this->aiModel();
         Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer(json_encode([
-            'uk' => [...$texts, ...$change], 'ru' => $texts, 'en' => $texts, 'de' => $texts,
+            'uk' => [...$texts, ...$change], 'ru' => $texts, 'en' => $latin, 'de' => $latin,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)))]);
     }
 
@@ -117,21 +121,32 @@ final class ProductTextsTest extends AiTestCase
         $this->facts();
         $this->answer([
             'meta_description' => 'Витримує 80 кг.', 'meta_title' => str_repeat('Стіл ', 20),
-            'description_paragraphs' => ['Стіл <script>alert()</script> & лава'],
+            'description_paragraphs' => ['Стіл <b onclick="х">дубовий</b> & лава'],
         ]);
         $draft = $this->writer->draft($this->workspace, $this->product);
 
         $reasons = array_column(array_filter($draft->rejected, static fn (array $item): bool => $item['locale'] === 'uk'), 'reason', 'field');
         $this->assertSame(['meta_title' => 'too_long', 'meta_description' => 'unknown_number'], $reasons);
-        $this->assertStringStartsWith('<p>Стіл alert() &amp; лава</p>', $draft->texts['description']['uk']);
+        $this->assertStringStartsWith('<p>Стіл дубовий &amp; лава</p>', $draft->texts['description']['uk']);
     }
 
     #[Test]
-    public function without_characteristics_no_description_is_ordered(): void
+    public function a_word_of_another_language_does_not_pass_but_a_brand_does(): void
+    {
+        $this->facts();
+        $this->answer(['meta_description' => 'Стіл Nordo має natural структуру.']);
+        $draft = $this->writer->draft($this->workspace, $this->product);
+
+        $this->assertContains(['field' => 'meta_description', 'locale' => 'uk', 'reason' => 'foreign_word'], $draft->rejected);
+        $this->assertSame('Стіл Nordo Oak 140', $draft->texts['meta_title']['uk']);
+    }
+
+    #[Test]
+    public function without_characteristics_only_a_title_is_ordered(): void
     {
         $this->facts(['material' => 'дуб']);
 
-        $this->assertSame(['meta_title', 'meta_description'], array_keys($this->writer->missing($this->workspace, $this->product)));
+        $this->assertSame(['meta_title'], array_keys($this->writer->missing($this->workspace, $this->product)));
     }
 
     #[Test]

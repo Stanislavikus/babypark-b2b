@@ -178,9 +178,9 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - One paid request covers all missing texts in all languages of the shop. The model gets names, brand, category and filled
   characteristics, nothing else. It writes in each language, it does not translate.
 - Only empty fields are ordered and written; a text of a person is never replaced, also when it appears during the request.
-- Checked here, not by the model: every number must stand in the given data, length limits, no foreign markup (the platform
+- Checked here, not by the model: every number must stand in the given data, no word in the letters of another language except names, length limits, no foreign markup (the platform
   builds the HTML). A text that fails is left out with a reason.
-- Fewer than 3 characteristics: no description is ordered, because it could only be invented.
+- Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.
 - The texts are kept in `product_preparations` and are taken back by the same undo as the other prepared values.
 - `php artisan products:write-texts {ids}` shows what is missing and the highest cost, `--pay` sends the requests, `--apply=<user>` writes.
 - Not built: use of keywords (waits for real demand data), a screen, a depth per category or brand (ADR-054).
