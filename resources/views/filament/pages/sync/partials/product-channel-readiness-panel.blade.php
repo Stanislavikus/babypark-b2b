@@ -99,43 +99,93 @@
   @endif
 
   @if ($selectedProductCount > 0)
-    <div class="flex flex-wrap gap-2" data-testid="product-channel-readiness-cards">
-      @foreach ($cards as $card)
-        @php
-          $active = $card['filter'] === null
-            ? blank($readinessFilter) && blank($problemFilter) && $workbenchView === 'products'
-            : $readinessFilter === $card['filter'];
-        @endphp
+    @php
+      $lights = ['ready' => 'bg-success-500', 'warning' => 'bg-warning-500', 'blocked' => 'bg-danger-500', 'not_checked' => 'bg-gray-400'];
+      $figures = [];
+
+      foreach ($cards as $card) {
+        $figures[] = [
+          'id' => 'readiness-card-'.$card['key'],
+          'click' => 'setReadinessFilter('.\Illuminate\Support\Js::from($card['filter']).')',
+          'active' => $card['filter'] === null ? blank($readinessFilter) && blank($problemFilter) : $readinessFilter === $card['filter'],
+          'light' => $lights[$card['key']] ?? null,
+          'title' => null,
+          'label' => $card['label'],
+          'count' => $card['count'],
+        ];
+      }
+
+      $problems = array_map(fn (array $group): array => [
+        'id' => 'problem',
+        'click' => 'setProblemFilter('.\Illuminate\Support\Js::from($group['key']).')',
+        'active' => $problemFilter === $group['key'],
+        'light' => $group['blocking'] ? 'bg-danger-500' : 'bg-warning-500',
+        'title' => __('product_channels.workbench.problems.'.($group['blocking'] ? 'blocking' : 'advice')),
+        'label' => $group['title'],
+        'count' => $group['count'],
+      ], $problemGroups);
+
+      if ($productsWithProposals > 0) {
+        array_unshift($problems, [
+          'id' => 'figure-proposals',
+          'click' => "setProblemFilter('proposals')",
+          'active' => $problemFilter === 'proposals',
+          'light' => null,
+          'title' => null,
+          'label' => \Illuminate\Support\Str::ucfirst(__('product_channels.workbench.problems.has_proposal')),
+          'count' => $productsWithProposals,
+        ]);
+      }
+
+      // A shop may miss dozens of characteristics; the worst come first and an open one is never hidden.
+      $visible = 12;
+      $hidden = count($problems) - $visible;
+      $openIsHidden = collect($problems)->skip($visible)->contains('active', true);
+    @endphp
+    <div class="flex flex-wrap gap-2" x-data="{ all: @js($openIsHidden) }" data-testid="product-channel-readiness-cards">
+      @foreach ([...$figures, null, ...$problems] as $place => $figure)
+        @if ($figure === null)
+          @if ($problems !== [])
+            <span class="mx-1 w-px self-stretch bg-gray-200 dark:bg-white/10" aria-hidden="true"></span>
+          @endif
+          @continue
+        @endif
         <button
           type="button"
-          wire:click="setReadinessFilter(@js($card['filter']))"
+          wire:click="{{ $figure['click'] }}"
+          aria-pressed="{{ $figure['active'] ? 'true' : 'false' }}"
+          @if ($place > count($figures) + $visible) x-show="all" x-cloak @endif
+          @if ($figure['title'] !== null) title="{{ $figure['title'] }}" @endif
           @class([
             'rounded-lg border px-3 py-2 text-left text-xs transition',
-            'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $active,
-            'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $active,
+            'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $figure['active'],
+            'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $figure['active'],
           ])
-          data-testid="product-channel-readiness-card-{{ $card['key'] }}"
+          data-testid="product-channel-{{ $figure['id'] }}"
         >
-          <div class="font-medium">{{ $card['label'] }}</div>
-          <div class="text-lg font-semibold tabular-nums">{{ $card['count'] }}</div>
+          <span class="flex items-center gap-1.5 font-medium">
+            @if ($figure['light'] !== null)
+              <span class="size-2 shrink-0 rounded-full {{ $figure['light'] }}" aria-hidden="true"></span>
+            @endif
+            {{ $figure['label'] }}
+          </span>
+          <span class="block text-lg font-semibold tabular-nums">{{ $figure['count'] }}</span>
+          @if ($figure['title'] !== null)
+            <span class="sr-only">{{ $figure['title'] }}</span>
+          @endif
         </button>
       @endforeach
-      @foreach ($problemFigures as $figure => $count)
-        @continue($count === 0)
+      @if ($hidden > 0)
         <button
           type="button"
-          wire:click="showFigure(@js($figure))"
-          @class([
-            'rounded-lg border px-3 py-2 text-left text-xs transition',
-            'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $problemFilter === $figure,
-            'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => $problemFilter !== $figure,
-          ])
-          data-testid="product-channel-figure-{{ str_replace(':', '-', $figure) }}"
+          x-show="! all"
+          x-on:click="all = true"
+          class="self-center px-2 text-xs text-primary-600 underline dark:text-primary-400"
+          data-testid="product-channel-more-problems"
         >
-          <div class="font-medium">{{ __('product_channels.workbench.problems.figures.'.str_replace('kind:', '', $figure)) }}</div>
-          <div class="text-lg font-semibold tabular-nums">{{ $count }}</div>
+          {{ __('product_channels.workbench.problems.more', ['count' => $hidden]) }}
         </button>
-      @endforeach
+      @endif
     </div>
   @endif
 

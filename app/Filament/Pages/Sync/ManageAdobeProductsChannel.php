@@ -535,6 +535,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->action(function (Product $record): void {
                         $this->mountTableAction('productProblems', (string) $record->getKey());
                     })
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $this->sortByProblems($query, $direction))
                     ->toggleable(),
                 TextColumn::make('is_linked')
                     ->label(__('product_channels.workbench.publication.columns.in_magento'))
@@ -1078,7 +1079,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
         $this->resetPageWorklistPresentation();
 
         // A running check changes nothing in the products, so the page does not read them again on every poll.
-        if (! $this->readinessPollActive || $this->problemFigures === []) {
+        if (! $this->readinessPollActive || $this->productsWithProposals === null) {
             $this->refreshProblemSummary();
         }
     }

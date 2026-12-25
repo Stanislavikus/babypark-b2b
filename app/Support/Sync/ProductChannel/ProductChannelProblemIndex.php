@@ -2,12 +2,11 @@
 
 namespace App\Support\Sync\ProductChannel;
 
-use App\Enums\ProductChannelProblemKind;
 use App\Support\Catalog\ProductListDataStateSummary;
 use App\Support\Sync\AdobeProductEffectiveClassification;
 
 /**
- * The same problems of the same products, readable from both sides: by product and by problem.
+ * The same problems of the same products, readable by product and by problem.
  */
 final readonly class ProductChannelProblemIndex
 {
@@ -34,37 +33,30 @@ final readonly class ProductChannelProblemIndex
         return array_map(fn (string $key): ProductChannelProblemGroup => $this->groups[$key], $this->keysByProductId[$productId] ?? []);
     }
 
-    /** @return list<int> */
-    public function productIdsOfKind(ProductChannelProblemKind $kind): array
+    /**
+     * Products with the same number of problems of both colours share a place.
+     *
+     * @return list<list<int>>
+     */
+    public function productIdsFromWorst(): array
     {
-        $ids = [];
+        $places = [];
 
-        foreach ($this->groups as $group) {
-            if ($group->kind === $kind) {
-                $ids += array_flip($group->productIds);
-            }
+        foreach ($this->keysByProductId as $productId => $keys) {
+            $blocking = count(array_filter($keys, fn (string $key): bool => $this->groups[$key]->isBlocking));
+            $places[sprintf('%05d-%05d', $blocking, count($keys) - $blocking)][] = $productId;
         }
 
-        return array_keys($ids);
-    }
+        krsort($places);
 
-    /** @return list<int> */
-    public function productIdsWithProposals(): array
-    {
-        return array_keys($this->proposals);
+        return array_values($places);
     }
 
     /** @return list<int> */
     public function productIdsForFilter(string $filter): array
     {
         if ($filter === 'proposals') {
-            return $this->productIdsWithProposals();
-        }
-
-        if (str_starts_with($filter, 'kind:')) {
-            $kind = ProductChannelProblemKind::tryFrom(substr($filter, 5));
-
-            return $kind === null ? [] : $this->productIdsOfKind($kind);
+            return array_keys($this->proposals);
         }
 
         return isset($this->groups[$filter]) ? $this->groups[$filter]->productIds : [];
