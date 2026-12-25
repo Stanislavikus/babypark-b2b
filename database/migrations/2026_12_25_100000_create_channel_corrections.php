@@ -38,6 +38,7 @@ return new class extends Migration
             $table->text('reason')->nullable();
             $table->string('outcome_before', 16)->nullable();
             $table->unsignedInteger('lost_fields_before')->nullable();
+            $table->json('checks_before')->nullable();
             $table->timestamp('undone_at')->nullable();
             $table->foreignId('undone_by_user_id')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();

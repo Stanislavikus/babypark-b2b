@@ -33,7 +33,7 @@ final class SyncPreviewResultReuseService
      * @return array<int, array{input_signature: ?string, context_signature: string}>
      */
     public function signaturesFor(
-        SyncRun $run,
+        string $workspaceId,
         string $connectorAccountId,
         array $productIds,
         array $snapshot,
@@ -47,7 +47,7 @@ final class SyncPreviewResultReuseService
         $classifications = array_column($snapshot['adobe_product_classifications'] ?? [], null, 'product_id');
         $signatures = [];
 
-        foreach ($this->signatureService->signatures($run->workspace_id, $connectorAccountId, array_map('intval', $productIds), $snapshot) as $productId => $signature) {
+        foreach ($this->signatureService->signatures($workspaceId, $connectorAccountId, array_map('intval', $productIds), $snapshot) as $productId => $signature) {
             $signatures[$productId] = [
                 'input_signature' => $signature,
                 'context_signature' => $capability->contextSignature($runContext, $classifications[(string) $productId] ?? null),

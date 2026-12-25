@@ -144,12 +144,27 @@ final class ChangedChannelProductsCheckTest extends TestCase
     public function another_structure_of_the_store_and_the_button_check_everything(): void
     {
         $this->capability->context = 'store with a new attribute';
-        $this->products[2]->update(['description' => 'Новий опис']);
-        $this->travel(1)->minutes();
         $this->checkBySchedule();
         $this->assertCount(5, $this->capability->takePlanned());
 
         $this->check(onlyChanged: false);
+        $this->assertCount(5, $this->capability->takePlanned());
+    }
+
+    #[Test]
+    public function the_store_is_asked_once_an_hour_also_when_it_does_not_answer(): void
+    {
+        $this->capability->storeReads = 0;
+        $this->capability->storeAnswers = false;
+        $this->artisan('channels:check-changed-products')->assertFailed();
+        $this->travel(5)->minutes();
+        $this->artisan('channels:check-changed-products')->assertSuccessful();
+        $this->assertSame(1, $this->capability->storeReads);
+
+        $this->capability->storeAnswers = true;
+        $this->capability->context = 'store with a new attribute';
+        $this->travel(60)->minutes();
+        $this->checkBySchedule();
         $this->assertCount(5, $this->capability->takePlanned());
     }
 

@@ -142,6 +142,13 @@ final class ProductChannelProposalReadService
                 continue;
             }
 
+            $doubts = [];
+
+            // A category somebody chose for this very product is a decision, any other one is looked at like a proposed one.
+            if (! isset($needsCategory[$productId]) && $classification?->categorySource !== 'product_override') {
+                [$categoryLevel, $doubts] = $this->categoryLevel($product, $externalId, true, null, null, $available);
+            }
+
             // A category chosen for this product alone says nothing about the other products of its category.
             $followsCategory = $master !== null
                 && (isset($needsCategory[$productId]) || $classification?->categorySource === 'category_mapping');
@@ -152,11 +159,11 @@ final class ProductChannelProposalReadService
                 currentLabel: null,
                 proposedValue: (string) $usual['set_id'],
                 proposedLabel: (string) $usual['label'],
-                reason: __('product_channels.workbench.problems.reasons.usual_set', [
+                reason: implode(' ', [__('product_channels.workbench.problems.reasons.usual_set', [
                     'count' => $usual['count'],
                     'total' => $usual['total'],
                     'category' => $labels[$externalId] ?? $externalId,
-                ]),
+                ]), ...$doubts]),
                 masterCategoryId: $followsCategory ? (int) $master->id : null,
                 masterCategoryName: $followsCategory ? (string) $master->name : null,
                 level: $categoryLevel->atMost($usual['count'] === $usual['total'] && $usual['total'] >= self::MIN_PRODUCTS_FOR_EXACT_SET

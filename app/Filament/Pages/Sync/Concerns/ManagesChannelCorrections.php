@@ -6,6 +6,7 @@ use App\Enums\ChannelCorrectionKind;
 use App\Enums\ProductChannelProposalLevel;
 use App\Models\ChannelCorrection;
 use App\Models\ChannelCorrectionChange;
+use App\Models\Product;
 use App\Models\User;
 use App\Services\Sync\ChangedChannelProductsCheckService;
 use App\Services\Sync\ChannelCorrectionHistoryService;
@@ -169,13 +170,24 @@ trait ManagesChannelCorrections
 
     /**
      * @param  list<int>  $worseProductIds
-     * @return array{changes: Collection<int, Collection<int, ChannelCorrectionChange>>, hasMore: bool} rows by product or rule
+     * @return array{changes: Collection<int, Collection<int, ChannelCorrectionChange>>, hasMore: bool, worseSkus: array<int, list<string>>} rows by product or rule; SKUs by category
      */
     public function correctionChanges(ChannelCorrection $correction, array $worseProductIds): array
     {
+        $worseSkus = $worseProductIds === [] ? [] : Product::withoutWorkspaceScope()
+            ->where('workspace_id', $correction->workspace_id)
+            ->whereIntegerInRaw('id', $worseProductIds)
+            ->whereNotNull('category_id')
+            ->orderBy('id')
+            ->get(['category_id', 'sku'])
+            ->groupBy('category_id')
+            ->map(static fn (Collection $products): array => $products->pluck('sku')->all())
+            ->all();
         $changes = $this->changesOf($correction)
             ->with(['product:id,name,sku', 'category:id,name'])
-            ->when($this->correctionOnlyWorse, fn (Builder $query): Builder => $query->whereIntegerInRaw('product_id', $worseProductIds))
+            ->when($this->correctionOnlyWorse, fn (Builder $query): Builder => $query->where(
+                static fn (Builder $query): Builder => $query->whereIntegerInRaw('product_id', $worseProductIds)->orWhereIn('category_id', array_keys($worseSkus)),
+            ))
             ->orderByRaw('product_id IS NOT NULL')
             ->orderBy('product_id')
             ->orderBy('category_id')
@@ -186,6 +198,7 @@ trait ManagesChannelCorrections
         return [
             'changes' => $changes->take($this->correctionChangesShown)
                 ->groupBy(static fn (ChannelCorrectionChange $change): string => $change->product_id !== null ? 'p'.$change->product_id : 'c'.$change->category_id),
+            'worseSkus' => $worseSkus,
             'hasMore' => $changes->count() > $this->correctionChangesShown,
         ];
     }

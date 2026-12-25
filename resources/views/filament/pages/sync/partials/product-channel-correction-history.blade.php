@@ -76,6 +76,9 @@
                   @endif
                 @else
                   <span class="font-medium text-gray-950 dark:text-white">{{ __('product_channels.workbench.corrections.rule_of', ['category' => $first->category?->name]) }}</span>
+                  @if (($skus = $page['worseSkus'][$first->category_id] ?? []) !== [])
+                    <span class="block text-xs text-danger-600 dark:text-danger-400">{{ __('product_channels.workbench.corrections.worse', ['count' => count($skus)]) }}: {{ implode(', ', array_slice($skus, 0, 10)) }}@if (count($skus) > 10)…@endif</span>
+                  @endif
                 @endif
               </td>
               <td class="px-3 py-2 text-right">

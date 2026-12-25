@@ -18,6 +18,7 @@ use App\Models\ChannelCorrectionChange;
 use App\Models\ChannelProposalRejection;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorCategoryMapping;
+use App\Models\Product;
 use App\Models\SyncConfiguration;
 use App\Models\SyncRun;
 use App\Models\SyncRunItem;
@@ -28,7 +29,6 @@ use App\Support\Sync\Exceptions\AdobeProductClassificationException;
 use App\Support\Workspace\WorkspacePermissions;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -79,6 +79,7 @@ final class ChannelCorrectionHistoryService
             $after = $this->state($correction, $productIds, $categoryIds);
             $labels = $this->labels($correction, [$before, $after]);
             $checks = $this->lastChecks($correction, $productIds);
+            $checksOfRules = $this->lastChecksByCategory($correction, $categoryIds);
             $rows = [];
             $now = now();
 
@@ -103,6 +104,8 @@ final class ChannelCorrectionHistoryService
                         'reason' => $reasons[$id][$field] ?? null,
                         'outcome_before' => $isRule ? null : ($checks[$id]['outcome'] ?? null),
                         'lost_fields_before' => $isRule ? null : ($checks[$id]['lost'] ?? null),
+                        // A rule changes products that have no row of their own.
+                        'checks_before' => $isRule ? json_encode($checksOfRules[$id] ?? [], JSON_THROW_ON_ERROR) : null,
                         'created_at' => $now,
                         'updated_at' => $now,
                     ];
@@ -195,36 +198,41 @@ final class ChannelCorrectionHistoryService
         }
 
         $rank = [SyncPreviewOutcome::Ready->value => 0, SyncPreviewOutcome::Warning->value => 1, SyncPreviewOutcome::Blocked->value => 2];
+        $before = [];
+
+        foreach ($this->openChanges($correction)->whereNotNull('category_id')->get(['id', 'checks_before']) as $rule) {
+            $before += $rule->checks_before ?? [];
+        }
+
+        foreach ($this->openChanges($correction)->whereNotNull('product_id')->toBase()->get(['product_id', 'outcome_before', 'lost_fields_before']) as $row) {
+            if ($row->outcome_before !== null) {
+                $before[(int) $row->product_id] = ['outcome' => $row->outcome_before, 'lost' => (int) $row->lost_fields_before];
+            }
+        }
+
+        ksort($before);
         $ready = 0;
         $worse = [];
 
-        $this->openChanges($correction)
-            ->whereNotNull('product_id')
-            ->toBase()
-            ->select(['product_id', 'outcome_before', 'lost_fields_before'])
-            ->distinct()
-            ->orderBy('product_id')
-            ->get()
-            ->chunk(self::CHUNK)
-            ->each(function (Collection $rows) use ($correction, $run, $rank, &$ready, &$worse): void {
-                $checks = $this->checksOf($correction, $run, $rows->pluck('product_id')->all());
+        foreach (array_chunk($before, self::CHUNK, true) as $chunk) {
+            $checks = $this->checksOf($correction, $run, array_keys($chunk));
 
-                foreach ($rows as $row) {
-                    $now = $checks[(int) $row->product_id] ?? null;
+            foreach ($chunk as $productId => $then) {
+                $now = $checks[$productId] ?? null;
 
-                    if ($now === null || $row->outcome_before === null) {
-                        continue;
-                    }
-
-                    if ($rank[$now['outcome']] > $rank[$row->outcome_before] || $now['lost'] > (int) $row->lost_fields_before) {
-                        $worse[(int) $row->product_id] = true;
-                    } elseif ($row->outcome_before === SyncPreviewOutcome::Blocked->value && $now['outcome'] !== SyncPreviewOutcome::Blocked->value) {
-                        $ready++;
-                    }
+                if ($now === null) {
+                    continue;
                 }
-            });
 
-        return ['ready' => $ready, 'worse' => array_keys($worse)];
+                if ($rank[$now['outcome']] > $rank[$then['outcome']] || $now['lost'] > $then['lost']) {
+                    $worse[] = $productId;
+                } elseif ($then['outcome'] === SyncPreviewOutcome::Blocked->value && $now['outcome'] !== SyncPreviewOutcome::Blocked->value) {
+                    $ready++;
+                }
+            }
+        }
+
+        return ['ready' => $ready, 'worse' => $worse];
     }
 
     private function openChanges(ChannelCorrection $correction)
@@ -418,6 +426,27 @@ final class ChannelCorrectionHistoryService
         $run = $productIds === [] ? null : $this->lastCompletedCheck($correction);
 
         return $run === null ? [] : $this->checksOf($correction, $run, $productIds);
+    }
+
+    /**
+     * @param  list<int>  $categoryIds
+     * @return array<int, array<int, array{outcome: string, lost: int}>> by category and product
+     */
+    private function lastChecksByCategory(ChannelCorrection $correction, array $categoryIds): array
+    {
+        $products = $categoryIds === [] ? collect() : Product::withoutWorkspaceScope()
+            ->where('workspace_id', $correction->workspace_id)
+            ->whereIn('category_id', $categoryIds)
+            ->pluck('category_id', 'id');
+        $checks = [];
+
+        foreach ($products->chunk(self::CHUNK) as $chunk) {
+            foreach ($this->lastChecks($correction, $chunk->keys()->all()) as $productId => $check) {
+                $checks[(int) $chunk[$productId]][$productId] = $check;
+            }
+        }
+
+        return $checks;
     }
 
     /**

@@ -135,7 +135,7 @@ class SyncPreviewRunJob implements ShouldQueue
             $snapshot,
         );
         $reuse = app(SyncPreviewResultReuseService::class);
-        $signatures = $reuse->signaturesFor($run, $this->connectorAccountId, $productIds, $snapshot, $capability, $runContext);
+        $signatures = $reuse->signaturesFor($this->workspaceId, $this->connectorAccountId, $productIds, $snapshot, $capability, $runContext);
         $productIds = $reuse->keepUnchanged($run, $productIds, $signatures);
 
         $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot);

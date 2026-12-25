@@ -293,6 +293,46 @@ final class ChannelMassCorrectionsTest extends TestCase
     }
 
     #[Test]
+    public function a_set_alone_is_doubted_like_a_category_unless_a_person_chose_the_category(): void
+    {
+        $this->mapToolCategories($this->account);
+        ConnectorCategoryMapping::withoutWorkspaceScope()->update(['adobe_product_attribute_set_id' => null]);
+        $products = $this->products(10);
+        $products[0]->update(['name' => 'Компресор 500 Вт']);
+        $level = fn (int $number): ProductChannelProposalLevel => $this->index()->proposals[$products[$number]->id]['attribute_set']->level;
+
+        $this->assertSame(ProductChannelProposalLevel::Individual, $level(0));
+        $this->assertSame(ProductChannelProposalLevel::Confirm, $level(1));
+
+        app(AdobeProductClassificationMutationService::class)
+            ->replaceProductCategoryOverrides($this->actor, $this->workspace, $this->account, $products[0], ['100']);
+        $this->assertSame(ProductChannelProposalLevel::Confirm, $level(0));
+    }
+
+    #[Test]
+    public function a_rule_names_the_products_it_made_worse_too(): void
+    {
+        $products = $this->products(20);
+        // One of two drills is chosen, the rule concerns both.
+        $page = $this->page()->searchTable('Дрилі 0000')
+            ->call('setProblemFilter', 'category:missing')
+            ->callAction('acceptShownProposals', ['as_rule' => true]);
+
+        SyncRun::withoutWorkspaceScope()->where('only_changed', true)->delete();
+        $this->travel(1)->minutes();
+        $run = $this->toolCheck($this->workspace, $this->actor, $this->configuration, $products, array_fill(0, 20, []));
+        SyncRunItem::withoutWorkspaceScope()->where('sync_run_id', $run->id)->where('product_id', $products[10]->id)->update([
+            'findings' => json_encode([['code' => SyncPreviewFindingCode::MappedFieldAbsentFromSelectedSet->value, 'subject' => 'power']]),
+        ]);
+
+        $page->call('refreshChannelStateFromPoll')
+            ->assertSet('lastCorrection.worse', 1)
+            ->mountAction('correctionHistory', ['correction' => $page->get('lastCorrection')['id']])
+            ->call('openCorrection', $page->get('lastCorrection')['id'], true)
+            ->assertMountedActionModalSee('Стало гірше: 1: TOOL-0010');
+    }
+
+    #[Test]
     public function nothing_can_be_corrected_or_undone_without_the_permission_or_from_another_shop(): void
     {
         $this->products(10);

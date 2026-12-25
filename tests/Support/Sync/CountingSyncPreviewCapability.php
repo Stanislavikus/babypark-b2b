@@ -18,10 +18,20 @@ final class CountingSyncPreviewCapability implements ReusesSyncPreviewResults, S
 
     public string $context = 'store';
 
+    public int $storeReads = 0;
+
+    public bool $storeAnswers = true;
+
     public SyncPreviewOutcome $outcome = SyncPreviewOutcome::Ready;
 
     public function prepareRun(string $workspaceId, string $connectorAccountId, array $snapshot): object
     {
+        $this->storeReads++;
+
+        if (! $this->storeAnswers) {
+            throw new \RuntimeException('The store does not answer.');
+        }
+
         return new \stdClass;
     }
 

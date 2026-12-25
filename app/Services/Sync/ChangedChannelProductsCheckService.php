@@ -12,7 +12,10 @@ use App\Models\SyncRun;
 use App\Models\SyncRunItem;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\Sync\Preview\ReusesSyncPreviewResults;
+use App\Support\Sync\Preview\SyncPreviewConnectorCapabilityResolver;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Starts a readiness check when products of a channel have changed since the last one (ADR-102).
@@ -23,12 +26,17 @@ final class ChangedChannelProductsCheckService
     /** After a failed check the store may be unreachable, asking every few minutes helps nobody. */
     private const int MINUTES_AFTER_FAILURE = 60;
 
+    /** The store is asked for its settings to notice another structure, products alone are compared without it. */
+    private const int MINUTES_BETWEEN_STORE_READS = 60;
+
     private const int CHUNK = 1000;
 
     public function __construct(
         private readonly SyncProductSelectionStore $selectionStore,
         private readonly SyncPreviewConfigurationSnapshotBuilder $snapshotBuilder,
         private readonly ProductCheckSignatureService $signatureService,
+        private readonly SyncPreviewConnectorCapabilityResolver $capabilityResolver,
+        private readonly SyncPreviewResultReuseService $reuseService,
         private readonly AdobeProductsExportRunStarter $runStarter,
     ) {}
 
@@ -75,33 +83,69 @@ final class ChangedChannelProductsCheckService
         $productIds = $this->selectionStore->selectedProductIds($configuration);
         $account = ConnectorAccount::withoutWorkspaceScope()->with('connectorDefinition')->find($configuration->connector_account_id);
 
-        if ($productIds === [] || $account?->connectorDefinition?->code !== 'adobe_commerce') {
+        $capability = $account === null ? null : $this->capabilityResolver->resolve($account);
+
+        if ($productIds === [] || ! $capability instanceof ReusesSyncPreviewResults) {
             return 0;
         }
 
-        $current = $this->signatureService->signatures(
-            $configuration->workspace_id,
-            (string) $configuration->connector_account_id,
+        $snapshot = $this->snapshotBuilder->build($configuration, SyncSemanticOperation::Export);
+        $changed = $this->differentFromLastCheck(
+            $completed,
             $productIds,
-            $this->snapshotBuilder->build($configuration, SyncSemanticOperation::Export),
+            'input_signature',
+            $this->signatureService->signatures($configuration->workspace_id, (string) $account->id, $productIds, $snapshot),
         );
-        $changed = 0;
+
+        // The started check compares the structure of the store itself. The mark is set before the store
+        // is asked, so a store that does not answer is left alone for the same time.
+        if ($changed > 0 || ! Cache::add('channel-structure-compared:'.$configuration->id, true, now()->addMinutes(self::MINUTES_BETWEEN_STORE_READS))) {
+            return $changed;
+        }
+
+        // Another structure of the store changes the answer of a product nobody touched.
+        $signatures = $this->reuseService->signaturesFor(
+            $configuration->workspace_id,
+            (string) $account->id,
+            $productIds,
+            $snapshot,
+            $capability,
+            $capability->prepareRun($configuration->workspace_id, (string) $account->id, $snapshot),
+        );
+
+        return $this->differentFromLastCheck(
+            $completed,
+            $productIds,
+            'context_signature',
+            array_map(static fn (array $signature): ?string => $signature['context_signature'], $signatures),
+        );
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @param  'input_signature'|'context_signature'  $column
+     * @param  array<int, string|null>  $current
+     */
+    private function differentFromLastCheck(SyncRun $completed, array $productIds, string $column, array $current): int
+    {
+        $different = 0;
 
         foreach (array_chunk($productIds, self::CHUNK) as $chunk) {
             $checked = SyncRunItem::withoutWorkspaceScope()
-                ->where('workspace_id', $configuration->workspace_id)
+                ->where('workspace_id', $completed->workspace_id)
                 ->where('sync_run_id', $completed->id)
                 ->whereIntegerInRaw('product_id', $chunk)
-                ->pluck('input_signature', 'product_id');
+                ->toBase()
+                ->pluck($column, 'product_id');
 
             foreach ($chunk as $productId) {
                 if (($checked[$productId] ?? null) === null || $checked[$productId] !== $current[$productId]) {
-                    $changed++;
+                    $different++;
                 }
             }
         }
 
-        return $changed;
+        return $different;
     }
 
     private function lastRun(SyncConfiguration $configuration, ?SyncRunStatus $status = null): ?SyncRun

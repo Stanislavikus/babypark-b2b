@@ -27,6 +27,7 @@ final class ChannelCorrectionChange extends Model
         'reason',
         'outcome_before',
         'lost_fields_before',
+        'checks_before',
         'undone_at',
         'undone_by_user_id',
     ];
@@ -37,6 +38,7 @@ final class ChannelCorrectionChange extends Model
             'field' => ChannelCorrectionField::class,
             'before' => 'array',
             'after' => 'array',
+            'checks_before' => 'array',
             'undone_at' => 'datetime',
         ];
     }
