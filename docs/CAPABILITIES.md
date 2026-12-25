@@ -77,7 +77,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | ID | Capability | State | Screen | Code | Data | Uses | Decision | Checked before adding |
 |---|---|---|---|---|---|---|---|---|
 | AI-001 | Keys, limits and costs of AI and data services | built | `ManageAi` | `Services/Ai`, `Services/Ai/Sdk`, `AiGateway` | `AiConnection`, `AiModel`, `AiPlatformSettings`, `AiWorkspaceSettings`, `AiUsageEntry` |  | [whose key](AI_AND_SEO.md#whose-key-who-uses-it-whose-budget-resolved-2026-12-23), ADR-057 |  |
-| AI-002 | Settings of a process with versions (platform, then shop) | built | `ManageNames`, `ManageKeywords`, `ManageVariantGroups` | `Services/Ai/Process` | `AiProcessVersion` | AI-001 | [AI and SEO](AI_AND_SEO.md), ADR-056 |  |
+| AI-002 | Settings of a process with versions (platform, then shop) | built | `ManageNames`, `ManageKeywords`, `ManageVariantGroups` | `Services/Ai/Process`, `ProcessSource` | `AiProcessVersion` | AI-001 | [AI and SEO](AI_AND_SEO.md), ADR-056, ADR-105 |  |
 | AI-003 | Product names; the only parser of a supplier name (preview) | preview | `ManageNames` | `Services/Ai/Names`, `NameParser` |  | AI-002, CAT-005, CAT-008, SRC-001 | [names](AI_AND_SEO.md#product-names-process), ADR-014, ADR-050, ADR-051 |  |
 | AI-004 | Keywords (demonstration data) | preview | `ManageKeywords` | `Services/Ai/Keywords` |  | AI-002 | [keywords](AI_AND_SEO.md#keywords-process-demonstration-data), ADR-055 |  |
 | AI-005 | AI proposals for types, categories, mappings and values | planned |  |  |  | AI-001 | [contract §16](PRODUCT_CHANNEL_SELECTION_REMOTE_CATALOGUE_CONTRACT.md#16-ai-governance-compatibility), ADR-024, ADR-025 |  |
