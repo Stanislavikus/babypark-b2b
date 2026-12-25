@@ -16,6 +16,7 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
 use App\Services\Ai\BuyerVoice\VoiceModel;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -125,6 +126,47 @@ final class BuyerVoiceTest extends AiTestCase
         $entry = AiUsageEntry::withoutWorkspaceScope()->sole();
         $this->assertSame([AiUsageOutcome::Timeout, '0.001000'], [$entry->outcome, (string) $entry->cost_usd]);
         $this->assertSame(BuyerVoiceState::Failed, $this->lookup(BuyerVoiceKind::Reviews)->state);
+    }
+
+    #[Test]
+    public function reviews_ordered_by_another_run_are_not_paid_for_twice(): void
+    {
+        $this->fakeServices();
+        $this->start();
+        $ready = Http::response(['status_code' => 20000, 'tasks' => [['status_code' => 20000, 'result' => [['items' => [
+            ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7],
+        ]]]]]]);
+        // The other run takes the lookup while this one is still reading the found product.
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
+        Http::fake([self::FOUND => function () use ($ready) {
+            BuyerVoiceLookup::withoutWorkspaceScope()->where('kind', BuyerVoiceKind::Reviews)->update(['state' => BuyerVoiceState::Reading, 'task_id' => 'other']);
+
+            return $ready;
+        }]);
+
+        $this->collector()->advance($this->workspace, 50, '1');
+
+        $lookup = $this->lookup(BuyerVoiceKind::Reviews);
+        $this->assertSame([BuyerVoiceState::Reading, 'other'], [$lookup->state, $lookup->task_id]);
+        Http::assertSentCount(1);
+    }
+
+    #[Test]
+    public function reviews_refused_by_the_limit_can_be_ordered_later(): void
+    {
+        $this->fakeServices();
+        $this->start();
+        try {
+            $this->collector()->advance($this->workspace, 50, '0.0031');
+            $this->fail('The limit must stop the request.');
+        } catch (AiCallFailed $failure) {
+            $this->assertSame(AiFailure::BudgetExceeded, $failure->reason);
+        }
+        $this->assertSame(BuyerVoiceState::Searching, $this->lookup(BuyerVoiceKind::Reviews)->state);
+
+        $this->collector()->advance($this->workspace, 50, '1');
+        $this->assertSame(BuyerVoiceState::Reading, $this->lookup(BuyerVoiceKind::Reviews)->state);
     }
 
     #[Test]

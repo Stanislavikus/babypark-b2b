@@ -8,6 +8,8 @@ enum BuyerVoiceState: string
     /** Saved before the paid request, so a request without an answer is never sent again by itself. */
     case Planned = 'planned';
     case Searching = 'searching';
+    /** Taken by one run right before it pays for the reviews, so another run does not pay for them too. */
+    case Ordering = 'ordering';
     case Reading = 'reading';
     case Done = 'done';
     /** The service has no product that surely is this model. */

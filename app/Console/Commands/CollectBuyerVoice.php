@@ -10,13 +10,13 @@ use App\Models\Workspace;
 use App\Services\Ai\AiBudgetGuard;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
+use App\Support\Workspace\WorkspaceContext;
 use Illuminate\Console\Command;
 
 /** Trial of the search for reviews and questions. Nothing is paid without `--confirm`; it changes no product. */
 final class CollectBuyerVoice extends Command
 {
     protected $signature = 'buyer-voice:collect
-        {--workspace= : the default workspace when empty}
         {--sku=* : products to take, the newest when empty}
         {--limit=20 : how many different models}
         {--countries=UA,DE}
@@ -24,13 +24,12 @@ final class CollectBuyerVoice extends Command
         {--max-usd=1 : limit for all runs together}
         {--confirm : send paid requests}';
 
-    protected $description = 'Search the internet for reviews and questions about models of a workspace';
+    protected $description = 'Search the internet for reviews and questions about models of the shop';
 
-    public function handle(BuyerVoiceCollector $collector, AiBudgetGuard $budget): int
+    public function handle(BuyerVoiceCollector $collector, AiBudgetGuard $budget, WorkspaceContext $context): int
     {
-        $workspace = Workspace::query()
-            ->when($this->option('workspace'), static fn ($query, $id) => $query->whereKey($id), static fn ($query) => $query->where('is_default', true))
-            ->firstOrFail();
+        // Products are read in the current workspace only (GAP-004), so another one cannot be chosen here.
+        $workspace = $context->current();
         $countries = array_values(array_unique(array_filter(explode(',', strtoupper((string) $this->option('countries'))))));
         $limit = (string) $this->option('max-usd');
         $reviews = min(500, max(10, (int) $this->option('reviews')));

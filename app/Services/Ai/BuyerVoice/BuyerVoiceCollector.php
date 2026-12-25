@@ -124,10 +124,14 @@ final class BuyerVoiceCollector
         }
         foreach ($found as $lookups) {
             foreach (array_chunk($lookups, self::BATCH) as $chunk) {
-                $this->send($workspace, DataEndpoint::ShoppingReviews, $chunk, BuyerVoiceState::Reading, self::units($reviews), $limitUsd, static fn (BuyerVoiceLookup $lookup): array => [
-                    'gid' => $lookup->found_id,
-                    'depth' => self::units($reviews) * 10,
-                ]);
+                // Taken only now, so a refusal leaves no other portion taken and forgotten.
+                $chunk = array_values(array_filter($chunk, $this->claim(...)));
+                if ($chunk !== []) {
+                    $this->send($workspace, DataEndpoint::ShoppingReviews, $chunk, BuyerVoiceState::Reading, self::units($reviews), $limitUsd, static fn (BuyerVoiceLookup $lookup): array => [
+                        'gid' => $lookup->found_id,
+                        'depth' => self::units($reviews) * 10,
+                    ]);
+                }
             }
         }
 
@@ -228,10 +232,20 @@ final class BuyerVoiceCollector
 
     private function postpone(BuyerVoiceLookup $lookup): void
     {
-        if ($lookup->state === BuyerVoiceState::Planned) {
-            $lookup->delete();
-        }
-        // A found product stays in the search state: its prepared answer is free to read again.
+        // A found product goes back to the search state: its prepared answer is free to read again.
+        $lookup->state === BuyerVoiceState::Planned
+            ? $lookup->delete()
+            : $lookup->update(['state' => BuyerVoiceState::Searching]);
+    }
+
+    /** Only one of several runs gets the lookup. */
+    private function claim(BuyerVoiceLookup $lookup): bool
+    {
+        $isClaimed = BuyerVoiceLookup::withoutWorkspaceScope()->whereKey($lookup->id)->where('state', BuyerVoiceState::Searching)
+            ->update(['state' => BuyerVoiceState::Ordering]) === 1;
+        $lookup->refresh();
+
+        return $isClaimed;
     }
 
     /** @return bool whether reviews of the found product are to be read */
@@ -245,6 +259,7 @@ final class BuyerVoiceCollector
         $lookup->fill(['found_id' => $product['id'] ?? null, 'found_title' => $product['title'] ?? null, 'found_reviews' => $product['reviews'] ?? null]);
 
         if (($product['reviews'] ?? 0) > 0) {
+            // Saves only what was found: the state may already belong to another run.
             $lookup->save();
 
             return true;
