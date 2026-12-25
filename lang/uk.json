@@ -1552,8 +1552,6 @@
     "product_channels.deleted_in_magento.actions.unlink.notification": "Від’єднано зв’язків: :count. Подія записана в журналі синхронізації.",
     "products.filters.deleted_in_magento": "Видалено в Magento",
     "sync.preview.findings.missing_category_mapping": "У Magento немає відповідної категорії. Створіть її в Magento й оновіть структуру.",
-    "sync.preview.findings.default_set_requires_stroller_color": "Для набору «:set» потрібен колір колясок. Заповніть колір у варіанті товару.",
-    "sync.preview.findings.default_set_requires_stroller_color_change_set": "Набір Default вимагає атрибут кольору колясок. Змініть набір у Magento.",
     "sync.preview.findings.unknown_attribute_set": "невідомий",
     "sync.preview.findings.invalid_category_mapping": "У зіставленні категорії вказано некоректний ID категорії Adobe Commerce",
     "sync_preview.remediation.category_mapping": "Зіставлення категорій",

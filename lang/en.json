@@ -1425,8 +1425,6 @@
     "product_channels.workbench.new_products.submit": "Save",
     "product_channels.workbench.new_products.saved": "The rule for new products is saved",
     "sync.preview.findings.missing_category_mapping": "Category mapping is missing",
-    "sync.preview.findings.default_set_requires_stroller_color": "Attribute set “:set” requires stroller color. Fill in the color on the product variant.",
-    "sync.preview.findings.default_set_requires_stroller_color_change_set": "The Default attribute set requires stroller color. Change the attribute set in Magento.",
     "sync.preview.findings.unknown_attribute_set": "unknown",
     "sync.preview.findings.invalid_category_mapping": "Category mapping has an invalid Adobe Commerce category ID",
     "sync_preview.remediation.category_mapping": "Category mapping",
