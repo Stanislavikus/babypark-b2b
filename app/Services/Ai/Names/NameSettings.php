@@ -111,6 +111,8 @@ final readonly class NameSettings implements ProcessSettings
             'required' => ['type', 'brand', 'model'],
             'keep_manual' => true,
             'trust_color_field' => false,
+            // New products of a source created after this moment are filled by the dictionary; empty = never.
+            'prepare_since' => '',
             'types' => [],
             'values' => [],
             'colors' => array_map(static fn (array $row): array => ['id' => $row[0], 'words' => $words($row), 'also' => '', 'base' => $row[5] ?? ''], self::COLORS),
@@ -136,6 +138,7 @@ final readonly class NameSettings implements ProcessSettings
             'required' => array_values(array_diff(self::blocks($input['required']), [AiNameBlock::Extra->value])),
             'keep_manual' => (bool) $input['keep_manual'],
             'trust_color_field' => (bool) $input['trust_color_field'],
+            'prepare_since' => self::moment($input['prepare_since']),
             'types' => $types,
             'values' => self::dictionary('values', $input['values']),
             'colors' => self::dictionary('colors', $input['colors']),
@@ -177,7 +180,7 @@ final readonly class NameSettings implements ProcessSettings
     /**
      * The found word is kept as a spelling too, so the shown name can be changed without losing recognition.
      *
-     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, note: string, base: string, kind: string, field: string}
+     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, note: string, base: string, kind: string, field: string, category: int|null}
      */
     public static function newWord(string $word = ''): array
     {
@@ -191,6 +194,7 @@ final readonly class NameSettings implements ProcessSettings
             'base' => '',
             'kind' => AiNameWordKind::Translate->value,
             'field' => '',
+            'category' => null,
         ];
     }
 
@@ -273,6 +277,9 @@ final readonly class NameSettings implements ProcessSettings
                 }
                 $result[$id]['without_model'] = (bool) ($row['without_model'] ?? false);
                 $result[$id]['note'] = self::text($row['note'] ?? '', self::VARIANTS_LENGTH);
+                // A category of the shop itself; whose it is gets checked when it is used.
+                $category = filter_var($row['category'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $result[$id]['category'] = $category === false ? null : $category;
             } elseif ($dictionary === 'values') {
                 $result[$id]['kind'] = (AiNameWordKind::tryFrom(is_string($row['kind'] ?? null) ? $row['kind'] : '') ?? AiNameWordKind::Translate)->value;
                 $field = is_string($row['field'] ?? null) ? $row['field'] : '';
@@ -290,6 +297,11 @@ final readonly class NameSettings implements ProcessSettings
         }
 
         return array_values($result);
+    }
+
+    private static function moment(mixed $value): string
+    {
+        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/', $value) === 1 && strtotime($value) !== false ? $value : '';
     }
 
     private static function text(mixed $text, int $length = self::WORD_LENGTH): string

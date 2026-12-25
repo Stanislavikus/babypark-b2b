@@ -7,6 +7,7 @@ use App\Enums\SourceSyncCursorState;
 use App\Jobs\Sources\OdooReadJob;
 use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
@@ -382,6 +383,7 @@ final class OdooAmend1SupplementTest extends TestCase
             app(OdooCategoryReader::class),
             app(OdooAutoIntakeService::class),
             app(OdooBrandMappingService::class),
+            app(ProductPreparationService::class),
         );
 
         $this->assertSame([], $this->odooTransport->recorded);

@@ -133,7 +133,20 @@ A name is composed from product fields by a rule. No AI and no request is involv
   the same in several languages. It is only a check against the declared language and moves no text.
 - `NameCatalog` reads the shop's own products, at most 500 newest at once. Examples are in `resources/ai/demo/names.json`.
 
-### Before names are written (not built, needs the owner's separate approval)
+### Filling of new products (switched off)
+
+`ProductPreparationService` runs after every reading of a source and fills drafts created after the shop switched it on
+(`prepare_since` of the names settings). It uses the version in force, never a draft.
+
+- **Category:** a row of the types dictionary names a category of the shop. It is filled only when it is empty.
+- **Brand:** an active brand of the shop found in the supplier name, only when it is empty.
+- **Name:** every language that can be composed, when the only remarks say where a part came from (`brand_from_name`,
+  `model_from_name`, `color_unconfirmed`, `color_field_differs`). Any other remark leaves the name to a person.
+- `product_preparations` keeps the values before and after. A field in it is never filled again, also after an undo.
+- A name the source gave is stored as `import`; only a name typed by a person at the intake is `manual`.
+- `php artisan products:prepare {ids}` shows what would be filled, `--apply=<user>` writes, `--undo=<user>` takes it back.
+
+### Before names of other products are written (not built, needs the owner's separate approval)
 
 - The write repeats the check under a row lock: the original text, the settings version and the value of the language must
   be the ones the person saw. A stale proposal is refused, so it never overwrites the change of another person.
