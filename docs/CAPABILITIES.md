@@ -28,6 +28,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | AI-004, ADR-052, ADR-053, ADR-054 | Keywords work on demonstration data, no SEO text is generated | Real keyword data, then descriptions, each after the owner's permission | Paid requests |
 | ADR-048, ADR-049, ADR-059 | The order of settings and the choice of operations are approved | The owner accepts the mock-ups | Building these settings |
 | ADR-099 | Completeness of data and for SEO stand side by side in the table of a channel | The owner decides on the number of reviews and its source | Reviews inside a percent of completeness |
+| AI-006, ADR-100, ADR-101 | A console command searches for reviews and questions about models, by country, inside a limit | A trial on 20 models in Ukraine and Germany, then the owner sees how much is found | Showing outside reviews or generated answers to buyers |
 | ADR-016, ADR-019 | Units of numbers and the archive of originals are not built | Approved, no date set | Another solution for the same need |
 
 ## Catalogue
@@ -80,6 +81,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | AI-003 | Product names; the only parser of a supplier name (preview) | preview | `ManageNames` | `Services/Ai/Names`, `NameParser` |  | AI-002, CAT-005, CAT-008, SRC-001 | [names](AI_AND_SEO.md#product-names-process), ADR-014, ADR-050, ADR-051 |  |
 | AI-004 | Keywords (demonstration data) | preview | `ManageKeywords` | `Services/Ai/Keywords` |  | AI-002 | [keywords](AI_AND_SEO.md#keywords-process-demonstration-data), ADR-055 |  |
 | AI-005 | AI proposals for types, categories, mappings and values | planned |  |  |  | AI-001 | [contract §16](PRODUCT_CHANNEL_SELECTION_REMOTE_CATALOGUE_CONTRACT.md#16-ai-governance-compatibility), ADR-024, ADR-025 |  |
+| AI-006 | Reviews and questions of buyers from the internet, once per model and country, with sources (trial) | preview |  | `Services/Ai/BuyerVoice`, `CollectBuyerVoice` | `BuyerVoiceLookup`, `BuyerVoiceRecord` | AI-001, AI-003 | [reviews and questions](AI_AND_SEO.md#reviews-and-questions-of-buyers), ADR-100, ADR-101 | AI-004 keeps phrases and demand, not texts of people with a source; CAT-005 keeps one value per product, not many records per model |
 
 ## Sales in the B2B cabinet
 

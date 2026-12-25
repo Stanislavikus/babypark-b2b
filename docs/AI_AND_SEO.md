@@ -11,6 +11,7 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
 | Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
 | Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Not built: field definitions and transfer |
+| Search for reviews and questions of buyers | Platform | Console command, no screen yet | Trial: products and channels are not changed |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
 
@@ -20,7 +21,10 @@ Technical storefront SEO, Amasty included, is a separate Magento project. The pl
 
 ## AI core
 
-- Entry point: `App\Services\Ai\AiGateway::run()`. Nothing else sends a paid request.
+- Entry point: `App\Services\Ai\AiGateway`: `run()` for models, `data()` for search data services. Nothing else sends a paid
+  request. Reading an answer the service has already prepared is free and goes through `DataTransport::result()`.
+- Prices of data requests are in `config/ai_gateway.php` (`data_requests`). A `DataCall` may also carry a limit for all
+  spending on one kind of work, checked under the same lock.
 - `App\Services\Ai\Sdk` is the only namespace that imports `Laravel\Ai`, so the SDK can be replaced in one place.
 - The core knows nothing about clients, sources, channels or industries. A test enforces both rules.
 - Keys are stored encrypted once, in the connection of their owner, and are never copied to a workspace or read from `.env`.
@@ -149,3 +153,27 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - `shops_of_other_trades_need_only_settings` (laptop, table, cream) is the acceptance test of this process and must stay.
 - Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
 - Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.
+
+## Reviews and questions of buyers
+
+Owner decisions of 2026-12-25 (ADR-100, ADR-101). Built is only the search: `php artisan buyer-voice:collect`.
+
+- **Once per model.** A lookup belongs to brand, model and country, so cards of one model in several colours share it, and
+  every language uses the same material. The model is read by `NameParser`. A model that was asked is not paid for again.
+- **The right model.** A found product counts only when its title holds the brand and the whole model as separate words. When
+  nothing matches, the state is "not found", never the nearest product.
+- **Two sources.** Full reviews come from Google Shopping (DataForSEO, by `gid`). Google questions ("People also ask") come from
+  Serper, only the question is kept. Fragments of search results are not reviews and are never counted as such.
+- **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the link and the name of the source are
+  saved, names of reviewers are not.
+- **Countries.** World brands are also searched in other countries. Texts keep their language; a translation is made later.
+- **Steps.** The first run sends searches, later runs pick up prepared answers. Without `--confirm` nothing is sent. `--max-usd`
+  limits all runs together. A request without an answer is not repeated by itself.
+
+Rules for what comes next:
+
+- The summary needs at least 5 reviews; every statement leads to its quotes and sources and is marked as made by AI.
+- Outside reviews never enter the shop's rating, `AggregateRating` markup or the Merchant Center feed: Google forbids it.
+- A question is published only with an answer from confirmed product data. A question without one becomes a missing
+  characteristic of the card. Fewer good questions are better than a full list.
+- Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
