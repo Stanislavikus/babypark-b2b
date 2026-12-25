@@ -24,7 +24,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\On;
 
-/** Corrections of many products at once, their history and the way back (ADR-101). */
+/** Corrections of many products at once, their history and the way back (ADR-103). */
 trait ManagesChannelCorrections
 {
     private const int CORRECTIONS_SHOWN = 30;
@@ -320,7 +320,7 @@ trait ManagesChannelCorrections
         ]);
     }
 
-    /** Changed products are checked at once, the others keep their answer (ADR-102). */
+    /** Changed products are checked at once, the others keep their answer (ADR-104). */
     private function refreshChannelAfterChange(User $user): void
     {
         $this->refreshChannelState($user);

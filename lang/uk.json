@@ -1742,6 +1742,7 @@
     "ai.usage.result": "Результат",
     "ai.usage.empty": "Запитів ще не було.",
     "ai.task.connection_check": "Пробний запит",
+    "ai.task.buyer_voice": "Відгуки та питання покупців",
     "ai.notifications.saved": "Збережено",
     "ai.notifications.connected": "Підключення збережено. Тепер задайте ціну й увімкніть модель.",
     "ai.notifications.key_replaced": "Новий ключ перевірено і збережено",

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** One change of many products of a channel that can be looked at and taken back (ADR-101). */
+/** One change of many products of a channel that can be looked at and taken back (ADR-103). */
 final class ChannelCorrection extends Model
 {
     use BelongsToWorkspace;

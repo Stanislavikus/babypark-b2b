@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * A check of changed products is still a complete check: every product of the channel has an answer in it (ADR-102).
+ * A check of changed products is still a complete check: every product of the channel has an answer in it (ADR-104).
  * The answer of a product that did not change is taken from the last check instead of being worked out again.
  */
 final class SyncPreviewResultReuseService

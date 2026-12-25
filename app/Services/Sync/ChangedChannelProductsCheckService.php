@@ -18,7 +18,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Starts a readiness check when products of a channel have changed since the last one (ADR-102).
+ * Starts a readiness check when products of a channel have changed since the last one (ADR-104).
  * It checks the changed products only, asks no paid service and transfers nothing.
  */
 final class ChangedChannelProductsCheckService

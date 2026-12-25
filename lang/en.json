@@ -1581,6 +1581,7 @@
     "ai.usage.result": "Result",
     "ai.usage.empty": "No requests yet.",
     "ai.task.connection_check": "Test request",
+    "ai.task.buyer_voice": "Reviews and questions of buyers",
     "ai.notifications.saved": "Saved",
     "ai.notifications.connected": "Connection saved. Now set a price and turn on a model.",
     "ai.notifications.key_replaced": "The new key was checked and saved",

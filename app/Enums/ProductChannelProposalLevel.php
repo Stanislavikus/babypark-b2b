@@ -2,7 +2,7 @@
 
 namespace App\Enums;
 
-/** How sure the platform is of a proposal. The platform decides it, a person never sets it up (ADR-101). */
+/** How sure the platform is of a proposal. The platform decides it, a person never sets it up (ADR-103). */
 enum ProductChannelProposalLevel: string
 {
     /** An approved rule gives one answer and nothing contradicts it. */

@@ -34,7 +34,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * What a mass correction changed in a channel, and how to take it back (ADR-101).
+ * What a mass correction changed in a channel, and how to take it back (ADR-103).
  * It compares the decisions before and after the writing, so it holds what really changed whoever wrote it.
  * A value that somebody changed later is never overwritten by an undo.
  */

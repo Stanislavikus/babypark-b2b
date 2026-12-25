@@ -18,7 +18,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 
 /**
- * Says whether anything a readiness check reads about a product has changed since the last check (ADR-102).
+ * Says whether anything a readiness check reads about a product has changed since the last check (ADR-104).
  * It reads only the number and the last change of the rows of a product, never their values. A deleted row changes the number.
  */
 final class ProductCheckSignatureService

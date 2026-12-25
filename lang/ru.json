@@ -1562,6 +1562,7 @@
     "ai.usage.result": "Результат",
     "ai.usage.empty": "Запросов ещё не было.",
     "ai.task.connection_check": "Пробный запрос",
+    "ai.task.buyer_voice": "Отзывы и вопросы покупателей",
     "ai.notifications.saved": "Сохранено",
     "ai.notifications.connected": "Подключение сохранено. Теперь задайте цену и включите модель.",
     "ai.notifications.key_replaced": "Новый ключ проверен и сохранён",

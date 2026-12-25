@@ -62,6 +62,28 @@ return [
         'gpt-6.2-sol' => ['2', '10'],
     ],
 
+    /*
+    | Requests to search data services with the price of one unit in USD, standard queue. Checked 2026-12-25:
+    | dataforseo.com/pricing/merchant/google-shopping-api. The Serper price depends on the credits bought: the highest
+    | is taken, so the estimate is never too low.
+    */
+    'data_requests' => [
+        'shopping_search' => [
+            'url' => 'https://api.dataforseo.com/v3/merchant/google/products/task_post',
+            'result_url' => 'https://api.dataforseo.com/v3/merchant/google/products/task_get/advanced',
+            'price_usd' => '0.001',
+        ],
+        'shopping_reviews' => [
+            'url' => 'https://api.dataforseo.com/v3/merchant/google/reviews/task_post',
+            'result_url' => 'https://api.dataforseo.com/v3/merchant/google/reviews/task_get/advanced',
+            'price_usd' => '0.00075',
+        ],
+        'web_search' => [
+            'url' => 'https://google.serper.dev/search',
+            'price_usd' => '0.001',
+        ],
+    ],
+
     'limits' => [
         // Some models charge several times more above 100k input tokens; one product never needs that much.
         'max_input_tokens' => 50_000,
