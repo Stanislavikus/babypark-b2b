@@ -18,7 +18,7 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     use InteractsWithQueue;
     use Queueable;
 
-    /** About three hours with the growing pauses below. */
+    /** About three hours of waiting for the search service, with the growing pauses below. */
     private const MAX_RUNS = 40;
 
     /** A paid request is never repeated by the queue itself. */
@@ -34,9 +34,12 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     public function handle(BuyerVoiceWork $work): void
     {
         $workspace = Workspace::query()->find($this->workspaceId);
-        $waiting = $workspace === null ? [] : $work->advance($workspace, $this->productIds);
+        ['waiting' => $waiting, 'has_more' => $hasMore] = $workspace === null ? ['waiting' => [], 'has_more' => false] : $work->advance($workspace, $this->productIds);
 
-        if ($waiting !== [] && $this->run >= self::MAX_RUNS) {
+        if ($hasMore) {
+            // To the end of the queue: work of other people that came in the meantime goes first.
+            self::dispatch($this->workspaceId, $waiting, $this->run);
+        } elseif ($waiting !== [] && $this->run >= self::MAX_RUNS) {
             $work->giveUp($workspace, $waiting, AiFailure::Overloaded);
         } elseif ($waiting !== []) {
             self::dispatch($this->workspaceId, $waiting, $this->run + 1)->delay(min(300, 20 * $this->run));
