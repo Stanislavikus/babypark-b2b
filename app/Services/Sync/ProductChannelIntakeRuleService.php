@@ -183,7 +183,7 @@ final class ProductChannelIntakeRuleService
         }
 
         try {
-            return $this->runStarter->startPreview($actor, $workspace, (string) $account->id) === AdobeProductsExportRunStartResult::Started;
+            return $this->runStarter->startPreview($actor, $workspace, (string) $account->id, onlyChanged: true) === AdobeProductsExportRunStartResult::Started;
         } catch (AuthorizationException) {
             return false;
         }

@@ -7,7 +7,11 @@ use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncLiveMerchantLifecycleState;
 use App\Enums\SyncPreviewMerchantPageState;
 use App\Enums\SyncPreviewOutcome;
+use App\Enums\SyncRunMode;
+use App\Enums\SyncRunStatus;
+use App\Enums\SyncSemanticOperation;
 use App\Models\SyncConfigurationProductSelection;
+use App\Models\SyncRun;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\Sync\ProductChannel\ProductChannelWorkbenchReadModel;
@@ -42,7 +46,12 @@ final class ProductChannelWorkbenchReadService
 
         $configurationId = $previewRead?->configurationId ?? $liveRead?->configurationId;
 
-        $counts = $this->channelOutcomeCounts($workspace, $configurationId, $previewRead?->displayedRunId);
+        // While a check runs, and after a failed one, the table keeps the answers of the last completed check.
+        $displayedRunId = $previewRead?->pageState === SyncPreviewMerchantPageState::Completed
+            ? $previewRead->displayedRunId
+            : $this->lastCompletedRunId($workspace, $configurationId);
+
+        $counts = $this->channelOutcomeCounts($workspace, $configurationId, $displayedRunId);
 
         $previewPageState = $previewRead?->pageState ?? SyncPreviewMerchantPageState::ConfigurationAbsent;
         $previewConfigurationChangedSinceRun = $previewRead?->configurationChangedSinceRun ?? false;
@@ -96,7 +105,7 @@ final class ProductChannelWorkbenchReadService
             panelState: $panelState,
             previewPageState: $previewPageState,
             pollActive: $pollActive,
-            displayedRunId: $previewRead?->displayedRunId,
+            displayedRunId: $displayedRunId,
             configurationId: $configurationId,
             configurationChangedSinceRun: $previewConfigurationChangedSinceRun,
             hasChannelProductsWithoutRunItem: $hasChannelProductsWithoutRunItem,
@@ -120,6 +129,19 @@ final class ProductChannelWorkbenchReadService
             transferableCount: $counts['ready'] + $counts['warning'],
             transferInactiveCount: 0,
         );
+    }
+
+    private function lastCompletedRunId(Workspace $workspace, ?string $configurationId): ?string
+    {
+        return $configurationId === null ? null : SyncRun::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)
+            ->where('sync_configuration_id', $configurationId)
+            ->where('mode', SyncRunMode::Preview)
+            ->where('semantic_operation', SyncSemanticOperation::Export)
+            ->where('status', SyncRunStatus::Completed)
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->value('id');
     }
 
     /**

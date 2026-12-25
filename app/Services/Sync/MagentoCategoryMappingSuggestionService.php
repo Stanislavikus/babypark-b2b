@@ -29,6 +29,7 @@ final class MagentoCategoryMappingSuggestionService
      *     external_category_id: ?string,
      *     name_score: ?float,
      *     is_green: bool,
+     *     is_exact: bool,
      *     adobe_product_attribute_set_id: ?string,
      *     predominant_count: int,
      *     predominant_total: int,
@@ -58,6 +59,7 @@ final class MagentoCategoryMappingSuggestionService
             $bestExternalId = null;
             $bestScore = 0.0;
             $bestParentScore = 0.0;
+            $bestIsExact = false;
             $isAmbiguous = false;
 
             foreach ($magentoCategories as $externalId => $magentoCategory) {
@@ -83,6 +85,9 @@ final class MagentoCategoryMappingSuggestionService
                     $bestScore = $score;
                     $bestParentScore = $parentScore;
                     $bestExternalId = (string) $externalId;
+                    // The same name under the same parent, or a category without a parent on the first level of the store.
+                    $bestIsExact = $this->nameMatchScorer->score((string) $category->name, null, $leaf, null) === 1.0
+                        && ($parentScore === 1.0 || (! is_string($parentName) && $magentoCategory->level <= 2));
                     $isAmbiguous = false;
                 } elseif ($comparison === 0 && $bestExternalId !== null) {
                     $isAmbiguous = true;
@@ -99,6 +104,7 @@ final class MagentoCategoryMappingSuggestionService
                 'name_score' => $bestScore > 0 ? $bestScore : null,
                 // Two categories that match equally well are a question for a person, not a suggestion.
                 'is_green' => ! $isAmbiguous && $bestScore >= $this->nameMatchScorer->greenThreshold(),
+                'is_exact' => ! $isAmbiguous && $bestIsExact,
                 'adobe_product_attribute_set_id' => $predominant['set_id'] ?? null,
                 'predominant_count' => $predominant['count'] ?? 0,
                 'predominant_total' => $predominant['total'] ?? 0,

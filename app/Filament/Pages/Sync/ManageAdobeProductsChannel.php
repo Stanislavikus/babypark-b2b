@@ -9,6 +9,7 @@ use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
 use App\Filament\Pages\Sync\Concerns\ManagesAdobeChannelProductClassificationWorkbench;
+use App\Filament\Pages\Sync\Concerns\ManagesChannelCorrections;
 use App\Filament\Pages\Sync\Concerns\ManagesChannelProductProblems;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ProductResource;
@@ -78,6 +79,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
     use InteractsWithActions;
     use InteractsWithTable;
     use ManagesAdobeChannelProductClassificationWorkbench;
+    use ManagesChannelCorrections;
     use ManagesChannelProductProblems;
     use RequiresFreshWorkspaceSyncDataSetupLandingPermission;
     use ResolvesMagentoWorkbenchTabAccess;
@@ -339,13 +341,13 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         if (! $workbench->canTransfer) {
             $reason = ProductChannelTransferDisabledReason::tryFrom((string) $workbench->transferDisabledReason?->value);
+            $this->refreshChannelState($user); // the page may have been open for long, the reason is the one of now
 
             Notification::make()
                 ->warning()
                 ->title($this->transferBlockedNotificationMessage($reason))
                 ->body($this->transferDisabledTooltip())
                 ->send();
-            $this->refreshChannelState($user);
 
             return;
         }
@@ -472,7 +474,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 ViewColumn::make('magento_attribute_set_classification')
                     ->label(__('product_channels.workbench.columns.magento_attribute_set'))
@@ -480,7 +482,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->viewData(fn (Product $record): array => [
                         'presentation' => $this->classificationPresentationForProduct((string) $record->id),
                     ])
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('data_state')
                     ->label(__('products.columns.data_state'))
@@ -495,7 +497,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                         ? null
                         : __('product_channels.workbench.problems.attributes', ['filled' => $state->attributesFilled, 'total' => $state->attributesTotal]))
                     ->placeholder('—')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('seo_state')
                     ->label(__('product_channels.workbench.problems.completeness.seo_column'))
@@ -509,7 +511,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     })
                     ->tooltip(fn (Product $record): ?string => $this->seoTooltip($record))
                     ->placeholder('—')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('problem_details')
                     ->label(fn (): string => ($this->openProblem()['kind'] ?? null) === ProductChannelProblemKind::Characteristic->value
@@ -524,24 +526,27 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->visible(fn (): bool => $this->showsProblemDetails()),
                 TextColumn::make('problem_current')
                     ->label(__('product_channels.workbench.problems.columns.current'))
-                    ->state(fn (Product $record): string => $this->currentValueLabel($record))
+                    ->state(fn (Product $record): array => $this->currentValueLabels($record))
+                    ->listWithLineBreaks()
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('problem_proposed')
                     ->label(__('product_channels.workbench.problems.columns.proposed'))
-                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->proposedLabel)
+                    ->state(fn (Product $record): array => $this->comparedLines($record, 'proposedLabel'))
+                    ->listWithLineBreaks()
                     ->weight('medium')
                     ->placeholder(__('product_channels.workbench.problems.no_proposal'))
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('problem_reason')
                     ->label(__('product_channels.workbench.problems.columns.reason'))
-                    ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->reason)
+                    ->state(fn (Product $record): array => array_values(array_unique(array_column($this->comparedProposals($record), 'reason'))))
+                    ->listWithLineBreaks()
                     ->placeholder('—')
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
+                    ->visible(fn (): bool => $this->comparesValues()),
                 TextColumn::make('preview_outcome')
                     ->label(__('product_channels.workbench.readiness.columns.readiness'))
                     ->badge()
@@ -577,7 +582,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->badge()
                     ->sortable()
                     ->color(fn (mixed $state): string => $state ? 'success' : 'gray')
-                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->visible(fn (): bool => ! $this->isProblemView() && ! $this->comparesValues())
                     ->toggleable(),
                 TextColumn::make('is_active')
                     ->label(__('product_channels.columns.status'))
@@ -641,6 +646,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             ->recordAction('openProduct')
             ->bulkActions([
                 $this->acceptSelectedProposalsAction(),
+                $this->rejectSelectedProposalsAction(),
                 BulkAction::make('transferSelectedToMagentoBulk')
                     ->label(__('product_channels.workbench.transfer.selected.action'))
                     ->icon('heroicon-o-paper-airplane')
@@ -1490,7 +1496,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
             $normalizedIds,
         );
 
-        $this->refreshChannelState($user);
+        $this->refreshChannelAfterChange($user);
 
         Notification::make()
             ->success()

@@ -133,24 +133,22 @@
         'count' => $group['count'],
       ], $problemGroups);
 
-      if ($productsWithProposals > 0) {
-        array_unshift($problems, [
-          'id' => 'figure-proposals',
-          'click' => "setProblemFilter('proposals')",
-          'active' => $problemFilter === 'proposals',
-          'light' => null,
-          'title' => null,
-          'label' => \Illuminate\Support\Str::ucfirst(__('product_channels.workbench.problems.has_proposal')),
-          'count' => $productsWithProposals,
-        ]);
-      }
+      $levels = array_sum($correctionLevels) === 0 ? [] : array_map(fn (string $level, string $light): array => [
+        'id' => 'level-'.$level,
+        'click' => 'setProblemFilter('.\Illuminate\Support\Js::from('level:'.$level).')',
+        'active' => $problemFilter === 'level:'.$level,
+        'light' => $light,
+        'title' => __('product_channels.workbench.corrections.levels.'.$level.'_hint'),
+        'label' => __('product_channels.workbench.corrections.levels.'.$level),
+        'count' => $correctionLevels[$level] ?? 0,
+      ], ['exact', 'confirm', 'individual'], ['bg-success-500', 'bg-warning-500', 'bg-danger-500']);
     @endphp
-    {{-- Two questions, two rows: in what state the products are, and what is wrong with them. --}}
-    @foreach (['statuses' => $figures, 'problems' => $problems] as $row => $items)
+    {{-- One question, one row: in what state the products are, what is wrong with them, and what the platform can correct. --}}
+    @foreach (['statuses' => $figures, 'problems' => $problems, 'corrections' => $levels] as $row => $items)
       @continue($items === [])
       <div data-testid="product-channel-row-{{ $row }}">
         <p class="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('product_channels.workbench.problems.rows.'.$row) }}</p>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           @foreach ($items as $figure)
             <button
               type="button"
@@ -177,12 +175,42 @@
               @endif
             </button>
           @endforeach
+          @if ($row === 'corrections' && $this->fixExactAction->isVisible())
+            {{ $this->fixExactAction }}
+          @endif
         </div>
       </div>
     @endforeach
   @endif
 
-  @if ($awaitingCheckCount > 0)
+  @if ($selectedProductCount > 0 && ($lastCorrection !== null || $this->corrections()->isNotEmpty()))
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-gray-200 pt-3 text-sm text-gray-700 dark:border-white/10 dark:text-gray-200" data-testid="product-channel-last-correction">
+      @if ($lastCorrection !== null)
+        <span>{{ $lastCorrection['text'] }} <span class="text-xs text-gray-500 dark:text-gray-400">{{ $lastCorrection['time'] }}</span></span>
+        @if (! $lastCorrection['checked'])
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{ __('product_channels.workbench.corrections.check_pending') }}</span>
+        @else
+          <span class="text-xs text-gray-600 dark:text-gray-300">{{ __('product_channels.workbench.corrections.after_check', ['ready' => $lastCorrection['ready']]) }}</span>
+          @if ($lastCorrection['worse'] > 0)
+            <x-filament::badge color="danger">{{ __('product_channels.workbench.corrections.worse', ['count' => $lastCorrection['worse']]) }}</x-filament::badge>
+          @endif
+        @endif
+        <x-filament::link tag="button" size="sm" wire:click="showCorrection('{{ $lastCorrection['id'] }}')">{{ __('product_channels.workbench.corrections.view') }}</x-filament::link>
+        @if ($canManageSelection)
+          <x-filament::link
+            tag="button"
+            size="sm"
+            color="gray"
+            wire:click="undoCorrection('{{ $lastCorrection['id'] }}')"
+            wire:confirm="{{ __('product_channels.workbench.corrections.undo_confirm') }}"
+          >{{ __('product_channels.workbench.corrections.undo') }}</x-filament::link>
+        @endif
+      @endif
+      <span class="ml-auto">{{ $this->correctionHistoryAction }}</span>
+    </div>
+  @endif
+
+  @if ($awaitingCheckCount > 0 && ! $readinessPollActive)
     <p class="text-xs text-gray-700 dark:text-gray-200" data-testid="product-channel-awaiting-check">
       {{ trans_choice('product_channels.workbench.problems.awaiting_check', $awaitingCheckCount, ['count' => $awaitingCheckCount]) }}
     </p>

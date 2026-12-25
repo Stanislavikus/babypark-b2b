@@ -23,6 +23,8 @@ class SyncRunItem extends Model
         'product_id',
         'outcome',
         'findings',
+        'input_signature',
+        'context_signature',
     ];
 
     protected function casts(): array

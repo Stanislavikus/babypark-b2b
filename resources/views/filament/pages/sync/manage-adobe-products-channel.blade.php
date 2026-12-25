@@ -142,6 +142,8 @@
     @if ($selectedProductCount > 0)
       @if (($open = $this->openProblem()) !== null)
         @include('filament.pages.sync.partials.product-channel-open-problem', ['open' => $open])
+      @elseif (($level = $this->openLevel()) !== null)
+        @include('filament.pages.sync.partials.product-channel-open-level', ['level' => $level])
       @endif
 
       {{ $this->table }}

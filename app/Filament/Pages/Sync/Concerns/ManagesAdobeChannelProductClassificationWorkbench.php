@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Sync\Concerns;
 
+use App\Enums\ChannelCorrectionKind;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductCategory;
 use App\Models\ConnectorAccount;
@@ -10,8 +11,10 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\AdobeProductClassificationMutationService;
 use App\Services\Sync\AdobeProductClassificationReadService;
+use App\Services\Sync\ChannelCorrectionHistoryService;
 use App\Support\Sync\AdobeProductEffectiveClassification;
 use App\Support\Sync\Exceptions\AdobeProductClassificationException;
+use Closure;
 use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -239,36 +242,9 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             return;
         }
 
-        $products = $this->normalizeBulkClassificationProducts($records, $workspace);
-        $mutation = app(AdobeProductClassificationMutationService::class);
-        $updated = 0;
-        $skipped = 0;
-
-        foreach ($products as $product) {
-            try {
-                $mutation->replaceProductCategoryOverrides(
-                    $user,
-                    $workspace,
-                    $account,
-                    $product,
-                    $externalCategoryIds,
-                );
-                $updated++;
-            } catch (AuthorizationException) {
-                Notification::make()
-                    ->warning()
-                    ->title(__('product_channels.workbench.bulk.unauthorized'))
-                    ->send();
-
-                return;
-            } catch (AdobeProductClassificationException) {
-                $skipped++;
-
-                continue;
-            }
-        }
-
-        $this->afterBulkClassificationMutation($user, $updated, $skipped);
+        $this->changeProducts($user, $workspace, $account, $records, static function (Product $product) use ($user, $workspace, $account, $externalCategoryIds): void {
+            app(AdobeProductClassificationMutationService::class)->replaceProductCategoryOverrides($user, $workspace, $account, $product, $externalCategoryIds);
+        });
     }
 
     /** @param  Collection<int, Product>  $records */
@@ -300,44 +276,13 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             return;
         }
 
-        $products = $this->normalizeBulkClassificationProducts($records, $workspace);
-        $mutation = app(AdobeProductClassificationMutationService::class);
-        $updated = 0;
-        $skipped = 0;
-
-        foreach ($products as $product) {
-            $classification = app(AdobeProductClassificationReadService::class)->resolve($account, $product);
-
-            if ($classification->hasTrustedRemoteSubject) {
-                $skipped++;
-
-                continue;
+        $this->changeProducts($user, $workspace, $account, $records, static function (Product $product) use ($user, $workspace, $account, $attributeSet): void {
+            if (app(AdobeProductClassificationReadService::class)->resolve($account, $product)->hasTrustedRemoteSubject) {
+                throw AdobeProductClassificationException::attributeSetUnavailable(); // the store does not change the set of a product it has
             }
 
-            try {
-                $mutation->setProductAttributeSetOverride(
-                    $user,
-                    $workspace,
-                    $account,
-                    $product,
-                    $attributeSet,
-                );
-                $updated++;
-            } catch (AuthorizationException) {
-                Notification::make()
-                    ->warning()
-                    ->title(__('product_channels.workbench.bulk.unauthorized'))
-                    ->send();
-
-                return;
-            } catch (AdobeProductClassificationException) {
-                $skipped++;
-
-                continue;
-            }
-        }
-
-        $this->afterBulkClassificationMutation($user, $updated, $skipped);
+            app(AdobeProductClassificationMutationService::class)->setProductAttributeSetOverride($user, $workspace, $account, $product, $attributeSet);
+        });
     }
 
     /** @param  Collection<int, Product>  $records */
@@ -352,35 +297,51 @@ trait ManagesAdobeChannelProductClassificationWorkbench
             ->where('id', $this->accountId)
             ->firstOrFail();
 
+        $this->changeProducts($user, $workspace, $account, $records, static function (Product $product) use ($user, $workspace, $account): void {
+            $mutation = app(AdobeProductClassificationMutationService::class);
+            $mutation->resetProductCategoryOverrides($user, $workspace, $account, $product);
+
+            if (! app(AdobeProductClassificationReadService::class)->resolve($account, $product->fresh())->hasTrustedRemoteSubject) {
+                $mutation->resetProductAttributeSetOverride($user, $workspace, $account, $product);
+            }
+        });
+    }
+
+    /**
+     * One choice of a person for many products, with a way back.
+     *
+     * @param  Collection<int, Product>  $records
+     * @param  Closure(Product): void  $write
+     */
+    private function changeProducts(User $user, Workspace $workspace, ConnectorAccount $account, Collection $records, Closure $write): void
+    {
         $products = $this->normalizeBulkClassificationProducts($records, $workspace);
-        $mutation = app(AdobeProductClassificationMutationService::class);
+        $history = app(ChannelCorrectionHistoryService::class);
         $updated = 0;
         $skipped = 0;
 
-        foreach ($products as $product) {
-            try {
-                $mutation->resetProductCategoryOverrides($user, $workspace, $account, $product);
+        try {
+            $correction = $history->begin($user, $workspace, $account, ChannelCorrectionKind::Chosen);
+        } catch (AuthorizationException) {
+            Notification::make()
+                ->warning()
+                ->title(__('product_channels.workbench.bulk.unauthorized'))
+                ->send();
 
-                $classification = app(AdobeProductClassificationReadService::class)->resolve($account, $product->fresh());
-
-                if (! $classification->hasTrustedRemoteSubject) {
-                    $mutation->resetProductAttributeSetOverride($user, $workspace, $account, $product);
-                }
-
-                $updated++;
-            } catch (AuthorizationException) {
-                Notification::make()
-                    ->warning()
-                    ->title(__('product_channels.workbench.bulk.unauthorized'))
-                    ->send();
-
-                return;
-            } catch (AdobeProductClassificationException) {
-                $skipped++;
-
-                continue;
-            }
+            return;
         }
+
+        $history->track($correction, array_map('intval', array_column($products, 'id')), [], function () use ($products, $write, &$updated, &$skipped): void {
+            foreach ($products as $product) {
+                try {
+                    $write($product);
+                    $updated++;
+                } catch (AdobeProductClassificationException) {
+                    $skipped++;
+                }
+            }
+        });
+        $history->finish($correction, $updated, $updated);
 
         $this->afterBulkClassificationMutation($user, $updated, $skipped);
     }
@@ -484,7 +445,7 @@ trait ManagesAdobeChannelProductClassificationWorkbench
         if ($updated > 0) {
             $this->resetPageClassificationPresentation();
             $this->resetPageWorklistPresentation();
-            $this->refreshChannelState($user);
+            $this->refreshChannelAfterChange($user);
         }
 
         $notification = Notification::make()->success();

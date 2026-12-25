@@ -24,10 +24,12 @@ final class AdobeProductsExportRunStarter
         private readonly SyncActiveRunReadQuery $activeRunReadQuery,
     ) {}
 
+    /** @param  bool  $onlyChanged  keep the answers of the last check for products that did not change since */
     public function startPreview(
         User $user,
         Workspace $workspace,
         string $connectorAccountId,
+        bool $onlyChanged = false,
     ): AdobeProductsExportRunStartResult {
         if (! $this->previewAuthorizationService->canAccess($user, $workspace)) {
             throw new AuthorizationException('This action is unauthorized.');
@@ -56,6 +58,7 @@ final class AdobeProductsExportRunStarter
                 $account,
                 $configuration->id,
                 SyncSemanticOperation::Export,
+                $onlyChanged,
             );
         } catch (AuthorizationException $authorizationException) {
             throw $authorizationException;

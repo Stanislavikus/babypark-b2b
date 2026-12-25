@@ -36,6 +36,7 @@ final class SyncPreviewAdmissionService
         ConnectorAccount $account,
         string $syncConfigurationId,
         SyncSemanticOperation $semanticOperation,
+        bool $onlyChanged = false,
     ): SyncRun {
         if (DB::transactionLevel() > 0 && ! app()->environment('testing')) {
             throw new \RuntimeException('Sync preview admission must not run inside a nested transaction.');
@@ -49,6 +50,7 @@ final class SyncPreviewAdmissionService
             $account,
             $syncConfigurationId,
             $semanticOperation,
+            $onlyChanged,
             &$run,
             &$admissionTiming,
         ): void {
@@ -118,6 +120,7 @@ final class SyncPreviewAdmissionService
                 'semantic_operation' => $semanticOperation,
                 'status' => SyncRunStatus::Queued,
                 'initiated_by_user_id' => $actor->id,
+                'only_changed' => $onlyChanged,
                 'configuration_snapshot' => $snapshot,
                 'queued_abandon_after' => now()->addSeconds($admissionTiming->queuedUndispatchedGraceSeconds),
             ]);
