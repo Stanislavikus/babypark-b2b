@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Catalog;
 
+use App\Enums\AttributeDataType;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Enums\ProductLifecycleStatus;
@@ -9,6 +10,7 @@ use App\Filament\Pages\Ai\ManageNames;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\DataSource;
+use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductPreparation;
@@ -204,6 +206,27 @@ final class ProductPreparationTest extends AiTestCase
 
         $this->prepare();
         $this->assertNull($this->productValue($product, 'model'));
+    }
+
+    #[Test]
+    public function a_value_the_field_refuses_does_not_stop_the_other_values(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        FieldDefinition::withoutWorkspaceScope()->where('code', 'style')->sole()->update(['data_type' => AttributeDataType::Number]);
+        $this->publish($this->settings([
+            'prepare_since' => now()->subMinute()->toIso8601String(),
+            'values' => [[...NameSettings::newWord('01'), 'id' => 'series', 'field' => 'style', 'kind' => 'keep']],
+        ]));
+        $product = $this->card('Дриль модель GSB-13 01, т.м. Bosch');
+        $next = $this->card('Дриль модель GSB-14, т.м. Bosch');
+
+        $plan = app(ProductPreparationService::class)->plan($this->workspace, [$product->id], NameSettings::normalize(ProcessVersions::of(NameSettings::class)->settings($this->workspace)))[0];
+        $this->assertArrayHasKey('field.style', $plan->fields);
+        $this->assertSame(2, $this->prepare());
+        $this->assertSame($this->drills->id, $product->refresh()->category_id);
+        $this->assertSame('GSB-13', $this->productValue($product, 'model'));
+        $this->assertNull($this->productValue($product, 'style'));
+        $this->assertSame($this->drills->id, $next->refresh()->category_id);
     }
 
     private function productValue(Product $product, string $code): ?string

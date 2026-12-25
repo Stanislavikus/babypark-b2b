@@ -14,6 +14,7 @@ use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Fields\Exceptions\DynamicFieldCurrentValueMismatchException;
+use App\Services\Fields\Exceptions\InvalidFieldValuePayloadException;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use Illuminate\Support\Collection;
 
@@ -88,7 +89,8 @@ final class PreparedFieldValues
             $this->writer->setIfCurrentValue(
                 (string) $workspace->id, FieldObjectType::from($value['target']), $value['id'], $value['binding'], null, $value['value'], $value['locale'],
             );
-        } catch (DynamicFieldCurrentValueMismatchException) {
+        } catch (DynamicFieldCurrentValueMismatchException|InvalidFieldValuePayloadException) {
+            // Filled meanwhile, or not a value of this field, like "01" for a number: the other values must not suffer.
             return false;
         }
 
