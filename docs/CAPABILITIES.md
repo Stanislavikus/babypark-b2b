@@ -21,7 +21,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | Open | Today | Next step | Not allowed until then |
 |---|---|---|---|
 | CAT-003, ADR-021 | Groups of variants are proposed on a screen | The owner decides on a scheme of merging and splitting | Merging or splitting products |
-| AI-003, ADR-014, ADR-105 | Names are composed and compared on a screen. Filling the category, brand and name of new drafts from a source is built and switched off; the parsing result is not stored | The owner looks at the result on the test products and permits it or not | Switching the filling on, writing composed names into other products |
+| AI-003, ADR-014, ADR-105 | Names are composed and compared on a screen. Filling the category, brand, name and stated characteristics of new drafts from a source is built and switched off; the parsing result is not stored | The owner looks at the result on the test products and permits it or not | Switching the filling on, writing composed names into other products |
 | ADR-035 | The approved name reaches a card in preparation | Offer a later name of a prepared card to the employee in Odoo | Overwriting the name of a prepared card |
 | AI-005, ADR-024, ADR-093, ADR-094, ADR-095, ADR-097 | A person confirms every category and value. The table of the channel compares and accepts categories and sets, without AI | The owner checks the branch with stage 1, then proposals for values and a pilot | AI or a new rule accepting by itself, paid requests |
 | ADR-026 | One button accepts exact categories and sets of a channel, with an undo. Fields and values are still confirmed one by one | The same for fields and values, then a pilot of accepting without the button | A rule accepting by itself |

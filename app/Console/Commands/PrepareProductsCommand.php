@@ -20,7 +20,7 @@ final class PrepareProductsCommand extends Command
         {--apply= : Write, as this user id}
         {--undo= : Take back what was filled, as this user id}';
 
-    protected $description = 'Show or fill the category, brand and name of drafts from a source by the names dictionary.';
+    protected $description = 'Show or fill the category, brand, name and characteristics of drafts from a source by the names dictionary.';
 
     public function handle(ProductPreparationService $service, WorkspaceContext $context): int
     {
@@ -47,8 +47,9 @@ final class PrepareProductsCommand extends Command
         $plans = $service->plan($workspace, $ids, NameSettings::normalize($versions->settings($workspace, $version)));
         $categories = Category::query()->pluck('name', 'id');
 
-        $this->table(['ID', 'Original', 'Type', 'Category', 'Brand', 'Name'], array_map(static fn ($plan): array => [
-            $plan->productId, $plan->original, $plan->type ?? '-', $categories[$plan->categoryId] ?? '-', $plan->brandId === null ? '-' : '+', reset($plan->names) ?: '-',
+        $this->table(['ID', 'Original', 'Type', 'Category', 'Brand', 'Name', 'Fields'], array_map(static fn ($plan): array => [
+            $plan->productId, $plan->original, $plan->type ?? '-', $categories[$plan->categoryId] ?? '-', $plan->brandId === null ? '-' : '+', array_values($plan->names)[0] ?? '-',
+            implode(', ', array_map(static fn (string $key, array $field): string => substr($key, 6).'='.json_encode($field['value'], JSON_UNESCAPED_UNICODE), array_keys($plan->fields), $plan->fields)) ?: '-',
         ], $plans));
 
         if ($this->option('apply') !== null) {

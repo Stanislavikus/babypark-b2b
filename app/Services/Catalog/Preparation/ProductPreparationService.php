@@ -29,7 +29,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Fills the category, the brand and the name of a draft from a source by the names dictionary of the shop.
+ * Fills the category, the brand, the name and the stated characteristics of a draft from a source by the names dictionary of the shop.
  * No AI and no request. Only empty fields are filled, except a name nobody corrected by hand. Every field is filled
  * once: what a person changed or took back is never filled again.
  */
@@ -51,6 +51,7 @@ final class ProductPreparationService
         private readonly BrandManager $brands,
         private readonly ProductLocalizedValueWriter $names,
         private readonly WorkspaceContext $context,
+        private readonly PreparedFieldValues $fields,
     ) {}
 
     /** Prepares products created since the shop switched it on. Does nothing while it is off. */
@@ -101,6 +102,8 @@ final class ProductPreparationService
             $composer->compose(...),
             $this->catalog->products($workspace, count($ids), $products->modelKeys(), $codes),
         ));
+        // What a doubtful name states is doubtful too.
+        $fields = $this->fields->plan($workspace, array_values(array_filter($results, $this->isCertain(...))));
         $plans = [];
 
         foreach ($results as $result) {
@@ -121,6 +124,7 @@ final class ProductPreparationService
                 $product->category_id === null && $category !== null && isset($categories[$category]) && ! in_array(self::CATEGORY, $filled, true) ? $category : null,
                 $product->brand_id === null && $brand !== null && isset($brands[$brand]) && ! in_array(self::BRAND, $filled, true) ? (string) $brands[$brand] : null,
                 array_diff_key($this->certainNames($result), array_flip(array_map(static fn (string $key): string => substr($key, 5), array_filter($filled, static fn (string $key): bool => str_starts_with($key, 'name.'))))),
+                array_diff_key($fields[$product->id] ?? [], array_flip($filled)),
             );
         }
 
@@ -152,6 +156,12 @@ final class ProductPreparationService
             $restored = false;
 
             foreach ($preparation->changes as $key => $change) {
+                if (str_starts_with($key, 'field.')) {
+                    $restored = $this->fields->clear($workspace, $change) || $restored;
+
+                    continue;
+                }
+
                 if ($key === self::CATEGORY || $key === self::BRAND) {
                     $column = $key.'_id';
                     if ((string) $product->{$column} === (string) $change['after']) {
@@ -230,6 +240,12 @@ final class ProductPreparationService
                 $product->refresh();
             }
 
+            foreach ($plan->fields as $key => $value) {
+                if ($this->fields->fill($workspace, $value)) {
+                    $changes[$key] = $value;
+                }
+            }
+
             if ($changes === []) {
                 return false;
             }
@@ -241,10 +257,15 @@ final class ProductPreparationService
         });
     }
 
+    private function isCertain(NameResult $result): bool
+    {
+        return array_all($result->problems, static fn (array $item): bool => in_array($item['problem'], self::HARMLESS, true));
+    }
+
     /** @return array<string, string> language => name nothing speaks against */
     private function certainNames(NameResult $result): array
     {
-        if (array_any($result->problems, static fn (array $item): bool => ! in_array($item['problem'], self::HARMLESS, true))) {
+        if (! $this->isCertain($result)) {
             return [];
         }
 

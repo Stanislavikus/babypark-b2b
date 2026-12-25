@@ -142,6 +142,10 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Brand:** an active brand of the shop found in the supplier name, only when it is empty.
 - **Name:** every language that can be composed, when the only remarks say where a part came from (`brand_from_name`,
   `model_from_name`, `color_unconfirmed`, `color_field_differs`). Any other remark leaves the name to a person.
+- **Characteristics:** the model, the colour and every word of the values dictionary that has a field, only when the field is empty
+  and the name passed the same check as above. A colour of a choice list is the filter colour of the shade; the platform list has
+  the basic colours. A value missing in a list is left out, two values for one text are left to a person. A field of variants is
+  filled only when the product has one variant. The attribute set of a channel needs nothing here: it follows from the category (CH-004).
 - `product_preparations` keeps the values before and after. A field in it is never filled again, also after an undo.
 - A name the source gave is stored as `import`; only a name typed by a person at the intake is `manual`.
 - `php artisan products:prepare {ids}` shows what would be filled, `--apply=<user>` writes, `--undo=<user>` takes it back.
