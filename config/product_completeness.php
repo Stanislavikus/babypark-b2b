@@ -10,4 +10,6 @@ return [
     'required_share' => 70,
     // Highest percent while at least one required value is missing.
     'incomplete_ceiling' => 69,
+    // SEO completeness is a second value (ADR-099): a description with fewer words says too little for a search.
+    'seo_description_words' => 200,
 ];

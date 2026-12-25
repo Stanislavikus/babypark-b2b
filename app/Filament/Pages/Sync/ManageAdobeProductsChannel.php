@@ -490,6 +490,20 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->placeholder('—')
                     ->visible(fn (): bool => ! $this->isProblemView())
                     ->toggleable(),
+                TextColumn::make('seo_state')
+                    ->label(__('product_channels.workbench.problems.completeness.seo_column'))
+                    ->state(fn (Product $record): ?string => ($state = $this->dataStateForProduct($record)) === null ? null : $state->seoPercentage.'%')
+                    ->badge()
+                    // Never red: SEO makes a card better, its absence does not stop a transfer.
+                    ->color(fn (Product $record): string => match ($this->dataStateForProduct($record)?->seoPercentage) {
+                        100 => 'success',
+                        0 => 'gray',
+                        default => 'warning',
+                    })
+                    ->tooltip(fn (Product $record): ?string => $this->seoTooltip($record))
+                    ->placeholder('—')
+                    ->visible(fn (): bool => ! $this->isProblemView())
+                    ->toggleable(),
                 TextColumn::make('problem_current')
                     ->label(__('product_channels.workbench.problems.columns.current'))
                     ->state(fn (Product $record): string => $this->currentValueLabel($record))

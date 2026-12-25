@@ -136,6 +136,8 @@ final class ProductListDataStateService
             default => 'green',
         };
 
+        $seoChecks = $this->seoChecks($product);
+
         return new ProductListDataStateSummary(
             percentage: $percentage,
             band: $band,
@@ -145,7 +147,26 @@ final class ProductListDataStateService
             attributesFilled: $structureFilled,
             attributesTotal: $structureTotal,
             missingAttributes: $structureMissingLabels,
+            seoPercentage: (int) round(100 * count(array_filter($seoChecks)) / count($seoChecks)),
+            seoMissing: array_keys(array_filter($seoChecks, static fn (bool $isDone): bool => ! $isDone)),
         );
+    }
+
+    /**
+     * Only what the platform knows for certain (ADR-099). Use of keywords joins when their data is real.
+     *
+     * @return array<string, bool>
+     */
+    private function seoChecks(Product $product): array
+    {
+        // A tag may be the only thing between two words.
+        $description = html_entity_decode(strip_tags(str_replace('<', ' <', (string) $product->description)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return [
+            'meta_title' => filled($product->meta_title),
+            'meta_description' => filled($product->meta_description),
+            'description' => preg_match_all('/[\p{L}\p{N}]+(?:[\'’ʼ-][\p{L}\p{N}]+)*/u', $description) >= (int) config('product_completeness.seo_description_words'),
+        ];
     }
 
     /**

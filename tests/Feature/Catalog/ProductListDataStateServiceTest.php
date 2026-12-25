@@ -307,6 +307,25 @@ class ProductListDataStateServiceTest extends TestCase
         ]);
     }
 
+    #[Test]
+    public function seo_completeness_is_a_value_of_its_own(): void
+    {
+        [$workspace, $type] = $this->typeFixture();
+        $words = '<p>'.implode('</p><p>', array_fill(0, 200, 'слово')).'</p>';
+        $products = collect([
+            $this->product($workspace, $type),
+            $this->product($workspace, $type, ['meta_title' => 'Заголовок', 'description' => 'Короткий опис']),
+            $this->product($workspace, $type, ['meta_title' => 'Заголовок', 'meta_description' => 'Опис', 'description' => $words]),
+        ]);
+
+        $states = array_values(app(ProductListDataStateService::class)->summarizeForProducts($products));
+
+        $this->assertSame([0, 33, 100], array_column($states, 'seoPercentage'));
+        $this->assertSame(['meta_description', 'description'], $states[1]->seoMissing);
+        // The product has no category: complete SEO never lifts the completeness of data, and the reverse.
+        $this->assertLessThan(70, $states[2]->percentage);
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      */

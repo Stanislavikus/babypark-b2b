@@ -103,6 +103,7 @@ What the owner has decided about the platform, in one list. Every record has a p
 | ADR-057 | Keys, owners, use and limits of AI are separated for the platform and each shop | approved | 2026-12-23 | Paid requests need the owner's permission. Own keys of shops exist in the structure only | AI-001 | [text](AI_AND_SEO.md#whose-key-who-uses-it-whose-budget-resolved-2026-12-23) |
 | ADR-058 | Technical SEO of the shop site is a separate Magento project | approved | 2026-12-22 | The platform does not depend on extensions of the site | | [AI and SEO](AI_AND_SEO.md#module-registry) |
 | ADR-059 | Single SEO operations are switched on with checkboxes. Named sets of them are created, copied, renamed and assigned to many brands or categories at once, with the number of products shown first | approved | 2026-12-24 | Not built. A set stores differences only; number and names of sets and operations are not fixed in code. Saving settings never starts paid processing of existing products | AI-002, CAT-008 | here |
+| ADR-099 | Completeness of data and completeness for SEO are two values side by side; neither changes the other | approved | 2026-12-25 | Built: both values in the table of a channel; SEO checks title, meta description and length of the description. Not built: use of keywords (waits for real keyword data), a third sign for customer reviews: proposed as a count with an average, read from the store, outside any percent; the owner has not decided | CAT-004, CH-001, AI-002 | here |
 
 ## Replaced decisions
 

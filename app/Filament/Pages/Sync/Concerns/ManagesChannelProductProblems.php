@@ -206,6 +206,22 @@ trait ManagesChannelProductProblems
         return $this->pageProblemIndex()->dataStates[(int) $product->id] ?? null;
     }
 
+    private function seoTooltip(Product $product): ?string
+    {
+        $missing = $this->dataStateForProduct($product)?->seoMissing;
+
+        return match ($missing) {
+            null => null,
+            [] => __('product_channels.workbench.problems.completeness.seo_done'),
+            default => __('product_channels.workbench.problems.completeness.seo_missing', ['fields' => implode(', ', array_map(
+                static fn (string $check): string => __('product_channels.workbench.problems.completeness.seo_checks.'.$check, [
+                    'words' => config('product_completeness.seo_description_words'),
+                ]),
+                $missing,
+            ))]),
+        };
+    }
+
     /** @return array<string, mixed> */
     private function problemCellData(Product $product): array
     {
