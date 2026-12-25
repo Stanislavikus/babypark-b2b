@@ -528,6 +528,8 @@ class FieldDefinitionSeeder extends Seeder
             ['depth_mm', AttributeDataType::Number, 'products.depth_mm', 'logistics', 280, false, ['en' => 'Depth', 'uk' => 'Глибина', 'ru' => 'Глубина']],
             ['width_mm', AttributeDataType::Number, 'products.width_mm', 'logistics', 290, false, ['en' => 'Width', 'uk' => 'Ширина', 'ru' => 'Ширина']],
             ['height_mm', AttributeDataType::Number, 'products.height_mm', 'logistics', 300, false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
+            ['meta_title', AttributeDataType::Text, 'products.meta_title', 'seo', 310, false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
+            ['meta_description', AttributeDataType::LongText, 'products.meta_description', 'seo', 320, false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
         ];
 
         return array_map(fn (array $field): array => [
@@ -604,6 +606,18 @@ class FieldDefinitionSeeder extends Seeder
                     'options' => [
                         ['code' => 'blue', 'labels' => ['uk' => 'Синій']],
                         ['code' => 'pink', 'labels' => ['uk' => 'Рожевий']],
+                        ['code' => 'black', 'labels' => ['uk' => 'Чорний', 'ru' => 'Чёрный', 'en' => 'Black']],
+                        ['code' => 'white', 'labels' => ['uk' => 'Білий', 'ru' => 'Белый', 'en' => 'White']],
+                        ['code' => 'grey', 'labels' => ['uk' => 'Сірий', 'ru' => 'Серый', 'en' => 'Grey']],
+                        ['code' => 'beige', 'labels' => ['uk' => 'Бежевий', 'ru' => 'Бежевый', 'en' => 'Beige']],
+                        ['code' => 'brown', 'labels' => ['uk' => 'Коричневий', 'ru' => 'Коричневый', 'en' => 'Brown']],
+                        ['code' => 'light_blue', 'labels' => ['uk' => 'Блакитний', 'ru' => 'Голубой', 'en' => 'Light blue']],
+                        ['code' => 'green', 'labels' => ['uk' => 'Зелений', 'ru' => 'Зелёный', 'en' => 'Green']],
+                        ['code' => 'mint', 'labels' => ['uk' => 'М’ятний', 'ru' => 'Мятный', 'en' => 'Mint']],
+                        ['code' => 'red', 'labels' => ['uk' => 'Червоний', 'ru' => 'Красный', 'en' => 'Red']],
+                        ['code' => 'purple', 'labels' => ['uk' => 'Фіолетовий', 'ru' => 'Фиолетовый', 'en' => 'Purple']],
+                        ['code' => 'yellow', 'labels' => ['uk' => 'Жовтий', 'ru' => 'Жёлтый', 'en' => 'Yellow']],
+                        ['code' => 'orange', 'labels' => ['uk' => 'Помаранчевий', 'ru' => 'Оранжевый', 'en' => 'Orange']],
                     ],
                 ],
             ],

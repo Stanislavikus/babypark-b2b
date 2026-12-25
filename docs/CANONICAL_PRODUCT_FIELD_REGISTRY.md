@@ -608,9 +608,10 @@ to confirm the meaning of 1/2, not as the mapping surface).
 resolved against connector-account-specific Adobe category IDs — this is
 identity resolution, not renaming.
 
-`meta_title` and `meta_description` are deferred pending a unified SEO
-ownership, localization and Adobe store-view policy. No mappings are created
-for them in this public-core pass.
+`meta_title` and `meta_description` were deferred until ownership and
+localization were settled (DEC-014). Since 2026-12-25 they are mapped like
+`description`, through `custom_attributes`: the primary-locale value goes to the
+same store view as `description`. Values per store view stay open.
 
 `gtin`, `mpn`, `condition`, `material`, `net_weight`, `url` remain deferred
 for the same reasons recorded in the original Task 3 scope discussion
@@ -783,7 +784,7 @@ transactional and idempotent; existing binding IDs and administrator-editable se
 are preserved. A metadata conflict fails deployment without partial field registration.
 
 The remaining explicit gates are unchanged: `unit` requires a Product-vs-Variant owner
-decision; `meta_title` and `meta_description` require localization/storage alignment;
+decision; `meta_title` and `meta_description` were registered on 2026-12-25 (DEC-014);
 `product_highlights` requires an approved localized multi-value textual contract; and
 `age_group` / `gender` remain blocked by GAP-022. Product bindings for `depth_mm`,
 `width_mm`, and `height_mm` do not settle the open Variant-binding review.
