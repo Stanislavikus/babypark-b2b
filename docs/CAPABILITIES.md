@@ -28,7 +28,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | AI-004, AI-007, ADR-052, ADR-053, ADR-054 | Keywords work on demonstration data. Descriptions and meta texts are written from characteristics by a console command, not yet tried on real products | A trial on test products after the owner's permission, then a screen and real keyword data | Paid requests |
 | ADR-048, ADR-049, ADR-059 | The order of settings and the choice of operations are approved | The owner accepts the mock-ups | Building these settings |
 | ADR-099 | Completeness of data and for SEO stand side by side in the table of a channel | The owner decides on the number of reviews and its source | Reviews inside a percent of completeness |
-| AI-006, ADR-100, ADR-101 | A console command searches for reviews and questions about models, by country, inside a limit | A trial on 20 models in Ukraine and Germany, then the owner sees how much is found | Showing outside reviews or generated answers to buyers |
+| AI-006, ADR-100, ADR-101 | Staff finds reviews of a model from its card, sees likes, complaints, missing data and answers from characteristics | Two optional texts per language and their transfer through the mapping, switched on per channel | Showing the summary or the answers to buyers |
 | ADR-016, ADR-019 | Units of numbers and the archive of originals are not built | Approved, no date set | Another solution for the same need |
 
 ## Catalogue
@@ -82,7 +82,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | AI-004 | Keywords (demonstration data) | preview | `ManageKeywords` | `Services/Ai/Keywords` |  | AI-002 | [keywords](AI_AND_SEO.md#keywords-process-demonstration-data), ADR-055 |  |
 | AI-007 | Descriptions, meta titles and meta descriptions from characteristics (trial) | preview |  | `Services/Ai/Texts`, `ProductTextWriter`, `WriteProductTextsCommand` |  | AI-001, AI-003, CAT-005, CAT-006 | [texts](AI_AND_SEO.md#product-texts-process), ADR-052 | AI-003 composes names by rules without a model; AI-004 selects phrases and writes no text |
 | AI-005 | AI proposals for types, categories, mappings and values | planned |  |  |  | AI-001 | [contract §16](PRODUCT_CHANNEL_SELECTION_REMOTE_CATALOGUE_CONTRACT.md#16-ai-governance-compatibility), ADR-024, ADR-025 |  |
-| AI-006 | Reviews and questions of buyers from the internet, once per model and country, with sources (trial) | preview |  | `Services/Ai/BuyerVoice`, `CollectBuyerVoice` | `BuyerVoiceLookup`, `BuyerVoiceRecord` | AI-001, AI-003 | [reviews and questions](AI_AND_SEO.md#reviews-and-questions-of-buyers), ADR-100, ADR-101 | AI-004 keeps phrases and demand, not texts of people with a source; CAT-005 keeps one value per product, not many records per model |
+| AI-006 | Reviews of buyers from the internet, once per model: likes, complaints, missing data, questions with answers from characteristics (staff only) | preview | `ProductResource` | `Services/Ai/BuyerVoice`, `CollectBuyerVoice`, `PrepareBuyerVoiceJob` | `BuyerVoiceLookup`, `BuyerVoiceRecord`, `BuyerVoiceInsight`, `BuyerVoiceQuestions` | AI-001, AI-002, AI-003, CAT-005, CAT-006 | [reviews and questions](AI_AND_SEO.md#reviews-and-questions-of-buyers), ADR-100, ADR-101 | AI-004 keeps phrases and demand, not texts of people with a source; CAT-005 keeps one value per product, not many records per model |
 
 ## Sales in the B2B cabinet
 

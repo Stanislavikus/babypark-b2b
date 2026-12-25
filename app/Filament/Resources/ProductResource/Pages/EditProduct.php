@@ -6,6 +6,7 @@ use App\Enums\ProductLifecycleStatus;
 use App\Exceptions\Catalog\MasterProductLifecycleMutationException;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\Concerns\HasProductPageClose;
+use App\Filament\Resources\ProductResource\Support\BuyerVoiceActions;
 use App\Filament\Resources\ProductResource\Support\ProductWorkspaceFieldEditor;
 use App\Filament\Resources\ProductResource\Support\ProductWorkspaceFieldEditStaleException;
 use App\Models\MediaAsset;
@@ -116,6 +117,7 @@ class EditProduct extends EditRecord
             'edit_product_fields' => $this->editProductFieldsAction(),
             'change_product_type' => $this->changeProductTypeAction(),
             'optional_groups' => $this->optionalGroupsAction(),
+            'buyer_voice' => BuyerVoiceActions::one($this->record),
             default => null,
         };
     }
