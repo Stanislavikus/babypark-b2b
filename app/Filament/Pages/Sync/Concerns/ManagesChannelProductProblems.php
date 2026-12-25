@@ -311,11 +311,21 @@ trait ManagesChannelProductProblems
     {
         return $this->configureAcceptance(
             Action::make('acceptShownProposals'),
-            fn (): array => $this->getFilteredTableQuery()->reorder()->pluck('products.id')->map(static fn ($id): int => (int) $id)->all(),
+            fn (): array => $this->shownProductIds(),
         )
             ->visible(fn (): bool => $this->canManageSelection)
-            ->label(fn (): string => __('product_channels.workbench.problems.accept_shown'))
+            ->label(fn (): string => trans_choice(
+                'product_channels.workbench.problems.accept_shown',
+                $count = count($this->proposalsFor($this->shownProductIds(), $this->openProblemKind())),
+                ['count' => $count],
+            ))
             ->size('sm');
+    }
+
+    /** @return list<int> */
+    private function shownProductIds(): array
+    {
+        return $this->getFilteredTableQuery()->reorder()->pluck('products.id')->map(static fn ($id): int => (int) $id)->all();
     }
 
     /**

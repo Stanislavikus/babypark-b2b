@@ -100,7 +100,14 @@ final class ChannelProductProblemsTest extends TestCase
             ->assertCount('problemGroups', 5)
             ->assertSet('problemFilter', 'category:missing')
             ->assertSee('Не заповнено: Потужність')
-            ->assertSee('Інструменти &gt; Дрилі', false);
+            ->assertSee('Інструменти &gt; Дрилі', false)
+            ->assertSee('Система підібрала значення для 100 із 100 товарів')
+            ->assertActionHasLabel('acceptShownProposals', 'Порівняти й прийняти для 100 товарів')
+            ->searchTable('Дрилі')
+            ->assertActionHasLabel('acceptShownProposals', 'Порівняти й прийняти для 10 товарів')
+            ->searchTable('')
+            ->call('setProblemFilter', 'data:photo')
+            ->assertSee('Готового значення немає');
     }
 
     #[Test]
