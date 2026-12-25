@@ -94,7 +94,11 @@ final class BuyerVoiceAnalyst
      */
     public function answer(Workspace $workspace, NameProduct $product, BuyerVoiceInsight $insight, BuyerVoiceQuestions $questions): void
     {
-        $themes = array_values(array_filter($insight->themes ?? [], static fn (array $theme): bool => $theme['question'] !== ''));
+        // Built key by key: MySQL returns the keys of a stored theme in another order, which would change the hash.
+        $themes = array_map(
+            static fn (array $theme): array => ['question' => $theme['question'], 'is_safety' => $theme['is_safety']],
+            array_values(array_filter($insight->themes ?? [], static fn (array $theme): bool => $theme['question'] !== '')),
+        );
         $facts = $this->facts($workspace, $product);
         $languages = $this->locales->enabled($workspace);
         $hash = hash('sha256', json_encode([self::VERSION, $languages, $product->name, $themes, $facts], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
@@ -120,7 +124,7 @@ final class BuyerVoiceAnalyst
                     'languages' => $languages,
                     'product' => $product->name,
                     'characteristics' => array_map(static fn (array $fact): array => ['name' => $fact['label'], 'value' => $fact['text']], $facts),
-                    'questions' => array_map(static fn (array $theme): array => ['question' => $theme['question'], 'is_safety' => $theme['is_safety']], $themes),
+                    'questions' => $themes,
                 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT),
                 static fn (JsonSchema $schema): array => ['items' => $schema->array()->items($schema->object([
                     'question' => self::texts($schema, $languages),

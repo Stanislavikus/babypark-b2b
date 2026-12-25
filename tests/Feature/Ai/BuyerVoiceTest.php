@@ -503,7 +503,7 @@ final class BuyerVoiceTest extends AiTestCase
 
     private function drill(string $sku, string $color = ''): Product
     {
-        $brand = Brand::query()->firstOrCreate(['workspace_id' => $this->workspace->id, 'slug' => 'makita'], ['name' => 'Makita']);
+        $brand = Brand::query()->firstOrCreate(['workspace_id' => $this->workspace->id, 'name' => 'Makita']);
 
         return Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => $sku, 'name' => trim('Дриль Makita DHP 486 '.$color)]);
     }
