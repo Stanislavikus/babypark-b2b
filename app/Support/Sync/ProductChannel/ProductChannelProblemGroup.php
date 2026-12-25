@@ -9,6 +9,7 @@ final readonly class ProductChannelProblemGroup
 {
     /**
      * @param  list<int>  $productIds
+     * @param  list<ProductChannelProblemDetail>  $details  e.g. the empty fields; never problems of their own, a shop has hundreds
      */
     public function __construct(
         public string $key,
@@ -17,11 +18,30 @@ final readonly class ProductChannelProblemGroup
         public bool $isBlocking,
         public array $productIds,
         public int $proposalCount = 0,
-        public ?string $actionLabel = null,
-        public ?string $actionUrl = null,
+        public array $details = [],
     ) {}
 
-    /** @return array{key: string, kind: string, title: string, blocking: bool, count: int, proposals: int, action_label: ?string, action_url: ?string} */
+    public function detail(?string $label): ?ProductChannelProblemDetail
+    {
+        foreach ($this->details as $detail) {
+            if ($detail->label === $label) {
+                return $detail;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<ProductChannelProblemDetail> */
+    public function detailsForProduct(int $productId): array
+    {
+        return array_values(array_filter(
+            $this->details,
+            static fn (ProductChannelProblemDetail $detail): bool => in_array($productId, $detail->productIds, true),
+        ));
+    }
+
+    /** @return array{key: string, kind: string, title: string, blocking: bool, count: int, proposals: int, has_details: bool} */
     public function toSummary(): array
     {
         return [
@@ -31,8 +51,7 @@ final readonly class ProductChannelProblemGroup
             'blocking' => $this->isBlocking,
             'count' => count($this->productIds),
             'proposals' => $this->proposalCount,
-            'action_label' => $this->actionLabel,
-            'action_url' => $this->actionUrl,
+            'has_details' => $this->details !== [],
         ];
     }
 }

@@ -53,12 +53,14 @@ final readonly class ProductChannelProblemIndex
     }
 
     /** @return list<int> */
-    public function productIdsForFilter(string $filter): array
+    public function productIdsForFilter(string $filter, ?string $detail = null): array
     {
         if ($filter === 'proposals') {
             return array_keys($this->proposals);
         }
 
-        return isset($this->groups[$filter]) ? $this->groups[$filter]->productIds : [];
+        $group = $this->groups[$filter] ?? null;
+
+        return $detail === null || $detail === '' ? ($group->productIds ?? []) : ($group?->detail($detail)->productIds ?? []);
     }
 }

@@ -4,6 +4,7 @@ namespace App\Filament\Pages\Sync;
 
 use App\Enums\AdobeProductsExportRunStartResult;
 use App\Enums\EntityTrust\EntityTrustReadinessStatus;
+use App\Enums\ProductChannelProblemKind;
 use App\Enums\ProductChannelTransferDisabledReason;
 use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncPreviewOutcome;
@@ -235,6 +236,7 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
 
         $this->readinessFilter = ($this->readinessFilter === $filter) ? null : $filter;
         $this->problemFilter = null;
+        $this->problemDetail = null;
         $this->updatedReadinessFilter();
     }
 
@@ -490,26 +492,37 @@ class ManageAdobeProductsChannel extends Page implements HasActions, HasTable
                     ->placeholder('—')
                     ->visible(fn (): bool => ! $this->isProblemView())
                     ->toggleable(),
+                TextColumn::make('problem_details')
+                    ->label(fn (): string => ($this->openProblem()['kind'] ?? null) === ProductChannelProblemKind::Characteristic->value
+                        ? __('product_channels.workbench.problems.columns.empty_fields')
+                        : __('product_channels.workbench.problems.columns.details'))
+                    ->state(fn (Product $record): array => $this->openProblemDetailLabels($record))
+                    ->badge()
+                    ->color('gray')
+                    ->wrap()
+                    ->limitList(8)
+                    ->expandableLimitedList()
+                    ->visible(fn (): bool => $this->showsProblemDetails()),
                 TextColumn::make('problem_current')
                     ->label(__('product_channels.workbench.problems.columns.current'))
                     ->state(fn (Product $record): string => $this->currentValueLabel($record))
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView()),
+                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
                 TextColumn::make('problem_proposed')
                     ->label(__('product_channels.workbench.problems.columns.proposed'))
                     ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->proposedLabel)
                     ->weight('medium')
                     ->placeholder(__('product_channels.workbench.problems.no_proposal'))
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView()),
+                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
                 TextColumn::make('problem_reason')
                     ->label(__('product_channels.workbench.problems.columns.reason'))
                     ->state(fn (Product $record): ?string => $this->openProblemProposal($record)?->reason)
                     ->placeholder('—')
                     ->color('gray')
                     ->wrap()
-                    ->visible(fn (): bool => $this->isProblemView()),
+                    ->visible(fn (): bool => $this->isProblemView() && ! $this->showsProblemDetails()),
                 TextColumn::make('preview_outcome')
                     ->label(__('product_channels.workbench.readiness.columns.readiness'))
                     ->badge()

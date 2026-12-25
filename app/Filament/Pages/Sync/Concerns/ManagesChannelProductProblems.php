@@ -16,6 +16,7 @@ use App\Services\Sync\ProductChannelProblemReadService;
 use App\Services\Sync\ProductChannelProposalAcceptanceService;
 use App\Support\Catalog\ProductListDataStateSummary;
 use App\Support\Sync\ProductChannel\ProductChannelIntakeRule;
+use App\Support\Sync\ProductChannel\ProductChannelProblemDetail;
 use App\Support\Sync\ProductChannel\ProductChannelProblemIndex;
 use App\Support\Sync\ProductChannel\ProductChannelProposal;
 use Filament\Actions\Action;
@@ -45,6 +46,10 @@ trait ManagesChannelProductProblems
     #[Url(as: 'problem')]
     public ?string $problemFilter = null;
 
+    /** One empty field or one value inside the open problem. */
+    #[Url(as: 'field')]
+    public ?string $problemDetail = null;
+
     /** @var list<array<string, mixed>> */
     public array $problemGroups = [];
 
@@ -63,8 +68,25 @@ trait ManagesChannelProductProblems
     public function setProblemFilter(?string $filter): void
     {
         $this->problemFilter = $this->problemFilter === $filter ? null : $filter;
+        $this->problemDetail = null;
         $this->readinessFilter = null;
         $this->afterProblemFilterChanged();
+    }
+
+    public function updatedProblemDetail(): void
+    {
+        $this->afterProblemFilterChanged();
+    }
+
+    public function showsProblemDetails(): bool
+    {
+        return (bool) ($this->openProblem()['has_details'] ?? false);
+    }
+
+    /** @return list<ProductChannelProblemDetail> of the open problem */
+    public function openProblemDetails(): array
+    {
+        return $this->showsProblemDetails() ? $this->channelProblemIndex()->groups[$this->problemFilter]->details : [];
     }
 
     public function isProblemView(): bool
@@ -103,6 +125,10 @@ trait ManagesChannelProductProblems
         // The last product with this problem is done.
         if ($this->problemFilter !== null && $index->productIdsForFilter($this->problemFilter) === []) {
             $this->problemFilter = null;
+        }
+
+        if ($this->problemFilter === null || $index->productIdsForFilter($this->problemFilter, $this->problemDetail) === []) {
+            $this->problemDetail = null;
         }
     }
 
@@ -168,7 +194,7 @@ trait ManagesChannelProductProblems
     {
         return $this->problemFilter === null || $this->problemFilter === ''
             ? $query
-            : $query->whereIntegerInRaw('products.id', $this->channelProblemIndex()->productIdsForFilter($this->problemFilter));
+            : $query->whereIntegerInRaw('products.id', $this->channelProblemIndex()->productIdsForFilter($this->problemFilter, $this->problemDetail));
     }
 
     /** Worst first: what stops the transfer weighs more than any number of advices. */
@@ -201,10 +227,20 @@ trait ManagesChannelProductProblems
         $productId = (int) $product->id;
 
         return [
+            'productId' => $productId,
+            'namesDetails' => $this->showsProblemDetails(), // a column of their own already names them
             'groups' => $index->groupsForProduct($productId),
             'hasProposal' => isset($index->proposals[$productId]),
             'awaitingCheck' => in_array($productId, $index->awaitingCheckProductIds, true),
         ];
+    }
+
+    /** @return list<string> what is wrong with this product inside the open problem */
+    private function openProblemDetailLabels(Product $product): array
+    {
+        $group = $this->pageProblemIndex()->groups[$this->problemFilter] ?? null;
+
+        return array_column($group?->detailsForProduct((int) $product->id) ?? [], 'label');
     }
 
     private function openProblemProposal(Product $product): ?ProductChannelProposal
