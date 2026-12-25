@@ -7,9 +7,7 @@ use App\Enums\ProductChannelWorkbenchPanelState;
 use App\Enums\SyncLiveMerchantLifecycleState;
 use App\Enums\SyncPreviewMerchantPageState;
 use App\Enums\SyncPreviewOutcome;
-use App\Models\SyncConfiguration;
 use App\Models\SyncConfigurationProductSelection;
-use App\Models\SyncRun;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\Sync\ProductChannel\ProductChannelWorkbenchReadModel;
@@ -22,8 +20,6 @@ final class ProductChannelWorkbenchReadService
         private readonly AdobeProductsExportLiveAuthorizationService $liveAuthorizationService,
         private readonly SyncPreviewMerchantReadService $previewMerchantReadService,
         private readonly SyncLiveMerchantReadService $liveMerchantReadService,
-        private readonly SyncPreviewConfigurationAttentionPresenter $configurationAttentionPresenter,
-        private readonly SyncPreviewWorklistQuery $worklistQuery,
     ) {}
 
     public function project(
@@ -52,16 +48,6 @@ final class ProductChannelWorkbenchReadService
         $previewConfigurationChangedSinceRun = $previewRead?->configurationChangedSinceRun ?? false;
         $hasChannelProductsWithoutRunItem = $counts['not_checked'] > 0
             && $previewRead?->pageState === SyncPreviewMerchantPageState::Completed;
-
-        $configurationAttentionRows = [];
-        $configurationAttentionAffectedProductCount = 0;
-
-        if ($previewRead?->pageState === SyncPreviewMerchantPageState::Completed
-            && $previewRead->displayedRunId !== null
-            && $configurationId !== null) {
-            [$configurationAttentionRows, $configurationAttentionAffectedProductCount] = $this
-                ->configurationAttention($actor, $workspace, $connectorAccountId, $previewRead->displayedRunId, $configurationId);
-        }
 
         $panelState = $this->resolvePanelState(
             $previewRead,
@@ -128,8 +114,6 @@ final class ProductChannelWorkbenchReadService
             liveSynchronizedCount: $liveSynchronizedCount,
             liveNotAppliedCount: $liveNotAppliedCount,
             liveNeedsAttentionCount: $liveNeedsAttentionCount,
-            configurationAttentionRows: $configurationAttentionRows,
-            configurationAttentionAffectedProductCount: $configurationAttentionAffectedProductCount,
             previewEligible: $previewEligible,
             liveEligible: $liveEligible,
             readyAwaitingTrustCount: 0,
@@ -194,58 +178,6 @@ final class ProductChannelWorkbenchReadService
             'blocked' => (int) ($row->blocked_count ?? 0),
             'not_checked' => (int) ($row->not_checked_count ?? 0),
         ];
-    }
-
-    /**
-     * @return array{0: list<array<string, mixed>>, 1: int}
-     */
-    private function configurationAttention(
-        User $actor,
-        Workspace $workspace,
-        string $connectorAccountId,
-        string $displayedRunId,
-        string $configurationId,
-    ): array {
-        $run = SyncRun::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('id', $displayedRunId)
-            ->first();
-
-        if ($run === null || ! $this->worklistQuery->isWorklistRenderable($run)) {
-            return [[], 0];
-        }
-
-        $channelProductIds = SyncConfigurationProductSelection::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('sync_configuration_id', $configurationId)
-            ->pluck('product_id')
-            ->all();
-
-        if ($channelProductIds === []) {
-            return [[], 0];
-        }
-
-        $items = $this->worklistQuery
-            ->baseQuery($workspace, $run)
-            ->whereIn('product_id', $channelProductIds)
-            ->orderBy('product_id')
-            ->get();
-
-        $configuration = SyncConfiguration::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->where('id', $configurationId)
-            ->first();
-
-        $rows = $this->configurationAttentionPresenter->presentRows(
-            $run,
-            $configuration,
-            $connectorAccountId,
-            $actor,
-            $workspace,
-            $items,
-        );
-
-        return [array_slice($rows, 0, 3), $this->configurationAttentionPresenter->affectedProductCount($items)];
     }
 
     private function resolvePanelState(

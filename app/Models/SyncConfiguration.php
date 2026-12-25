@@ -79,6 +79,7 @@ class SyncConfiguration extends Model
             'enabled_operations' => 'array',
             'operational_state' => SyncConfigurationOperationalState::class,
             'connector_execution_configuration' => 'array',
+            'new_products_rule' => 'array',
         ];
     }
 

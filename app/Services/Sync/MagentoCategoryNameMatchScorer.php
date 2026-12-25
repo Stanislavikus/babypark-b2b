@@ -6,6 +6,9 @@ final class MagentoCategoryNameMatchScorer
 {
     private const float GREEN_THRESHOLD = 0.85;
 
+    /** @var array<string, string> */
+    private array $normalized = [];
+
     public function greenThreshold(): float
     {
         return self::GREEN_THRESHOLD;
@@ -16,6 +19,10 @@ final class MagentoCategoryNameMatchScorer
         return $this->score($masterName, $masterParentName, $magentoLeafName, $magentoParentSegment) >= self::GREEN_THRESHOLD;
     }
 
+    /**
+     * How well the names of two categories match. The parent never makes a match by itself:
+     * every category under one parent would otherwise look like a perfect match.
+     */
     public function score(
         string $masterName,
         ?string $masterParentName,
@@ -23,19 +30,22 @@ final class MagentoCategoryNameMatchScorer
         ?string $magentoParentSegment,
     ): float {
         $leafScore = $this->similarity($masterName, $magentoLeafName);
-        $parentScore = 0.0;
 
-        if ($masterParentName !== null && $magentoParentSegment !== null) {
-            $parentScore = $this->similarity($masterParentName, $magentoParentSegment);
-        }
+        return max($leafScore, $leafScore * 0.85 + $this->parentScore($masterParentName, $magentoParentSegment) * 0.15);
+    }
 
-        return max($leafScore, $parentScore);
+    /** Tells categories with the same name apart ("Accessories" under two different parents). */
+    public function parentScore(?string $masterParentName, ?string $magentoParentSegment): float
+    {
+        return $masterParentName !== null && $magentoParentSegment !== null
+            ? $this->similarity($masterParentName, $magentoParentSegment)
+            : 0.0;
     }
 
     private function similarity(string $left, string $right): float
     {
-        $left = $this->normalize($left);
-        $right = $this->normalize($right);
+        $left = $this->normalized[$left] ??= $this->normalize($left);
+        $right = $this->normalized[$right] ??= $this->normalize($right);
 
         if ($left === '' || $right === '') {
             return 0.0;

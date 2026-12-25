@@ -11,6 +11,9 @@ use Illuminate\Support\Collection;
 
 final class ProductListDataStateService
 {
+    /** Without these a product is not complete, whatever else is filled. The other basic checks are recommended. */
+    private const array REQUIRED_BASIC = ['Назва', 'Категорія'];
+
     public function __construct(
         private readonly ProductCompletenessService $productCompletenessService,
         private readonly ProductMediaReadService $productMediaReadService,
@@ -69,18 +72,20 @@ final class ProductListDataStateService
             'Медіа' => $mediaUrls !== [],
         ];
 
-        $basicFilled = count(array_filter($basicChecks));
-        $basicTotal = count($basicChecks);
-
         $structureFilled = $structure?->filledCount ?? 0;
         $structureTotal = $structure?->requiredCount ?? 0;
         $missingProduct = $structure !== null ? count($structure->missingProductBindingIds) : 0;
         $missingVariant = $structure !== null ? count($structure->missingVariantCells) : 0;
 
-        $pooledTotal = $basicTotal + $structureTotal;
-        $percentage = $pooledTotal === 0
-            ? 100
-            : (int) round((($basicFilled + $structureFilled) / $pooledTotal) * 100);
+        $requiredBasic = array_intersect_key($basicChecks, array_flip(self::REQUIRED_BASIC));
+        $recommended = array_diff_key($basicChecks, $requiredBasic);
+
+        $percentage = $this->percentage(
+            requiredFilled: count(array_filter($requiredBasic)) + $structureFilled,
+            requiredTotal: count($requiredBasic) + $structureTotal,
+            recommendedFilled: count(array_filter($recommended)),
+            recommendedTotal: count($recommended),
+        );
 
         $redIssues = [];
         if (! $basicChecks['Назва']) {
@@ -131,13 +136,59 @@ final class ProductListDataStateService
             default => 'green',
         };
 
+        $seoChecks = $this->seoChecks($product);
+
         return new ProductListDataStateSummary(
             percentage: $percentage,
             band: $band,
             redIssueCount: count($redIssues),
             yellowIssueCount: count($yellowIssues),
             missing: $missing,
+            attributesFilled: $structureFilled,
+            attributesTotal: $structureTotal,
+            missingAttributes: $structureMissingLabels,
+            seoPercentage: (int) round(100 * count(array_filter($seoChecks)) / count($seoChecks)),
+            seoMissing: array_keys(array_filter($seoChecks, static fn (bool $isDone): bool => ! $isDone)),
         );
+    }
+
+    /**
+     * Only what the platform knows for certain (ADR-099). Use of keywords joins when their data is real.
+     *
+     * @return array<string, bool>
+     */
+    private function seoChecks(Product $product): array
+    {
+        // A tag may be the only thing between two words.
+        $description = html_entity_decode(strip_tags(str_replace('<', ' <', (string) $product->description)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return [
+            'meta_title' => filled($product->meta_title),
+            'meta_description' => filled($product->meta_description),
+            'description' => preg_match_all('/[\p{L}\p{N}]+(?:[\'’ʼ-][\p{L}\p{N}]+)*/u', $description) >= (int) config('product_completeness.seo_description_words'),
+        ];
+    }
+
+    /**
+     * Completeness with a ceiling (ADR-015): required data leads up to the ceiling, only then
+     * recommended data adds the rest. A product without a required value never looks almost ready.
+     */
+    private function percentage(int $requiredFilled, int $requiredTotal, int $recommendedFilled, int $recommendedTotal): int
+    {
+        $requiredShare = (int) config('product_completeness.required_share');
+
+        if ($requiredFilled < $requiredTotal) {
+            return min(
+                (int) config('product_completeness.incomplete_ceiling'),
+                (int) round($requiredShare * $requiredFilled / $requiredTotal),
+            );
+        }
+
+        if ($recommendedTotal === 0) {
+            return 100;
+        }
+
+        return $requiredShare + (int) round((100 - $requiredShare) * $recommendedFilled / $recommendedTotal);
     }
 
     /**

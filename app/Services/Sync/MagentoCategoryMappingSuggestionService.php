@@ -57,6 +57,8 @@ final class MagentoCategoryMappingSuggestionService
 
             $bestExternalId = null;
             $bestScore = 0.0;
+            $bestParentScore = 0.0;
+            $isAmbiguous = false;
 
             foreach ($magentoCategories as $externalId => $magentoCategory) {
                 if ($magentoCategory->missing_since !== null || ! $magentoCategory->is_active) {
@@ -71,9 +73,19 @@ final class MagentoCategoryMappingSuggestionService
                     $parentSegment,
                 );
 
-                if ($score > $bestScore) {
+                $parentScore = $this->nameMatchScorer->parentScore(
+                    is_string($parentName) ? $parentName : null,
+                    $parentSegment,
+                );
+                $comparison = [$score, $parentScore] <=> [$bestScore, $bestParentScore];
+
+                if ($score > 0 && $comparison > 0) {
                     $bestScore = $score;
+                    $bestParentScore = $parentScore;
                     $bestExternalId = (string) $externalId;
+                    $isAmbiguous = false;
+                } elseif ($comparison === 0 && $bestExternalId !== null) {
+                    $isAmbiguous = true;
                 }
             }
 
@@ -85,7 +97,8 @@ final class MagentoCategoryMappingSuggestionService
                 'category_id' => (int) $category->id,
                 'external_category_id' => $bestScore > 0 ? $bestExternalId : null,
                 'name_score' => $bestScore > 0 ? $bestScore : null,
-                'is_green' => $bestScore >= $this->nameMatchScorer->greenThreshold(),
+                // Two categories that match equally well are a question for a person, not a suggestion.
+                'is_green' => ! $isAmbiguous && $bestScore >= $this->nameMatchScorer->greenThreshold(),
                 'adobe_product_attribute_set_id' => $predominant['set_id'] ?? null,
                 'predominant_count' => $predominant['count'] ?? 0,
                 'predominant_total' => $predominant['total'] ?? 0,
@@ -191,14 +204,15 @@ final class MagentoCategoryMappingSuggestionService
     {
         $leaf = (string) $category->name;
         $parentSegment = null;
-        $path = (string) ($category->provider_path ?? $category->breadcrumb ?? '');
 
-        if ($path !== '' && str_contains($path, '/')) {
-            $segments = array_values(array_filter(explode('/', $path), static fn (string $part): bool => $part !== ''));
+        // The breadcrumb holds names. The provider path holds numbers and says nothing about the parent's name.
+        $segments = array_values(array_filter(
+            array_map('trim', explode('>', (string) ($category->breadcrumb ?? ''))),
+            static fn (string $part): bool => $part !== '',
+        ));
 
-            if (count($segments) >= 2) {
-                $parentSegment = $segments[count($segments) - 2];
-            }
+        if (count($segments) >= 2) {
+            $parentSegment = $segments[count($segments) - 2];
         }
 
         return [$leaf, $parentSegment];

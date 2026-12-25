@@ -39,6 +39,17 @@
           </x-filament::button>
         @endif
 
+        @if ($canManageSelection && $configurationId !== null)
+          <x-filament::button
+            size="sm"
+            color="gray"
+            wire:click="mountAction('newProductsRule')"
+            data-testid="product-channel-new-products-rule"
+          >
+            {{ __('product_channels.workbench.new_products.button.'.$this->newProductsRule()->mode->value) }}
+          </x-filament::button>
+        @endif
+
         @if ($canRunPreview)
           @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
           <span
@@ -56,18 +67,6 @@
               {{ __('product_channels.workbench.readiness.actions.check') }}
             </x-filament::button>
           </span>
-        @endif
-
-        @if ($canOpenExecution && $selectedProductCount > 0)
-          <x-filament::button
-            size="sm"
-            tag="a"
-            color="gray"
-            :href="\App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId])"
-            data-testid="product-channel-open-preview"
-          >
-            {{ __('product_channels.workbench.readiness.detail_report') }}
-          </x-filament::button>
         @endif
 
         @if ($canAccessLiveTransfer)
@@ -118,7 +117,6 @@
       'readinessNotCheckedCount' => $readinessNotCheckedCount,
       'readinessReadyAwaitingTrustCount' => $readinessReadyAwaitingTrustCount,
       'readinessFilter' => $readinessFilter,
-      'configurationAttentionRows' => $configurationAttentionRows,
       'liveCompletedAtLabel' => $liveCompletedAtLabel,
       'liveSynchronizedCount' => $liveSynchronizedCount,
       'liveNotAppliedCount' => $liveNotAppliedCount,
@@ -153,6 +151,10 @@
     @endif
 
     @if ($selectedProductCount > 0)
+      @if (($open = $this->openProblem()) !== null)
+        @include('filament.pages.sync.partials.product-channel-open-problem', ['open' => $open])
+      @endif
+
       {{ $this->table }}
     @endif
 

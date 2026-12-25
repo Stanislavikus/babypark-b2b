@@ -18,7 +18,6 @@ use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
 use App\Models\Workspace;
 use App\Services\Catalog\ProductListDataStateService;
-use App\Services\Catalog\ProductWorkspaceSummaryService;
 use App\Support\Catalog\ProductListDataStateSummary;
 use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -125,29 +124,53 @@ class ProductListDataStateServiceTest extends TestCase
     }
 
     #[Test]
-    public function percentage_uses_pooled_basic_and_structure_counts(): void
+    public function missing_required_data_keeps_the_percentage_at_or_below_sixty_nine(): void
     {
-        [$workspace, $type, $group, $binding] = $this->typeWithRequiredProductField();
-        $category = $this->category($workspace);
+        [$workspace, $type] = $this->typeWithRequiredProductField();
         $product = $this->product($workspace, $type, [
             'name' => 'Named',
-            'category_id' => $category->id,
+            'category_id' => $this->category($workspace)->id,
+            'brand_id' => $this->brandFixture($workspace, 'Brand')->id,
+            'description' => 'Everything recommended is filled',
+            'images' => json_encode(['https://cdn.example.test/product.jpg'], JSON_THROW_ON_ERROR),
+        ]);
+
+        $summary = $this->summarizeOne($product);
+
+        // Two of three required values: round(70 * 2 / 3).
+        $this->assertSame(47, $summary->percentage);
+        $this->assertSame('red', $summary->band);
+        $this->assertSame([0, 1], [$summary->attributesFilled, $summary->attributesTotal]);
+        $this->assertCount(1, $summary->missingAttributes);
+    }
+
+    #[Test]
+    public function the_ceiling_holds_when_only_one_of_many_required_values_is_missing(): void
+    {
+        $percentage = new \ReflectionMethod(ProductListDataStateService::class, 'percentage');
+        $service = app(ProductListDataStateService::class);
+
+        $this->assertSame(69, $percentage->invoke($service, 199, 200, 3, 3));
+        $this->assertSame(70, $percentage->invoke($service, 200, 200, 0, 3));
+        $this->assertSame(80, $percentage->invoke($service, 200, 200, 1, 3));
+        $this->assertSame(100, $percentage->invoke($service, 200, 200, 3, 3));
+    }
+
+    #[Test]
+    public function complete_required_data_without_recommended_data_gives_seventy(): void
+    {
+        [$workspace, $type] = $this->typeFixture();
+        $product = $this->product($workspace, $type, [
+            'name' => 'Named',
+            'category_id' => $this->category($workspace)->id,
             'brand_id' => null,
             'description' => null,
         ]);
 
-        $summaryService = app(ProductWorkspaceSummaryService::class);
-        $basic = $summaryService->basicCompleteness($product);
-        $structure = $summaryService->structureCompleteness($product);
-        $expectedDenominator = $basic['total'] + $structure['total'];
-        $expectedNumerator = $basic['filled'] + $structure['filled'];
-        $expectedPercentage = $expectedDenominator === 0
-            ? 100
-            : (int) round(($expectedNumerator / $expectedDenominator) * 100);
+        $summary = $this->summarizeOne($product);
 
-        $summary = app(ProductListDataStateService::class)->summarizeForProducts(collect([$product]))[(int) $product->id];
-
-        $this->assertSame($expectedPercentage, $summary->percentage);
+        $this->assertSame(70, $summary->percentage);
+        $this->assertSame('yellow', $summary->band);
     }
 
     #[Test]
@@ -282,6 +305,25 @@ class ProductListDataStateServiceTest extends TestCase
             'onec_guid' => (string) Str::uuid(),
             'name' => 'Category '.Str::random(4),
         ]);
+    }
+
+    #[Test]
+    public function seo_completeness_is_a_value_of_its_own(): void
+    {
+        [$workspace, $type] = $this->typeFixture();
+        $words = '<p>'.implode('</p><p>', array_fill(0, 200, 'слово')).'</p>';
+        $products = collect([
+            $this->product($workspace, $type),
+            $this->product($workspace, $type, ['meta_title' => 'Заголовок', 'description' => 'Короткий опис']),
+            $this->product($workspace, $type, ['meta_title' => 'Заголовок', 'meta_description' => 'Опис', 'description' => $words]),
+        ]);
+
+        $states = array_values(app(ProductListDataStateService::class)->summarizeForProducts($products));
+
+        $this->assertSame([0, 33, 100], array_column($states, 'seoPercentage'));
+        $this->assertSame(['meta_description', 'description'], $states[1]->seoMissing);
+        // The product has no category: complete SEO never lifts the completeness of data, and the reverse.
+        $this->assertLessThan(70, $states[2]->percentage);
     }
 
     /**

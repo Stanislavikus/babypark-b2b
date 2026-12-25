@@ -54,14 +54,6 @@
         'not_applied' => $liveNotAppliedCount ?? 0,
         'attention' => $liveNeedsAttentionCount ?? 0,
       ]) }}
-      @if ($canOpenExecution && $selectedProductCount > 0)
-        <a
-          href="{{ \App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId]) }}"
-          class="ml-1 text-primary-600 underline dark:text-primary-400"
-        >
-          {{ __('product_channels.workbench.readiness.detail_report') }}
-        </a>
-      @endif
     </p>
   @endif
 
@@ -73,6 +65,7 @@
       <a
         href="{{ \App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId]) }}"
         class="text-primary-600 underline dark:text-primary-400"
+        data-testid="product-channel-open-preview"
       >
         {{ __('product_channels.workbench.readiness.detail_report') }}
       </a>
@@ -106,47 +99,83 @@
   @endif
 
   @if ($selectedProductCount > 0)
-    <div class="flex flex-wrap gap-2" data-testid="product-channel-readiness-cards">
-      @foreach ($cards as $card)
-        @php
-          $active = ($card['filter'] === null && ($readinessFilter === null || $readinessFilter === ''))
-            || $readinessFilter === $card['filter'];
-        @endphp
-        <button
-          type="button"
-          wire:click="setReadinessFilter(@js($card['filter']))"
-          @class([
-            'rounded-lg border px-3 py-2 text-left text-xs transition',
-            'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $active,
-            'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $active,
-          ])
-          data-testid="product-channel-readiness-card-{{ $card['key'] }}"
-        >
-          <div class="font-medium">{{ $card['label'] }}</div>
-          <div class="text-lg font-semibold tabular-nums">{{ $card['count'] }}</div>
-        </button>
-      @endforeach
-    </div>
+    @php
+      $lights = ['ready' => 'bg-success-500', 'warning' => 'bg-warning-500', 'blocked' => 'bg-danger-500', 'not_checked' => 'bg-gray-400'];
+      $figures = [];
+
+      foreach ($cards as $card) {
+        $figures[] = [
+          'id' => 'readiness-card-'.$card['key'],
+          'click' => 'setReadinessFilter('.\Illuminate\Support\Js::from($card['filter']).')',
+          'active' => $card['filter'] === null ? blank($readinessFilter) && blank($problemFilter) : $readinessFilter === $card['filter'],
+          'light' => $lights[$card['key']] ?? null,
+          'title' => null,
+          'label' => $card['label'],
+          'count' => $card['count'],
+        ];
+      }
+
+      $problems = array_map(fn (array $group): array => [
+        'id' => 'problem',
+        'click' => 'setProblemFilter('.\Illuminate\Support\Js::from($group['key']).')',
+        'active' => $problemFilter === $group['key'],
+        'light' => $group['blocking'] ? 'bg-danger-500' : 'bg-warning-500',
+        'title' => __('product_channels.workbench.problems.'.($group['blocking'] ? 'blocking' : 'advice')),
+        'label' => $group['title'],
+        'count' => $group['count'],
+      ], $problemGroups);
+
+      if ($productsWithProposals > 0) {
+        array_unshift($problems, [
+          'id' => 'figure-proposals',
+          'click' => "setProblemFilter('proposals')",
+          'active' => $problemFilter === 'proposals',
+          'light' => null,
+          'title' => null,
+          'label' => \Illuminate\Support\Str::ucfirst(__('product_channels.workbench.problems.has_proposal')),
+          'count' => $productsWithProposals,
+        ]);
+      }
+    @endphp
+    {{-- Two questions, two rows: in what state the products are, and what is wrong with them. --}}
+    @foreach (['statuses' => $figures, 'problems' => $problems] as $row => $items)
+      @continue($items === [])
+      <div data-testid="product-channel-row-{{ $row }}">
+        <p class="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('product_channels.workbench.problems.rows.'.$row) }}</p>
+        <div class="flex flex-wrap gap-2">
+          @foreach ($items as $figure)
+            <button
+              type="button"
+              wire:click="{{ $figure['click'] }}"
+              aria-pressed="{{ $figure['active'] ? 'true' : 'false' }}"
+              @if ($figure['title'] !== null) title="{{ $figure['title'] }}" @endif
+              @class([
+                'rounded-lg border px-3 py-2 text-left text-xs transition',
+                'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $figure['active'],
+                'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $figure['active'],
+              ])
+              data-testid="product-channel-{{ $figure['id'] }}"
+            >
+              <span class="flex items-center gap-1.5 font-medium">
+                @if ($figure['light'] !== null)
+                  <span class="size-2 shrink-0 rounded-full {{ $figure['light'] }}" aria-hidden="true"></span>
+                @endif
+                {{ $figure['label'] }}
+              </span>
+              <span class="block text-lg font-semibold tabular-nums">{{ $figure['count'] }}</span>
+              @if ($figure['title'] !== null)
+                <span class="sr-only">{{ $figure['title'] }}</span>
+              @endif
+            </button>
+          @endforeach
+        </div>
+      </div>
+    @endforeach
   @endif
 
-  @if ($configurationAttentionRows !== [])
-    @php($row = $configurationAttentionRows[0])
-    <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-white/10">
-      <p>
-        {{ $row['summary'] ?? '' }}
-        {{ trans_choice('product_channels.workbench.readiness.configuration_attention.products', (int) ($row['affected_products_count'] ?? 0), ['count' => (int) ($row['affected_products_count'] ?? 0)]) }}
-      </p>
-      @php($destination = collect($row['destinations'] ?? [])->first())
-      @if (is_array($destination) && ! empty($destination['action_url']) && ! empty($destination['action_label']))
-        <x-filament::button
-          tag="a"
-          size="xs"
-          color="gray"
-          :href="$destination['action_url']"
-        >
-          {{ $destination['action_label'] }}
-        </x-filament::button>
-      @endif
-    </div>
+  @if ($awaitingCheckCount > 0)
+    <p class="text-xs text-gray-700 dark:text-gray-200" data-testid="product-channel-awaiting-check">
+      {{ trans_choice('product_channels.workbench.problems.awaiting_check', $awaitingCheckCount, ['count' => $awaitingCheckCount]) }}
+    </p>
   @endif
 </div>
