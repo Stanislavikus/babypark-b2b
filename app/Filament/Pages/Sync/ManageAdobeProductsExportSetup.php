@@ -84,6 +84,11 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
         return __('sync_data_setup.adobe_products_export.title');
     }
 
+    public function getHeading(): string|Htmlable|null
+    {
+        return null;
+    }
+
     public function mount(string $account): void
     {
         $workspace = $this->resolveSyncSetupWorkspace();

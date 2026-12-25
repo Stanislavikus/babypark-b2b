@@ -22,6 +22,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 
 class ManageAdobeStructure extends Page
 {
@@ -41,6 +42,7 @@ class ManageAdobeStructure extends Page
 
     public string $accountName = '';
 
+    #[Url(as: 'tab')]
     public string $activeTab = 'categories';
 
     public string $categoryFilter = 'all';
@@ -88,6 +90,11 @@ class ManageAdobeStructure extends Page
         return __('magento_structure.title');
     }
 
+    public function getHeading(): string|Htmlable|null
+    {
+        return null;
+    }
+
     public function mount(string $account): void
     {
         $record = $this->resolveAccount($account);
@@ -96,6 +103,7 @@ class ManageAdobeStructure extends Page
         $this->accountName = (string) $record->name;
         $this->refreshAccess();
         $this->reloadModels($record);
+        $this->switchTab(in_array($this->activeTab, ['categories', 'attribute_sets', 'refresh'], true) ? $this->activeTab : 'categories');
     }
 
     public function hydrate(): void

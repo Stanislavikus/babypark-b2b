@@ -10,6 +10,7 @@ use App\Enums\UserRole;
 use App\Filament\Pages\AdminChannelsNavigationRegistrar;
 use App\Filament\Pages\Sync\ListSyncDataSetup;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Pages\Sync\ManageAdobeStructure;
 use App\Filament\Resources\CategoryResource;
 use App\Filament\Resources\FieldDefinitionResource;
 use App\Filament\Resources\ProductResource;
@@ -212,17 +213,17 @@ class ChannelsNavProductsListsTest extends TestCase
         $this->assertTrue($canSetup);
         $this->assertTrue($canStructure);
 
-        if ($canSetup) {
-            $channelPage->assertSee('product-workbench-tab-setup', false);
-        } else {
-            $channelPage->assertDontSee('product-workbench-tab-setup', false);
-        }
+        $channelPage
+            ->assertSee('product-workbench-tab-settings', false)
+            ->assertDontSee('product-workbench-settings-sections', false);
 
-        if ($canStructure) {
-            $channelPage->assertSee('product-workbench-tab-structure', false);
-        } else {
-            $channelPage->assertDontSee('product-workbench-tab-structure', false);
-        }
+        Livewire::test(ManageAdobeStructure::class, ['account' => $accountId])
+            ->assertSeeInOrder([
+                'product-workbench-section-setup',
+                'product-workbench-section-categories',
+                'product-workbench-section-attribute_sets',
+                'product-workbench-section-refresh',
+            ], false);
 
         $channelOnlyActor = $this->createStaffUser(UserRole::Manager);
         $this->grantExactWorkspacePermissions($this->workspace, $channelOnlyActor, [
@@ -233,8 +234,14 @@ class ChannelsNavProductsListsTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $accountId])
             ->assertSet('canAccessWorkbenchSetup', false)
             ->assertSet('canAccessWorkbenchStructure', true)
-            ->assertDontSee('product-workbench-tab-setup', false)
-            ->assertSee('product-workbench-tab-structure', false);
+            ->assertSee('product-workbench-tab-settings', false);
+
+        Livewire::actingAs($channelOnlyActor)
+            ->withQueryParams(['tab' => 'refresh'])
+            ->test(ManageAdobeStructure::class, ['account' => $accountId])
+            ->assertSet('activeTab', 'refresh')
+            ->assertDontSee('product-workbench-section-setup', false)
+            ->assertSee('product-workbench-section-categories', false);
     }
 
     #[Test]

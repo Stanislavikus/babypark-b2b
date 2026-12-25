@@ -83,7 +83,7 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
         Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertSet('canAccessWorkbenchAttributes', false)
-            ->assertDontSee('data-testid="product-workbench-tab-attributes"', false);
+            ->assertDontSee('data-testid="product-workbench-section-attributes"', false);
     }
 
     #[Test]
@@ -101,7 +101,7 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertSet('canAccessWorkbenchAttributes', true)
             ->assertSet('workbenchAttributesUrl', $url)
-            ->assertSee('data-testid="product-workbench-tab-attributes"', false);
+            ->assertSee('data-testid="product-workbench-tab-settings"', false);
     }
 
     #[Test]
@@ -230,7 +230,7 @@ class ManageSyncFieldMappingsAttributeSetsTest extends TestCase
                 'configuration' => $configuration->id,
             ])
             ->assertSet('showMagentoWorkbenchShell', true)
-            ->assertSee('data-testid="product-workbench-tab-attributes"', false)
+            ->assertSee('data-testid="product-workbench-section-attributes"', false)
             ->assertSee('data-testid="sync-mappings-set-filter"', false)
             ->set('setFilter', $set->id)
             ->assertSee('data-testid="sync-mapping-row"', false);

@@ -4,6 +4,28 @@
     $canAccessStructure = $canAccessStructure ?? false;
     $canAccessAttributes = $canAccessAttributes ?? false;
     $workbenchAttributesUrl = $workbenchAttributesUrl ?? null;
+    $activeSection = $activeSection ?? $activeView;
+    $isSettings = in_array($activeView, ['setup', 'structure', 'attributes'], true);
+
+    // Everything that is set once stands behind one tab; each section keeps its own page and its own permission.
+    $sections = [];
+
+    if ($canAccessSetup) {
+        $sections[] = ['key' => 'setup', 'url' => \App\Filament\Pages\Sync\ManageAdobeProductsExportSetup::getUrl(['account' => $accountId])];
+    }
+
+    if ($canAccessStructure) {
+        $sections[] = ['key' => 'categories', 'url' => \App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId])];
+        $sections[] = ['key' => 'attribute_sets', 'url' => \App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId, 'tab' => 'attribute_sets'])];
+    }
+
+    if ($canAccessAttributes && $workbenchAttributesUrl) {
+        $sections[] = ['key' => 'attributes', 'url' => $workbenchAttributesUrl];
+    }
+
+    if ($canAccessStructure) {
+        $sections[] = ['key' => 'refresh', 'url' => \App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId, 'tab' => 'refresh'])];
+    }
 @endphp
 
 <nav
@@ -35,45 +57,40 @@
         {{ __('product_channels.workbench.tabs.overview') }}
     </a>
 
-    @if ($canAccessAttributes && $workbenchAttributesUrl)
+    @if ($sections !== [])
         <a
-            href="{{ $workbenchAttributesUrl }}"
+            href="{{ $sections[0]['url'] }}"
             @class([
                 'relative -mb-px -ms-px rounded-t-xl border px-5 py-2 text-sm font-medium transition',
-                'z-10 border-gray-200 border-b-white bg-white text-primary-600 shadow-sm dark:border-white/10 dark:border-b-gray-900 dark:bg-gray-900 dark:text-primary-400' => $activeView === 'attributes',
-                'border-transparent bg-gray-50/80 text-gray-500 hover:border-gray-200 hover:bg-gray-100 hover:text-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-white/10 dark:hover:bg-white/10 dark:hover:text-gray-200' => $activeView !== 'attributes',
+                'z-10 border-gray-200 border-b-white bg-white text-primary-600 shadow-sm dark:border-white/10 dark:border-b-gray-900 dark:bg-gray-900 dark:text-primary-400' => $isSettings,
+                'border-transparent bg-gray-50/80 text-gray-500 hover:border-gray-200 hover:bg-gray-100 hover:text-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-white/10 dark:hover:bg-white/10 dark:hover:text-gray-200' => ! $isSettings,
             ])
-            data-testid="product-workbench-tab-attributes"
+            data-testid="product-workbench-tab-settings"
         >
-            {{ __('product_channels.workbench.tabs.attributes') }}
-        </a>
-    @endif
-
-    @if ($canAccessSetup)
-        <a
-            href="{{ \App\Filament\Pages\Sync\ManageAdobeProductsExportSetup::getUrl(['account' => $accountId]) }}"
-            @class([
-                'relative -mb-px -ms-px rounded-t-xl border px-5 py-2 text-sm font-medium transition',
-                'z-10 border-gray-200 border-b-white bg-white text-primary-600 shadow-sm dark:border-white/10 dark:border-b-gray-900 dark:bg-gray-900 dark:text-primary-400' => $activeView === 'setup',
-                'border-transparent bg-gray-50/80 text-gray-500 hover:border-gray-200 hover:bg-gray-100 hover:text-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-white/10 dark:hover:bg-white/10 dark:hover:text-gray-200' => $activeView !== 'setup',
-            ])
-            data-testid="product-workbench-tab-setup"
-        >
-            {{ __('product_channels.workbench.tabs.setup') }}
-        </a>
-    @endif
-
-    @if ($canAccessStructure)
-        <a
-            href="{{ \App\Filament\Pages\Sync\ManageAdobeStructure::getUrl(['account' => $accountId]) }}"
-            @class([
-                'relative -mb-px -ms-px rounded-t-xl border px-5 py-2 text-sm font-medium transition',
-                'z-10 border-gray-200 border-b-white bg-white text-primary-600 shadow-sm dark:border-white/10 dark:border-b-gray-900 dark:bg-gray-900 dark:text-primary-400' => $activeView === 'structure',
-                'border-transparent bg-gray-50/80 text-gray-500 hover:border-gray-200 hover:bg-gray-100 hover:text-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-white/10 dark:hover:bg-white/10 dark:hover:text-gray-200' => $activeView !== 'structure',
-            ])
-            data-testid="product-workbench-tab-structure"
-        >
-            {{ __('product_channels.workbench.tabs.structure') }}
+            {{ __('product_channels.workbench.tabs.settings') }}
         </a>
     @endif
 </nav>
+
+@if ($isSettings && count($sections) > 1)
+    <nav
+        class="flex flex-wrap gap-1 pt-2"
+        aria-label="{{ __('product_channels.workbench.tabs.settings') }}"
+        data-testid="product-workbench-settings-sections"
+    >
+        @foreach ($sections as $section)
+            <a
+                href="{{ $section['url'] }}"
+                @if ($section['key'] === $activeSection) aria-current="page" @endif
+                @class([
+                    'rounded-lg px-3 py-1.5 text-sm font-medium transition',
+                    'bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300' => $section['key'] === $activeSection,
+                    'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10' => $section['key'] !== $activeSection,
+                ])
+                data-testid="product-workbench-section-{{ $section['key'] }}"
+            >
+                {{ __('product_channels.workbench.sections.'.$section['key']) }}
+            </a>
+        @endforeach
+    </nav>
+@endif
