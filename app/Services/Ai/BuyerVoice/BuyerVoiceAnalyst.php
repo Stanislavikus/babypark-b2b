@@ -30,7 +30,7 @@ use Illuminate\Support\Collection;
 final class BuyerVoiceAnalyst
 {
     /** A new wording of the instructions makes new results. */
-    public const VERSION = 'buyer-voice-3';
+    public const VERSION = 'buyer-voice-4';
 
     /** Complaints often stand at the end, so only a text of an unusual length is cut. */
     private const REVIEW_LENGTH = 3_000;
@@ -204,7 +204,7 @@ final class BuyerVoiceAnalyst
             You read reviews of one product and report what buyers say, without adding anything.
             - `ignored`: numbers of reviews that are not about the product itself: another product or version, a shop, delivery, or no content.
             - `used`: numbers of reviews about a used, second-hand, refurbished or renewed item, also when they only say that it looks like new, or speak of its scratches or battery health as of a used one.
-            - `themes`: what buyers like and what they complain about, the most repeated first, at most 8. One theme is one specific quality, one cause and one result. Join reviews with the same meaning, whatever their language. Never join different problems because they feel alike: a missing function, a failing connection, a stopped recording and a broken part are four themes.
+            - `themes`: what buyers like and what they complain about, the most repeated first, at most 8. One theme is one specific quality, one cause and one result. Join reviews with the same meaning, whatever their language. Never join different problems because they feel alike: a missing function, a failing connection, a stopped recording and a broken part are four themes. Only what the product itself is or does: nothing about delivery, packaging, service or a shop, also when a review speaks of both, and no general praise such as «good» or «as described».
               - `is_like`: true for praise, false for a complaint. Keep praise and complaints about one quality as separate themes.
               - `statement`: one short neutral sentence in your own words, in the first of `languages` whatever the language of the reviews, no wider than what every one of its reviews says. No names of people or shops, numbers of reviews, advice or advertising words.
               - `evidence`: every review that says this: its number and `quote`, the shortest passage that alone proves the whole statement, copied from the review letter by letter in its own language, without dots in place of words.

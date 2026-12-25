@@ -28,8 +28,11 @@ final class BuyerVoiceWork
     /** Shops get new products and reviews, so after this time «not found» is worth asking again. */
     private const ASK_AGAIN_DAYS = 30;
 
-    /** Seconds of paid requests in one run of the job, well under the time limit of the worker. */
-    private const SECONDS = 300;
+    /**
+     * After so many seconds one run starts nothing more. A model thinks longer than that, so a run makes one slow step and
+     * gives the queue back: checks and transfers of products wait in the same one.
+     */
+    private const SECONDS = 5;
 
     public function __construct(
         private readonly BuyerVoiceCollector $collector,
@@ -65,20 +68,19 @@ final class BuyerVoiceWork
     }
 
     /**
-     * One run: everything that can be done now.
+     * One run: one slow step and everything that takes no time.
      *
      * @param  list<int>  $productIds
-     * @return list<int> products that still wait
+     * @return array{waiting: list<int>, has_more: bool} products that still wait, and whether some of them can go on at once
      */
     public function advance(Workspace $workspace, array $productIds): array
     {
-        $deadline = time() + self::SECONDS;
         ['models' => $models, 'products' => $keys] = $this->collector->models($workspace, count($productIds), $productIds);
         foreach (array_diff($productIds, array_keys($keys)) as $unknown) {
             $this->finish($workspace, $unknown);
         }
         if ($models === []) {
-            return [];
+            return ['waiting' => [], 'has_more' => false];
         }
 
         $refusal = null;
@@ -90,7 +92,10 @@ final class BuyerVoiceWork
         $lookups = $this->collector->lookups($workspace, $models)->groupBy('model_key');
         $products = collect($this->catalog->products($workspace, count($keys), array_keys($keys)))->keyBy(static fn (NameProduct $product): string => $product->key);
 
+        // Counted from here, so every run gets at least one step further.
+        $deadline = now()->addSeconds(self::SECONDS);
         $waiting = [];
+        $hasMore = false;
         foreach ($keys as $id => $key) {
             $states = $lookups->get($key)?->pluck('state') ?? collect();
             $isDone = $states->contains(BuyerVoiceState::Done);
@@ -100,8 +105,9 @@ final class BuyerVoiceWork
                 continue;
             }
             $isSearching = ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
-            if ($isSearching || time() >= $deadline) {
+            if ($isSearching || now() >= $deadline) {
                 $waiting[] = $id;
+                $hasMore = $hasMore || ! $isSearching;
 
                 continue;
             }
@@ -117,6 +123,12 @@ final class BuyerVoiceWork
 
                     continue;
                 }
+                if (now() >= $deadline) {
+                    $waiting[] = $id;
+                    $hasMore = true;
+
+                    continue;
+                }
                 $this->analyst->answer($workspace, $products[(string) $id], $insight, $this->row($workspace, $id));
                 $this->finish($workspace, $id, $key);
             } catch (AiCallFailed $failure) {
@@ -125,7 +137,7 @@ final class BuyerVoiceWork
         }
         BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $waiting)->update(['updated_at' => now()]);
 
-        return $waiting;
+        return ['waiting' => $waiting, 'has_more' => $hasMore];
     }
 
     /**
