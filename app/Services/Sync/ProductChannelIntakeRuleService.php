@@ -207,7 +207,7 @@ final class ProductChannelIntakeRuleService
      * @param  list<int>  $categoryIds
      * @return list<int>
      */
-    private function withSubcategories(string $workspaceId, array $categoryIds): array
+    public function withSubcategories(string $workspaceId, array $categoryIds): array
     {
         $childrenByParent = Category::withoutWorkspaceScope()
             ->where('workspace_id', $workspaceId)

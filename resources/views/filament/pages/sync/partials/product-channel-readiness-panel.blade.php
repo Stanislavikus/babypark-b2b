@@ -101,6 +101,14 @@
   @if ($selectedProductCount > 0)
     @php
       $lights = ['ready' => 'bg-success-500', 'warning' => 'bg-warning-500', 'blocked' => 'bg-danger-500', 'not_checked' => 'bg-gray-400'];
+      // A light background only where there is something to look at: a zero stays plain.
+      $plain = 'border-gray-200 bg-white hover:border-gray-300 dark:border-white/10 dark:bg-gray-900';
+      $tints = [
+        'bg-success-500' => 'border-success-200 bg-success-50 hover:border-success-300 dark:border-success-500/30 dark:bg-success-500/10',
+        'bg-warning-500' => 'border-warning-200 bg-warning-50 hover:border-warning-300 dark:border-warning-500/30 dark:bg-warning-500/10',
+        'bg-danger-500' => 'border-danger-200 bg-danger-50 hover:border-danger-300 dark:border-danger-500/30 dark:bg-danger-500/10',
+        'bg-gray-400' => 'border-gray-300 bg-gray-100 hover:border-gray-400 dark:border-white/20 dark:bg-white/10',
+      ];
       $figures = [];
 
       foreach ($cards as $card) {
@@ -151,8 +159,9 @@
               @if ($figure['title'] !== null) title="{{ $figure['title'] }}" @endif
               @class([
                 'rounded-lg border px-3 py-2 text-left text-xs transition',
-                'border-primary-500 bg-primary-50 text-primary-900 dark:bg-primary-500/10 dark:text-primary-100' => $figure['active'],
-                'border-gray-200 bg-white text-gray-800 hover:border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100' => ! $figure['active'],
+                'border-gray-900 bg-white text-gray-950 ring-1 ring-gray-900 dark:border-white dark:bg-gray-900 dark:text-white dark:ring-white' => $figure['active'],
+                'text-gray-800 dark:text-gray-100' => ! $figure['active'],
+                $figure['light'] !== null && $figure['count'] > 0 ? $tints[$figure['light']] : $plain => ! $figure['active'],
               ])
               data-testid="product-channel-{{ $figure['id'] }}"
             >

@@ -39,17 +39,6 @@
           </x-filament::button>
         @endif
 
-        @if ($canManageSelection && $configurationId !== null)
-          <x-filament::button
-            size="sm"
-            color="gray"
-            wire:click="mountAction('newProductsRule')"
-            data-testid="product-channel-new-products-rule"
-          >
-            {{ __('product_channels.workbench.new_products.button.'.$this->newProductsRule()->mode->value) }}
-          </x-filament::button>
-        @endif
-
         @if ($canRunPreview)
           @php($readinessCheckTip = $this->readinessCheckDisabledTooltip())
           <span

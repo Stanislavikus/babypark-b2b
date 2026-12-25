@@ -57,6 +57,18 @@
       </x-filament::link>
     </p>
 
+    @if ($this->newProductsRuleAction->isVisible())
+      <x-filament::section>
+        <div class="flex flex-wrap items-center justify-between gap-3" data-testid="channel-new-products-rule">
+          <div class="text-sm">
+            <p class="font-medium text-gray-950 dark:text-white">{{ __('product_channels.workbench.new_products.heading') }}</p>
+            <p class="text-gray-600 dark:text-gray-300">{{ __('product_channels.workbench.new_products.now.'.$this->newProductsRule()->mode->value) }}</p>
+          </div>
+          {{ $this->newProductsRuleAction }}
+        </div>
+      </x-filament::section>
+    @endif
+
     <form wire:submit="save" novalidate>
       {{ $this->form }}
 

@@ -2,20 +2,15 @@
 
 namespace App\Filament\Pages\Sync\Concerns;
 
-use App\Enums\ProductChannelIntakeMode;
 use App\Enums\ProductChannelProblemKind;
-use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\Product;
-use App\Models\SyncConfiguration;
 use App\Models\SyncConfigurationProductSelection;
 use App\Models\User;
-use App\Services\Sync\ProductChannelIntakeRuleService;
 use App\Services\Sync\ProductChannelProblemReadService;
 use App\Services\Sync\ProductChannelProposalAcceptanceService;
 use App\Support\Catalog\ProductListDataStateSummary;
-use App\Support\Sync\ProductChannel\ProductChannelIntakeRule;
 use App\Support\Sync\ProductChannel\ProductChannelProblemDetail;
 use App\Support\Sync\ProductChannel\ProductChannelProblemIndex;
 use App\Support\Sync\ProductChannel\ProductChannelProposal;
@@ -24,10 +19,8 @@ use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
-use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Width;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
@@ -545,82 +538,5 @@ trait ManagesChannelProductProblems
                 'count' => (int) ($counts[$categoryId] ?? 0),
             ])))
             ->implode('<br>'));
-    }
-
-    public function newProductsRuleAction(): Action
-    {
-        return Action::make('newProductsRule')
-            ->label(__('product_channels.workbench.new_products.action'))
-            ->visible(fn (): bool => $this->canManageSelection && $this->configurationId !== null)
-            ->slideOver()
-            ->modalHeading(__('product_channels.workbench.new_products.heading'))
-            ->modalDescription(__('product_channels.workbench.new_products.description'))
-            ->modalSubmitActionLabel(__('product_channels.workbench.new_products.submit'))
-            ->fillForm(function (): array {
-                $rule = $this->newProductsRule();
-
-                return [
-                    'mode' => $rule->mode->value,
-                    'category_ids' => $rule->categoryIds,
-                    'brand_ids' => $rule->brandIds,
-                ];
-            })
-            ->schema([
-                Radio::make('mode')
-                    ->hiddenLabel()
-                    ->options(ProductChannelIntakeMode::options())
-                    ->live()
-                    ->required(),
-                Select::make('category_ids')
-                    ->label(__('product_channels.workbench.new_products.categories'))
-                    ->helperText(__('product_channels.workbench.new_products.categories_help'))
-                    ->multiple()
-                    ->searchable()
-                    ->options(fn (): array => $this->workspaceNames(Category::withoutWorkspaceScope()))
-                    ->visible(fn (Get $get): bool => $get('mode') === ProductChannelIntakeMode::Conditions->value),
-                Select::make('brand_ids')
-                    ->label(__('product_channels.workbench.new_products.brands'))
-                    ->helperText(__('product_channels.workbench.new_products.brands_help'))
-                    ->multiple()
-                    ->searchable()
-                    ->options(fn (): array => $this->workspaceNames(Brand::withoutWorkspaceScope()))
-                    ->visible(fn (Get $get): bool => $get('mode') === ProductChannelIntakeMode::Conditions->value),
-            ])
-            ->action(function (array $data): void {
-                $user = Auth::user();
-                abort_unless($user instanceof User && $this->configurationId !== null, 403);
-
-                app(ProductChannelIntakeRuleService::class)->save(
-                    $user,
-                    $this->resolveSyncDataSetupLandingWorkspace(),
-                    $this->configurationId,
-                    ProductChannelIntakeMode::from((string) $data['mode']),
-                    array_map('intval', $data['category_ids'] ?? []),
-                    array_values($data['brand_ids'] ?? []),
-                );
-
-                Notification::make()->success()->title(__('product_channels.workbench.new_products.saved'))->send();
-            });
-    }
-
-    public function newProductsRule(): ProductChannelIntakeRule
-    {
-        $configuration = $this->configurationId === null ? null : SyncConfiguration::withoutWorkspaceScope()
-            ->where('workspace_id', $this->resolveSyncDataSetupLandingWorkspace()->id)
-            ->find($this->configurationId);
-
-        return $configuration === null
-            ? new ProductChannelIntakeRule
-            : app(ProductChannelIntakeRuleService::class)->ruleFor($configuration);
-    }
-
-    /** @return array<int|string, string> */
-    private function workspaceNames(Builder $query): array
-    {
-        return $query
-            ->where('workspace_id', $this->resolveSyncDataSetupLandingWorkspace()->id)
-            ->orderBy('name')
-            ->pluck('name', 'id')
-            ->all();
     }
 }

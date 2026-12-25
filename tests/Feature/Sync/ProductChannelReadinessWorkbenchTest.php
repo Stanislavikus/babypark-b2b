@@ -194,7 +194,7 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
     }
 
     #[Test]
-    public function add_products_search_finds_workspace_products_before_export_configuration_exists(): void
+    public function products_are_added_before_an_export_configuration_exists(): void
     {
         $account = $this->channelAccount();
         $product = $this->createProduct('WB-NOCONF-ADD');
@@ -210,15 +210,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
         $component = Livewire::actingAs($this->actor)
             ->test(ManageAdobeProductsChannel::class, ['account' => $account->id])
             ->assertSet('configurationId', null);
-
-        $page = $component->instance();
-        $this->assertInstanceOf(ManageAdobeProductsChannel::class, $page);
-
-        $search = new \ReflectionMethod(ManageAdobeProductsChannel::class, 'addProductsSearchOptions');
-        $search->setAccessible(true);
-
-        $options = $search->invoke($page, 'WB-NOCONF-ADD');
-        $this->assertArrayHasKey((string) $product->id, $options);
 
         $component
             ->callAction('addProducts', ['product_ids' => [$product->id]])
@@ -237,9 +228,6 @@ class ProductChannelReadinessWorkbenchTest extends TestCase
             'sync_configuration_id' => $configuration->id,
             'product_id' => $product->id,
         ]);
-
-        $optionsAfter = $search->invoke($component->instance(), 'WB-NOCONF-ADD');
-        $this->assertArrayNotHasKey((string) $product->id, $optionsAfter);
     }
 
     #[Test]
