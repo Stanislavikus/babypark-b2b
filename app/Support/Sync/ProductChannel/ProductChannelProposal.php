@@ -18,8 +18,9 @@ final readonly class ProductChannelProposal
         public ?string $masterCategoryName = null,
     ) {}
 
+    /** What a person confirms, with the category whose rule the confirmation may change. */
     public function identity(): string
     {
-        return implode('|', [$this->productId, $this->kind->value, $this->proposedValue]);
+        return implode('|', [$this->productId, $this->kind->value, $this->proposedValue, $this->masterCategoryId]);
     }
 }
