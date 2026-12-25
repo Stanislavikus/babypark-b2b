@@ -69,18 +69,6 @@
           </span>
         @endif
 
-        @if ($canOpenExecution && $selectedProductCount > 0)
-          <x-filament::button
-            size="sm"
-            tag="a"
-            color="gray"
-            :href="\App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId])"
-            data-testid="product-channel-open-preview"
-          >
-            {{ __('product_channels.workbench.readiness.detail_report') }}
-          </x-filament::button>
-        @endif
-
         @if ($canAccessLiveTransfer)
           @php($transferTip = $this->transferDisabledTooltip())
           <span

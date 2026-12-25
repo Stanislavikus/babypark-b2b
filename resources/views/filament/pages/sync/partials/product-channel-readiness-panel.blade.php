@@ -54,14 +54,6 @@
         'not_applied' => $liveNotAppliedCount ?? 0,
         'attention' => $liveNeedsAttentionCount ?? 0,
       ]) }}
-      @if ($canOpenExecution && $selectedProductCount > 0)
-        <a
-          href="{{ \App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId]) }}"
-          class="ml-1 text-primary-600 underline dark:text-primary-400"
-        >
-          {{ __('product_channels.workbench.readiness.detail_report') }}
-        </a>
-      @endif
     </p>
   @endif
 
@@ -73,6 +65,7 @@
       <a
         href="{{ \App\Filament\Pages\Sync\ManageAdobeProductsExportPreview::getUrl(['account' => $accountId]) }}"
         class="text-primary-600 underline dark:text-primary-400"
+        data-testid="product-channel-open-preview"
       >
         {{ __('product_channels.workbench.readiness.detail_report') }}
       </a>

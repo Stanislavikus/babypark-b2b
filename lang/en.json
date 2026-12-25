@@ -884,7 +884,7 @@
     "product_channels.workbench.readiness.states.live_running": "Sending products to Magento…",
     "product_channels.workbench.readiness.states.live_completed": "Last send :time: sent :synced, not sent :not_applied, need attention :attention",
     "product_channels.workbench.readiness.checked_at": "Checked :time",
-    "product_channels.workbench.readiness.detail_report": "Detailed report →",
+    "product_channels.workbench.readiness.detail_report": "Transfer result and matches with Magento →",
     "product_channels.workbench.readiness.actions.check": "Check readiness",
     "product_channels.workbench.readiness.actions.close": "Close",
     "product_channels.workbench.readiness.configuration_attention.products": "in :count product|in :count products|in :count products",

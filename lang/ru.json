@@ -855,7 +855,7 @@
     "product_channels.workbench.readiness.states.live_running": "Идёт передача товаров в Magento…",
     "product_channels.workbench.readiness.states.live_completed": "Последняя передача :time: передано :synced, не передано :not_applied, требуют внимания :attention",
     "product_channels.workbench.readiness.checked_at": "Проверено :time",
-    "product_channels.workbench.readiness.detail_report": "Подробный отчёт →",
+    "product_channels.workbench.readiness.detail_report": "Результат передачи и совпадения с Magento →",
     "product_channels.workbench.readiness.actions.check": "Проверить готовность",
     "product_channels.workbench.readiness.actions.close": "Закрыть",
     "product_channels.workbench.readiness.configuration_attention.products": "в :count товаре|в :count товарах|в :count товарах",
