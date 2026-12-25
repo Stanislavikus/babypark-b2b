@@ -32,38 +32,24 @@ final class AiBudgetGuard
         self::ensureSettings($workspaceId);
 
         [$entry, $model, $failure] = DB::transaction(function () use ($call, $connection, $workspaceId): array {
-            // Always the platform row first, so parallel calls of different workspaces cannot deadlock.
-            $platform = $connection->isPlatformOwned()
-                ? AiPlatformSettings::query()->lockForUpdate()->findOrFail(AiPlatformSettings::ID)
-                : null;
-            $settings = AiWorkspaceSettings::withoutWorkspaceScope()
-                ->where('workspace_id', $workspaceId)
-                ->lockForUpdate()
-                ->firstOrFail();
-            // Read again under the lock: the switches or the price may have changed since the job was queued.
-            $freshConnection = AiConnection::usableBy($workspaceId)->findOrFail($connection->id);
+            [$platform, $settings, $freshConnection] = $this->lock($connection, $workspaceId);
             $model = $freshConnection->models()->findOrFail($call->model->id);
 
-            $failure = $this->refusal($call, $platform, $settings, $freshConnection, $model);
+            $failure = $this->switchedOff($platform, $settings, $freshConnection)
+                ?? $this->modelRefusal($call, $model)
+                ?? $this->limitNotSet($platform, $settings);
             $estimate = $failure === null
                 ? AiCost::of($model, $call->estimatedInputTokens(), $call->maxOutputTokens)
                 : '0';
 
             $failure ??= $this->exceeded($workspaceId, $estimate, $platform, $settings);
 
-            $entry = AiUsageEntry::query()->create([
-                'workspace_id' => $workspaceId,
-                'connection_owner_key' => $freshConnection->owner_key,
-                'ai_connection_id' => $connection->id,
+            $entry = $this->record($workspaceId, $freshConnection, $estimate, $failure, [
                 'ai_model_id' => $model->id,
                 'product_id' => $call->productId,
                 'batch_id' => $call->batchId,
                 'task' => $call->task,
-                'driver' => $connection->driver,
                 'model_id' => $model->model_id,
-                'cost_usd' => $failure === null ? $estimate : '0',
-                'outcome' => $failure === null ? AiUsageOutcome::Reserved : self::blockedOutcome($failure),
-                'failure' => $failure,
                 'prompt_version' => $call->promptVersion,
                 'request_hash' => $call->requestHash(),
             ]);
@@ -76,6 +62,45 @@ final class AiBudgetGuard
         }
 
         return [$entry, $model];
+    }
+
+    /** @throws AiCallFailed when the request must not be sent */
+    public function reserveData(DataCall $call, AiConnection $connection): AiUsageEntry
+    {
+        $workspaceId = $call->workspaceId;
+        self::ensureSettings($workspaceId);
+
+        [$entry, $failure] = DB::transaction(function () use ($call, $connection, $workspaceId): array {
+            [$platform, $settings, $freshConnection] = $this->lock($connection, $workspaceId);
+
+            $failure = $this->switchedOff($platform, $settings, $freshConnection)
+                ?? ($freshConnection->driver === $call->endpoint->driver() ? null : AiFailure::ConnectionDisabled)
+                ?? (bccomp($call->estimateUsd, '0', 6) > 0 ? null : AiFailure::ModelWithoutPrice)
+                ?? $this->limitNotSet($platform, $settings)
+                ?? $this->exceeded($workspaceId, $call->estimateUsd, $platform, $settings)
+                ?? $this->taskExceeded($call);
+
+            $entry = $this->record($workspaceId, $freshConnection, $call->estimateUsd, $failure, [
+                'batch_id' => $call->batchId,
+                'task' => $call->task,
+                'model_id' => $call->endpoint->value,
+                'request_hash' => $call->requestHash(),
+            ]);
+
+            return [$entry, $failure];
+        });
+
+        if ($failure !== null) {
+            throw new AiCallFailed($failure);
+        }
+
+        return $entry;
+    }
+
+    /** Spending of a workspace on one kind of work. */
+    public function spentOnTask(string $workspaceId, string $task): string
+    {
+        return $this->sum(AiUsageEntry::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->where('task', $task));
     }
 
     /** All spending of a workspace, whoever pays the provider. Reserved rows count at their estimate. */
@@ -116,27 +141,78 @@ final class AiBudgetGuard
         return is_string($sum) ? $sum : number_format((float) $sum, 6, '.', '');
     }
 
-    private function refusal(
-        AiCall $call,
-        ?AiPlatformSettings $platform,
-        AiWorkspaceSettings $settings,
-        AiConnection $connection,
-        AiModel $model,
-    ): ?AiFailure {
+    /**
+     * Read again under the lock: the switches or the price may have changed since the job was queued.
+     *
+     * @return array{?AiPlatformSettings, AiWorkspaceSettings, AiConnection}
+     */
+    private function lock(AiConnection $connection, string $workspaceId): array
+    {
+        // Always the platform row first, so parallel calls of different workspaces cannot deadlock.
+        $platform = $connection->isPlatformOwned()
+            ? AiPlatformSettings::query()->lockForUpdate()->findOrFail(AiPlatformSettings::ID)
+            : null;
+        $settings = AiWorkspaceSettings::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        return [$platform, $settings, AiConnection::usableBy($workspaceId)->findOrFail($connection->id)];
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function record(string $workspaceId, AiConnection $connection, string $estimate, ?AiFailure $failure, array $attributes): AiUsageEntry
+    {
+        return AiUsageEntry::query()->create([
+            ...$attributes,
+            'workspace_id' => $workspaceId,
+            'connection_owner_key' => $connection->owner_key,
+            'ai_connection_id' => $connection->id,
+            'driver' => $connection->driver,
+            'cost_usd' => $failure === null ? $estimate : '0',
+            'outcome' => $failure === null ? AiUsageOutcome::Reserved : self::blockedOutcome($failure),
+            'failure' => $failure,
+        ]);
+    }
+
+    private function switchedOff(?AiPlatformSettings $platform, AiWorkspaceSettings $settings, AiConnection $connection): ?AiFailure
+    {
         return match (true) {
             $platform !== null && ! $platform->is_enabled => AiFailure::PlatformDisabled,
             ! $settings->is_enabled => AiFailure::WorkspaceDisabled,
             ! $connection->is_enabled => AiFailure::ConnectionDisabled,
+            default => null,
+        };
+    }
+
+    private function modelRefusal(AiCall $call, AiModel $model): ?AiFailure
+    {
+        return match (true) {
             ! $model->is_enabled => AiFailure::ModelDisabled,
             ! $model->hasPrice() => AiFailure::ModelWithoutPrice,
-            $platform !== null && ($platform->budget_total_usd === null || $settings->platform_limit_usd === null) => AiFailure::PlatformLimitNotSet,
-            // On platform connections the platform limit already applies; own keys have no other brake.
-            $platform === null && $settings->budget_total_usd === null => AiFailure::BudgetNotSet,
             $call->estimatedInputTokens() > (int) config('ai_gateway.limits.max_input_tokens'),
             $call->maxOutputTokens < 1,
             $call->maxOutputTokens > (int) config('ai_gateway.limits.max_output_tokens') => AiFailure::InputTooLarge,
             default => null,
         };
+    }
+
+    private function limitNotSet(?AiPlatformSettings $platform, AiWorkspaceSettings $settings): ?AiFailure
+    {
+        return match (true) {
+            $platform !== null && ($platform->budget_total_usd === null || $settings->platform_limit_usd === null) => AiFailure::PlatformLimitNotSet,
+            // On platform connections the platform limit already applies; own keys have no other brake.
+            $platform === null && $settings->budget_total_usd === null => AiFailure::BudgetNotSet,
+            default => null,
+        };
+    }
+
+    private function taskExceeded(DataCall $call): ?AiFailure
+    {
+        return $call->taskLimitUsd !== null
+            && bccomp(bcadd($this->spentOnTask($call->workspaceId, $call->task), $call->estimateUsd, 6), $call->taskLimitUsd, 6) > 0
+                ? AiFailure::BudgetExceeded
+                : null;
     }
 
     private static function blockedOutcome(AiFailure $failure): AiUsageOutcome
