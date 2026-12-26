@@ -7,7 +7,7 @@ final readonly class AttributeReport
 {
     /**
      * @param  array<string, AttributeFinding>  $findings  by the code of the field
-     * @param  list<array{url: string, kind: string, same_product: bool, note: string}>  $pages  every page the model judged
+     * @param  list<array{url: string, kind: string, same_product: bool, note: string, read: bool}>  $pages  every page the model judged
      * @param  list<array{round: int, confirmed: int, searches: int, pages_read: int, cost_usd: string}>  $rounds  how far each round got
      */
     public function __construct(
@@ -26,6 +26,23 @@ final readonly class AttributeReport
         return array_count_values(array_map(static fn (AttributeFinding $finding): string => $finding->status, $this->findings));
     }
 
+    /**
+     * How many fields each rule of confirmation would confirm on what this search collected, without a new search.
+     *
+     * @return array<string, int> rule => confirmed fields
+     */
+    public function confirmedByPolicy(): array
+    {
+        $confirmed = [];
+        foreach ($this->findings as $finding) {
+            foreach ($finding->policies as $policy => $verdict) {
+                $confirmed[$policy] = ($confirmed[$policy] ?? 0) + (int) ($verdict['status'] === AttributeFinding::CONFIRMED);
+            }
+        }
+
+        return $confirmed;
+    }
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -35,6 +52,7 @@ final readonly class AttributeReport
             'cost_usd' => $this->costUsd,
             'stopped' => $this->stopped,
             'counts' => $this->counts(),
+            'confirmed_by_policy' => $this->confirmedByPolicy(),
             'rounds' => $this->rounds,
             'pages' => $this->pages,
             'fields' => array_map(static fn (AttributeFinding $finding): array => (array) $finding, array_values($this->findings)),

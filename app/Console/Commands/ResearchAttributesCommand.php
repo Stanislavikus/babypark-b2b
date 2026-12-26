@@ -94,6 +94,11 @@ final class ResearchAttributesCommand extends Command
             foreach ($report->rounds as $round) {
                 $this->line(sprintf('  round %d: confirmed %d of %d, searches %d, pages read %d, $%s', $round['round'], $round['confirmed'], count($list), $round['searches'], $round['pages_read'], $round['cost_usd']));
             }
+            $this->line('  confirmed under each rule: '.implode(', ', array_map(
+                static fn (string $policy, int $confirmed): string => $policy.' '.$confirmed,
+                array_keys($report->confirmedByPolicy()),
+                $report->confirmedByPolicy(),
+            )));
             if ($report->stopped !== null) {
                 $this->warn('  stopped: '.$report->stopped);
             }

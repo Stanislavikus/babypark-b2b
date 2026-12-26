@@ -87,6 +87,15 @@ return [
         ],
     ],
 
+    /*
+    | Models whose provider charges several times more for the whole request when its prompt is longer than a threshold;
+    | everything the model read by itself counts as the prompt. Keyed by the model id with dots as underscores.
+    | Checked 2026-12-26: platform.claude.com/docs/en/about-claude/pricing.
+    */
+    'long_prompts' => [
+        'claude-haiku-5-5' => ['above' => 100_000, 'times' => '5'],
+    ],
+
     'limits' => [
         // Some models charge several times more above 100k input tokens; one product never needs that much.
         'max_input_tokens' => 50_000,

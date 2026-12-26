@@ -64,7 +64,8 @@ final class LaravelAiTransport implements AiTransport
                 }
                 $page = $block['content'] ?? null;
                 if ($call->type === 'web_fetch_tool_result' && is_array($page) && filled($page['url'] ?? null)) {
-                    $pages[(string) $page['url']] = (string) ($page['content']['source']['data'] ?? '');
+                    // A PDF comes as binary data: it is not a text a quote can be checked against, so it is kept as unread.
+                    $pages[(string) $page['url']] = ($page['content']['source']['type'] ?? null) === 'text' ? (string) ($page['content']['source']['data'] ?? '') : '';
                 }
             }
         }

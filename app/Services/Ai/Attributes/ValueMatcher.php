@@ -60,6 +60,35 @@ final class ValueMatcher
         return null;
     }
 
+    /**
+     * Whether a quote carries the number, as written or in another unit of the same measure (7 kg and 7000 g, 65 cm and
+     * 650 mm). A number that stands only in words ("from birth") is not found: it stays a candidate without proof.
+     */
+    public function numberIsIn(string $number, string $quote): bool
+    {
+        preg_match_all('/\d+(?:[\s\x{00A0}\x{202F}.,]\d+)*/u', $quote, $found);
+        $stated = [];
+        foreach ($found[0] as $token) {
+            // "1 250" may be one number or two: both readings are tried.
+            foreach ([$token, ...preg_split('/[\s\x{00A0}\x{202F}]+/u', $token)] as $part) {
+                $read = $this->number((string) $part);
+                if ($read !== null) {
+                    $stated[] = (float) $read;
+                }
+            }
+        }
+
+        foreach ($stated as $candidate) {
+            foreach ([1, 10, 100, 1000, 0.1, 0.01, 0.001] as $factor) {
+                if (abs($candidate * $factor - (float) $number) <= 1e-9 * max(1.0, abs((float) $number))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** "22 999,50", "1.250,5", "12.1 кг" is not a number: units belong to the field, not to the value. */
     private function number(string $value): ?string
     {

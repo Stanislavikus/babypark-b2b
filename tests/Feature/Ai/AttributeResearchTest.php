@@ -19,6 +19,7 @@ use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
 use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
+use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
@@ -135,6 +136,28 @@ final class AttributeResearchTest extends AiTestCase
     }
 
     #[Test]
+    public function a_model_that_charges_more_for_a_long_prompt_is_billed_and_reserved_at_that_price(): void
+    {
+        config(['ai_gateway.long_prompts.claude-sonnet-5-6' => ['above' => 100_000, 'times' => '5']]);
+        $model = $this->aiModel();
+        $this->assertSame((string) $model->model_id, 'claude-sonnet-5-6');
+
+        // 100 000 * $2 + 1 000 * $10 per million tokens; one token more and the whole request costs five times as much.
+        $this->assertSame(['0.210000', '1.050010'], [AiCost::of($model, 100_000, 1_000), AiCost::of($model, 100_001, 1_000)]);
+
+        // The pages the model may read make the prompt long, so the reserve is taken at the higher price: $1 is not enough.
+        $this->budget('1');
+        Http::fake();
+        try {
+            app(AiGateway::class)->run($this->webCall(searches: 6, fetches: 8));
+            $this->fail('The request was sent.');
+        } catch (AiCallFailed $failure) {
+            $this->assertSame(AiFailure::BudgetExceeded, $failure->reason);
+        }
+        Http::assertNothingSent();
+    }
+
+    #[Test]
     public function a_provider_without_a_price_for_its_own_search_gets_no_web_request(): void
     {
         $this->budget('10');
@@ -178,7 +201,7 @@ final class AttributeResearchTest extends AiTestCase
         $weight = $report->findings['weight'];
         $this->assertSame([AttributeFinding::CONFIRMED, '75.2'], [$weight->status, $weight->value]);
         $this->assertSame(['maker.example', 'shop.example'], $weight->candidates[0]['sites']);
-        $this->assertSame([true, true], array_column($weight->candidates[0]['sources'], 'quote_found'));
+        $this->assertSame(['verified', 'verified'], array_column($weight->candidates[0]['sources'], 'proof'));
 
         // One site after the first round, a second site in the next one.
         $connection = $report->findings['connection'];
@@ -188,7 +211,7 @@ final class AttributeResearchTest extends AiTestCase
         // The quote is not on the page the model named: the value is kept for the report and proves nothing.
         $country = $report->findings['country'];
         $this->assertSame([AttributeFinding::MISSING, null], [$country->status, $country->value]);
-        $this->assertSame(['cn', [], false], [$country->candidates[0]['value'], $country->candidates[0]['sites'], $country->candidates[0]['sources'][0]['quote_found']]);
+        $this->assertSame(['cn', [], 'quote_not_on_page'], [$country->candidates[0]['value'], $country->candidates[0]['sites'], $country->candidates[0]['sources'][0]['proof']]);
 
         Http::assertSentCount(3);
         $second = Http::recorded()[1][0];
@@ -244,7 +267,7 @@ final class AttributeResearchTest extends AiTestCase
                 ])->id,
             ]);
         }
-        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, [self::MAKER => 'Wireless'], [
+        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, [self::MAKER => 'Wireless', self::SHOP => 'Підключення: Бездротове'], [
             'pages' => [self::page(self::MAKER), self::page(self::SHOP)],
             'observations' => [self::seen('mice_connection', 'Бездротове', self::MAKER, 'Wireless'), self::seen('mice_connection', 'бездротове', self::SHOP, 'Бездротове')],
         ]))]);

@@ -29,7 +29,7 @@ final class AttributeResearch
 
         1. Find the product. Search by its barcode or code when given, then by brand and model. Open the pages with web fetch: the first five different sites the search gives for this product that publish its characteristics, and also the site of the manufacturer (its product page, its specification or manual). A value is believed when the manufacturer states it on the page of exactly this model, or when at least two different sites state it, so read the tables of characteristics of all these pages. Mark a page as `manufacturer` only when it is the own site of the brand, not a shop or a distributor.
         2. Judge every page you opened and report it in `pages`. `same_product` is true only when the page describes exactly this product: the same brand and the same model name or number. Another generation or version (a different number, or an added or missing word such as Plus, Pro, Lux, 2), an accessory or a spare part is a different product. A difference only in colour is the same model. When the page describes a set and the product is one part of it (or the other way round), only what is stated about the product itself counts.
-        3. For every field and every page with `same_product` true that states its value, add one item to `observations`: the field, the value, the address of that page and `quote`, a fragment copied from the page letter by letter that contains the value. The same field found on three sites is three items: do not merge them and do not choose between them, also when the sites disagree.
+        3. For every field and every page with `same_product` true that states its value, add one item to `observations`: the field, the value, the address of that page and `quote`, a fragment copied from the page letter by letter that contains the value and the words that say what it measures (the weight of the product itself, not of its package). Only a page you opened with web fetch counts: a result of the search that you did not open proves nothing. The same field found on three sites is three items: do not merge them and do not choose between them, also when the sites disagree.
         4. The value: for a field with `options` exactly one of the options, chosen by meaning whatever the language of the page; when the page states something that fits no option, give its words as they are. For a number only the number, in the unit the name of the field states, converted when needed. Words that mean a number are that number ("from birth" is age 0).
         5. A value nobody states is simply absent from `observations`. Never guess, never derive a value from another product, and never repeat a value without a page that states it.
 
@@ -111,10 +111,13 @@ final class AttributeResearch
                 'round' => $round,
                 'confirmed' => count(array_filter($findings, static fn (AttributeFinding $finding): bool => $finding->isConfirmed())),
                 'searches' => $result->webSearches,
-                'pages_read' => count($result->pages),
+                'pages_read' => count(array_filter($result->pages)),
                 'cost_usd' => $result->costUsd,
             ];
         }
+
+        // A page the model judged without its text having come back was not read: what it says about it proves nothing.
+        $judged = array_map(static fn (array $page): array => [...$page, 'read' => ($texts[$page['url']] ?? '') !== ''], $judged);
 
         return new AttributeReport($subject, (string) $model->model_id, $findings, $judged, $rounds, $cost, $stopped);
     }

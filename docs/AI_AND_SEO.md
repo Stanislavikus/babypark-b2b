@@ -317,14 +317,19 @@ allowed values were not shown to the model, and a value written in another langu
    brand with the code, the name of the model, other languages), opens the first five sites of the search and the manufacturer (ADR-110), and says for
    every page whether it is the same product, another version, a set or another product.
 3. **Every statement is kept with its site**: the characteristic, the value, the address and the words of the page. A statement
-   from a page of another product is not counted. The platform checks whether the words are really in the text of the page;
-   words that are not there do not count.
+   from a page of another product is not counted. Only a proven statement counts: the text of the page came back to the
+   platform, the words are in it, and for a number the words carry that number, as written or in another unit of the same
+   measure. A page that was not read (also a PDF, which comes as binary data), an empty quote, words that are not on the page
+   and a number the words do not carry are kept with the reason and prove nothing, also on the site of the manufacturer.
 4. **The value is matched by a rule, not by the model**: an option by its code or label without regard to case and spaces, a
    country in any language, a number with any separator. A value with a unit in a number field or outside the list is not
    used, and is shown with the reason.
 5. **The manufacturer or two sites confirm** (ADR-110). `confirmed`: the site of the manufacturer states the value, or at least
-   two different sites state the same value and no other value has as many.
-   `single`: one site. `conflict`: sites disagree without a leader. `missing`: nothing found. Two pages of one site are one site.
+   two different sites state the same value, and no other value is supported as well. `single`: one site. `conflict`: sites
+   disagree, also when two sites stand against the manufacturer or against two other sites; a majority does not decide,
+   more sources do. `missing`: nothing proven. One site is one registered domain by the public suffix list: pages, language
+   versions and subdomains of one shop count once. The result also shows what the rules "two sites" and "three sites" would
+   confirm on the same collected data, so the rules are compared without a new search.
 6. **What is not confirmed is searched again**, up to the set number of rounds: the model gets only the open characteristics,
    what is already known about them and the pages already read, and looks for other sources.
 7. **Nothing found is lost.** A round that failed or could not be paid stops the search and keeps the earlier rounds.
@@ -336,7 +341,10 @@ command only shows the highest cost.
 
 **Not decided, not built.** Which models and how many rounds; a stored result per model of a product; a screen; writing into
 products; a second provider. Known limits: the higher price of long requests of some models and cached tokens are not counted
-apart, so the ledger may show less than the bill for very long requests.
+apart. A model that charges more for a long prompt (set per model in the settings of the gateway) is reserved and billed at
+that price for the whole request; whether the provider counts everything the model read as one prompt is checked against the
+real bill at the first paid request. Not checked by code: what a number measures (the product or its package), whether two
+sites copied one text, and who owns a site; see the proposal ADR-111.
 
 ### One rule for every field [Approved, 2026-12-26]
 
@@ -346,9 +354,29 @@ Fields are not divided into more and less important. Every value, also one about
 manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
 reads the first five sites the search gives and the site of the manufacturer. That site is not always found and may show
 another model: every page is checked for the same model and version, and a page counts as the manufacturer only when the
-model says so and its address carries the name of the brand; otherwise two sites are needed. When shops disagree with the
-manufacturer, the manufacturer decides and the other value is shown. Five is a starting number, the trial shows whether three
+model says so and its address carries the name of the brand; otherwise two sites are needed. One shop against the manufacturer does not
+change the value; two shops against it make a dispute that more sources decide. Five is a starting number, the trial shows whether three
 are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
 confirms nothing beforehand, and a value a person corrected is never changed.
 
 Not built: writing into products, switched off for every field until a separate decision.
+
+### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
+
+A proposal (ADR-111), not approved. It would replace in ADR-110 the way a site is taken for the manufacturer.
+
+**Why.** A check of the trial code showed what the address of a site and a quote cannot prove: a shop with the brand in its
+address passes for the manufacturer; a quote "7 kg" may be the weight of the package; a page may describe another version.
+Counting sites does not cure it: shops repeat each other, also in errors.
+
+1. **The official site of a brand is established once per brand and kept** with its evidence: the register of the barcode
+   owner (GS1), a public register of official sites, the legal notice of the site itself. Until then a page the model calls
+   the manufacturer is one site like any other, and the rule is two sites. The answer serves every later product of the brand.
+2. **A second, cheap reading without the internet, only for values about to be confirmed**: it gets the field, the product
+   with its version and the quotes, and answers whether the quote states this field of this very product. It replaces the
+   look of a person, not the search. Whether it is needed is measured on planted wrong cases.
+3. **A dispute is searched further by itself** with the specification or the manual; a person sees only what still blocks
+   the transfer after that.
+4. **Obvious copies only**: one registered domain is one site (built). No detector of rewritten texts.
+
+Not part of it: a list of brand sites common to all shops (ADR-108 keeps it out; the answer is kept per shop).
