@@ -263,7 +263,7 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
    (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
 5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
-   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety never get it.
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety: see ADR-110, which replaced "never" on 2026-12-26.
 6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
    shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
 7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
@@ -277,8 +277,7 @@ never changed by itself, a correction is proposed (ADR-035).
 
 **Levels.** The three levels of ADR-103 stay. Exact: the manufacturer or a file of the supplier, the exact model, no
 contradiction, or a value computed by an approved rule of the shop. To confirm: a contradiction or one weak source in a field
-the transfer needs, as one question per cause (ADR-042); data about safety, as one action for the shown list of identical
-versions (ADR-095). Missing: an optional field with a weak or disputed source stays empty without a question.
+the transfer needs, as one question per cause (ADR-042); data about safety was here until ADR-110 replaced it on 2026-12-26. Missing: an optional field with a weak or disputed source stays empty without a question.
 
 **What is guaranteed by construction**: no value without a source, a value corrected by a person is not changed, every mass
 change can be undone, a field without proven accuracy is not written by itself.
@@ -336,3 +335,16 @@ command only shows the highest cost.
 **Not decided, not built.** Which models and how many rounds; a stored result per model of a product; a screen; writing into
 products; a second provider. Known limits: the higher price of long requests of some models and cached tokens are not counted
 apart, so the ledger may show less than the bill for very long requests.
+
+### Data about safety without a person [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-110). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
+
+A field about safety is filled without a person only from a reliable source: a page of the manufacturer of the same product,
+or two independent sites that state the same value. One site that is not the manufacturer, or a dispute between sites, leaves
+the field empty; nothing is guessed. Two shops that copy one text may repeat one error: the owner knows this risk and accepts
+it. A person checks results afterwards, and a value a person corrected is never changed.
+
+Not built: a field has no mark "about safety" yet (the passport of a field, ADR-108), and writing by itself is switched off
+for every field until a separate decision. The trial of ADR-109 already keeps for every statement its site and whether the
+page is of the manufacturer, so the rule needs no other data.
