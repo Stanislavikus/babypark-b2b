@@ -1,0 +1,52 @@
+{
+    "contract_version": "odoo_saas_magento_v1",
+    "description": "Example 6: archive then restore same external id.",
+    "first": {
+        "id": 601,
+        "name": "Restorable",
+        "default_code": "SKU-601",
+        "barcode": false,
+        "active": true,
+        "write_date": "2026-12-05 10:00:00",
+        "create_date": "2026-12-01 08:00:00",
+        "categ_id": [1, "C"],
+        "weight": 1,
+        "volume": 1,
+        "uom_id": [1, "U"],
+        "type": "product",
+        "list_price": 1,
+        "product_variant_count": 1
+    },
+    "archived": {
+        "id": 601,
+        "name": "Restorable",
+        "default_code": "SKU-601",
+        "barcode": false,
+        "active": false,
+        "write_date": "2026-12-06 10:00:00",
+        "create_date": "2026-12-01 08:00:00",
+        "categ_id": [1, "C"],
+        "weight": 1,
+        "volume": 1,
+        "uom_id": [1, "U"],
+        "type": "product",
+        "list_price": 1,
+        "product_variant_count": 1
+    },
+    "restored": {
+        "id": 601,
+        "name": "Restorable again",
+        "default_code": "SKU-601",
+        "barcode": false,
+        "active": true,
+        "write_date": "2026-12-07 10:00:00",
+        "create_date": "2026-12-01 08:00:00",
+        "categ_id": [1, "C"],
+        "weight": 1,
+        "volume": 1,
+        "uom_id": [1, "U"],
+        "type": "product",
+        "list_price": 1,
+        "product_variant_count": 1
+    }
+}

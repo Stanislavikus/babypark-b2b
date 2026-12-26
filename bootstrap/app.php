@@ -10,6 +10,15 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withSchedule(function ($schedule) {
+        $schedule->command('reservations:expire')->everyMinute()->withoutOverlapping();
+        $schedule->command('connectors:dispatch-adobe-magento-structure-refresh')->everyTwoHours();
+        $schedule->command('sources:odoo-read-due')->everyFifteenMinutes()->withoutOverlapping();
+        $schedule->command('channels:add-new-products')->everyFifteenMinutes()->withoutOverlapping();
+        $schedule->command('channels:check-changed-products')->everyFiveMinutes()->withoutOverlapping();
+        $schedule->command('sources:odoo-reconcile-all')->dailyAt('03:10');
+        $schedule->command('sources:odoo-fail-stale-write-operations')->everyFiveMinutes()->withoutOverlapping();
+    })
     ->withMiddleware(function (Middleware $middleware) {
         //
     })
