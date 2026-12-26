@@ -10245,13 +10245,21 @@ This decision is closed and must not be reopened without a documentation-level d
 2. After approval, the **Ukrainian** name is sent with `bp_saas_set_name` to the working name of the Odoo card, `product.template.name`. No second name field is added in Odoo. The same name is the Ukrainian product name in Magento.
 3. Other locales, Meta Title, Meta Description and other SEO texts are not sent to Odoo. Names of other locales go to Magento only through certified Store View writing ("Multilingual product content" §8).
 4. `bp_origin_*`, supplier offers, articles, barcodes and names of 1C are never changed by the platform.
-5. Composing or previewing a name sends nothing. Only an approved value is sent, by an explicit action.
+5. Composing or previewing a name sends nothing. Only an approved value is sent, by an explicit action, or without one within the limits below.
 6. Existing protections stay: `expected_name` against a stale write, `request_id` against a repeated one, a name locked by an employee, no loop back into the platform. By the E-3a contract Odoo applies a name directly once, on a card in preparation; a later different name becomes a suggestion for an employee.
 7. The original text comes from the source record ("Multilingual product content" §7). A product without one must have its first name preserved before a composed name is written for the first time. No existing mechanism keeps it: provenance stores no text, and the write journal covers only products linked to Odoo.
 
 **Decided, not built yet:** Odoo itself writes the first name of a card in preparation; a later name is offered to an employee for confirmation (rule 6). The platform does not send that later name so far: `OdooWriteBackGate::prepStateAllowsName()` lets only cards with `prep_state = prep` through. This is a gap in the code, not an open question for the owner.
 
-**Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
+**In force today:** the explicit action of rule 5. The button sends the current name in the language of Odoo; pressing it is the approval. A name in another language never takes its place.
+
+**Return without the button (2026-12-26, built, switched off; the owner switches it on):** `OdooNameAutoReturn` runs after a read, once the owner has turned on the switch on the page of the source. It is planned as the permanent way and has these limits:
+
+- Approved means written by a person or accepted from the names dictionary, never a name as it came from a source.
+- Only a card in preparation, taken from the queue, created in Odoo **and** first read here since the switch was turned on (`return_names_since`). An older card, one read for the first time only later, or one without a creation date stays for the button. Switching off and on starts anew.
+- A name accepted from the dictionary is composed again right before sending. When the colour field, the supplier name or the dictionary of today speaks against it, it is not sent and is shown on the page of the source until a person corrects the name or the data. A name written by a person is settled.
+- The switch is a separate permission: it does not widen `write_scope` for the button or for statuses.
+- Before switching on, `sources:odoo-try-name-return` sends once to named cards only and changes no setting. The trial on five cards passed on 2026-12-26.
 
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 
