@@ -73,9 +73,18 @@ class OdooNewProductsQueue extends Page implements HasTable
             return null;
         }
 
+        if (app(OdooSourceHealth::class)->needsAttention($source)) {
+            return '!';
+        }
+
         $count = app(OdooSourceHealth::class)->queuedUnlinkedCount($source);
 
         return $count > 0 ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        return static::getNavigationBadge() === '!' ? 'danger' : null;
     }
 
     public function getTitle(): string|Htmlable

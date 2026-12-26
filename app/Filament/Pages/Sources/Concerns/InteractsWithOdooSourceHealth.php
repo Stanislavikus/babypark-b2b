@@ -147,6 +147,7 @@ trait InteractsWithOdooSourceHealth
             'can_manage' => $canManage,
             'can_read_now' => $canManage && app(OdooManualReadDispatchService::class)->canDispatchNow($source),
             'failing_hours' => $failingHours,
+            'silent_hours' => $health->silentHours($source),
             'shrink_percent' => $shrinkPercent,
         ];
     }

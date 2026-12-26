@@ -1200,6 +1200,8 @@
     "odoo.health.key_warning.1": "Ключ закінчується завтра",
     "odoo.health.key_warning.expired": "Термін ключа закінчився",
     "odoo.health.banners.auth_failed": "Ключ не приймається — введіть новий",
+    "odoo.health.banners.import_behind": "Читання за розкладом проходить, але в Odoo є нові товари або зміни, які сюди не потрапили",
+    "odoo.health.banners.silent_hours": "Читання з Odoo не запускається вже :hours год.",
     "odoo.health.banners.failing_hours": "Odoo не відповідає вже :hours год.",
     "odoo.health.read_now.rate_limited": "Читання можна запустити не частіше ніж раз на хвилину",
     "odoo.health.shrink.body_percent": "Odoo повернув значно менше товарів (орієнтовно :percent%). Нічого не вимкнено.",

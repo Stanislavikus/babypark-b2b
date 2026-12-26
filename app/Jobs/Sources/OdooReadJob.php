@@ -10,6 +10,7 @@ use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
+use App\Services\Sources\Odoo\OdooImportLagCheck;
 use App\Services\Sources\Odoo\OdooProductReader;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -36,6 +37,7 @@ final class OdooReadJob implements ShouldQueue
         OdooAutoIntakeService $autoIntakeService,
         OdooBrandMappingService $brandMapping,
         ProductPreparationService $preparation,
+        OdooImportLagCheck $lagCheck,
     ): void {
         $source = DataSource::withoutWorkspaceScope()->whereKey($this->dataSourceId)->first();
 
@@ -51,6 +53,7 @@ final class OdooReadJob implements ShouldQueue
 
         if (! $this->skipCategoryRead) {
             $categoryReader->run($source, false);
+            $lagCheck->run($source->fresh());
         }
 
         $autoIntakeService->runForSource($source->fresh(), dryRun: false);
