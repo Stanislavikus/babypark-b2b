@@ -7254,6 +7254,8 @@ This amends the E12 freeze ("multiple store views are out of Magento V1"; "local
 - A text is written also for a store view whose website the product is not assigned to. Magento keeps it and shows it once the product is assigned; the platform never changes the assignment.
 - There is no separate operation in the preview. The result per store view is in the report of the transfer.
 
+**Proven through REST on 2026-12-25** on `B2BTEST-001` (no photos) and `B2BTEST-S01` (photos), seven store views of two other websites, four languages: every written text was read back in its store view; the whole product read in all eight store views before and after differs only in these texts and in Magento's own dates; `url_key`, photos and their labels, status, price, category and websites are unchanged; a repeated run wrote nothing. A product with an empty required attribute in Magento is refused with HTTP 400 (seen on `B2BTEST-T02`), which is reported as `store_view_write_rejected`. **Still open in the gate:** the reading of raw EAV rows, because REST does not tell an inherited value from an equal one written in a store view.
+
 PO-2 remains open for later merchant-configurable independent contexts.
 
 #### E13. Deactivation / removal semantics

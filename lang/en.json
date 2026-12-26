@@ -1427,6 +1427,7 @@
     "sync_live.breakdown.language.not_applied": "Texts (:locale) for :store: not transferred (:reason)",
     "sync_live.breakdown.reason.store_view_pre_read_failed": "Magento did not return the product of this shop",
     "sync_live.breakdown.reason.store_view_write_unverified": "Magento did not confirm the write",
+    "sync_live.breakdown.reason.store_view_write_rejected": "Magento refused the write; most often a required attribute of the product is empty there",
     "sync_live.breakdown.reason.store_view_write_gate_closed": "the transfer was stopped",
     "sync_live.breakdown.reason.store_view_trusted_link_required": "no confirmed link with the Magento product",
     "product_channels.workbench.new_products.action": "Change",
