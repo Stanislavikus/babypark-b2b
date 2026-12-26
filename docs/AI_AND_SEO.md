@@ -243,3 +243,57 @@ Rules for what comes next:
   the Merchant Center feed.
 - There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
+
+## Filling of characteristics and filters [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
+types (CAT-004), the mappings of a channel (CH-006), the table of a channel (CH-001), the import of a file (CAT-011), the reading
+back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table, list of fields or mapping.
+
+**Eight rules**
+
+1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
+   where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
+   safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
+2. **Code first, a model second.** Ready tables of a page (variants with their articles, structured product data, tables of
+   characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
+3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
+   colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
+4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
+   (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
+5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety never get it.
+6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
+   shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
+7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
+   file or page appeared, not on a schedule. Nothing is sent outside without a person.
+8. **Check after the transfer.** Values are read back from the channel and filters are checked on a sample. A product made of
+   several items whose filter values differ is marked before the transfer: the store finds it by any combination of them.
+
+**Order of work.** Identify the product, fill the characteristics, then build the final variant groups and the name, then SEO,
+then the check of the channel. A characteristic found at the manufacturer may change a group or a name; an approved name is
+never changed by itself, a correction is proposed (ADR-035).
+
+**Levels.** The three levels of ADR-103 stay. Exact: the manufacturer or a file of the supplier, the exact model, no
+contradiction, or a value computed by an approved rule of the shop. To confirm: a contradiction or one weak source in a field
+the transfer needs, as one question per cause (ADR-042); data about safety, as one action for the shown list of identical
+versions (ADR-095). Missing: an optional field with a weak or disputed source stays empty without a question.
+
+**What is guaranteed by construction**: no value without a source, a value corrected by a person is not changed, every mass
+change can be undone, a field without proven accuracy is not written by itself.
+
+**What is only measured** (ADR-097 stays): the share of the whole incoming batch that is ready without a person, questions and
+errors per 1,000 products, and completeness as three separate numbers: required characteristics, all that apply, all filters
+that apply. Hard products are not left out. All work of a person is counted: questions, confirmations of safety, the monthly
+check of a random sample, minutes; the first load and the later ones are shown apart. The target for errors is proven only on
+about 600 fully checked products without an error; until then the platform proposes.
+
+**Universal by rule.** Brands, categories, characteristics and lists are data and settings of a shop. The core knows
+characteristics and filters; what is special for a store system lives in its connector, which also keeps which attributes are
+filters, for the catalogue and for the search separately. The reading model is a setting. A shop of another trade is connected
+without a change of code, and that is proven by a second test shop.
+
+**Steps.** A trial on test products without writing, with the part of each step measured apart (own data, ready tables, the
+model, the second check, a person) and with wrong documents the model must refuse. Then 100 new products, then the second test
+shop. Not in this version: a second model, reading of photos, a model that studies corrections of people, a common list of
+brand sites.
