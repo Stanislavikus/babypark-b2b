@@ -158,6 +158,46 @@ final class OdooE1cAmend2ReconcileTest extends TestCase
     }
 
     #[Test]
+    public function a_full_limit_holds_back_only_old_products(): void
+    {
+        $catalog = $this->prepCatalogSlice(1, 6);
+        foreach ([4, 5, 6] as $new) {
+            $catalog[OdooProductReader::SCOPE_TEMPLATE][$new - 1]['create_date'] = '2026-12-10 08:00:00';
+            $catalog[OdooProductReader::SCOPE_TEMPLATE][$new - 1]['write_date'] = '2026-12-20 08:00:00';
+        }
+        $catalog[OdooProductReader::SCOPE_TEMPLATE][0]['name'] = 'Changed in Odoo';
+        $catalog[OdooProductReader::SCOPE_TEMPLATE][0]['write_date'] = '2026-12-21 08:00:00';
+        $this->bindCatalog($catalog);
+        $settings = [
+            'field_map' => ['prep_state' => 'bp_prep_state'],
+            'read_scope' => ['only_with_prep_state' => true, 'max_templates' => 1],
+            'intake_since' => '2026-12-05T00:00:00+00:00',
+            'page_size' => 2,
+        ];
+
+        $scheduled = $this->odooSource($settings);
+        $this->upsertTemplate($scheduled, 1);
+        app(OdooProductReader::class)->run($scheduled, OdooProductReader::SCOPE_TEMPLATE, false);
+
+        $this->assertSame([1, 4, 5, 6], $this->taken($scheduled));
+        $this->assertSame('Changed in Odoo', SourceRecord::withoutWorkspaceScope()->where('external_id', '1')->firstOrFail()->source_snapshot['name']);
+
+        SourceRecord::withoutWorkspaceScope()->where('data_source_id', $scheduled->id)->where('external_id', '!=', '1')->delete();
+        app(OdooReconciler::class)->run($scheduled, false);
+
+        $this->assertSame([1, 4, 5, 6], $this->taken($scheduled));
+    }
+
+    /** @return list<int> */
+    private function taken(DataSource $source): array
+    {
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('data_source_id', $source->id)
+            ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
+            ->pluck('external_id')->map(fn (string $id): int => (int) $id)->sort()->values()->all();
+    }
+
+    #[Test]
     public function shrink_guard_ignores_ineligible_records_when_read_scope_restricted(): void
     {
         $catalog = $this->prepCatalogSlice(1, 3);

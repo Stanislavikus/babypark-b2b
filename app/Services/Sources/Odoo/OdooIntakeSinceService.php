@@ -36,6 +36,14 @@ final class OdooIntakeSinceService
         });
     }
 
+    /** The start of the shop's work with this source; null when every product counts as new or the start is not set. */
+    public function boundary(string|bool|null $intakeSince): ?CarbonImmutable
+    {
+        return is_string($intakeSince) && $intakeSince !== '' && $intakeSince !== 'all'
+            ? CarbonImmutable::parse($intakeSince)->utc()
+            : null;
+    }
+
     public function resolveForCreateDate(
         string|bool|null $intakeSince,
         ?CarbonImmutable $createDate,

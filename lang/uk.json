@@ -1217,7 +1217,7 @@
     "odoo.health.read_from_start.queued": "Читання з початку поставлено в чергу",
     "odoo.queue.empty_state.heading": "Немає записів у черзі",
     "odoo.queue.empty_state.description": "Нові товари з Odoo з’являться тут після читання джерела.",
-    "odoo.health.banners.read_scope_limit_reached": "Досягнуто межу області читання шаблонів — подальше продовження не планується",
+    "odoo.health.banners.read_scope_limit_reached": "Ліміт старих товарів заповнено: нові товари та зміни вже прочитаних надходять далі, інші старі не додаються",
     "odoo.auto_intake.errors.no_actor": "Немає користувача з правом керування підключенням Odoo для автостворення карток.",
     "odoo.auto_intake.errors.access_denied": "Недостатньо прав для автостворення карток з Odoo.",
     "odoo.auto_intake.stats": "Автоматично створено: :total. Останній запуск: :last_run. Помилок (останній): :errors.",

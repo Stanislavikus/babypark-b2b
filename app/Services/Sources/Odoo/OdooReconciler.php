@@ -111,6 +111,18 @@ final class OdooReconciler
     }
 
     /**
+     * The limit is for old products: a product created after the start of work is never held back by it.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function isCreatedSince(array $row, ?CarbonImmutable $since): bool
+    {
+        $created = $row['create_date'] ?? null;
+
+        return $since !== null && is_string($created) && CarbonImmutable::parse($created, 'UTC')->gte($since);
+    }
+
+    /**
      * @param  array<string, int>  $templateVariantCounts
      * @param  array<string, int>  $variantCountsFromTemplatePass
      */
@@ -152,8 +164,10 @@ final class OdooReconciler
             $maxTemplatesRemaining = max(0, $settings->readScope->maxTemplates - $storedTemplates);
         }
 
+        $newSince = $this->intakeSinceService->boundary($dataSource->settings['intake_since'] ?? null);
+
         $fields = $model === OdooProductReader::SCOPE_TEMPLATE
-            ? ['id', 'write_date', 'active', 'product_variant_count']
+            ? ['id', 'write_date', 'create_date', 'active', 'product_variant_count']
             : ['id', 'write_date', 'active', 'product_tmpl_id'];
 
         while (true) {
@@ -261,7 +275,7 @@ final class OdooReconciler
                 }
 
                 if ($changed) {
-                    if ($existing === null && $maxTemplatesRemaining !== null) {
+                    if ($existing === null && $maxTemplatesRemaining !== null && ! $this->isCreatedSince($row, $newSince)) {
                         if ($maxTemplatesRemaining > 0) {
                             $changedIds[] = (int) $row['id'];
                             $maxTemplatesRemaining--;

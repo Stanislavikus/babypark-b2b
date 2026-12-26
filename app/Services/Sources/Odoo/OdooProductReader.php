@@ -15,6 +15,7 @@ use App\Services\Sources\Records\SourceRecordConflictDetector;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 
@@ -183,28 +184,16 @@ final class OdooProductReader
             }
         }
 
-        if ($scope === self::SCOPE_TEMPLATE && $settings->readScope->maxTemplates !== null) {
-            $storedTemplates = SourceRecord::withoutWorkspaceScope()
-                ->where('workspace_id', $dataSource->workspace_id)
-                ->where('data_source_id', $dataSource->id)
-                ->where('external_model', self::SCOPE_TEMPLATE)
-                ->count();
-
-            if ($storedTemplates >= $settings->readScope->maxTemplates) {
-                if ($token !== null) {
-                    $this->cursorStore->advance(
-                        $dataSource,
-                        $scope,
-                        $token,
-                        $this->cursorPayloadWithReadScopeLimit($storedCursor),
-                    );
-                }
-
-                return new OdooRunCounters(readScopeLimitReached: true);
-            }
-        }
+        $limitFull = $this->templateLimitIsFull($dataSource, $settings, $scope);
 
         $domain = $this->buildDomain($windowStart, is_string($lastWrite) ? $lastWrite : null, is_int($lastId) ? $lastId : null);
+        if ($limitFull) {
+            $domain = OdooReadScope::withoutUnknownOldTemplates(
+                $domain,
+                $this->storedTemplates($dataSource)->pluck('external_id')->map(fn (string $id): int => (int) $id)->values()->all(),
+                $this->intakeSinceService->boundary($intakeBoundary),
+            );
+        }
         $domain = $settings->readScope->mergeWithPaginationDomain($domain, $scope === self::SCOPE_VARIANT);
         $fields = $this->fieldAllowlist->allowedFieldsFor($scope, $settings->fieldMap);
 
@@ -313,18 +302,10 @@ final class OdooProductReader
         $extractedKey = $this->extractCursorKey($lastSeenRow, $records !== []);
         $resume = $records !== [] && $pageFull && $extractedKey !== null;
 
-        $limitReachedAfterPage = false;
-        if ($scope === self::SCOPE_TEMPLATE && $settings->readScope->maxTemplates !== null) {
-            $storedTemplates = SourceRecord::withoutWorkspaceScope()
-                ->where('workspace_id', $dataSource->workspace_id)
-                ->where('data_source_id', $dataSource->id)
-                ->where('external_model', self::SCOPE_TEMPLATE)
-                ->count();
-
-            if ($storedTemplates >= $settings->readScope->maxTemplates) {
-                $limitReachedAfterPage = true;
-                $resume = false;
-            }
+        // The page that fills the limit ends the run; the next run reads only new and known products.
+        $limitReachedAfterPage = $limitFull || $this->templateLimitIsFull($dataSource, $settings, $scope);
+        if ($limitReachedAfterPage && ! $limitFull) {
+            $resume = false;
         }
 
         if ($records !== [] && $extractedKey === null) {
@@ -340,7 +321,7 @@ final class OdooProductReader
                 : $this->cursorPayloadWithResume($storedCursor, false);
 
             $cursorToPersist = $limitReachedAfterPage
-                ? $this->cursorPayloadWithReadScopeLimit($basePayload)
+                ? $this->cursorPayloadWithReadScopeLimit($basePayload ?? $storedCursor, $resume)
                 : $basePayload;
 
             $this->cursorStore->advance($dataSource, $scope, $token, $cursorToPersist);
@@ -357,6 +338,22 @@ final class OdooProductReader
         }
 
         return $counters;
+    }
+
+    /** @return Builder<SourceRecord> */
+    private function storedTemplates(DataSource $dataSource): Builder
+    {
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('external_model', self::SCOPE_TEMPLATE);
+    }
+
+    private function templateLimitIsFull(DataSource $dataSource, OdooSourceSettings $settings, string $scope): bool
+    {
+        return $scope === self::SCOPE_TEMPLATE
+            && $settings->readScope->maxTemplates !== null
+            && $this->storedTemplates($dataSource)->count() >= $settings->readScope->maxTemplates;
     }
 
     private function resolveAccount(DataSource $dataSource): ConnectorAccount
@@ -559,10 +556,6 @@ final class OdooProductReader
      */
     private function cursorHasOpenResumeChain(?array $cursor): bool
     {
-        if ($this->cursorReadScopeLimitReached($cursor)) {
-            return false;
-        }
-
         return is_array($cursor)
             && ($cursor['resume'] ?? false) === true
             && isset($cursor['write_date'], $cursor['id'])
@@ -572,29 +565,11 @@ final class OdooProductReader
 
     /**
      * @param  array<string, mixed>|null  $payload
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>
      */
-    private function cursorPayloadWithReadScopeLimit(?array $payload): ?array
+    private function cursorPayloadWithReadScopeLimit(?array $payload, bool $resume): array
     {
-        if ($payload === null) {
-            return [
-                'read_scope_limit_reached' => true,
-                'resume' => false,
-            ];
-        }
-
-        $payload['read_scope_limit_reached'] = true;
-        $payload['resume'] = false;
-
-        return $payload;
-    }
-
-    /**
-     * @param  array<string, mixed>|null  $cursor
-     */
-    private function cursorReadScopeLimitReached(?array $cursor): bool
-    {
-        return is_array($cursor) && ($cursor['read_scope_limit_reached'] ?? false) === true;
+        return [...($payload ?? []), 'resume' => $resume, 'read_scope_limit_reached' => true];
     }
 
     /**
@@ -606,10 +581,6 @@ final class OdooProductReader
         ?array $cursorAtScopeStart,
     ): bool {
         $cursorNow = $this->cursorPayloadForScope($dataSource, $scope);
-
-        if ($this->cursorReadScopeLimitReached($cursorNow)) {
-            return false;
-        }
 
         if (! $this->cursorHasOpenResumeChain($cursorNow)) {
             return false;
