@@ -10,12 +10,17 @@ use App\Services\Sources\Odoo\OdooWriteSourceSettings;
 
 final class OdooWriteBackGate
 {
+    /**
+     * @param  bool  $isAutomaticName  a name sent without a person pressing a button for it
+     * @param  list<int>|null  $trialIds  a single trial: only these cards, whatever the switch says
+     */
     public function skipReasonForCommon(
         DataSource $dataSource,
         OdooWriteSourceSettings $writeSettings,
         ?SourceRecord $sourceRecord,
         Product $product,
         bool $isAutomaticName = false,
+        ?array $trialIds = null,
     ): ?string {
         if (! $writeSettings->isOperational()) {
             return 'write_disabled';
@@ -37,7 +42,7 @@ final class OdooWriteBackGate
         $odooId = (int) $sourceRecord->external_id;
         // The automatic return has its own permission and does not widen the list for a button, a command or a status.
         $isAllowed = $isAutomaticName
-            ? $writeSettings->returnsNameOf($odooId) && $sourceRecord->intake_state === SourceRecordIntakeState::Queued
+            ? ($trialIds === null ? $writeSettings->returnsNames : in_array($odooId, $trialIds, true)) && $sourceRecord->intake_state === SourceRecordIntakeState::Queued
             : $writeSettings->writeScope->allowsId($odooId);
         if (! $isAllowed) {
             return 'outside_write_scope';

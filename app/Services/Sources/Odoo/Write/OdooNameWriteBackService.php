@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\SourceRecord;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Sources\Odoo\OdooConnectorAccess;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
 use Illuminate\Support\Str;
@@ -24,6 +25,7 @@ final class OdooNameWriteBackService
         private readonly OdooWritePayloadHasher $hasher,
         private readonly OdooWriteBackFailureFinalizer $failureFinalizer,
         private readonly OdooTemplateNameRefresher $refresher,
+        private readonly ContentLocaleResolver $locales,
     ) {}
 
     public function push(User $actor, Workspace $workspace, Product $product, bool $dryRun = false): OdooWriteBackPushResult
@@ -33,13 +35,36 @@ final class OdooNameWriteBackService
         return $this->send($workspace, $product, $dryRun, isAutomatic: false);
     }
 
-    /** Only for {@see OdooNameAutoReturn}, which a person switched on and which checks that the name is approved. */
-    public function pushAutomated(Workspace $workspace, Product $product): OdooWriteBackPushResult
+    /**
+     * Only for {@see OdooNameAutoReturn}, which checks that the name is approved.
+     *
+     * @param  list<int>|null  $trialIds  the only Odoo cards of a trial, null when a person switched the return on
+     */
+    public function pushAutomated(Workspace $workspace, Product $product, ?array $trialIds = null): OdooWriteBackPushResult
     {
-        return $this->send($workspace, $product, false, isAutomatic: true);
+        return $this->send($workspace, $product, false, isAutomatic: true, trialIds: $trialIds);
     }
 
-    private function send(Workspace $workspace, Product $product, bool $dryRun, bool $isAutomatic): OdooWriteBackPushResult
+    /** Language of the platform that the working name of Odoo is written in. */
+    public function locale(): string
+    {
+        return (string) strtok((string) config('odoo.write.lang'), '_');
+    }
+
+    /** The name in the language of Odoo, empty when there is none: a name in another language never takes its place. */
+    public function name(Workspace $workspace, Product $product): string
+    {
+        $locale = $this->locale();
+
+        $names = (array) $product->name_translations;
+        // The plain name may stand in for a missing main language, so it counts only for a product without texts by language.
+        $plain = $names === [] && $this->locales->primary($workspace) === $locale ? $product->name : '';
+
+        return trim((string) ($names[$locale] ?? $plain));
+    }
+
+    /** @param list<int>|null $trialIds */
+    private function send(Workspace $workspace, Product $product, bool $dryRun, bool $isAutomatic, ?array $trialIds = null): OdooWriteBackPushResult
     {
         if ((string) $product->workspace_id !== (string) $workspace->id) {
             return OdooWriteBackPushResult::skipped('workspace_mismatch');
@@ -53,7 +78,7 @@ final class OdooNameWriteBackService
         $writeSettings = OdooWriteSourceSettings::from($dataSource);
         $sourceRecord = $this->contextResolver->templateRecord($dataSource, $product);
 
-        if ($skip = $this->gate->skipReasonForCommon($dataSource, $writeSettings, $sourceRecord, $product, isAutomaticName: $isAutomatic)) {
+        if ($skip = $this->gate->skipReasonForCommon($dataSource, $writeSettings, $sourceRecord, $product, isAutomaticName: $isAutomatic, trialIds: $trialIds)) {
             return OdooWriteBackPushResult::skipped($skip);
         }
 
@@ -63,7 +88,7 @@ final class OdooNameWriteBackService
             return OdooWriteBackPushResult::skipped('prep_state');
         }
 
-        $intended = trim((string) $product->name);
+        $intended = $this->name($workspace, $product);
         if ($intended === '') {
             return OdooWriteBackPushResult::skipped('empty_name');
         }

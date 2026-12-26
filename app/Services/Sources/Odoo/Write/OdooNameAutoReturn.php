@@ -18,6 +18,7 @@ use App\Services\Sources\Odoo\OdooConnectorAccess;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -46,29 +47,38 @@ final class OdooNameAutoReturn
         });
     }
 
-    /**
-     * Limits the automatic return to a few cards for a trial. The limit stays when the switch is turned off and on.
-     *
-     * @param  list<int>|null  $odooIds  null takes the limit away
-     */
-    public function limitTo(DataSource $source, ?array $odooIds): void
-    {
-        DB::transaction(function () use ($source, $odooIds): void {
-            $locked = DataSource::withoutWorkspaceScope()->whereKey($source->id)->lockForUpdate()->firstOrFail();
-            $locked->update(['settings' => [...(array) $locked->settings, 'return_names_only' => $odooIds]]);
-        });
-    }
-
     /** @return int names Odoo was asked to take */
     public function run(DataSource $source): int
     {
         $settings = OdooWriteSourceSettings::from($source);
-        if (! $settings->returnsNames || ! $settings->isOperational()) {
-            return 0;
+
+        return $settings->returnsNames && $settings->isOperational() ? $this->send($source) : 0;
+    }
+
+    /**
+     * One run for the named cards only, before the switch is turned on for everything. It changes no setting, so nothing goes
+     * on by itself after it, also when it fails.
+     *
+     * @param  array<mixed>  $odooIds
+     * @return int names Odoo was asked to take
+     */
+    public function trial(DataSource $source, array $odooIds): int
+    {
+        if ($odooIds === [] || ! array_all($odooIds, static fn (mixed $id): bool => is_int($id) && $id > 0)) {
+            throw new InvalidArgumentException('A trial needs a list of Odoo ids.');
+        }
+        $settings = OdooWriteSourceSettings::from($source);
+        if ($settings->returnsNames) {
+            throw new InvalidArgumentException('The return of names is switched on, so this would be no trial.');
         }
 
+        return $settings->isOperational() ? $this->send($source, array_values($odooIds)) : 0;
+    }
+
+    /** @param list<int>|null $trialIds */
+    private function send(DataSource $source, ?array $trialIds = null): int
+    {
         $workspace = $source->workspace()->firstOrFail();
-        $locale = strtok((string) config('odoo.write.lang'), '_');
         $sent = 0;
 
         $records = SourceRecord::withoutWorkspaceScope()
@@ -77,12 +87,12 @@ final class OdooNameAutoReturn
             ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
             ->where('intake_state', SourceRecordIntakeState::Queued)
             ->where('source_state', SourceRecordState::Active)
-            ->when($settings->returnNamesOnly !== null, static fn ($query) => $query->whereIn('external_id', array_map(strval(...), $settings->returnNamesOnly)))
+            ->when($trialIds !== null, static fn ($query) => $query->whereIn('external_id', array_map(strval(...), $trialIds)))
             ->whereIn('product_id', ProductLocalizedValueProvenance::withoutGlobalScopes()
                 ->select('product_id')
                 ->where('workspace_id', $workspace->id)
                 ->where('field', LocalizedProductField::Name)
-                ->where('locale', $locale)
+                ->where('locale', $this->names->locale())
                 ->whereIn('origin', [LocalizedValueOrigin::Manual, LocalizedValueOrigin::AiAccepted]))
             ->lazyById(200);
 
@@ -92,15 +102,16 @@ final class OdooNameAutoReturn
             }
 
             $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->find($record->product_id);
+            $name = $product === null ? '' : $this->names->name($workspace, $product);
             // The supplier name must stand in its own field of Odoo before the working name is replaced.
-            if ($product === null || blank($record->source_snapshot['origin_supplier_name'] ?? null)
-                || $product->name === ($record->source_snapshot['name'] ?? null)
-                || ! $this->gate->prepStateAllowsName($record) || $this->isAnswered($record, (string) $product->name)) {
+            if ($name === '' || blank($record->source_snapshot['origin_supplier_name'] ?? null)
+                || $name === ($record->source_snapshot['name'] ?? null)
+                || ! $this->gate->prepStateAllowsName($record) || $this->isAnswered($record, $name)) {
                 continue;
             }
 
             try {
-                $sent += $this->names->pushAutomated($workspace, $product)->kind === 'completed' ? 1 : 0;
+                $sent += $this->names->pushAutomated($workspace, $product, $trialIds)->kind === 'completed' ? 1 : 0;
             } catch (Throwable $exception) {
                 // One product must not stop the reading or the other names.
                 report($exception);

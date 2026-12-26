@@ -189,7 +189,7 @@ class ManageOdooDataSource extends Page implements HasForms
                         Toggle::make('return_names')
                             ->live()
                             ->label(__('odoo.write.fields.return_names'))
-                            ->helperText(fn (): string => $this->returnNamesHint())
+                            ->helperText(__('odoo.write.hints.return_names'))
                             ->disabled(fn (): bool => ! $this->writingVerified()),
                     ])
                     ->footerActions([
@@ -286,14 +286,6 @@ class ManageOdooDataSource extends Page implements HasForms
             $settings = is_array($source->settings) ? $source->settings : [];
             $this->data['auto_intake_enabled'] = OdooAutoIntakeSettings::fromDataSourceSettings($settings)->enabled;
         }
-    }
-
-    private function returnNamesHint(): string
-    {
-        $source = app(OdooDataSourceLocator::class)->forWorkspace(app(WorkspaceContext::class)->current());
-        $only = $source === null ? null : OdooWriteSourceSettings::from($source)->returnNamesOnly;
-
-        return __('odoo.write.hints.return_names').($only === null ? '' : ' '.__('odoo.write.hints.return_names_trial', ['count' => count($only)]));
     }
 
     public function updatedDataReturnNames(bool $value, OdooNameAutoReturn $nameReturn, OdooDataSourceLocator $locator): void

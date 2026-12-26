@@ -15,6 +15,7 @@ use App\Models\SourceRecord;
 use App\Models\SourceWriteOperation;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
 use App\Services\Sources\Odoo\Write\OdooWriteBackEchoSuppressor;
@@ -115,13 +116,6 @@ final class OdooE3aWriteBackTest extends TestCase
         $approve(LocalizedValueOrigin::AiAccepted);
         $this->assertSame('outside_write_scope', app(OdooNameWriteBackService::class)->push($user, $workspace, $product)->skipReason, 'The switch does not widen the button.');
 
-        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id, '--id' => ['998']])->assertSuccessful();
-        $this->assertSame(0, $names->run($source->refresh()), 'A trial takes only the named cards.');
-        $this->assertSame([], $this->odooTransport->recorded);
-        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id])->assertFailed();
-        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id, '--id' => [(string) $record->external_id]])->assertSuccessful();
-        $source->refresh();
-
         $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
         $this->assertSame(1, $names->run($source));
         $this->assertStringContainsString('Нова назва SaaS', $this->odooTransport->allRequestBodies()[0]);
@@ -129,6 +123,69 @@ final class OdooE3aWriteBackTest extends TestCase
         // Odoo answered: the next read does not ask again.
         $this->assertSame(0, $names->run($source));
         $this->assertCount(1, $this->odooTransport->recorded);
+    }
+
+    #[Test]
+    public function a_trial_sends_only_the_named_cards_once_and_leaves_the_return_off(): void
+    {
+        ['product' => $product, 'source' => $source] = $this->writeReadyFixture();
+        $this->approvedNewProduct($product, 'uk');
+        $names = app(OdooNameAutoReturn::class);
+
+        foreach ([[], ['--id' => ['']], ['--id' => ['42', 'x']]] as $broken) {
+            $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, ...$broken])->assertFailed();
+        }
+        $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, '--id' => ['998']])->expectsOutput('Names sent: 0')->assertSuccessful();
+        $this->assertSame([], $this->odooTransport->recorded);
+
+        // Odoo refuses: the return is off all the same.
+        $this->odooTransport->pushJson(403, ['error' => 'x']);
+        $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, '--id' => ['42']])->assertSuccessful();
+        $this->assertNotSame([], $this->odooTransport->recorded);
+        $sent = count($this->odooTransport->recorded);
+        $this->assertArrayNotHasKey('return_names', $source->refresh()->settings);
+        $this->assertSame(0, $names->run($source));
+        $this->assertCount($sent, $this->odooTransport->recorded);
+
+        $source->update(['settings' => [...$source->settings, 'return_names' => true]]);
+        $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, '--id' => ['42']])->assertFailed();
+    }
+
+    #[Test]
+    public function a_shop_with_another_main_language_sends_only_the_name_in_the_language_of_odoo(): void
+    {
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace, 'source' => $source] = $this->writeReadyFixture();
+        $workspace->update(['content_primary_locale' => 'de', 'content_locales' => ['de', 'uk']]);
+        $texts = app(ProductLocalizedValueWriter::class);
+        $texts->set($product, LocalizedProductField::Name, 'de', 'Kinderwagen Rot', LocalizedValueOrigin::Manual);
+        $texts->clear($product->refresh(), LocalizedProductField::Name, 'uk');
+        $this->assertSame('Kinderwagen Rot', $product->refresh()->name);
+        $this->approvedNewProduct($product, 'uk');
+        $names = app(OdooNameAutoReturn::class);
+
+        $this->assertSame(0, $names->trial($source, [42]));
+        $this->assertSame('empty_name', app(OdooNameWriteBackService::class)->push($user, $workspace->refresh(), $product)->skipReason);
+        $this->assertSame([], $this->odooTransport->recorded);
+
+        $texts->set($product, LocalizedProductField::Name, 'uk', 'Коляска червона', LocalizedValueOrigin::Manual);
+        $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
+        $this->assertSame(1, $names->trial($source, [42]));
+        $body = json_encode(json_decode($this->odooTransport->allRequestBodies()[0], true), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('Коляска червона', $body);
+        $this->assertStringNotContainsString('Kinderwagen', $body);
+    }
+
+    private function approvedNewProduct(Product $product, string $locale): void
+    {
+        SourceRecord::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail()->update([
+            'intake_state' => SourceRecordIntakeState::Queued,
+            'source_state' => SourceRecordState::Active,
+            'source_snapshot' => ['name' => 'Стара назва Odoo', 'prep_state' => 'prep', 'origin_supplier_name' => 'Назва постачальника'],
+        ]);
+        ProductLocalizedValueProvenance::withoutGlobalScopes()->updateOrCreate(
+            ['workspace_id' => $product->workspace_id, 'product_id' => $product->id, 'field' => LocalizedProductField::Name, 'locale' => $locale],
+            ['origin' => LocalizedValueOrigin::Manual],
+        );
     }
 
     #[Test]
