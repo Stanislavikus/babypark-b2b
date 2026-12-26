@@ -342,7 +342,7 @@ apart, so the ledger may show less than the bill for very long requests.
 
 Owner decision of 2026-12-26 (ADR-110). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
 
-Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: at
+Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: the
 manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
 reads the first five sites the search gives and the site of the manufacturer. That site is not always found and may show
 another model: every page is checked for the same model and version, and a page counts as the manufacturer only when the
