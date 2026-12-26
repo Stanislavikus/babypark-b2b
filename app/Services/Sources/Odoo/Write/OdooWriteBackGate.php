@@ -15,7 +15,7 @@ final class OdooWriteBackGate
         OdooWriteSourceSettings $writeSettings,
         ?SourceRecord $sourceRecord,
         Product $product,
-        bool $isName = false,
+        bool $isAutomaticName = false,
     ): ?string {
         if (! $writeSettings->isOperational()) {
             return 'write_disabled';
@@ -35,8 +35,11 @@ final class OdooWriteBackGate
         }
 
         $odooId = (int) $sourceRecord->external_id;
-        $isNewName = $isName && $writeSettings->returnsNames && $sourceRecord->intake_state === SourceRecordIntakeState::Queued;
-        if (! $isNewName && ! $writeSettings->writeScope->allowsId($odooId)) {
+        // The automatic return has its own permission and does not widen the list for a button, a command or a status.
+        $isAllowed = $isAutomaticName
+            ? $writeSettings->returnsNameOf($odooId) && $sourceRecord->intake_state === SourceRecordIntakeState::Queued
+            : $writeSettings->writeScope->allowsId($odooId);
+        if (! $isAllowed) {
             return 'outside_write_scope';
         }
 

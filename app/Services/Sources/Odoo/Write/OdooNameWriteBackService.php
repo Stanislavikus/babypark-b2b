@@ -30,16 +30,16 @@ final class OdooNameWriteBackService
     {
         $this->access->assertCanManage($actor, $workspace);
 
-        return $this->send($workspace, $product, $dryRun);
+        return $this->send($workspace, $product, $dryRun, isAutomatic: false);
     }
 
     /** Only for {@see OdooNameAutoReturn}, which a person switched on and which checks that the name is approved. */
     public function pushAutomated(Workspace $workspace, Product $product): OdooWriteBackPushResult
     {
-        return $this->send($workspace, $product, false);
+        return $this->send($workspace, $product, false, isAutomatic: true);
     }
 
-    private function send(Workspace $workspace, Product $product, bool $dryRun): OdooWriteBackPushResult
+    private function send(Workspace $workspace, Product $product, bool $dryRun, bool $isAutomatic): OdooWriteBackPushResult
     {
         if ((string) $product->workspace_id !== (string) $workspace->id) {
             return OdooWriteBackPushResult::skipped('workspace_mismatch');
@@ -53,7 +53,7 @@ final class OdooNameWriteBackService
         $writeSettings = OdooWriteSourceSettings::from($dataSource);
         $sourceRecord = $this->contextResolver->templateRecord($dataSource, $product);
 
-        if ($skip = $this->gate->skipReasonForCommon($dataSource, $writeSettings, $sourceRecord, $product, isName: true)) {
+        if ($skip = $this->gate->skipReasonForCommon($dataSource, $writeSettings, $sourceRecord, $product, isAutomaticName: $isAutomatic)) {
             return OdooWriteBackPushResult::skipped($skip);
         }
 

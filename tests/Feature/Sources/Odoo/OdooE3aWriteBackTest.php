@@ -89,7 +89,7 @@ final class OdooE3aWriteBackTest extends TestCase
     #[Test]
     public function approved_names_of_new_products_go_back_once_and_only_when_switched_on(): void
     {
-        ['product' => $product, 'user' => $user, 'source' => $source] = $this->writeReadyFixture();
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace, 'source' => $source] = $this->writeReadyFixture();
         // Not in the list of the write scope, like every product created after the pilot.
         $source->update(['settings' => [...$source->settings, 'write_scope' => ['odoo_ids' => [999]]]]);
         $record = SourceRecord::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
@@ -113,6 +113,15 @@ final class OdooE3aWriteBackTest extends TestCase
         $this->assertSame(0, $names->run($source));
 
         $approve(LocalizedValueOrigin::AiAccepted);
+        $this->assertSame('outside_write_scope', app(OdooNameWriteBackService::class)->push($user, $workspace, $product)->skipReason, 'The switch does not widen the button.');
+
+        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id, '--id' => ['998']])->assertSuccessful();
+        $this->assertSame(0, $names->run($source->refresh()), 'A trial takes only the named cards.');
+        $this->assertSame([], $this->odooTransport->recorded);
+        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id])->assertFailed();
+        $this->artisan('sources:odoo-limit-name-return', ['source' => $source->id, '--id' => [(string) $record->external_id]])->assertSuccessful();
+        $source->refresh();
+
         $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
         $this->assertSame(1, $names->run($source));
         $this->assertStringContainsString('Нова назва SaaS', $this->odooTransport->allRequestBodies()[0]);

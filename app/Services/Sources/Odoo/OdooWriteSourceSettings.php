@@ -16,6 +16,8 @@ final readonly class OdooWriteSourceSettings
         public ?string $odooDatabase,
         /** Approved names of products taken from the queue go back by themselves, also outside the list of the write scope. */
         public bool $returnsNames = false,
+        /** @var list<int>|null a trial: only these cards of Odoo; null: every new product */
+        public ?array $returnNamesOnly = null,
     ) {}
 
     public static function from(DataSource $dataSource, ?ConnectorAccount $writerAccount = null): self
@@ -42,7 +44,13 @@ final readonly class OdooWriteSourceSettings
             writeScope: OdooWriteScope::fromDataSourceSettings($settings),
             odooDatabase: $odooDb,
             returnsNames: (bool) ($settings['return_names'] ?? false),
+            returnNamesOnly: is_array($settings['return_names_only'] ?? null) ? array_values(array_map(intval(...), $settings['return_names_only'])) : null,
         );
+    }
+
+    public function returnsNameOf(int $odooId): bool
+    {
+        return $this->returnsNames && ($this->returnNamesOnly === null || in_array($odooId, $this->returnNamesOnly, true));
     }
 
     public function isOperational(): bool

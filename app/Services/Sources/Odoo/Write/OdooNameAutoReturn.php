@@ -46,6 +46,19 @@ final class OdooNameAutoReturn
         });
     }
 
+    /**
+     * Limits the automatic return to a few cards for a trial. The limit stays when the switch is turned off and on.
+     *
+     * @param  list<int>|null  $odooIds  null takes the limit away
+     */
+    public function limitTo(DataSource $source, ?array $odooIds): void
+    {
+        DB::transaction(function () use ($source, $odooIds): void {
+            $locked = DataSource::withoutWorkspaceScope()->whereKey($source->id)->lockForUpdate()->firstOrFail();
+            $locked->update(['settings' => [...(array) $locked->settings, 'return_names_only' => $odooIds]]);
+        });
+    }
+
     /** @return int names Odoo was asked to take */
     public function run(DataSource $source): int
     {
@@ -64,6 +77,7 @@ final class OdooNameAutoReturn
             ->where('external_model', OdooProductReader::SCOPE_TEMPLATE)
             ->where('intake_state', SourceRecordIntakeState::Queued)
             ->where('source_state', SourceRecordState::Active)
+            ->when($settings->returnNamesOnly !== null, static fn ($query) => $query->whereIn('external_id', array_map(strval(...), $settings->returnNamesOnly)))
             ->whereIn('product_id', ProductLocalizedValueProvenance::withoutGlobalScopes()
                 ->select('product_id')
                 ->where('workspace_id', $workspace->id)
