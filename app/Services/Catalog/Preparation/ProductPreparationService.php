@@ -96,12 +96,7 @@ final class ProductPreparationService
             ->where('workspace_id', $workspace->id)->whereIn('product_id', $products->modelKeys())->get()->keyBy('product_id');
         $categories = Category::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id')->flip();
         $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id', 'name');
-        $codes = array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($settings))));
-        $composer = new NameComposer($settings, $brands->keys()->map(strval(...))->all());
-        $results = NameResult::markSameNames(array_map(
-            $composer->compose(...),
-            $this->catalog->products($workspace, count($ids), $products->modelKeys(), $codes),
-        ));
+        $results = NameResult::markSameNames($this->compose($workspace, $products->modelKeys(), $settings, $brands->keys()->map(strval(...))->all()));
         // What a doubtful name states is doubtful too.
         $fields = $this->fields->plan($workspace, array_values(array_filter($results, $this->isCertain(...))));
         $plans = [];
@@ -129,6 +124,32 @@ final class ProductPreparationService
         }
 
         return $plans;
+    }
+
+    /**
+     * Which accepted names still say what the data says. A name was accepted earlier: since then the supplier name, a value or
+     * the dictionary may have changed. Here a colour field that speaks against the name counts, whether the shop relies on it or not.
+     *
+     * @param  array<int, string>  $names  product => accepted name
+     * @return list<int> products with nothing against the name
+     */
+    public function undisputed(Workspace $workspace, array $names, string $locale): array
+    {
+        // The names catalogue reads the current company only.
+        if ($names === [] || $this->context->id() !== (string) $workspace->id) {
+            return [];
+        }
+
+        $settings = NameSettings::normalize(ProcessVersions::of(NameSettings::class)->settings($workspace));
+        $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('name')->all();
+        $agreed = array_filter(
+            $this->compose($workspace, array_keys($names), $settings, $brands),
+            fn (NameResult $result): bool => $this->isCertain($result)
+                && ! in_array(AiNameProblem::ColorFieldDiffers, array_column($result->problems, 'problem'), true)
+                && ($result->names[$locale] ?? null) === $names[(int) $result->product->key],
+        );
+
+        return array_values(array_map(static fn (NameResult $result): int => (int) $result->product->key, $agreed));
     }
 
     /**
@@ -257,6 +278,19 @@ final class ProductPreparationService
 
             return true;
         });
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @param  array<string, mixed>  $settings
+     * @param  list<string>  $brands
+     * @return list<NameResult>
+     */
+    private function compose(Workspace $workspace, array $ids, array $settings, array $brands): array
+    {
+        $codes = array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($settings))));
+
+        return array_map((new NameComposer($settings, $brands))->compose(...), $this->catalog->products($workspace, count($ids), $ids, $codes));
     }
 
     private function isCertain(NameResult $result): bool

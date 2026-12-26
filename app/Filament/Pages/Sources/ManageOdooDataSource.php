@@ -110,7 +110,7 @@ class ManageOdooDataSource extends Page implements HasForms
                 'reading_enabled' => $source->is_active,
                 'write_key_expires_at' => is_array($writer?->settings) ? ($writer->settings['key_expires_at'] ?? null) : null,
                 'write_enabled' => $writeSettings->writeEnabled,
-                'return_names' => $writeSettings->returnsNames,
+                'return_names' => $writeSettings->returnsNames(),
                 'auto_intake_enabled' => $autoIntake->enabled,
             ]);
         } else {
@@ -300,7 +300,7 @@ class ManageOdooDataSource extends Page implements HasForms
             $nameReturn->setEnabled($user, $source, $value);
         } catch (\Throwable $throwable) {
             OdooUiExceptionMapper::notify($this, $throwable);
-            $this->data['return_names'] = OdooWriteSourceSettings::from($source)->returnsNames;
+            $this->data['return_names'] = OdooWriteSourceSettings::from($source)->returnsNames();
         }
     }
 

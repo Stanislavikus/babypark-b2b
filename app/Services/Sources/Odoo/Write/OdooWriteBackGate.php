@@ -42,7 +42,7 @@ final class OdooWriteBackGate
         $odooId = (int) $sourceRecord->external_id;
         // The automatic return has its own permission and does not widen the list for a button, a command or a status.
         $isAllowed = $isAutomaticName
-            ? ($trialIds === null ? $writeSettings->returnsNames : in_array($odooId, $trialIds, true)) && $sourceRecord->intake_state === SourceRecordIntakeState::Queued
+            ? ($trialIds === null ? $writeSettings->returnsNameOf($sourceRecord) : in_array($odooId, $trialIds, true)) && $sourceRecord->intake_state === SourceRecordIntakeState::Queued
             : $writeSettings->writeScope->allowsId($odooId);
         if (! $isAllowed) {
             return 'outside_write_scope';

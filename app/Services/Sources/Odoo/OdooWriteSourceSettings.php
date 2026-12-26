@@ -4,6 +4,8 @@ namespace App\Services\Sources\Odoo;
 
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
+use App\Models\SourceRecord;
+use Carbon\CarbonImmutable;
 use InvalidArgumentException;
 
 final readonly class OdooWriteSourceSettings
@@ -14,8 +16,8 @@ final readonly class OdooWriteSourceSettings
         public bool $writeEnabled,
         public OdooWriteScope $writeScope,
         public ?string $odooDatabase,
-        /** Approved names of products taken from the queue go back by themselves, also outside the list of the write scope. */
-        public bool $returnsNames = false,
+        /** Approved names of products created in Odoo since this moment go back by themselves, also outside the list of the write scope. */
+        public ?CarbonImmutable $returnsNamesSince = null,
     ) {}
 
     public static function from(DataSource $dataSource, ?ConnectorAccount $writerAccount = null): self
@@ -41,8 +43,24 @@ final readonly class OdooWriteSourceSettings
             writeEnabled: $writeEnabled,
             writeScope: OdooWriteScope::fromDataSourceSettings($settings),
             odooDatabase: $odooDb,
-            returnsNames: (bool) ($settings['return_names'] ?? false),
+            returnsNamesSince: filled($settings['return_names_since'] ?? null) ? CarbonImmutable::parse($settings['return_names_since'])->utc() : null,
         );
+    }
+
+    public function returnsNames(): bool
+    {
+        return $this->returnsNamesSince !== null;
+    }
+
+    /** Older cards stay as they are, also when the platform reads them for the first time only now. */
+    public function returnsNameOf(SourceRecord $record): bool
+    {
+        $created = $record->source_snapshot['create_date'] ?? null;
+
+        return $this->returnsNamesSince !== null
+            && is_string($created) && $created !== ''
+            && CarbonImmutable::parse($created, 'UTC')->gte($this->returnsNamesSince)
+            && $record->first_seen_at?->gte($this->returnsNamesSince) === true;
     }
 
     public function isOperational(): bool

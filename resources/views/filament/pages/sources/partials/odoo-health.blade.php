@@ -58,6 +58,17 @@
         </div>
     @endif
 
+    @if (! empty($health['waiting_names']))
+        <div class="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950">
+            <p>{{ __('odoo.health.banners.waiting_names', ['count' => count($health['waiting_names'])]) }}</p>
+            <ul class="mt-2 list-disc ps-5">
+                @foreach (array_slice($health['waiting_names'], 0, 5, true) as $productId => $name)
+                    <li><x-filament::link :href="\App\Filament\Resources\ProductResource::getUrl('view', ['record' => $productId])">{{ $name }}</x-filament::link></li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     @foreach ($health['scopes'] ?? [] as $scope => $scopeHealth)
         @if (! empty($scopeHealth['import_behind']))
             <div class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm dark:border-red-800 dark:bg-red-950">
