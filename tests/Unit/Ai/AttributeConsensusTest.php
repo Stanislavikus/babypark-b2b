@@ -79,4 +79,20 @@ final class AttributeConsensusTest extends TestCase
         // Nothing a page stated is lost: what the list cannot take is reported with its reason.
         $this->assertSame([['value' => 'Maybe', 'url' => 'https://one.example/x', 'quote' => 'Maybe', 'reason' => 'not_in_list']], $findings['e']->unusable);
     }
+
+    #[Test]
+    public function words_that_are_not_on_the_page_confirm_nothing(): void
+    {
+        $seen = static fn (string $value, string $url, string $quote): array => ['field' => 'a', 'value' => $value, 'url' => $url, 'quote' => $quote];
+        $pages = ['https://one.example/x' => 'Weight: 20', 'https://two.example/y' => 'Weight: 20'];
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $field = [new AttributeField('a', 'A', 'decimal')];
+
+        $invented = $consensus->decide($field, [$seen('15', 'https://one.example/x', 'Weight: 15'), $seen('15', 'https://two.example/y', 'Weight: 15')], $pages)['a'];
+        $this->assertSame([AttributeFinding::MISSING, null], [$invented->status, $invented->value]);
+        $this->assertCount(2, $invented->candidates[0]['sources']);
+
+        $real = $consensus->decide($field, [$seen('20', 'https://one.example/x', 'weight:  20'), $seen('20', 'https://two.example/y', 'Weight: 20'), $seen('15', 'https://two.example/y', 'Weight: 15')], $pages)['a'];
+        $this->assertSame([AttributeFinding::CONFIRMED, '20'], [$real->status, $real->value]);
+    }
 }

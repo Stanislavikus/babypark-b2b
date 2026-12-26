@@ -185,10 +185,10 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertSame([AttributeFinding::CONFIRMED, '1'], [$connection->status, $connection->value]);
         $this->assertSame([1, 2, 2], array_column($report->rounds, 'confirmed'));
 
-        // One shop is not enough, and the quote it gave is not on its page.
+        // The quote is not on the page the model named: the value is kept for the report and proves nothing.
         $country = $report->findings['country'];
-        $this->assertSame([AttributeFinding::SINGLE, 'cn'], [$country->status, $country->value]);
-        $this->assertFalse($country->candidates[0]['sources'][0]['quote_found']);
+        $this->assertSame([AttributeFinding::MISSING, null], [$country->status, $country->value]);
+        $this->assertSame(['cn', [], false], [$country->candidates[0]['value'], $country->candidates[0]['sites'], $country->candidates[0]['sources'][0]['quote_found']]);
 
         Http::assertSentCount(3);
         $second = Http::recorded()[1][0];

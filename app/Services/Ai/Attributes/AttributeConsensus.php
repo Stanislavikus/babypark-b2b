@@ -4,7 +4,8 @@ namespace App\Services\Ai\Attributes;
 
 /**
  * Decides by code what the observations of a model are worth. A value counts as confirmed when at least two different
- * sites state it; one page of one site is never enough, however sure the model sounds. Pages of the same site count once.
+ * sites state it; one page of one site is never enough, however sure the model sounds. Pages of the same site count once,
+ * and a quote that is not in the text of its page does not count at all.
  */
 final class AttributeConsensus
 {
@@ -39,11 +40,12 @@ final class AttributeConsensus
                     continue;
                 }
                 $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'sources' => []];
-                $candidates[$value]['sources'][] = [
-                    'url' => $observation['url'], 'quote' => $observation['quote'],
-                    'quote_found' => self::quoteFound($observation, $pages),
-                ];
-                $candidates[$value]['sites'] = array_values(array_unique([...$candidates[$value]['sites'], self::site($observation['url'])]));
+                $found = self::quoteFound($observation, $pages);
+                $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'quote_found' => $found];
+                // Words that are not on the page the model named are kept for the report and prove nothing.
+                if ($found !== false) {
+                    $candidates[$value]['sites'] = array_values(array_unique([...$candidates[$value]['sites'], self::site($observation['url'])]));
+                }
             }
 
             $candidates = array_values($candidates);

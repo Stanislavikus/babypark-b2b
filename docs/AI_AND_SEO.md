@@ -263,7 +263,7 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
    (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
 5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
-   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety: see ADR-110, which replaced "never" on 2026-12-26.
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety follow the same rule as the others since 2026-12-26 (ADR-110).
 6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
    shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
 7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
@@ -314,10 +314,11 @@ allowed values were not shown to the model, and a value written in another langu
    category.
 2. **The model searches and reads by itself** with the search and the page reader of its provider, through `AiGateway`
    (AI-001). It gets the name, the brand, the barcode and the code of the product, makes its own queries (the barcode, the
-   brand with the code, the name of the model, other languages), opens the manufacturer, shops and catalogues, and says for
+   brand with the code, the name of the model, other languages), opens the first five sites of the search and the manufacturer (ADR-110), and says for
    every page whether it is the same product, another version, a set or another product.
 3. **Every statement is kept with its site**: the characteristic, the value, the address and the words of the page. A statement
-   from a page of another product is not counted. The platform checks whether the words are really in the text of the page.
+   from a page of another product is not counted. The platform checks whether the words are really in the text of the page;
+   words that are not there do not count.
 4. **The value is matched by a rule, not by the model**: an option by its code or label without regard to case and spaces, a
    country in any language, a number with any separator. A value with a unit in a number field or outside the list is not
    used, and is shown with the reason.
@@ -336,15 +337,14 @@ command only shows the highest cost.
 products; a second provider. Known limits: the higher price of long requests of some models and cached tokens are not counted
 apart, so the ledger may show less than the bill for very long requests.
 
-### Data about safety without a person [Approved, 2026-12-26]
+### One rule for every field [Approved, 2026-12-26]
 
 Owner decision of 2026-12-26 (ADR-110). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
 
-A field about safety is filled without a person only from a reliable source: a page of the manufacturer of the same product,
-or two independent sites that state the same value. One site that is not the manufacturer, or a dispute between sites, leaves
-the field empty; nothing is guessed. Two shops that copy one text may repeat one error: the owner knows this risk and accepts
-it. A person checks results afterwards, and a value a person corrected is never changed.
+Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: at
+least two sources state it for the same product. The model reads the first five sites the search gives and the site of the
+manufacturer; the manufacturer alone does not confirm a value. Five is a starting number, the trial shows whether three are
+enough. A value of one source, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
+confirms nothing beforehand, and a value a person corrected is never changed.
 
-Not built: a field has no mark "about safety" yet (the passport of a field, ADR-108), and writing by itself is switched off
-for every field until a separate decision. The trial of ADR-109 already keeps for every statement its site and whether the
-page is of the manufacturer, so the rule needs no other data.
+Not built: writing into products, switched off for every field until a separate decision.
