@@ -15,6 +15,7 @@ enum AiFailure: string
     case BudgetNotSet = 'budget_not_set';
     case BudgetExceeded = 'budget_exceeded';
     case InputTooLarge = 'input_too_large';
+    case WebToolsUnsupported = 'web_tools_unsupported';
     case InvalidKey = 'invalid_key';
     case NoCredits = 'no_credits';
     case ModelUnavailable = 'model_unavailable';

@@ -18,4 +18,12 @@ final class AiCost
 
         return bcdiv(bccomp($micros, $whole, 6) > 0 ? bcadd($whole, '1', 0) : $whole, '1000000', 6);
     }
+
+    /** Searches a model made by itself are billed by its provider apart from tokens. Null: the provider has no such price here. */
+    public static function ofWebSearches(string $driver, int $searches): ?string
+    {
+        $price = config("ai_gateway.drivers.{$driver}.web_search_price_usd");
+
+        return $price === null ? null : bcmul((string) $searches, (string) $price, 6);
+    }
 }

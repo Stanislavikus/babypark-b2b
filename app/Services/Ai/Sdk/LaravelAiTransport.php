@@ -14,6 +14,7 @@ use Laravel\Ai\Exceptions\InsufficientCreditsException;
 use Laravel\Ai\Exceptions\ProviderConnectionException;
 use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Responses\Data\Step;
 use Throwable;
 
 /** The only class that knows the Laravel AI SDK. The key always comes from the caller, never from configuration. */
@@ -27,7 +28,7 @@ final class LaravelAiTransport implements AiTransport
                 // Rebuilt on every call, so a replaced key takes effect in long-running queue workers.
                 provider: Ai::build(['name' => $connectionName, 'driver' => $driver, 'key' => $apiKey]),
                 model: $call->model->model_id,
-                timeout: (int) config('ai_gateway.timeouts.request'),
+                timeout: (int) config($call->usesWeb() ? 'ai_gateway.web_tools.timeout' : 'ai_gateway.timeouts.request'),
             );
         } catch (Throwable $exception) {
             throw $this->failure($exception);
@@ -40,7 +41,35 @@ final class LaravelAiTransport implements AiTransport
             'input_tokens' => $response->usage->inputTokens,
             'output_tokens' => $response->usage->outputTokens,
             'thinking_tokens' => $response->usage->reasoningTokens ?? null,
+            ...($call->usesWeb() ? $this->webUse($response->steps ?? []) : []),
         ];
+    }
+
+    /**
+     * What the model did by itself with the tools of its provider: how many searches are billed, and the text of every page it read.
+     *
+     * @param  iterable<int, Step>  $steps
+     * @return array{web_searches: int, pages: array<string, string>}
+     */
+    private function webUse(iterable $steps): array
+    {
+        $searches = 0;
+        $pages = [];
+
+        foreach ($steps as $step) {
+            foreach ($step->providerToolCalls as $call) {
+                $block = $call->data;
+                if ($call->type === 'server_tool_use' && ($block['name'] ?? null) === 'web_search') {
+                    $searches++;
+                }
+                $page = $block['content'] ?? null;
+                if ($call->type === 'web_fetch_tool_result' && is_array($page) && filled($page['url'] ?? null)) {
+                    $pages[(string) $page['url']] = (string) ($page['content']['source']['data'] ?? '');
+                }
+            }
+        }
+
+        return ['web_searches' => $searches, 'pages' => $pages];
     }
 
     public function listModels(string $driver, #[\SensitiveParameter] string $apiKey): array

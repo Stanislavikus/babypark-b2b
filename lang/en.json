@@ -1620,6 +1620,7 @@
     "ai.failure.budget_not_set": "No total budget is set.",
     "ai.failure.budget_exceeded": "The request would exceed the total budget. Raise the budget to continue.",
     "ai.failure.input_too_large": "The request is too large and was not sent.",
+    "ai.failure.web_tools_unsupported": "This provider cannot search the internet by itself here.",
     "ai.failure.invalid_key": "The provider rejected the key. Check that it was copied in full and is active.",
     "ai.failure.no_credits": "The provider account is out of credits.",
     "ai.failure.model_unavailable": "The model is not available for this key.",

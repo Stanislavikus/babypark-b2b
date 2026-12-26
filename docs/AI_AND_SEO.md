@@ -246,7 +246,8 @@ Rules for what comes next:
 
 ## Filling of characteristics and filters [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
+Owner decision of 2026-12-26 (ADR-108). Built so far: the search by the model itself, as a trial without writing (ADR-109, below).
+It extends AI-005 and uses the field matrix (CAT-005), the product
 types (CAT-004), the mappings of a channel (CH-006), the table of a channel (CH-001), the import of a file (CAT-011), the reading
 back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table, list of fields or mapping.
 
@@ -255,7 +256,7 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
    where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
    safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
-2. **Code first, a model second.** Ready tables of a page (variants with their articles, structured product data, tables of
+2. **Code first, a model second** (changed by ADR-109: the model searches and reads pages by itself). Ready tables of a page (variants with their articles, structured product data, tables of
    characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
 3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
    colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
@@ -297,3 +298,41 @@ without a change of code, and that is proven by a second test shop.
 model, the second check, a person) and with wrong documents the model must refuse. Then 100 new products, then the second test
 shop. Not in this version: a second model, reading of photos, a model that studies corrections of people, a common list of
 brand sites.
+
+### The model searches by itself [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-109). It replaces rule 2 above for the search and the source of the level "Exact". Code:
+`Services/Ai/Attributes`, the command `products:research-attributes`. It writes nothing into products.
+
+**Why.** In the trials the search, the choice of a page and its reading were our own code around a model that only read one
+text. Values were lost on the way: the search lost the name of the model, one page was read and the rest dropped, long lists of
+allowed values were not shown to the model, and a value written in another language or with another separator was thrown away.
+
+**How it works**
+
+1. **What to look for** comes from the platform only: the characteristics of the product type (CAT-004, CAT-005) with their
+   kind, whether they are required and the whole list of allowed values. Nothing is written in code about a trade, a brand or a
+   category.
+2. **The model searches and reads by itself** with the search and the page reader of its provider, through `AiGateway`
+   (AI-001). It gets the name, the brand, the barcode and the code of the product, makes its own queries (the barcode, the
+   brand with the code, the name of the model, other languages), opens the manufacturer, shops and catalogues, and says for
+   every page whether it is the same product, another version, a set or another product.
+3. **Every statement is kept with its site**: the characteristic, the value, the address and the words of the page. A statement
+   from a page of another product is not counted. The platform checks whether the words are really in the text of the page.
+4. **The value is matched by a rule, not by the model**: an option by its code or label without regard to case and spaces, a
+   country in any language, a number with any separator. A value with a unit in a number field or outside the list is not
+   used, and is shown with the reason.
+5. **Two sites confirm.** `confirmed`: at least two different sites state the same value and no other value has as many.
+   `single`: one site. `conflict`: sites disagree without a leader. `missing`: nothing found. Two pages of one site are one site.
+6. **What is not confirmed is searched again**, up to the set number of rounds: the model gets only the open characteristics,
+   what is already known about them and the pages already read, and looks for other sources.
+7. **Nothing found is lost.** A round that failed or could not be paid stops the search and keeps the earlier rounds.
+
+**Money.** A request with the search is sent only when its highest possible bill fits the limits: the tokens of the request,
+the largest size of every page the model may read, and every search it may make. The searches of the provider are paid apart and
+written to the same ledger. A provider without a price of its search in the settings gets no such request. Without `--pay` the
+command only shows the highest cost.
+
+**Not decided, not built.** Which models and how many rounds; a stored result per model of a product; a screen; writing into
+products; a second provider. Known limits: the higher price of long requests of some models and cached tokens are not counted
+apart, so the ledger may show less than the bill for very long requests.

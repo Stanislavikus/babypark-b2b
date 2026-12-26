@@ -37,9 +37,15 @@ final class AiBudgetGuard
 
             $failure = $this->switchedOff($platform, $settings, $freshConnection)
                 ?? $this->modelRefusal($call, $model)
+                ?? ($call->usesWeb() && AiCost::ofWebSearches($freshConnection->driver, 0) === null ? AiFailure::WebToolsUnsupported : null)
                 ?? $this->limitNotSet($platform, $settings);
+            // With web tools the highest possible bill is reserved: every allowed search, and every page at its estimate.
             $estimate = $failure === null
-                ? AiCost::of($model, $call->estimatedInputTokens(), $call->maxOutputTokens)
+                ? bcadd(
+                    AiCost::of($model, $call->estimatedInputTokens() + $call->estimatedWebTokens(), $call->maxOutputTokens),
+                    (string) AiCost::ofWebSearches($freshConnection->driver, $call->webSearches),
+                    6,
+                )
                 : '0';
 
             $failure ??= $this->exceeded($workspaceId, $estimate, $platform, $settings);
@@ -220,7 +226,7 @@ final class AiBudgetGuard
         return match ($failure) {
             AiFailure::PlatformLimitNotSet, AiFailure::PlatformLimitExceeded,
             AiFailure::BudgetNotSet, AiFailure::BudgetExceeded, AiFailure::ModelWithoutPrice => AiUsageOutcome::BudgetBlocked,
-            AiFailure::InputTooLarge => AiUsageOutcome::ScopeBlocked,
+            AiFailure::InputTooLarge, AiFailure::WebToolsUnsupported => AiUsageOutcome::ScopeBlocked,
             default => AiUsageOutcome::DisabledBlocked,
         };
     }
