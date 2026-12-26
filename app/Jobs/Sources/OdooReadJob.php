@@ -12,6 +12,7 @@ use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
 use App\Services\Sources\Odoo\OdooImportLagCheck;
 use App\Services\Sources\Odoo\OdooProductReader;
+use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -38,6 +39,7 @@ final class OdooReadJob implements ShouldQueue
         OdooBrandMappingService $brandMapping,
         ProductPreparationService $preparation,
         OdooImportLagCheck $lagCheck,
+        OdooNameAutoReturn $nameReturn,
     ): void {
         $source = DataSource::withoutWorkspaceScope()->whereKey($this->dataSourceId)->first();
 
@@ -59,6 +61,7 @@ final class OdooReadJob implements ShouldQueue
         $autoIntakeService->runForSource($source->fresh(), dryRun: false);
         $brandMapping->fillProducts($source);
         $preparation->prepareNew($source->workspace()->firstOrFail(), (string) $source->id);
+        $nameReturn->run($source->fresh());
     }
 
     public function continuationScope(): ?string

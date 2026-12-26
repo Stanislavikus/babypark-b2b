@@ -70,8 +70,10 @@ final class OdooImportLagCheck
 
     private function oldestMissed(DataSource $source, string $readUntil): ?string
     {
-        $settings = OdooSourceSettings::from($source);
-        $account = ConnectorAccount::withoutWorkspaceScope()->where('workspace_id', $source->workspace_id)->findOrFail($settings->connectorAccountId);
+        $account = ConnectorAccount::withoutWorkspaceScope()->where('workspace_id', $source->workspace_id)
+            ->findOrFail(OdooSourceSettings::from($source)->connectorAccountId);
+        // The database and the companies stand in the account: the check must see what the read sees.
+        $settings = OdooSourceSettings::from($source, $account);
 
         $domain = [
             '&',
@@ -95,7 +97,7 @@ final class OdooImportLagCheck
             'fields' => ['id', 'write_date'],
             'limit' => 1,
             'order' => 'write_date asc, id asc',
-            'context' => ['active_test' => false],
+            'context' => ['active_test' => false, ...($settings->companyIds ? ['allowed_company_ids' => $settings->companyIds] : [])],
         ], $settings->odooDatabase, $settings->fieldMap);
         $row = ($answer['records'] ?? $answer)[0] ?? null;
 

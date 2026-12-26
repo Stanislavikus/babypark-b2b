@@ -66,6 +66,7 @@ final class OdooE1bHealthTest extends TestCase
         $this->odooTransport->pushJson(200, $left);
         app(OdooImportLagCheck::class)->run($source);
         $this->assertFalse(app(OdooSourceHealth::class)->needsAttention($source));
+        $this->assertStringContainsString('"allowed_company_ids":[3]', $this->odooTransport->allRequestBodies()[0]);
 
         $this->odooTransport->pushJson(200, $left);
         app(OdooImportLagCheck::class)->run($source);
@@ -91,7 +92,7 @@ final class OdooE1bHealthTest extends TestCase
 
     private function readSource(CarbonInterface $lastSuccess): DataSource
     {
-        $source = $this->odooSource(['reading_verified' => true]);
+        $source = $this->odooSource(['reading_verified' => true, 'account_settings' => ['company_ids' => [3]]]);
         SourceSyncCursor::withoutWorkspaceScope()->create([
             'workspace_id' => $source->workspace_id,
             'data_source_id' => $source->id,

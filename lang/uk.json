@@ -1173,6 +1173,8 @@
     "odoo.write.section_title": "2. Запис в Odoo",
     "odoo.write.fields.api_key": "Ключ для запису",
     "odoo.write.fields.key_expires_at": "Ключ для запису діє до",
+    "odoo.write.fields.return_names": "Автоматично повертати затверджені назви",
+    "odoo.write.hints.return_names": "Українська назва нового товару, яку написала людина або складено за словником, після читання йде в робочу назву картки «На підготовці». Назва постачальника не змінюється.",
     "odoo.write.fields.write_enabled": "Запис в Odoo",
     "odoo.write.actions.verify_write": "Зберегти й перевірити запис",
     "odoo.write.errors.missing_api_key": "Ключ запису відсутній",

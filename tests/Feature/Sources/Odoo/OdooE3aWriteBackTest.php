@@ -2,14 +2,20 @@
 
 namespace Tests\Feature\Sources\Odoo;
 
+use App\Enums\LocalizedProductField;
+use App\Enums\LocalizedValueOrigin;
+use App\Enums\SourceRecordIntakeState;
+use App\Enums\SourceRecordState;
 use App\Enums\SourceWriteOperationStatus;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
 use App\Models\Product;
+use App\Models\ProductLocalizedValueProvenance;
 use App\Models\SourceRecord;
 use App\Models\SourceWriteOperation;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
 use App\Services\Sources\Odoo\Write\OdooWriteBackEchoSuppressor;
 use App\Services\Sources\Records\SourceRecordInput;
@@ -78,6 +84,42 @@ final class OdooE3aWriteBackTest extends TestCase
         app(OdooNameWriteBackService::class)->push($user, $workspace, $product);
 
         $this->assertSame([], $this->odooTransport->recorded);
+    }
+
+    #[Test]
+    public function approved_names_of_new_products_go_back_once_and_only_when_switched_on(): void
+    {
+        ['product' => $product, 'user' => $user, 'source' => $source] = $this->writeReadyFixture();
+        // Not in the list of the write scope, like every product created after the pilot.
+        $source->update(['settings' => [...$source->settings, 'write_scope' => ['odoo_ids' => [999]]]]);
+        $record = SourceRecord::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
+        $record->update([
+            'intake_state' => SourceRecordIntakeState::Queued,
+            'source_state' => SourceRecordState::Active,
+            'source_snapshot' => ['name' => 'Стара назва Odoo', 'prep_state' => 'prep', 'origin_supplier_name' => 'Назва постачальника'],
+        ]);
+        $names = app(OdooNameAutoReturn::class);
+        $approve = fn (LocalizedValueOrigin $origin) => ProductLocalizedValueProvenance::withoutGlobalScopes()->updateOrCreate(
+            ['workspace_id' => $product->workspace_id, 'product_id' => $product->id, 'field' => LocalizedProductField::Name, 'locale' => 'uk'],
+            ['origin' => $origin],
+        );
+
+        $approve(LocalizedValueOrigin::AiAccepted);
+        $this->assertSame(0, $names->run($source));
+
+        $names->setEnabled($user, $source, true);
+        $source->refresh();
+        $approve(LocalizedValueOrigin::Import);
+        $this->assertSame(0, $names->run($source));
+
+        $approve(LocalizedValueOrigin::AiAccepted);
+        $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
+        $this->assertSame(1, $names->run($source));
+        $this->assertStringContainsString('Нова назва SaaS', $this->odooTransport->allRequestBodies()[0]);
+
+        // Odoo answered: the next read does not ask again.
+        $this->assertSame(0, $names->run($source));
+        $this->assertCount(1, $this->odooTransport->recorded);
     }
 
     #[Test]

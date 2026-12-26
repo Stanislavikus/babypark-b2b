@@ -2,6 +2,7 @@
 
 namespace App\Services\Sources\Odoo\Write;
 
+use App\Enums\SourceRecordIntakeState;
 use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\SourceRecord;
@@ -14,6 +15,7 @@ final class OdooWriteBackGate
         OdooWriteSourceSettings $writeSettings,
         ?SourceRecord $sourceRecord,
         Product $product,
+        bool $isName = false,
     ): ?string {
         if (! $writeSettings->isOperational()) {
             return 'write_disabled';
@@ -33,7 +35,8 @@ final class OdooWriteBackGate
         }
 
         $odooId = (int) $sourceRecord->external_id;
-        if (! $writeSettings->writeScope->allowsId($odooId)) {
+        $isNewName = $isName && $writeSettings->returnsNames && $sourceRecord->intake_state === SourceRecordIntakeState::Queued;
+        if (! $isNewName && ! $writeSettings->writeScope->allowsId($odooId)) {
             return 'outside_write_scope';
         }
 
