@@ -322,7 +322,8 @@ allowed values were not shown to the model, and a value written in another langu
 4. **The value is matched by a rule, not by the model**: an option by its code or label without regard to case and spaces, a
    country in any language, a number with any separator. A value with a unit in a number field or outside the list is not
    used, and is shown with the reason.
-5. **Two sites confirm.** `confirmed`: at least two different sites state the same value and no other value has as many.
+5. **The manufacturer or two sites confirm** (ADR-110). `confirmed`: the site of the manufacturer states the value, or at least
+   two different sites state the same value and no other value has as many.
    `single`: one site. `conflict`: sites disagree without a leader. `missing`: nothing found. Two pages of one site are one site.
 6. **What is not confirmed is searched again**, up to the set number of rounds: the model gets only the open characteristics,
    what is already known about them and the pages already read, and looks for other sources.
@@ -342,9 +343,12 @@ apart, so the ledger may show less than the bill for very long requests.
 Owner decision of 2026-12-26 (ADR-110). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
 
 Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: at
-least two sources state it for the same product. The model reads the first five sites the search gives and the site of the
-manufacturer; the manufacturer alone does not confirm a value. Five is a starting number, the trial shows whether three are
-enough. A value of one source, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
+manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
+reads the first five sites the search gives and the site of the manufacturer. That site is not always found and may show
+another model: every page is checked for the same model and version, and a page counts as the manufacturer only when the
+model says so and its address carries the name of the brand; otherwise two sites are needed. When shops disagree with the
+manufacturer, the manufacturer decides and the other value is shown. Five is a starting number, the trial shows whether three
+are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
 confirms nothing beforehand, and a value a person corrected is never changed.
 
 Not built: writing into products, switched off for every field until a separate decision.

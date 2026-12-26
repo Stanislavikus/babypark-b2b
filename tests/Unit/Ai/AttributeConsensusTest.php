@@ -95,4 +95,26 @@ final class AttributeConsensusTest extends TestCase
         $real = $consensus->decide($field, [$seen('20', 'https://one.example/x', 'weight:  20'), $seen('20', 'https://two.example/y', 'Weight: 20'), $seen('15', 'https://two.example/y', 'Weight: 15')], $pages)['a'];
         $this->assertSame([AttributeFinding::CONFIRMED, '20'], [$real->status, $real->value]);
     }
+
+    #[Test]
+    public function the_manufacturer_alone_confirms_and_a_shop_called_so_does_not(): void
+    {
+        $seen = static fn (string $value, string $url): array => ['field' => 'a', 'value' => $value, 'url' => $url, 'quote' => $value];
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $field = [new AttributeField('a', 'A', 'decimal')];
+
+        $this->assertTrue(AttributeConsensus::isOfBrand('https://www.nordo-home.example/t/140', 'Nordo Home'));
+        $this->assertFalse(AttributeConsensus::isOfBrand('https://shop.example/nordo-home/140', 'Nordo Home'));
+        $this->assertFalse(AttributeConsensus::isOfBrand('https://shop.example/x', null));
+
+        $alone = $consensus->decide($field, [$seen('7', 'https://nordo.example/x')], makers: ['nordo.example'])['a'];
+        $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$alone->status, $alone->value]);
+
+        // The manufacturer outweighs one shop; two shops against the manufacturer are reported, the manufacturer still decides.
+        $against = $consensus->decide($field, [$seen('7', 'https://nordo.example/x'), $seen('8', 'https://one.example/x'), $seen('8', 'https://two.example/x')], makers: ['nordo.example'])['a'];
+        $this->assertSame([AttributeFinding::CONFIRMED, '7', '8'], [$against->status, $against->value, $against->candidates[1]['value']]);
+
+        $shop = $consensus->decide($field, [$seen('7', 'https://one.example/x')])['a'];
+        $this->assertSame(AttributeFinding::SINGLE, $shop->status);
+    }
 }

@@ -3,9 +3,9 @@
 namespace App\Services\Ai\Attributes;
 
 /**
- * Decides by code what the observations of a model are worth. A value counts as confirmed when at least two different
- * sites state it; one page of one site is never enough, however sure the model sounds. Pages of the same site count once,
- * and a quote that is not in the text of its page does not count at all.
+ * Decides by code what the observations of a model are worth. A value counts as confirmed when the site of the manufacturer
+ * states it, or at least two different sites do; one page of a shop is never enough, however sure the model sounds. Pages of
+ * the same site count once, and a quote that is not in the text of its page does not count at all.
  */
 final class AttributeConsensus
 {
@@ -17,9 +17,10 @@ final class AttributeConsensus
      * @param  list<AttributeField>  $fields
      * @param  list<array{field: string, value: string, url: string, quote: string}>  $observations
      * @param  array<string, string>  $pages  address => text of the pages the model read, to check the quotes
+     * @param  list<string>  $makers  sites of the manufacturer of this product
      * @return array<string, AttributeFinding> by the code of the field, in the order of the fields
      */
-    public function decide(array $fields, array $observations, array $pages = []): array
+    public function decide(array $fields, array $observations, array $pages = [], array $makers = []): array
     {
         $findings = [];
 
@@ -39,23 +40,27 @@ final class AttributeConsensus
 
                     continue;
                 }
-                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'sources' => []];
+                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'sources' => []];
                 $found = self::quoteFound($observation, $pages);
                 $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'quote_found' => $found];
                 // Words that are not on the page the model named are kept for the report and prove nothing.
                 if ($found !== false) {
                     $candidates[$value]['sites'] = array_values(array_unique([...$candidates[$value]['sites'], self::site($observation['url'])]));
+                    $candidates[$value]['maker'] = $candidates[$value]['maker'] || in_array(self::site($observation['url']), $makers, true);
                 }
             }
 
             $candidates = array_values($candidates);
-            usort($candidates, static fn (array $a, array $b): int => count($b['sites']) <=> count($a['sites']));
+            usort($candidates, static fn (array $a, array $b): int => [$b['maker'], count($b['sites'])] <=> [$a['maker'], count($a['sites'])]);
             $first = count($candidates[0]['sites'] ?? []);
             $second = count($candidates[1]['sites'] ?? []);
+            // The manufacturer is believed about its own product; without it the leading value needs two sites and no equal rival.
+            $proven = count(array_filter($candidates, static fn (array $candidate): bool => $candidate['maker']));
 
             $status = match (true) {
                 $first === 0 => AttributeFinding::MISSING,
-                $first >= self::SITES_TO_CONFIRM && $second < $first => AttributeFinding::CONFIRMED,
+                $proven === 1 => AttributeFinding::CONFIRMED,
+                $proven === 0 && $first >= self::SITES_TO_CONFIRM && $second < $first => AttributeFinding::CONFIRMED,
                 $second === 0 => AttributeFinding::SINGLE,
                 default => AttributeFinding::CONFLICT,
             };
@@ -70,6 +75,17 @@ final class AttributeConsensus
         }
 
         return $findings;
+    }
+
+    /**
+     * The site of the manufacturer, when its address carries the name of the brand: the model only says that a page is
+     * of the manufacturer, and a shop that is called so by mistake must not confirm a value alone.
+     */
+    public static function isOfBrand(string $url, ?string $brand): bool
+    {
+        $name = (string) preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower((string) $brand));
+
+        return mb_strlen($name) >= 3 && str_contains((string) preg_replace('/[^\p{L}\p{N}]+/u', '', self::site($url)), $name);
     }
 
     /** Two pages of one shop are one site; a shop and the manufacturer are two. */
