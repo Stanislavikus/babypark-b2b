@@ -52,7 +52,18 @@
         </div>
     @endif
 
+    @if (! empty($health['silent_hours']))
+        <div class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm dark:border-red-800 dark:bg-red-950">
+            {{ __('odoo.health.banners.silent_hours', ['hours' => (int) $health['silent_hours']]) }}
+        </div>
+    @endif
+
     @foreach ($health['scopes'] ?? [] as $scope => $scopeHealth)
+        @if (! empty($scopeHealth['import_behind']))
+            <div class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm dark:border-red-800 dark:bg-red-950">
+                {{ __('odoo.health.banners.import_behind') }}
+            </div>
+        @endif
         @if (! empty($scopeHealth['read_scope_limit_reached']) && $scope === \App\Services\Sources\Odoo\OdooProductReader::SCOPE_TEMPLATE)
             <div class="rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-100">
                 {{ __('odoo.health.banners.read_scope_limit_reached') }}
