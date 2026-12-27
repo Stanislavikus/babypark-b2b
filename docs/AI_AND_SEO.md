@@ -340,6 +340,12 @@ undisputed (ADR-114), and the choice of the second model with two sites or the m
 shop, so a repeated run is not paid and does not change a value while its evidence is the same. When the limit is reached, what
 was found stays. Without `--pay` the command only shows the highest cost.
 
+**Measured 2026-12-27** with this code on 14 of the 30 products of the trials (5 trades, 263 characteristics), nothing written:
+222 filled, 113 of them could be checked and none was wrong. The trial programs, with more rounds and with facts from the memory
+of a model, had filled 242 with 2 errors among 123 checked. The rule in force alone confirms 153, with 1 error among 97. Levels:
+121 two sites, 40 manufacturer, 51 one site, 9 disputed, 1 extract. A new product costs about 3 cents. The products were known
+from the trials, so only new ones can prove the accuracy.
+
 **Not built**: a stored result per model, a screen, writing, fields that do not apply, facts about a brand (its country belongs to
 the card of the brand), scans without text. **Not checked by code**: whether two sites copied one text; in the measurement values
 of two sites had no errors, so a detector would change nothing.
