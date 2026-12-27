@@ -121,13 +121,14 @@ class ListMediaAssets extends ListRecords
                             'image/gif',
                             'image/webp',
                             'image/avif',
+                            'image/svg+xml',
                         ])
                         ->validationMessages([
                             'max' => 'Файл завеликий. Максимальний розмір зображення — 20 МіБ.',
-                            'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF або AVIF. SVG поки не підтримується.',
+                            'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF, AVIF або SVG.',
                         ])
                         ->required()
-                        ->helperText('JPEG, PNG, WebP, GIF або AVIF. SVG поки не підтримується й буде відхилено з поясненням.'),
+                        ->helperText('JPEG, PNG, WebP, GIF, AVIF або SVG. SVG зберігається як PNG.'),
                 ])
                 ->action(function (array $data): void {
                     $actor = auth()->user();

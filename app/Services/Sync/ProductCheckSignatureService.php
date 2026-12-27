@@ -3,6 +3,7 @@
 namespace App\Services\Sync;
 
 use App\Models\Brand;
+use App\Models\BrandSource;
 use App\Models\DataSource;
 use App\Models\ExternalRecordLink;
 use App\Models\MediaAsset;
@@ -79,6 +80,7 @@ final class ProductCheckSignatureService
         return [
             $this->facts($products(), 'products.id'),
             $this->facts($products()->join('brands', 'brands.id', '=', 'products.brand_id'), 'products.id', Brand::class),
+            $this->facts($products()->join('brand_sources', 'brand_sources.brand_id', '=', 'products.brand_id'), 'products.id', BrandSource::class),
             $this->facts($ofProducts(ProductVariant::class), 'product_variants.product_id'),
             $this->facts($ofProducts(ProductFieldValue::class), (new ProductFieldValue)->getTable().'.product_id'),
             $this->facts($ofVariants(VariantFieldValue::class, 'variant_id'), 'product_variants.product_id'),

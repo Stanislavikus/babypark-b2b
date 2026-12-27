@@ -126,10 +126,11 @@ class MediaAssetResource extends Resource
                                     'image/gif',
                                     'image/webp',
                                     'image/avif',
+                                    'image/svg+xml',
                                 ])
                                 ->validationMessages([
                                     'max' => 'Файл завеликий. Максимальний розмір зображення — 20 МіБ.',
-                                    'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF або AVIF. SVG поки не підтримується.',
+                                    'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF, AVIF або SVG.',
                                 ])
                                 ->helperText(null)
                                 ->live()

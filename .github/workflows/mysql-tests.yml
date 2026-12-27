@@ -49,6 +49,9 @@ jobs:
           extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_mysql, bcmath, intl
           coverage: none
 
+      - name: Install the SVG converter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+
       - name: Get Composer cache directory
         id: composer-cache
         run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
@@ -194,6 +197,9 @@ jobs:
           php-version: '8.3'
           extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_mysql, bcmath, intl
           coverage: none
+
+      - name: Install the SVG converter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
 
       - name: Get Composer cache directory
         id: composer-cache

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Brand extends Model
 {
@@ -18,6 +19,8 @@ class Brand extends Model
         'name',
         'logo_media_asset_id',
         'short_description',
+        'country_code',
+        'website_url',
         'is_active',
     ];
 
@@ -41,5 +44,15 @@ class Brand extends Model
     public function products(): HasMany
     {
         return $this->hasMany(Product::class);
+    }
+
+    public function sources(): HasMany
+    {
+        return $this->hasMany(BrandSource::class);
+    }
+
+    public function lookup(): HasOne
+    {
+        return $this->hasOne(BrandLookup::class);
     }
 }

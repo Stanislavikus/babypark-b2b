@@ -52,6 +52,32 @@ class ConnectorDnsResolutionTest extends TestCase
     }
 
     #[Test]
+    public function an_answer_with_the_whole_chain_is_followed_name_by_name(): void
+    {
+        $address = ['type' => 'A', 'host' => 'shop.cdn.example.net', 'ip' => '203.0.113.7'];
+        $result = ConnectorDnsResolution::resolveHostname('www.example.com', static fn (string $name): array => match ($name) {
+            'www.example.com.' => [$address, ['type' => 'CNAME', 'host' => 'www.example.com', 'target' => 'shop.example.net'], ['type' => 'CNAME', 'host' => 'shop.example.net', 'target' => 'shop.cdn.example.net']],
+            'shop.example.net.' => [['type' => 'CNAME', 'host' => 'shop.example.net', 'target' => 'shop.cdn.example.net'], $address],
+            'shop.cdn.example.net.' => [$address],
+        });
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame(['owner' => 'shop.cdn.example.net', 'addresses' => [['family' => 'ipv4', 'address' => '203.0.113.7']]], $result['terminal']);
+        $this->assertCount(2, $result['cname_chain']);
+    }
+
+    #[Test]
+    public function an_alias_with_addresses_of_the_same_name_is_still_refused(): void
+    {
+        $result = ConnectorDnsResolution::resolveHostname('www.example.com', static fn (string $name): array => [
+            ['type' => 'CNAME', 'host' => 'www.example.com', 'target' => 'shop.example.net'],
+            ['type' => 'A', 'host' => 'www.example.com', 'ip' => '203.0.113.7'],
+        ]);
+
+        $this->assertSame('cname_with_address_records', $result['reason']);
+    }
+
+    #[Test]
     public function resolve_hostname_with_injected_lookup_returns_protocol_v1_ok_envelope(): void
     {
         $result = ConnectorDnsResolution::resolveHostname(

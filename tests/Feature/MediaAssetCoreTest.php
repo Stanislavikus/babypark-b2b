@@ -224,15 +224,29 @@ class MediaAssetCoreTest extends TestCase
     }
 
     #[Test]
-    public function svg_is_rejected_with_merchant_readable_message(): void
+    public function svg_is_stored_as_png_and_opens_nothing_outside_itself(): void
+    {
+        Storage::fake('public');
+        $asset = app(OriginalImageIngestService::class)->ingestStandalone($this->actor, $this->workspace, UploadedFile::fake()->createWithContent(
+            'logo.svg',
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 50"><script>alert(1)</script>'
+            .'<image xlink:href="file:///etc/passwd" width="9" height="9"/><circle cx="25" cy="25" r="20" fill="#f00"/></svg>',
+        ));
+
+        $this->assertSame(['image/png', 'logo.png', 1000, 250], [$asset->mime_type, $asset->original_filename, $asset->width_px, $asset->height_px]);
+        $this->assertStringStartsWith("\x89PNG", (string) Storage::disk('public')->get((string) $asset->storage_path));
+    }
+
+    #[Test]
+    public function svg_with_entities_is_rejected_with_merchant_readable_message(): void
     {
         $file = UploadedFile::fake()->createWithContent(
-            'logo.svg',
-            '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>',
+            'logo.png',
+            '<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text>&a;</text></svg>',
         );
 
         $this->expectException(MediaIngestException::class);
-        $this->expectExceptionMessage('SVG поки не підтримується');
+        $this->expectExceptionMessage('Не вдалося прочитати цей SVG');
 
         app(OriginalImageIngestService::class)->prepare($file);
     }
