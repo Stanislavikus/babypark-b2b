@@ -99,7 +99,8 @@ class ReviewProductTexts extends Page implements HasTable
                     ->description(static fn (ProductTextProposal $record): string => implode(', ', array_filter([
                         __('ai.language.'.$record->locale),
                         $record->connector_account_id === null ? null : ($channels[$record->connector_account_id] ?? __('ai.texts.levels.channel')),
-                    ]))),
+                    ])))
+                    ->wrap(),
                 TextColumn::make('before')
                     ->label(__('ai.texts.review.now'))
                     ->state(static fn (ProductTextProposal $record): HtmlString => self::text($record->before, __('ai.texts.origin.none')))
@@ -107,6 +108,7 @@ class ReviewProductTexts extends Page implements HasTable
                 TextColumn::make('text')
                     ->label(__('ai.texts.review.proposed'))
                     ->state(static fn (ProductTextProposal $record): HtmlString => self::text($record->text, $record->reason === null ? '' : __('ai.texts.reasons.'.$record->reason)))
+                    ->width('40%')
                     ->wrap(),
                 TextColumn::make('state')
                     ->label(__('ai.texts.review.state'))

@@ -626,6 +626,14 @@ class ProductResource extends Resource
                                 ->columnSpanFull(),
                             SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['write_texts']))
                                 ->key('product_text_actions')->columnSpanFull(),
+                            SchemaActions::make([
+                                self::pendingCapabilityAction(
+                                    'seo_performance',
+                                    'Аналіз пошуку',
+                                    'Аналіз даних Google Search Console, Merchant Center і маркетплейсів буде підключено окремим фінальним етапом.',
+                                    'heroicon-o-chart-bar',
+                                ),
+                            ])->key('seo_pending_actions'),
                         ])
                         ->collapsible(),
                 ])->columnSpan(2),

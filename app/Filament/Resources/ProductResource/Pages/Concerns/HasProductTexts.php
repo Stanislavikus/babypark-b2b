@@ -33,7 +33,9 @@ trait HasProductTexts
         return Action::make('editText')
             ->label(__('ai.texts.actions.edit'))
             ->link()
-            ->visible(BuyerVoiceActions::isAllowed(...))
+            // The common text in the main language belongs to the source, as in the fields above.
+            ->visible(fn (array $arguments): bool => BuyerVoiceActions::isAllowed() && (blank($this->record->onec_guid) || filled($arguments['channel'] ?? null)
+                || ($arguments['locale'] ?? null) !== app(ContentLocaleResolver::class)->primary($this->textWorkspace())))
             ->modalWidth(Width::ThreeExtraLarge)
             ->modalHeading(fn (array $arguments): string => ContentRule::from($arguments['field'])->label().', '.__('ai.language.'.$arguments['locale']))
             ->modalDescription(fn (array $arguments): ?string => filled($arguments['channel'] ?? null) ? __('ai.texts.edit_channel_hint') : null)

@@ -183,7 +183,29 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.
 - The texts are kept in `product_preparations` and are taken back by the same undo as the other prepared values.
 - `php artisan products:write-texts {ids}` shows what is missing and the highest cost, `--pay` sends the requests, `--apply=<user>` writes.
-- Not built: use of keywords (waits for real demand data), a screen, a depth per category or brand (ADR-054).
+- Not built: use of keywords (waits for real demand data), writing for new products by itself.
+
+### Settings, list, card and texts per channel
+
+Mock-ups accepted by the owner on 2026-12-27 (ADR-048, ADR-049, ADR-053, ADR-054, ADR-059).
+
+- **One list of rules** (`ContentRule`) for the list of products, the card and the settings. A rule that is not ready is shown
+  grey with «Незабаром» and is refused by the server too.
+- **Who decides** (`TextRules`): every rule is inherited on its own; the level nearest to the product wins: product, brand,
+  category (then its parents), channel, shop, platform. The card shows the result and where it comes from. The rules of a channel
+  count only when a text is written for that channel.
+- **Named sets** (`TextSettings`, screen `ManageTexts`) hold differences only and are given to brands, categories and channels. One
+  brand, category or channel belongs to one set. The settings have versions like every process; saving starts nothing.
+- **Start** (`ProductTextActions`, `TextWork`): the person chooses rules, languages and the channel and sees the number of texts and
+  the highest cost before anything is paid. At most 200 products at a time, one product per step of the queue. A product leaves
+  the list before it is paid for, so it is never paid for twice. A spending limit or a missing model stops the whole run.
+- **Decision** (`ReviewProductTexts` or the card): a proposed text reaches the product only when a person accepts it, and only while the text it would
+  replace is still the same. "Accept all checked" takes texts for empty fields only. An accepted text can be taken back as long
+  as nobody has changed it.
+- **Texts of a channel** (`ProductChannelText`, `ChannelTexts`): one row per product, channel, field and language. They are laid over the common texts
+  when the product is checked for that channel or sent to it, also to its store views. Without a row the channel gets the
+  common text. A change makes only this channel check the product again. The model gets the common text to say it in other
+  words, and the wishes of the channel, which never allow a new fact.
 
 ## Reviews and questions of buyers
 
