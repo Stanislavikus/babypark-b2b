@@ -248,7 +248,7 @@ Google Merchant Center gives the same rule: send a brand only when it is known, 
 
 ## Amendment 2026-12-27 — country, official site, trusted addresses and their search
 
-Approved by the owner on 2026-12-27 (ADR-117). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
+Approved by the owner on 2026-12-27 (ADR-110). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
 
 - **Fields.** `country_code` (ISO 3166-1, where the brand comes from, not where goods are made) and `website_url` (the address for buyers).
 - **Trusted addresses.** `brand_sources` keeps the addresses of the manufacturer: a host, optionally one section of it, the language,
@@ -256,7 +256,7 @@ Approved by the owner on 2026-12-27 (ADR-117). It adds to «Brand v1 fields»; i
   manufacturer»: the same host or its subdomain, a section by whole parts of the path, the most exact address decides. Only
   `confirmed` counts. `rejected` is kept, so the address is not proposed again. Shops and distributors carry the name of a brand
   too, so the name in an address is no proof.
-- **Accepting the site** decides only this address. Sites it links to stay proposals until a person decides (ADR-118).
+- **Accepting the site** decides only this address. Sites it links to stay proposals until a person decides (ADR-111).
 - **Search.** `BrandLookupService` asks up to two models of different providers through the AI gateway, giving the name and a few products, and
   opens the sites through the protected transport. «Certain» means: both named one site (after redirects) and one country, and the
   opened site names the brand in its domain or title. A brand whose country and site are filled is searched for logos without a paid request.
@@ -270,7 +270,7 @@ Approved by the owner on 2026-12-27 (ADR-117). It adds to «Brand v1 fields»; i
 
 ### Sites by category
 
-Proposed on 2026-12-27 (ADR-118).
+Proposed on 2026-12-27 (ADR-111).
 
 - **Whose categories.** Only `Category` of the platform. Categories of a store or a supplier are not used here.
 - **Which address serves a product.** `BrandSiteRules`: the address of its category, then that of the nearest category above, then
