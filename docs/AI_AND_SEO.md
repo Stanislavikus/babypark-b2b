@@ -246,7 +246,7 @@ Rules for what comes next:
 
 ## Filling of characteristics and filters [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-108). Built so far: the search by the model itself, as a trial without writing (ADR-115, below).
+Owner decision of 2026-12-26 (ADR-108). Built so far: the search by the model itself, as a trial without writing (ADR-118, below).
 It extends AI-005 and uses the field matrix (CAT-005), the product
 types (CAT-004), the mappings of a channel (CH-006), the table of a channel (CH-001), the import of a file (CAT-011), the reading
 back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table, list of fields or mapping.
@@ -256,14 +256,14 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
    where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
    safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
-2. **Code first, a model second** (changed by ADR-109 and ADR-115). Ready tables of a page (variants with their articles, structured product data, tables of
+2. **Code first, a model second** (changed by ADR-112 and ADR-118). Ready tables of a page (variants with their articles, structured product data, tables of
    characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
 3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
    colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
 4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
    (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
 5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
-   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety follow the same rule as the others since 2026-12-26 (ADR-110).
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety follow the same rule as the others since 2026-12-26 (ADR-113).
 6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
    shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
 7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
@@ -277,7 +277,7 @@ never changed by itself, a correction is proposed (ADR-035).
 
 **Levels.** The three levels of ADR-103 stay. Exact: the manufacturer or a file of the supplier, the exact model, no
 contradiction, or a value computed by an approved rule of the shop. To confirm: a contradiction or one weak source in a field
-the transfer needs, as one question per cause (ADR-042); data about safety was here until ADR-110 replaced it on 2026-12-26. Missing: an optional field with a weak or disputed source stays empty without a question.
+the transfer needs, as one question per cause (ADR-042); data about safety was here until ADR-113 replaced it on 2026-12-26. Missing: an optional field with a weak or disputed source stays empty without a question.
 
 **What is guaranteed by construction**: no value without a source, a value corrected by a person is not changed, every mass
 change can be undone, a field without proven accuracy is not written by itself.
@@ -300,14 +300,14 @@ brand sites.
 
 ### The model searches by itself [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-109). It replaced rule 2 above and the source of the level "Exact". In the trials the model
+Owner decision of 2026-12-26 (ADR-112). It replaced rule 2 above and the source of the level "Exact". In the trials the model
 with the tools of its provider missed pages, returned no text to check for a part of them and cost several times more, so on
-2026-12-27 the search and the reading were replaced (ADR-115, next section). What stays in force: only the characteristics of
+2026-12-27 the search and the reading were replaced (ADR-118, next section). What stays in force: only the characteristics of
 the product type with their allowed values are looked for, nothing found is dropped, and what is missing is searched again.
 
 ### The platform searches, two models read [Approved, 2026-12-27]
 
-Owner decision of 2026-12-27 (ADR-115). Code: `Services/Ai/Attributes`, the command `products:research-attributes`. It writes
+Owner decision of 2026-12-27 (ADR-118). Code: `Services/Ai/Attributes`, the command `products:research-attributes`. It writes
 nothing into products.
 
 1. **What to look for** comes from the platform only: the characteristics of the product type (CAT-004, CAT-005) with their kind
@@ -334,8 +334,8 @@ nothing into products.
 
 **Levels of proof**, shown for every value: the manufacturer; two sites or more; one site that nobody disputes; disputed; only the
 extract of a search result, when the page did not open; none. A level is no permission to write. The status of a value
-follows ADR-110, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
-undisputed (ADR-114), clearly more sites (ADR-116), and the choice of the second model with two sites or the manufacturer.
+follows ADR-113, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
+undisputed (ADR-117), clearly more sites (ADR-119), and the choice of the second model with two sites or the manufacturer.
 
 **Money.** Searches and models are paid through `AiGateway` with its limits. Pages, answers and searches are kept 30 days per
 shop, so a repeated run is not paid and does not change a value while its evidence is the same. When the limit is reached, what
@@ -354,13 +354,13 @@ service ran out of paid searches after 33 of the planned 100 products.
 
 | Of 804 characteristics | Taken | Right | Wrong |
 |---|---|---|---|
-| Rule in force, ADR-110 | 479 (60 %) | 152 | 9 |
-| Undisputed, ADR-114 | 647 (80 %) | 176 | 13 |
+| Rule in force, ADR-113 | 479 (60 %) | 152 | 9 |
+| Undisputed, ADR-117 | 647 (80 %) | 176 | 13 |
 
-- The values that only ADR-114 adds are worse than the others: 5 wrong of 31 that could be checked, against 9 of 161. The
+- The values that only ADR-117 adds are worse than the others: 5 wrong of 31 that could be checked, against 9 of 161. The
   proposal was measured without errors on known products and does not hold on new ones, so it is **not recommended as it stands**.
 - Height, weight, group, direction, fixation, standard and use on a stroller of car seats: 55 of 55 right under the rule in force,
-  59 of 60 under ADR-114.
+  59 of 60 under ADR-117.
 - 12 of the 13 errors are numbers (sizes, weights, ages), 11 of the 13 are stated by two shops or more; 5 differ by at most 1.5 cm
   or 0.2 kg.
 - One error took 50 pounds for 50 kilograms. Fixed: a number in pounds proves only its kilograms, unless the name of the field
@@ -373,15 +373,15 @@ service ran out of paid searches after 33 of the planned 100 products.
 
 | Rule | Taken | Right | Wrong | Wrong on the 14 earlier products, two runs |
 |---|---|---|---|---|
-| In force, ADR-110 | 479 | 152 | 9 | 3 and 1 |
+| In force, ADR-113 | 479 | 152 | 9 | 3 and 1 |
 | Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
-| **More than twice as many sites as any other value, ADR-116** | 452 | 149 | 6 | 2 and 0 |
+| **More than twice as many sites as any other value, ADR-119** | 452 | 149 | 6 | 2 and 0 |
 | No site disputes the value | 411 | 136 | 4 | 1 and 0 |
 
 - Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
   their own. So a detector of copies is **not built**. The literature finds copying by shared false values, not by shared words
   ([Dong and others](https://lunadong.com/publication/dependence_vldb.pdf)); that needs many checked products per shop.
-- The large errors had one thing in common: a third site stated another value and two sites outvoted it. ADR-116 leaves such a
+- The large errors had one thing in common: a third site stated another value and two sites outvoted it. ADR-119 leaves such a
   value to a person. It is a **proposal**: three errors fewer for three right values fewer, on few checked cases. The
   threshold was chosen on the new products; the 14 earlier ones were not used to choose it, but they are few and known.
 - The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
@@ -392,7 +392,7 @@ the card of the brand), scans without text, a unit as a property of the field (A
 
 ### One rule for every field [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-110). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
+Owner decision of 2026-12-26 (ADR-113). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
 
 Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: the
 manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
@@ -407,8 +407,8 @@ Not built: writing into products, switched off for every field until a separate 
 
 ### What a page may prove [Proposed, 2026-12-27]
 
-A proposal (ADR-113), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"
-of the trial and, together with the confirmed sites of a brand (ADR-111), the check of the address in ADR-110.
+A proposal (ADR-116), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"
+of the trial and, together with the confirmed sites of a brand (ADR-114), the check of the address in ADR-113.
 
 | The page is about | What is taken from it |
 |---|---|
@@ -439,11 +439,11 @@ answer with a check against robots are not opened by force: they stay unread.
 
 ### Which value is taken without a person [Proposed, 2026-12-27]
 
-A proposal (ADR-114), built only as a comparison (ADR-115). **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
+A proposal (ADR-117), built only as a comparison (ADR-118). **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
 
 | Values found | Characteristics | Checked by hand | Wrong |
 |---|---|---|---|
-| the rule of ADR-110 alone: the manufacturer or two sites, no equal rival | 355 | 154 | 4 |
+| the rule of ADR-113 alone: the manufacturer or two sites, no equal rival | 355 | 154 | 4 |
 | nobody disputes it, also from one site, a second model confirmed the quote | 465 | 198 | 1 |
 | disputed, the chosen value stands on two sites or more | 45 | 12 | 0 |
 | disputed, the chosen value stands on one site or none | 40 | 17 | 3 |
@@ -460,7 +460,7 @@ The rule was found on the products it is measured on. It is tried on new ones be
 
 ### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
 
-A proposal (ADR-111), not approved. It would replace in ADR-110 the way a site is taken for the manufacturer.
+A proposal (ADR-114), not approved. It would replace in ADR-113 the way a site is taken for the manufacturer.
 
 **Why.** A check of the trial code showed what the address of a site and a quote cannot prove: a shop with the brand in its
 address passes for the manufacturer; a quote "7 kg" may be the weight of the package; a page may describe another version.
