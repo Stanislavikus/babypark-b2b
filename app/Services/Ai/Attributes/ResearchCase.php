@@ -13,6 +13,9 @@ final class ResearchCase
     /** @var array<string, string> address => extract of the search, also of pages that did not open */
     public array $extracts = [];
 
+    /** @var array<string, array<string, true>> address => what the searches that found it were about */
+    public array $foundBy = [];
+
     /** @var array<string, array{url: string, name: string, role: PageRole}> */
     public array $sorted = [];
 
@@ -131,9 +134,9 @@ final class ResearchCase
             && VoiceModel::namesExactly($extract, (string) $this->named, $this->versions), ARRAY_FILTER_USE_BOTH);
     }
 
-    /** @return list<array{url: string, name: string, role: PageRole, read: bool}> */
+    /** @return list<array{url: string, name: string, role: PageRole, read: bool, found_by: list<string>}> */
     public function pages(): array
     {
-        return array_values(array_map(fn (array $page): array => [...$page, 'read' => isset($this->read[$page['url']])], $this->sorted));
+        return array_values(array_map(fn (array $page): array => [...$page, 'read' => isset($this->read[$page['url']]), 'found_by' => array_keys($this->foundBy[$page['url']] ?? [])], $this->sorted));
     }
 }

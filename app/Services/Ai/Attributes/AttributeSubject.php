@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Support\Fields\Gs1Gtin;
+
 /** What is known about the product before the search. A code is given only when the supplier or the manufacturer gave it. */
 final readonly class AttributeSubject
 {
@@ -25,6 +27,17 @@ final readonly class AttributeSubject
         $latin = implode(' ', $found[0]);
 
         return preg_match('/\p{Latin}{2}/u', $latin) === 1 ? $latin : $this->name;
+    }
+
+    /** The barcode when the whole world knows it: a correct one that is not from the numbers a shop gives inside its own walls. */
+    public function publicBarcode(): ?string
+    {
+        $barcode = trim((string) $this->barcode);
+        // The prefixes GS1 leaves to every company for its own use: 020-029, 040-049, 200-299 and short numbers from 0 and 2.
+        $inside = strlen($barcode) === 8 ? '/^[02]/' : '/^\d(?:02|04|2)/';
+
+        return $barcode !== '' && Gs1Gtin::isValid($barcode)
+            && preg_match($inside, strlen($barcode) === 8 ? $barcode : str_pad($barcode, 14, '0', STR_PAD_LEFT)) !== 1 ? $barcode : null;
     }
 
     /** @return list<string> */

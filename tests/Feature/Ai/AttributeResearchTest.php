@@ -279,6 +279,34 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertSame([$sent, '0.000000', $report->findings['weight']->chosen], [count(Http::recorded()), $again->costUsd, $again->findings['weight']->chosen]);
     }
 
+    #[Test]
+    public function the_codes_of_the_product_are_searched_and_every_page_says_which_search_found_it(): void
+    {
+        $model = $this->internet(
+            [self::MAKER => 'Logi M185. Weight: 75.2 g', self::SHOP => 'Logi M185. Weight: 75.2 g'],
+            stated: [self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']], self::SHOP => [['weight', '75.2', 'Weight: 75.2 g']]],
+            results: ['Миша' => [self::MAKER], '5099206027299' => [self::MAKER, self::SHOP], 'Logi 910-002238' => [self::SHOP]],
+        );
+        $weight = [new AttributeField('weight', 'Вага, г', 'decimal')];
+        $run = fn (AttributeSubject $subject): AttributeReport => app(AttributeResearch::class)->run($this->workspace, $subject, $weight, $model, $model);
+
+        $report = $run(new AttributeSubject('Миша Logi M185', 'Logi', '5099206027299', '910-002238'));
+        $this->assertSame([self::MAKER => ['name', 'barcode'], self::SHOP => ['barcode', 'code']], array_column($report->pages, 'found_by', 'url'));
+        $this->assertSame('two_sites', $report->findings['weight']->level->value);
+
+        // Without the codes the second site is not found.
+        $this->assertSame('one_site', $run(new AttributeSubject('Миша Logi M185', 'Logi'))->findings['weight']->level->value);
+    }
+
+    #[Test]
+    public function a_barcode_a_shop_made_for_itself_is_not_searched(): void
+    {
+        $public = static fn (string $barcode): ?string => (new AttributeSubject('M185', barcode: $barcode))->publicBarcode();
+
+        $this->assertSame(['5099206027299', '012345678905', '40170725'], array_map($public, ['5099206027299', ' 012345678905 ', '40170725']));
+        $this->assertSame([null, null, null, null], array_map($public, ['2990000100016', '0290000100019', '5099206027298', '']));
+    }
+
     /** @return list<AttributeField> */
     private function fields(): array
     {

@@ -7,7 +7,7 @@ final readonly class AttributeReport
 {
     /**
      * @param  array<string, AttributeFinding>  $findings  by the code of the field
-     * @param  list<array{url: string, name: string, role: PageRole, read: bool}>  $pages  every page the model judged
+     * @param  list<array{url: string, name: string, role: PageRole, read: bool, found_by: list<string>}>  $pages  every page the model judged
      * @param  list<array{round: int, searches: int, pages_opened: int, answered: int}>  $rounds  how far each round got
      */
     public function __construct(

@@ -39,6 +39,9 @@ final class AttributeResearch
 
     private const int BRAND_SITES = 2;
 
+    /** Searches of the first round: the name, the table of characteristics, the barcode and the article. */
+    private const int FIRST_QUERIES = 4;
+
     /** How shops of a language head the table of characteristics. */
     private const array TABLE = [
         'uk' => 'характеристики', 'pl' => 'dane techniczne', 'de' => 'technische daten', 'it' => 'caratteristiche', 'fr' => 'caractéristiques',
@@ -62,10 +65,10 @@ final class AttributeResearch
         $page = 14_000 + $fields * 120;
         $pages = array_sum(array_merge(...self::READ));
         $further = self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
-        $opened = 2 * self::RESULTS[1] + $further * self::RESULTS[2];
+        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2];
 
         return array_reduce([
-            bcmul(DataEndpoint::WebSearch->cost(1), (string) (2 + $further), 6),
+            bcmul(DataEndpoint::WebSearch->cost(1), (string) (self::FIRST_QUERIES + $further), 6),
             AiCost::of($reader, 12_000, 8_000 * (int) ceil($fields / 25)),
             bcmul(AiCost::of($reader, 25_000, 4_000), (string) (int) ceil($opened / 14 + 1), 6),
             bcmul(AiCost::of($reader, $page, 6_000), (string) $pages, 6),
@@ -93,7 +96,6 @@ final class AttributeResearch
             $passports = $this->passports->of($workspace, $fields, $reader, $language);
             $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => $passports[$field->code]->evidence !== AttributeEvidence::Shop));
             $case = new ResearchCase($subject, $fields, $passports);
-            $name = $subject->searchName();
 
             foreach ([1, 2] as $round) {
                 $open = $round === 1 ? $fields : $this->unanswered($case);
@@ -101,8 +103,8 @@ final class AttributeResearch
                     break;
                 }
                 $queries = $round === 1
-                    ? [[$subject->name, $country, $language], [$name.' '.(self::TABLE[$language] ?? 'specifications'), $country, $language]]
-                    : self::furtherQueries($name, $open, $passports, $country, $language, $this->official->sites($subject));
+                    ? self::firstQueries($subject, $country, $language)
+                    : self::furtherQueries($subject->searchName(), $open, $passports, $country, $language, $this->official->sites($subject));
                 $this->collect($workspace, $case, $open, $reader, $queries, $round);
                 $rounds[] = ['round' => $round, 'searches' => count($queries), 'pages_opened' => count($case->opened), 'answered' => count($fields) - count($this->unanswered($case))];
             }
@@ -135,7 +137,7 @@ final class AttributeResearch
      * Searches, opens, sorts and reads.
      *
      * @param  list<AttributeField>  $fields  what is looked for
-     * @param  list<array{string, string, string}>  $queries  words, country, language
+     * @param  list<array{string, string, string, string}>  $queries  words, country, language, what the search is about
      *
      * @throws AiCallFailed
      */
@@ -144,7 +146,7 @@ final class AttributeResearch
         $new = [];
         // The shop's own site repeats what the shop wrote itself: it proves nothing.
         $own = ConnectorAccount::query()->where('workspace_id', $workspace->id)->pluck('base_url')->filter()->map(AttributeConsensus::site(...))->all();
-        foreach ($queries as [$query, $country, $language]) {
+        foreach ($queries as [$query, $country, $language, $about]) {
             $found = array_filter($this->memory->search($workspace, $query, $country, $language), static fn (array $result): bool => ! in_array(AttributeConsensus::site($result['url']), $own, true));
             $sites = [];
             foreach (array_slice($found, 0, self::RESULTS[$round]) as $result) {
@@ -153,6 +155,7 @@ final class AttributeResearch
                 if ($sites[$site] > self::OF_ONE_SITE) {
                     continue;
                 }
+                $case->foundBy[$result['url']][$about] = true;
                 if (! isset($case->extracts[$result['url']])) {
                     $case->extracts[$result['url']] = $result['text'];
                     $page = $this->memory->page($workspace, $result['url']);
@@ -171,13 +174,35 @@ final class AttributeResearch
     }
 
     /**
+     * The name as the shop writes it, the table of characteristics, and the two codes that belong to this product alone. A
+     * barcode a shop printed for itself is not searched: elsewhere it is another thing.
+     *
+     * @return list<array{string, string, string, string}>
+     */
+    private static function firstQueries(AttributeSubject $subject, string $country, string $language): array
+    {
+        $queries = [
+            [$subject->name, $country, $language, 'name'],
+            [$subject->searchName().' '.(self::TABLE[$language] ?? 'specifications'), $country, $language, 'name'],
+        ];
+        if (($barcode = $subject->publicBarcode()) !== null) {
+            $queries[] = [$barcode, $country, $language, 'barcode'];
+        }
+        if (filled($subject->code)) {
+            $queries[] = [trim($subject->brand.' '.$subject->code), $country, $language, 'code'];
+        }
+
+        return $queries;
+    }
+
+    /**
      * Searches that name what is still missing: in the language of the shop, in English, for the manual, on the confirmed sites
      * of the brand, and for the page of the other side.
      *
      * @param  list<AttributeField>  $open
      * @param  array<string, FieldPassport>  $passports
      * @param  list<string>  $sites
-     * @return list<array{string, string, string}>
+     * @return list<array{string, string, string, string}>
      */
     private static function furtherQueries(string $name, array $open, array $passports, string $country, string $language, array $sites): array
     {
@@ -186,16 +211,16 @@ final class AttributeResearch
         )));
         $queries = [];
         foreach (array_slice(array_chunk($open, self::FIELDS_IN_QUERY), 0, self::QUERIES) as $portion) {
-            $queries[] = [$name.' '.$words($portion, 'words'), $country, $language];
+            $queries[] = [$name.' '.$words($portion, 'words'), $country, $language, 'missing'];
         }
-        $queries[] = [$name.' specifications '.$words(array_slice($open, 0, self::FIELDS_IN_QUERY), 'english'), 'GB', 'en'];
-        $queries[] = [$name.' technical data manual', 'DE', 'en'];
+        $queries[] = [$name.' specifications '.$words(array_slice($open, 0, self::FIELDS_IN_QUERY), 'english'), 'GB', 'en', 'missing'];
+        $queries[] = [$name.' technical data manual', 'DE', 'en', 'manual'];
         foreach (array_slice($sites, 0, self::BRAND_SITES) as $site) {
-            $queries[] = ["site:{$site} {$name}", 'US', 'en'];
+            $queries[] = ["site:{$site} {$name}", 'US', 'en', 'brand_site'];
         }
         $sides = array_unique(array_filter(array_map(static fn (AttributeField $field): string => trim($passports[$field->code]->where), $open)));
         foreach (array_slice($sides, 0, self::OTHER_SIDES) as $where) {
-            $queries[] = [$name.' '.$where, 'GB', 'en'];
+            $queries[] = [$name.' '.$where, 'GB', 'en', 'other_side'];
         }
 
         return $queries;
