@@ -37,8 +37,9 @@ final class BrandManager
         ?string $logoMediaAssetId = null,
         ?string $countryCode = null,
         ?string $websiteUrl = null,
+        bool $siteTakesFacts = false,
     ): Brand {
-        return DB::transaction(function () use ($actor, $workspace, $name, $shortDescription, $active, $logoMediaAssetId, $countryCode, $websiteUrl): Brand {
+        return DB::transaction(function () use ($actor, $workspace, $name, $shortDescription, $active, $logoMediaAssetId, $countryCode, $websiteUrl, $siteTakesFacts): Brand {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $displayName = $this->validatedDisplayName($name);
 
@@ -59,13 +60,13 @@ final class BrandManager
                 'website_url' => $this->validatedWebsiteUrl($websiteUrl),
                 'is_active' => $active,
             ]);
-            $this->sources->confirmOfficialSite($brand, $actor);
+            $this->sources->siteChanged($brand, $actor, $siteTakesFacts);
 
             return $brand;
         });
     }
 
-    /** @param array{name:mixed,logo_media_asset_id?:mixed,short_description?:mixed,country_code?:mixed,website_url?:mixed,is_active?:mixed} $data */
+    /** @param array{name:mixed,logo_media_asset_id?:mixed,short_description?:mixed,country_code?:mixed,website_url?:mixed,site_takes_facts?:bool,is_active?:mixed} $data */
     public function update(
         User $actor,
         Workspace $workspace,
@@ -109,6 +110,7 @@ final class BrandManager
                 )
                 : $lockedBrand->logo_media_asset_id;
 
+            $previousUrl = $lockedBrand->website_url;
             $lockedBrand->update([
                 'name' => $displayName,
                 'logo_media_asset_id' => $logoMediaAssetId,
@@ -125,7 +127,7 @@ final class BrandManager
             ]);
 
             if ($lockedBrand->wasChanged('website_url')) {
-                $this->sources->confirmOfficialSite($lockedBrand, $actor);
+                $this->sources->siteChanged($lockedBrand, $actor, (bool) ($data['site_takes_facts'] ?? false), $previousUrl);
             }
             $this->proposals->refresh($lockedBrand);
 

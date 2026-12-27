@@ -15,6 +15,7 @@ use App\Models\Brand;
 use App\Models\MediaAsset;
 use App\Models\User;
 use App\Services\Catalog\Brands\BrandAddress;
+use App\Services\Catalog\Brands\BrandProposals;
 use App\Services\Media\MediaAssetSourceResolver;
 use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Workspace\WorkspaceAuthorization;
@@ -23,7 +24,9 @@ use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -46,11 +49,13 @@ use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
@@ -79,23 +84,40 @@ class BrandResource extends Resource
                     ->label('Назва')
                     ->required()
                     ->maxLength(255),
-                Group::make([
-                    BrandLookupUi::proposed(Select::make('country_code')
-                        ->label(__('brand_card.country'))
-                        ->helperText(__('brand_card.country_help'))
-                        ->options(static fn (): array => BrandLookupUi::countries())
-                        ->searchable()),
-                    BrandLookupUi::proposed(TextInput::make('website_url')
-                        ->label(__('brand_card.website'))
-                        ->helperText(__('brand_card.website_help'))
-                        ->placeholder('https://')
-                        ->maxLength(512)
-                        ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
-                            if (filled($value) && BrandAddress::parse((string) $value) === null) {
-                                $fail(__('brand_card.errors.address'));
-                            }
-                        })),
-                ])->columns(['default' => 1, 'md' => 2])->columnSpanFull(),
+                Select::make('country_code')
+                    ->label(__('brand_card.country'))
+                    ->placeholder(__('brand_card.country_placeholder'))
+                    ->options(static fn (): array => BrandLookupUi::countries())
+                    ->searchable()
+                    ->belowContent(BrandLookupUi::foundCountry()),
+                TextInput::make('website_url')
+                    ->label(__('brand_card.website'))
+                    ->placeholder('https://')
+                    ->maxLength(512)
+                    ->live(onBlur: true)
+                    ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                        if (filled($value) && BrandAddress::parse((string) $value) === null) {
+                            $fail(__('brand_card.errors.address'));
+                        }
+                    })
+                    ->belowContent(BrandLookupUi::foundSites()),
+                Checkbox::make('site_takes_facts')
+                    ->label(__('brand_card.takes_facts_from_site'))
+                    ->default(true)
+                    ->afterStateHydrated(static fn (Checkbox $component) => $component->state(true))
+                    // Only a new address needs the answer; later it is changed in the table of sites.
+                    ->visible(static fn (Get $get, ?Brand $record): bool => filled($get('website_url')) && trim((string) $get('website_url')) !== (string) $record?->website_url),
+                Textarea::make('short_description')
+                    ->label('Короткий опис бренду')
+                    ->placeholder(__('brand_card.optional'))
+                    ->rows(3)
+                    ->maxLength(2000),
+                Toggle::make('is_active')
+                    ->label('Активний')
+                    ->helperText('Неактивний бренд залишається у Master і на існуючих товарах, але не пропонується для нового призначення.')
+                    ->default(true),
+            ])->columnSpan(['default' => 1, 'xl' => 3]),
+            Group::make([
                 Section::make(__('media_ui.section'))
                     ->extraAttributes(['class' => 'bp-brand-media-section'])
                     ->description(fn (Get $get, ?Brand $record): string => self::formLogoAsset($get, $record) instanceof MediaAsset ? __('media_ui.one_image') : __('media_ui.zero_images'))
@@ -306,10 +328,6 @@ class BrandResource extends Resource
                                 && filled($livewire->logoPostSaveNotice)),
                     ])
                     ->columnSpanFull(),
-                Textarea::make('short_description')
-                    ->label('Короткий опис бренду')
-                    ->rows(3)
-                    ->maxLength(2000),
                 Group::make([
                     TextEntry::make('logo_source_kind')
                         ->label('Зберігання')
@@ -348,13 +366,10 @@ class BrandResource extends Resource
                         'md' => 3,
                     ])
                     ->columnSpanFull()
+                    ->visible(fn (Get $get, ?Brand $record): bool => self::formLogoAsset($get, $record) instanceof MediaAsset)
                     ->extraAttributes(['class' => 'bp-brand-media-footer-metadata']),
-                Toggle::make('is_active')
-                    ->label('Активний')
-                    ->helperText('Неактивний бренд залишається у Master і на існуючих товарах, але не пропонується для нового призначення.')
-                    ->default(true),
-            ])->columnSpanFull(),
-        ]);
+            ])->columnSpan(['default' => 1, 'xl' => 2]),
+        ])->columns(['default' => 1, 'xl' => 5]);
     }
 
     /**
@@ -416,45 +431,55 @@ class BrandResource extends Resource
                 MediaPreviewFrame::column(
                     ImageColumn::make('logo_preview')
                         ->label('Лого')
-                        ->state(fn (Brand $record): ?string => app(MediaAssetSourceResolver::class)
-                            ->sourceReference($record->logo))
+                        ->state(fn (Brand $record): ?string => app(MediaAssetSourceResolver::class)->sourceReference($record->logo)
+                            ?? BrandProposals::logos($record, $record->lookup)[0]['preview'] ?? null)
+                        ->tooltip(static fn (Brand $record): ?string => $record->logo_media_asset_id === null && BrandProposals::logos($record, $record->lookup) !== []
+                            ? __('brand_card.proposed_not_saved') : null)
                         ->defaultImageUrl(fn (): string => 'data:image/svg+xml,'.rawurlencode(ProductResource::placeholderSvg(64))),
                     MediaPreviewFrame::BRAND_LIST,
-                ),
+                )->extraCellAttributes(static fn (Brand $record): array => BrandProposals::logos($record, $record->lookup) !== [] ? ['class' => 'bp-brand-logo-proposed'] : []),
                 TextColumn::make('name')
                     ->label('Назва')
-                    ->searchable()
-                    ->sortable(),
-                TextColumn::make('country_code')
-                    ->label(__('brand_card.country_column'))
-                    ->formatStateUsing(static fn (string $state): string => BrandLookupUi::country($state))
-                    ->placeholder('—')
+                    ->weight(FontWeight::SemiBold)
+                    ->description(static fn (Brand $record): HtmlString => BrandLookupUi::shown($record, 'country_code'))
+                    ->searchable(query: static fn (Builder $query, string $search): Builder => $query->where(static fn (Builder $query): Builder => $query
+                        ->where('name', 'like', '%'.addcslashes($search, '%_\\').'%')->orWhere('website_url', 'like', '%'.addcslashes($search, '%_\\').'%')))
                     ->sortable(),
                 TextColumn::make('website_url')
                     ->label(__('brand_card.website_column'))
-                    ->formatStateUsing(static fn (string $state): string => BrandLookupUi::site($state))
-                    ->url(static fn (Brand $record): ?string => $record->website_url, shouldOpenInNewTab: true)
-                    ->color('primary')
-                    ->placeholder('—'),
+                    ->state(static fn (Brand $record): HtmlString => BrandLookupUi::shown($record, 'website_url'))
+                    ->html()
+                    ->visibleFrom('md'),
                 TextColumn::make('data_state')
                     ->label(__('brand_card.data_column'))
                     ->state(static fn (Brand $record): string => BrandLookupUi::stateLabel($record))
                     ->color(static fn (Brand $record): string => BrandLookupUi::stateColor($record))
                     ->badge(),
                 TextColumn::make('products_count')
-                    ->label('Товарів')
+                    ->label('Товари')
                     ->counts('products')
+                    ->alignEnd()
+                    ->url(static fn (Brand $record): ?string => $record->products_count > 0 ? BrandLookupUi::productsUrl($record) : null)
                     ->sortable(),
                 IconColumn::make('is_active')
-                    ->label('Стан')
+                    ->label('Активний')
                     ->boolean()
+                    ->toggleable(isToggledHiddenByDefault: true)
                     ->sortable(),
             ])
-            ->filters([BrandLookupUi::filter()])
-            ->defaultSort('name')
+            ->filters([BrandLookupUi::filter(), BrandLookupUi::countryFilter(), TernaryFilter::make('is_active')->label('Активний')])
+            ->defaultSort('products_count', 'desc')
+            ->searchPlaceholder(__('brand_card.search'))
             ->recordUrl(null)
-            ->recordAction('inspect')
-            ->recordActions([
+            ->recordAction(static fn (Brand $record): string => BrandLookupUi::isOpen($record) ? 'review' : 'inspect')
+            ->recordClasses(static fn (Brand $record): string => 'bp-brand-row')
+            ->emptyStateHeading(__('brand_card.empty'))
+            ->recordActions([ActionGroup::make([
+                Action::make('review')
+                    ->label(__('brand_card.review'))
+                    ->icon('heroicon-o-clipboard-document-check')
+                    ->visible(static fn (Brand $record): bool => BrandLookupUi::isOpen($record) && self::canManageCurrentWorkspaceProducts())
+                    ->action(static fn (Brand $record, Component $livewire) => $livewire->dispatch('brand-review-open', brandId: (string) $record->id)),
                 Action::make('inspect')
                     ->label('Деталі')
                     ->icon('heroicon-o-eye')
@@ -478,7 +503,7 @@ class BrandResource extends Resource
                 EditAction::make()
                     ->label('Змінити')
                     ->color('gray'),
-            ])
+            ])])
             ->toolbarActions([]);
     }
 
@@ -499,7 +524,7 @@ class BrandResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            ->with(['logo', 'lookup:id,brand_id,workspace_id,state'])
+            ->with(['logo', 'lookup'])
             ->where('workspace_id', app(WorkspaceContext::class)->id());
     }
 

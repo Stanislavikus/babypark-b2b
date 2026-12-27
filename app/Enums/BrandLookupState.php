@@ -16,6 +16,12 @@ enum BrandLookupState: string
     case NotFound = 'not_found';
     case Failed = 'failed';
 
+    /** @return list<self> a person has something to decide */
+    public static function open(): array
+    {
+        return [self::Certain, self::Doubtful, self::ChooseLogo];
+    }
+
     public function isWorking(): bool
     {
         return in_array($this, [self::Waiting, self::Running], true);

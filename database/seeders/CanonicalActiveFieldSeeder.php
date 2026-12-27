@@ -19,6 +19,7 @@ class CanonicalActiveFieldSeeder extends FieldDefinitionSeeder
 
         DB::transaction(fn () => $this->seedDefinitions(array_merge(
             $this->canonicalProductColumnAttributes($visibility),
+            $this->brandDataAttributes($visibility),
             $this->canonicalPlatformLibraryAttributes(),
         )));
     }

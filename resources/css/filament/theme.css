@@ -1071,7 +1071,7 @@ button.bp-category-tree-header-cell {
 }
 
 /* Logos found for a brand: a choice of pictures above the upload area. */
-.bp-brand-found { display: grid; gap: 0.5rem; justify-items: start; }
+.bp-brand-found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; justify-items: start; }
 .bp-brand-found-title { font-weight: 600; }
 .bp-brand-found-help { font-size: 0.875rem; color: var(--gray-500); }
 .bp-brand-found-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem; width: 100%; max-width: 44rem; }
@@ -1104,3 +1104,79 @@ button.bp-category-tree-header-cell {
 .bp-brand-found-choose { margin-top: 0.25rem; font-weight: 600; color: var(--primary-600); }
 .bp-brand-found-none { font-size: 0.875rem; color: var(--gray-500); text-decoration: underline; cursor: pointer; }
 .dark .bp-brand-found-logo { border-color: var(--gray-700); }
+
+/* Brands: the list and the review of found data side by side. A narrow screen shows the review over the list. */
+.bp-brand-workspace { container: brand-workspace / inline-size; }
+.bp-brand-workspace > .fi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.bp-brand-workspace > .fi-grid > * { grid-column: auto; min-width: 0; }
+.bp-brand-review section { display: flex; flex-direction: column; background: white; }
+@container brand-workspace (min-width: 62rem) {
+    .bp-brand-workspace > .fi-grid:has(.bp-brand-review:not(.is-empty)) { grid-template-columns: minmax(0, 1.65fr) minmax(23rem, 1fr); }
+    .bp-brand-review section { border: 1px solid var(--gray-200); border-radius: 0.875rem; }
+}
+@container brand-workspace (max-width: 61.99rem) {
+    .bp-brand-review:not(.is-opened) { display: none; }
+}
+/* A container query makes its element the frame of fixed children, so the overlay follows the window by itself. */
+@media (max-width: 79.99rem) {
+    .bp-brand-workspace { container-type: normal; }
+    .bp-brand-review:not(.is-opened) { display: none; }
+    .bp-brand-review.is-opened:not(.is-empty) { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(100%, 28rem); overflow-y: auto; background: white; box-shadow: 0 0 2rem rgb(0 0 0 / 0.25); }
+    .bp-brand-review section { min-height: 100%; }
+    .bp-brand-review-foot { position: sticky; bottom: 0; }
+}
+.bp-brand-review-top { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0.75rem 0.625rem 1.25rem; border-bottom: 1px solid var(--gray-200); font-size: 0.875rem; color: var(--gray-600); }
+.bp-brand-review-top > span { flex: 1; }
+.bp-brand-review-top .fi-icon-btn { min-width: 2.75rem; min-height: 2.75rem; margin: 0; }
+.bp-brand-review-body { display: grid; gap: 1.25rem; padding: 1.25rem; flex: 1; align-content: start; }
+.bp-brand-review-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+.bp-brand-review-name h2 { font-size: 1.5rem; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
+.bp-brand-review a, .bp-brand-site-link, .bp-brand-agreed-list a { color: var(--primary-700); }
+.bp-brand-review a:hover, .bp-brand-site-link:hover, .bp-brand-agreed-list a:hover { text-decoration: underline; }
+.bp-brand-review-name > span, .bp-brand-review legend a { font-size: 0.875rem; }
+.bp-brand-review fieldset { display: grid; gap: 0.5rem; min-width: 0; }
+.bp-brand-review legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; width: 100%; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 600; }
+.bp-brand-review legend em { padding: 0.125rem 0.5rem; border-radius: 0.375rem; background: var(--info-50); color: var(--info-700); font-size: 0.8125rem; font-style: normal; font-weight: 500; }
+.bp-brand-review legend em.is-doubtful { background: var(--warning-50); color: var(--warning-700); }
+.bp-brand-option { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: 3rem; padding: 0.375rem 0.5rem 0.375rem 0.875rem; border: 1px solid var(--gray-300); border-radius: 0.625rem; }
+.bp-brand-option:has(> label input:checked) { border-color: var(--info-600); background: var(--info-50); }
+.bp-brand-option > label, label.bp-brand-option { display: flex; align-items: center; gap: 0.75rem; cursor: pointer; }
+.bp-brand-option > label { flex: 1; min-width: 0; min-height: 2.75rem; }
+.bp-brand-option-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.bp-brand-option-text strong { font-weight: 500; }
+.bp-brand-option-text > span { font-size: 0.8125rem; color: var(--gray-600); }
+.bp-brand-option details { flex-basis: 100%; padding: 0.25rem 0 0.375rem 1.75rem; font-size: 0.875rem; }
+.bp-brand-option summary { min-height: 1.75rem; cursor: pointer; font-weight: 500; overflow-wrap: anywhere; }
+.bp-brand-check { display: flex; align-items: center; gap: 0.75rem; min-height: 2.25rem; font-size: 0.875rem; cursor: pointer; }
+.bp-brand-logo { overflow: hidden; padding: 0; border: 1px solid var(--gray-300); border-radius: 0.625rem; background: white; text-align: start; cursor: pointer; }
+.bp-brand-logo[aria-pressed='true'] { border-color: var(--info-600); box-shadow: 0 0 0 1px var(--info-600); }
+.bp-brand-logo-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bp-brand-logo-pair > span { display: grid; place-items: center; height: 5.75rem; padding: 0.75rem; background: white; }
+.bp-brand-logo-pair > .is-dark { background: #27272a; }
+.bp-brand-logo-pair img { max-width: 100%; max-height: 3.75rem; object-fit: contain; }
+.bp-brand-logo-foot { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.5rem 0.875rem; border-top: 1px solid var(--gray-200); font-size: 0.8125rem; color: var(--gray-600); }
+.bp-brand-logo-foot strong { font-weight: 600; color: var(--info-700); }
+.bp-brand-review-note { font-size: 0.875rem; color: var(--gray-600); }
+.bp-brand-review-foot { display: grid; gap: 0.75rem; padding: 0.875rem 1.25rem 1rem; border-top: 1px solid var(--gray-200); border-radius: 0 0 0.875rem 0.875rem; background: white; }
+.bp-brand-review-foot p { font-size: 0.875rem; color: var(--gray-600); overflow-wrap: anywhere; }
+.bp-brand-review-foot .bp-brand-review-error { color: var(--danger-600); }
+.bp-brand-review-foot > div { display: flex; gap: 0.625rem; }
+.bp-brand-review-foot .fi-btn { min-height: 2.75rem; }
+.bp-brand-review-foot .fi-btn:first-child { flex: 1; }
+.bp-brand-proposed { display: inline-flex; align-items: center; gap: 0.25rem; }
+.bp-brand-proposed svg, .bp-brand-sparkle { width: 1rem; height: 1rem; flex: none; color: var(--info-600); }
+.bp-brand-logo-proposed .bp-media-preview-frame { outline: 1px dashed var(--info-400); outline-offset: 1px; }
+.fi-sc:has(> * > :is(.bp-brand-suggestion, .bp-brand-suggestions)), .fi-sc > :has(> :is(.bp-brand-suggestion, .bp-brand-suggestions)) { width: 100%; }
+.bp-brand-suggestions { display: grid; gap: 0.5rem; width: 100%; }
+.bp-brand-suggestion { display: flex; align-items: center; gap: 0.625rem; width: 100%; padding: 0.5rem 0.75rem; border-radius: 0.625rem; background: var(--info-50); }
+.bp-brand-suggestion-text { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
+.bp-brand-suggestion-text strong { font-weight: 500; color: var(--gray-950); }
+.bp-brand-suggestion-text span { font-size: 0.8125rem; color: var(--gray-600); }
+.bp-brand-agreed-list { max-height: 24rem; overflow: auto; }
+.bp-brand-agreed-list table { width: 100%; font-size: 0.875rem; }
+.bp-brand-agreed-list :is(th, td) { padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--gray-200); text-align: start; overflow-wrap: anywhere; }
+.dark :is(.bp-brand-review, .bp-brand-review section, .bp-brand-review-foot) { background: var(--gray-900); }
+.dark :is(.bp-brand-review-top, .bp-brand-review-foot, .bp-brand-review section, .bp-brand-option, .bp-brand-logo) { border-color: var(--gray-700); }
+.dark :is(.bp-brand-option:has(> label input:checked), .bp-brand-suggestion, .bp-brand-review legend em) { background: color-mix(in oklab, var(--info-500) 15%, transparent); color: inherit; }
+.dark :is(.bp-brand-review-foot p, .bp-brand-review-note, .bp-brand-option-text > span, .bp-brand-suggestion-text span, .bp-brand-review-top) { color: var(--gray-400); }
+.dark .bp-brand-suggestion-text strong { color: white; }

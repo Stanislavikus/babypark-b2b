@@ -12,10 +12,10 @@ final class Countries
     private const array NOT_COUNTRIES = ['AC', 'CP', 'CQ', 'DG', 'EA', 'EU', 'EZ', 'IC', 'QO', 'TA', 'UN', 'XA', 'XB', 'ZZ'];
 
     /** @return array<string, string> code => name, sorted for the language of the screen */
-    public static function options(): array
+    public static function options(?string $locale = null): array
     {
         static $options = [];
-        $locale = app()->getLocale();
+        $locale ??= app()->getLocale();
 
         return $options[$locale] ??= self::read($locale);
     }
@@ -25,9 +25,9 @@ final class Countries
         return isset(self::options()[$code]);
     }
 
-    public static function name(?string $code): ?string
+    public static function name(?string $code, ?string $locale = null): ?string
     {
-        return $code === null ? null : (self::options()[$code] ?? $code);
+        return $code === null ? null : (self::options($locale)[$code] ?? $code);
     }
 
     public static function flag(string $code): string

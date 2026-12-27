@@ -108,7 +108,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
 
     public function test_deployment_seed_upgrades_existing_installation_and_preserves_existing_settings(): void
     {
-        $codes = [...array_keys($this->columnFields), 'pattern', 'style', 'warranty'];
+        $codes = [...array_keys($this->columnFields), 'pattern', 'style', 'warranty',
+            'brand_country', 'brand_website', 'brand_product_website'];
         $ids = FieldDefinition::withoutWorkspaceScope()->whereIn('code', $codes)->pluck('id');
         $bindingIdsToRemove = FieldBinding::withoutWorkspaceScope()->whereIn('field_definition_id', $ids)->pluck('id');
         DB::table('product_type_field_placements')->whereIn('field_binding_id', $bindingIdsToRemove)->delete();
@@ -130,8 +131,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         $bindingCount = FieldBinding::withoutWorkspaceScope()->count();
 
         $this->artisan('db:seed', ['--class' => CanonicalActiveFieldSeeder::class, '--force' => true])->assertSuccessful();
-        $this->assertSame($definitionCount + 16, FieldDefinition::withoutWorkspaceScope()->count());
-        $this->assertSame($bindingCount + 18, FieldBinding::withoutWorkspaceScope()->count());
+        $this->assertSame($definitionCount + 19, FieldDefinition::withoutWorkspaceScope()->count());
+        $this->assertSame($bindingCount + 21, FieldBinding::withoutWorkspaceScope()->count());
         $this->assertCanonicalMetadata();
 
         $pattern = $this->binding('pattern', FieldObjectType::Product);

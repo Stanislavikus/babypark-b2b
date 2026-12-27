@@ -30,6 +30,8 @@ final class BrandSiteReader
 
     private const int MAX_LOGOS = 8;
 
+    private const int MAX_TEXT = 2_500;
+
     private const string USER_AGENT = 'Mozilla/5.0 (compatible; ProductDataPlatform/1.0)';
 
     public function __construct(private readonly ConnectorHttpTransport $transport) {}
@@ -55,7 +57,7 @@ final class BrandSiteReader
             $entry->getScheme().'://'.$entry->getHost(), BrandAddress::parse($entry->getHost()) ?? $address,
             mb_substr(trim((string) $page->evaluate('string(//title)')).' '.trim((string) $page->evaluate('string(//meta[@property="og:site_name"]/@content)')), 0, 500),
             preg_match('/^[a-z]{2,3}(-[a-z0-9]+)?$/', $language) === 1 ? $language : null,
-            $links, self::logos($page, $uri, $address, $brand),
+            $links, self::logos($page, $uri, $address, $brand), self::text($page),
         );
     }
 
@@ -110,6 +112,19 @@ final class BrandSiteReader
         $isNamed = preg_match('/<meta[^>]+charset=["\']?([a-z0-9_-]+)/i', substr($html, 0, 4096), $found) === 1;
 
         return $isNamed && in_array(strtolower($found[1]), array_map(strtolower(...), mb_list_encodings()), true) ? $found[1] : 'UTF-8';
+    }
+
+    private static function text(DOMXPath $page): string
+    {
+        $parts = [];
+        foreach ($page->query('//meta[@name="description" or @property="og:description"]/@content | //h1 | //h2 | //h3 | //a') ?: [] as $node) {
+            $part = trim((string) preg_replace('/\s+/u', ' ', $node->nodeValue ?? ''));
+            if (mb_strlen($part) > 2) {
+                $parts[mb_strtolower($part)] ??= mb_substr($part, 0, 200);
+            }
+        }
+
+        return mb_substr(implode('; ', $parts), 0, self::MAX_TEXT);
     }
 
     /** @return list<array{url: string, language: ?string}> */

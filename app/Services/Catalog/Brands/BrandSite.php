@@ -17,6 +17,8 @@ final readonly class BrandSite
         public ?string $language,
         public array $links,
         public array $logos,
+        /** What the page says about its goods: description, headings, names of its sections. */
+        public string $text = '',
     ) {}
 
     public function names(BrandNameMatch $brand): bool

@@ -3,24 +3,26 @@
 namespace App\Filament\Resources\BrandResource\Support;
 
 use App\Enums\BrandLookupState;
-use App\Enums\BrandSourceState;
 use App\Filament\Resources\BrandResource;
 use App\Filament\Resources\BrandResource\Pages\EditBrand;
 use App\Filament\Resources\BrandResource\Pages\ListBrands;
+use App\Filament\Resources\ProductResource;
 use App\Models\Brand;
 use App\Models\BrandLookup;
 use App\Services\Catalog\Brands\BrandAddress;
 use App\Services\Catalog\Brands\BrandLookupService;
 use App\Services\Catalog\Brands\BrandProposals;
+use App\Services\Catalog\Brands\BrandSiteRules;
 use App\Support\Catalog\Countries;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
-use Filament\Forms\Components\Field;
-use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\View;
 use Filament\Tables\Filters\SelectFilter;
+use Illuminate\Contracts\View\View as BladeView;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\HtmlString;
 use Livewire\Component;
 
 /** Screen parts of the search for data of a brand: notices, marks of proposed values, found logos. */
@@ -36,18 +38,6 @@ final class BrandLookupUi
                 ->description(__('brand_card.searching_help'))
                 ->extraAttributes(['wire:poll.4s' => 'showFound'])
                 ->visible(static fn (?Brand $record): bool => self::lookup($record)?->state->isWorking() ?? false),
-            Callout::make(static fn (Component $livewire): string => __('brand_card.'.($livewire instanceof EditBrand && $livewire->proposed !== [] ? 'found' : 'found_rest')))
-                ->warning()
-                ->description(static fn (?Brand $record): string => self::summary($record))
-                ->visible(static fn (Component $livewire, ?Brand $record): bool => $livewire instanceof EditBrand && self::summary($record) !== '')
-                ->actions([
-                    Action::make('accept_found')->label(__('brand_card.accept'))->button()->size('sm')
-                        ->visible(static fn (Component $livewire): bool => $livewire instanceof EditBrand && $livewire->proposed !== [])
-                        ->action(static fn (EditBrand $livewire) => $livewire->acceptFound()),
-                    Action::make('refuse_found')->label(__('brand_card.refuse'))->button()->outlined()->color('gray')->size('sm')
-                        ->visible(static fn (Component $livewire): bool => $livewire instanceof EditBrand && $livewire->proposed !== [])
-                        ->action(static fn (EditBrand $livewire) => $livewire->refuseFound()),
-                ]),
             Callout::make(static fn (?Brand $record): string => __('brand_card.'.(self::lookup($record)?->state === BrandLookupState::Failed ? 'failed' : 'not_found')))
                 ->color('gray')
                 ->icon('heroicon-o-information-circle')
@@ -56,21 +46,23 @@ final class BrandLookupUi
         ];
     }
 
-    /**
-     * @template T of Field
-     *
-     * @param  T  $field
-     * @return T
-     */
-    public static function proposed(Field $field): Field
+    /** The proposal stands beside an empty field and is written only by its own button. */
+    public static function foundCountry(): View
     {
-        $isProposed = static fn (Component $livewire, mixed $state): bool => $livewire instanceof EditBrand
-            && isset($livewire->proposed[$field->getName()]) && $livewire->proposed[$field->getName()] === $state;
+        $code = static fn (?Brand $record): ?string => $record === null ? null : BrandProposals::values($record, self::lookup($record))['country_code'] ?? null;
 
-        return $field->live(onBlur: true)
-            ->hint(static fn (Component $livewire, mixed $state): ?string => $isProposed($livewire, $state) ? __('brand_card.proposed') : null)
-            ->hintColor('warning')
-            ->hintIcon(static fn (Component $livewire, mixed $state): ?string => $isProposed($livewire, $state) ? 'heroicon-o-sparkles' : null);
+        return View::make('filament.brand-found-country')
+            ->viewData(['code' => $code, 'agreed' => static fn (?Brand $record): bool => self::lookup($record)?->is_certain ?? false])
+            ->visible(static fn (Component $livewire, ?Brand $record): bool => $livewire instanceof EditBrand && $code($record) !== null);
+    }
+
+    public static function foundSites(): View
+    {
+        $sites = static fn (?Brand $record): Collection => $record === null ? new Collection : BrandProposals::commonSites($record);
+
+        return View::make('filament.brand-found-sites')
+            ->viewData(['sites' => $sites])
+            ->visible(static fn (Component $livewire, ?Brand $record): bool => $livewire instanceof EditBrand && $sites($record)->isNotEmpty());
     }
 
     public static function logos(): View
@@ -82,36 +74,38 @@ final class BrandLookupUi
             ->columnSpanFull();
     }
 
-    public static function listNotice(): Callout
+    /** @return list<Callout> */
+    public static function listNotices(): array
     {
-        $count = static fn (BrandLookupState ...$states): int => BrandLookup::query()->whereIn('state', $states)->count();
-        $certain = static fn (): int => $count(BrandLookupState::Certain);
-        $open = static fn (): int => $count(BrandLookupState::Doubtful, BrandLookupState::ChooseLogo);
-        $working = static fn (): int => $count(BrandLookupState::Waiting, BrandLookupState::Running);
+        $service = app(BrandLookupService::class);
+        $certain = static fn (): int => $service->certain(app(WorkspaceContext::class)->current())->count();
+        $working = static fn (): int => BrandLookup::query()->whereIn('state', [BrandLookupState::Waiting, BrandLookupState::Running])->count();
 
-        return Callout::make(static fn (): string => $working() > 0
-            ? __('brand_card.list_working', ['count' => $working()])
-            : __('brand_card.list_found', ['count' => $certain() + $open()]))
-            ->color(static fn (): string => $working() > 0 ? 'info' : 'warning')
-            ->icon(static fn (): string => $working() > 0 ? 'heroicon-o-arrow-path' : 'heroicon-o-sparkles')
-            ->description(static fn (): string => __('brand_card.list_help'))
-            ->extraAttributes(static fn (): array => $working() > 0 ? ['wire:poll.5s' => ''] : [])
-            ->visible(static fn (): bool => BrandResource::canManageCurrentWorkspaceProducts() && $certain() + $open() + $working() > 0)
-            ->actions([
-                Action::make('accept_certain')->label(static fn (): string => __('brand_card.accept_certain', ['count' => $certain()]))->button()->size('sm')
-                    ->visible(static fn (): bool => $certain() > 0)
-                    ->action(static function (): void {
-                        $accepted = app(BrandLookupService::class)->acceptCertain(auth()->user(), app(WorkspaceContext::class)->current());
-                        Notification::make()->title(__('brand_card.accepted_many', ['count' => $accepted]))->success()->send();
-                    }),
-                Action::make('show_open')->label(static fn (): string => __('brand_card.show_open', ['count' => $open()]))->button()->outlined()->color('gray')->size('sm')
-                    ->visible(static fn (): bool => $open() > 0)
-                    ->action(static function (ListBrands $livewire): void {
-                        $livewire->tableFilters['data_state']['values'] = [BrandLookupState::Doubtful->value, BrandLookupState::ChooseLogo->value];
-                        $livewire->getTableFiltersForm()->fill($livewire->tableFilters);
-                        $livewire->resetPage();
-                    }),
-            ]);
+        return [
+            Callout::make(static fn (): string => __('brand_card.list_working', ['count' => $working()]))
+                ->info()
+                ->icon('heroicon-o-arrow-path')
+                ->extraAttributes(['wire:poll.5s' => 'lookupMoved'])
+                ->visible(static fn (): bool => $working() > 0),
+            Callout::make(static fn (): string => __('brand_card.list_agreed', ['count' => $certain()]))
+                ->info()
+                ->icon('heroicon-o-sparkles')
+                ->extraAttributes(['class' => 'bp-brand-agreed'])
+                ->visible(static fn (): bool => BrandResource::canManageCurrentWorkspaceProducts() && $certain() > 0)
+                ->actions([
+                    Action::make('accept_certain')->label(__('brand_card.accept_certain'))->button()->size('sm')
+                        ->modalHeading(__('brand_card.accept_certain_heading'))
+                        ->modalDescription(__('brand_card.accept_certain_help'))
+                        ->modalContent(static fn (): BladeView => view('filament.brand-agreed', [
+                            'brands' => $service->certain(app(WorkspaceContext::class)->current())->with('lookup')->orderBy('name')->get(),
+                        ]))
+                        ->modalSubmitActionLabel(static fn (): string => __('brand_card.save_many', ['count' => $certain()]))
+                        ->action(static function (ListBrands $livewire) use ($service): void {
+                            $keys = $service->acceptCertain(auth()->user(), app(WorkspaceContext::class)->current());
+                            $livewire->decided($keys, __('brand_card.accepted_many', ['count' => count($keys)]));
+                        }),
+                ]),
+        ];
     }
 
     public static function filter(): SelectFilter
@@ -125,12 +119,62 @@ final class BrandLookupUi
                 ->whereHas('lookup', static fn (Builder $lookup): Builder => $lookup->whereIn('state', $states))));
     }
 
+    public static function countryFilter(): SelectFilter
+    {
+        return SelectFilter::make('country_code')
+            ->label(__('brand_card.country_column'))
+            ->multiple()
+            ->options(static fn (): array => array_intersect_key(self::countries(), Brand::query()->whereNotNull('country_code')->distinct()->pluck('country_code', 'country_code')->all()));
+    }
+
+    public static function isOpen(Brand $brand): bool
+    {
+        return in_array($brand->lookup?->state, BrandLookupState::open(), true);
+    }
+
+    /** The saved value, or the found one marked as not saved yet. */
+    public static function shown(Brand $brand, string $field): HtmlString
+    {
+        $write = static fn (string $value): string => e($field === 'country_code' ? self::country($value) : self::site($value));
+        if (filled($brand->{$field})) {
+            return new HtmlString($field === 'country_code' ? $write($brand->{$field})
+                : '<a href="'.e($brand->{$field}).'" target="_blank" rel="noopener noreferrer" class="bp-brand-site-link" x-on:click.stop>'.$write($brand->{$field}).'</a>');
+        }
+        $lookup = $brand->lookup;
+        $found = $lookup?->state->isWorking() !== false || $lookup->hasRefused($field, (string) $lookup->{$field}) ? null : $lookup->{$field};
+
+        return new HtmlString(blank($found) ? '<span class="bp-brand-empty">—</span>'
+            : '<span class="bp-brand-proposed" title="'.e(__('brand_card.proposed_not_saved')).'">'.svg('heroicon-o-sparkles')->toHtml().$write($found).'</span>');
+    }
+
+    /** Which site a product gets and why, so that nobody fills it in product after product. */
+    public static function siteForProduct(mixed $brandId, mixed $categoryId): ?HtmlString
+    {
+        $brand = blank($brandId) ? null : Brand::query()->find($brandId);
+        $site = $brand === null ? null : BrandSiteRules::load((string) $brand->workspace_id, [(string) $brand->id])->forBuyers($brand, blank($categoryId) ? null : (int) $categoryId);
+        if ($site === null) {
+            return null;
+        }
+        $why = $site['category'] === null ? __('brand_card.product_site_common') : __('brand_card.product_site_category', ['category' => $site['category']->nameFor(app()->getLocale())]);
+
+        return new HtmlString(e(__('brand_card.product_site')).': <a href="'.e($site['url']).'" target="_blank" rel="noopener noreferrer" class="bp-brand-site-link">'.e(self::site($site['url'])).'</a>, '.e($why));
+    }
+
+    public static function productsUrl(Brand $brand): string
+    {
+        return ProductResource::getUrl('index', ['filters' => ['brand_id' => ['value' => $brand->id]]]);
+    }
+
     public static function stateLabel(Brand $brand): string
     {
         $state = $brand->lookup?->state;
 
         return $state === null || $state === BrandLookupState::Settled
-            ? __('brand_card.'.(self::isFilled($brand) ? 'filled' : 'not_filled'))
+            ? __('brand_card.'.(match (true) {
+                ! self::isFilled($brand) => 'not_filled',
+                $brand->logo_media_asset_id === null => 'add_logo',
+                default => 'filled',
+            }))
             : $state->label();
     }
 
@@ -138,7 +182,7 @@ final class BrandLookupUi
     {
         $state = $brand->lookup?->state;
 
-        return $state === null || $state === BrandLookupState::Settled ? (self::isFilled($brand) ? 'success' : 'gray') : $state->color();
+        return $state === null || $state === BrandLookupState::Settled ? (self::isFilled($brand) && $brand->logo_media_asset_id !== null ? 'success' : 'gray') : $state->color();
     }
 
     /** @return array<string, string> */
@@ -176,25 +220,5 @@ final class BrandLookupUi
     private static function lookup(?Brand $brand): ?BrandLookup
     {
         return $brand === null ? null : BrandProposals::of($brand);
-    }
-
-    /** «Країна, сайт, варіанти логотипа: 3, джерела: 2» or an empty text. */
-    private static function summary(?Brand $brand): string
-    {
-        $lookup = self::lookup($brand);
-        if ($brand === null || $lookup === null || $lookup->state->isWorking()) {
-            return '';
-        }
-        $values = BrandProposals::values($brand, $lookup);
-        $logos = count(BrandProposals::logos($brand, $lookup));
-        $sources = $brand->sources()->where('state', BrandSourceState::Proposed)->count();
-        $parts = array_filter([
-            isset($values['country_code']) ? __('brand_card.part.country') : null,
-            isset($values['website_url']) ? __('brand_card.part.website') : null,
-            $logos > 0 ? __('brand_card.part.logos', ['count' => $logos]) : null,
-            $sources > 0 ? __('brand_card.part.sources', ['count' => $sources]) : null,
-        ]);
-
-        return $parts === [] ? '' : __('brand_card.found_help', ['parts' => implode(', ', $parts)]);
     }
 }

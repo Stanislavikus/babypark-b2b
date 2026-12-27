@@ -3,10 +3,12 @@
 namespace App\Services\Catalog\Brands;
 
 use App\Enums\BrandLookupState;
+use App\Enums\BrandSourceReason;
 use App\Enums\BrandSourceState;
 use App\Models\Brand;
 use App\Models\BrandLookup;
 use App\Models\BrandSource;
+use Illuminate\Support\Collection;
 
 /** What of the found data is still open. A filled field and a refused value are not. */
 final class BrandProposals
@@ -50,6 +52,37 @@ final class BrandProposals
         return array_values(array_filter($lookup->logos ?? [], static fn (array $logo): bool => ! $lookup->hasRefused('logo', $logo['id'])));
     }
 
+    /** @return Collection<int, BrandSource> possible sites of the brand itself, the ones that fit its products first */
+    public static function commonSites(Brand $brand): Collection
+    {
+        return $brand->website_url !== null ? new Collection : self::open($brand)
+            ->filter(static fn (BrandSource $source): bool => $source->for_all_categories && $source->reason !== BrandSourceReason::LinkedFromOfficialSite)
+            ->sortBy(static fn (BrandSource $source): int => match ($source->fits) {
+                true => 0, null => 1, false => 2
+            })->values();
+    }
+
+    /** @return Collection<int, BrandSource> sites for some of its categories */
+    public static function categorySites(Brand $brand): Collection
+    {
+        return self::open($brand)->filter(static fn (BrandSource $source): bool => ! $source->for_all_categories)->values();
+    }
+
+    /** @return Collection<int, BrandSource> sites of other countries that carry exactly the name of the brand; the rest waits in the table of the card */
+    public static function regionalSites(Brand $brand): Collection
+    {
+        $name = new BrandNameMatch($brand->name);
+
+        return self::open($brand)->filter(static fn (BrandSource $source): bool => $source->reason === BrandSourceReason::LinkedFromOfficialSite && $name->isDomain($source->host))->values();
+    }
+
+    /** @return Collection<int, BrandSource> */
+    private static function open(Brand $brand): Collection
+    {
+        return BrandSource::withoutWorkspaceScope()->where('workspace_id', $brand->workspace_id)->where('brand_id', $brand->id)->where('state', BrandSourceState::Proposed)
+            ->with(['categories' => static fn ($query) => $query->withoutGlobalScopes()])->orderBy('host')->orderBy('path')->get();
+    }
+
     /** Keeps the state in step with the brand, so that lists can be filtered by it. */
     public function refresh(Brand $brand): void
     {
@@ -57,13 +90,14 @@ final class BrandProposals
         if ($lookup === null || $lookup->state->isWorking() || $lookup->state === BrandLookupState::Failed) {
             return;
         }
-        $hasOpenSources = BrandSource::withoutWorkspaceScope()->where('workspace_id', $brand->workspace_id)
-            ->where('brand_id', $brand->id)->where('state', BrandSourceState::Proposed)->exists();
         $hasValues = self::values($brand, $lookup) !== [];
+        // Regional sites do not hold a brand in the queue: they only add sources to a site that is already there.
+        $hasChoice = self::commonSites($brand)->isNotEmpty() || self::categorySites($brand)->isNotEmpty();
+        $isClear = $lookup->is_certain && self::categorySites($brand)->isEmpty();
 
         $lookup->update(['state' => match (true) {
-            $hasValues && $lookup->is_certain => BrandLookupState::Certain,
-            $hasValues, $hasOpenSources => BrandLookupState::Doubtful,
+            $hasValues && $isClear => BrandLookupState::Certain,
+            $hasValues, $hasChoice => BrandLookupState::Doubtful,
             self::logos($brand, $lookup) !== [] => BrandLookupState::ChooseLogo,
             $lookup->country_code === null && $lookup->website_url === null && ($lookup->logos ?? []) === [] => BrandLookupState::NotFound,
             default => BrandLookupState::Settled,

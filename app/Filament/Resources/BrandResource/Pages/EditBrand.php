@@ -7,6 +7,7 @@ use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\BrandManager;
+use App\Services\Catalog\Brands\BrandChoice;
 use App\Services\Catalog\Brands\BrandLookupService;
 use App\Services\Catalog\Brands\BrandProposals;
 use App\Services\Media\OriginalImageIngestService;
@@ -23,7 +24,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Js;
 use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Throwable;
 
@@ -35,34 +35,15 @@ class EditBrand extends EditRecord
 
     public ?string $logoPostSaveNotice = null;
 
-    /** @var array<string, string> found values that stand in the form and are not saved yet */
-    #[Locked]
-    public array $proposed = [];
-
-    protected function mutateFormDataBeforeFill(array $data): array
-    {
-        $this->proposed = BrandProposals::values($this->record, BrandProposals::of($this->record));
-
-        return [...$data, ...$this->proposed];
-    }
-
     /** The search ends while the page is open, or an address was decided in the table below. */
     #[On('brand-lookup-changed')]
     public function showFound(): void
     {
         $this->record->refresh();
-        $open = BrandProposals::values($this->record, BrandProposals::of($this->record));
-        foreach (array_diff_key($this->proposed, $open) as $field => $value) {
-            if (($this->data[$field] ?? null) === $value) {
-                $this->data[$field] = $this->record->{$field};
-            }
-            unset($this->proposed[$field]);
-        }
-        foreach ($open as $field => $value) {
+        foreach (['country_code', 'website_url'] as $field) {
             // What a person has typed in the meantime stays.
-            if (! isset($this->proposed[$field]) && blank($this->data[$field] ?? null)) {
-                $this->data[$field] = $value;
-                $this->proposed[$field] = $value;
+            if (blank($this->data[$field] ?? null)) {
+                $this->data[$field] = $this->record->{$field};
             }
         }
         $this->dispatch('brand-sources-changed');
@@ -73,27 +54,37 @@ class EditBrand extends EditRecord
         app(BrandLookupService::class)->start($this->actor(), app(WorkspaceContext::class)->current(), [$this->record]);
     }
 
-    public function acceptFound(): void
+    /** A proposal beside a field is written at once and alone: other fields of the card wait for «Зберегти». */
+    public function acceptFoundCountry(): void
     {
-        $this->record = app(BrandLookupService::class)->accept($this->actor(), app(WorkspaceContext::class)->current(), $this->record);
-        foreach (array_keys($this->proposed) as $field) {
-            $this->data[$field] = $this->record->{$field};
-        }
-        $this->proposed = [];
-        $this->dispatch('brand-sources-changed');
-        Notification::make()->title(__('brand_card.accepted'))->success()->send();
+        $this->accept(new BrandChoice(country: true), 'country_code');
     }
 
-    public function refuseFound(): void
+    public function acceptFoundSite(string $sourceId, bool $takesFacts): void
     {
-        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $this->proposed);
-        foreach ($this->proposed as $field => $value) {
-            if (($this->data[$field] ?? null) === $value) {
-                $this->data[$field] = $this->record->{$field};
-            }
-        }
-        $this->proposed = [];
+        $this->accept(new BrandChoice(commonSiteId: $sourceId, takesFacts: $takesFacts), 'website_url');
+    }
+
+    public function refuseFoundCountry(): void
+    {
+        $value = BrandProposals::values($this->record, BrandProposals::of($this->record))['country_code'] ?? null;
+        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, array_filter(['country_code' => $value]));
+    }
+
+    public function refuseFoundSite(string $sourceId): void
+    {
+        $source = BrandProposals::commonSites($this->record)->firstWhere('id', $sourceId);
+        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, array_filter(['website_url' => $source?->link()]));
         $this->dispatch('brand-sources-changed');
+    }
+
+    private function accept(BrandChoice $choice, string $field): void
+    {
+        app(BrandLookupService::class)->decide($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $choice);
+        $this->record->refresh();
+        $this->data[$field] = $this->record->{$field};
+        $this->dispatch('brand-sources-changed');
+        Notification::make()->title(__('brand_card.accepted'))->success()->send();
     }
 
     public function chooseFoundLogo(string $id): void
@@ -178,12 +169,9 @@ class EditBrand extends EditRecord
             || $isActive !== (bool) $this->record->is_active;
     }
 
-    /** A found value that nobody has touched is no change of a person. */
     private function isChanged(string $field): bool
     {
-        $value = trim((string) data_get($this->data, $field, ''));
-
-        return $value !== trim((string) ($this->record->{$field} ?? $this->proposed[$field] ?? ''));
+        return trim((string) data_get($this->data, $field, '')) !== trim((string) $this->record->{$field});
     }
 
     private function closeCurrentTab(string $fallbackUrl): null
@@ -271,7 +259,8 @@ class EditBrand extends EditRecord
             $record->setRawAttributes($updatedRecord->getAttributes(), true);
             $record->unsetRelations();
             $this->record = $record;
-            $this->settleFound($actor, $workspace);
+            data_set($this->data, 'website_url', $record->website_url);
+            $this->dispatch('brand-sources-changed');
             data_set($this->data, 'logo_media_asset_id', $record->logo_media_asset_id ? (string) $record->logo_media_asset_id : null);
             data_set($this->data, 'logo_upload', null);
 
@@ -304,16 +293,6 @@ class EditBrand extends EditRecord
 
             throw $exception;
         }
-    }
-
-    /** The form showed the found values; one that was changed or cleared before saving is refused. */
-    private function settleFound(User $actor, Workspace $workspace): void
-    {
-        $refused = array_filter($this->proposed, fn (string $value, string $field): bool => $this->record->{$field} !== $value, ARRAY_FILTER_USE_BOTH);
-        app(BrandLookupService::class)->refuse($actor, $workspace, $this->record, $refused);
-        $this->proposed = [];
-        data_set($this->data, 'website_url', $this->record->website_url);
-        $this->dispatch('brand-sources-changed');
     }
 
     protected function getSavedNotification(): ?Notification

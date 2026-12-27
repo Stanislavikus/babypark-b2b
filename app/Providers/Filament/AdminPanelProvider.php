@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\AdminChannelsNavigationRegistrar;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Resources\BrandResource\Livewire\BrandReview;
 use App\Support\Brand;
 use App\Support\FilamentTableToolbar;
 use App\Support\ProductLightbox;
@@ -64,6 +65,7 @@ class AdminPanelProvider extends PanelProvider
                 FilamentTableToolbar::stylesRenderHook()
             )
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
+            ->livewireComponents([BrandReview::class])
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->pages([
                 Dashboard::class,
