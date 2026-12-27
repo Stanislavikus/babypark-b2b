@@ -36,6 +36,7 @@ use App\Services\Ai\Attributes\PdfPageReader;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
@@ -296,6 +297,17 @@ final class AttributeResearchTest extends AiTestCase
 
         // Without the codes the second site is not found.
         $this->assertSame('one_site', $run(new AttributeSubject('Миша Logi M185', 'Logi'))->findings['weight']->level->value);
+    }
+
+    #[Test]
+    public function used_up_searches_are_named_as_no_money(): void
+    {
+        $model = $this->internet([self::MAKER => 'Logi M185'], stated: []);
+        $this->swap(Factory::class, new Factory);
+        Http::clearResolvedInstances();
+        Http::fake([self::SEARCH => Http::response(['message' => 'Not enough credits', 'statusCode' => 400], 400), self::ANTHROPIC => Http::response($this->anthropicAnswer('{"fields":[]}'))]);
+
+        $this->assertSame('no_credits', $this->research([new AttributeField('weight', 'Вага, г', 'decimal')], $model)->stopped);
     }
 
     #[Test]

@@ -316,7 +316,8 @@ nothing into products.
    shops call it, where it can be proven. A price, a date, a label of a picture or a technical flag belongs to the shop and is
    not searched.
 3. **The search** goes through the connected search service (AI-001), in the country and language of the shop (AI-002): by the
-   name, and by the model with the word for characteristics. At most two pages of one site are taken from one search, and the own
+   name, by the model with the word for characteristics, by the barcode (not by one a shop made for itself) and by the brand
+   with the article. The result says which search found every page. At most two pages of one site are taken from one search, and the own
    site of the shop is left out, because it repeats what the shop wrote.
 4. **Pages are opened by the platform** through the guarded transport of the connectors: web pages and data sheets in PDF. A
    page that refuses or answers with a check against robots stays unread. The text keeps every label with its value.
@@ -346,9 +347,29 @@ of a model, had filled 242 with 2 errors among 123 checked. The rule in force al
 121 two sites, 40 manufacturer, 51 one site, 9 disputed, 1 extract. A new product costs about 3 cents. The products were known
 from the trials, so only new ones can prove the accuracy.
 
+**Measured on new products, 2026-12-27**, two product types of the test shop (strollers and car seats), characteristics read from
+the types, 18 + 15 products of different brands that nobody had searched before, nothing written. 198 values of 21 products were
+written down from manufacturers' pages, laboratories and some shops before the run; the code was not changed during it. The search
+service ran out of paid searches after 33 of the planned 100 products.
+
+| Of 804 characteristics | Taken | Right | Wrong |
+|---|---|---|---|
+| Rule in force, ADR-110 | 479 (60 %) | 152 | 9 |
+| Undisputed, ADR-114 | 647 (80 %) | 176 | 13 |
+
+- The values that only ADR-114 adds are worse than the others: 5 wrong of 31 that could be checked, against 9 of 161. The
+  proposal was measured without errors on known products and does not hold on new ones, so it is **not recommended as it stands**.
+- Height, weight, group, direction, fixation, standard and use on a stroller of car seats: 55 of 55 right under the rule in force,
+  59 of 60 under ADR-114.
+- 12 of the 13 errors are numbers (sizes, weights, ages), 11 of the 13 are stated by two shops or more; 5 differ by at most 1.5 cm
+  or 0.2 kg. So two shops with one text are one source, and the earlier note that a detector of copies changes nothing is wrong.
+- One error took 50 pounds for 50 kilograms: a number with a unit of another system must be converted or refused.
+- Only 53 values came from a confirmed site of the brand; 23 of them were checked and all were right. Leaving out the pages found only by the barcode and
+  the article takes away 35 of the 479 values. The sites of brands were given by hand, without the registry of brand sites.
+- A new product costs 3.8 cents.
+
 **Not built**: a stored result per model, a screen, writing, fields that do not apply, facts about a brand (its country belongs to
-the card of the brand), scans without text. **Not checked by code**: whether two sites copied one text; in the measurement values
-of two sites had no errors, so a detector would change nothing.
+the card of the brand), scans without text, a check for copied texts of shops, a check of units of another system.
 
 ### One rule for every field [Approved, 2026-12-26]
 
