@@ -36,6 +36,11 @@ enum PageRole: string
         };
     }
 
+    public function isTheProduct(): bool
+    {
+        return $this === self::Same || $this === self::Set;
+    }
+
     /** The page is about something else, so its words must name the wanted model themselves. */
     public function mustNameTheModel(): bool
     {

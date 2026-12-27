@@ -77,16 +77,16 @@ final class AttributeResearchTest extends AiTestCase
         return [...$this->anthropicAnswer(input: 20_000, output: 1_000), 'content' => $content];
     }
 
-    /** @return array{url: string, role: string, note: string} */
-    private static function page(string $url, string $role = 'same'): array
+    /** @return array{url: string, name: string, role: string, note: string} */
+    private static function page(string $url, string $role = 'same', string $name = ''): array
     {
-        return ['url' => $url, 'role' => $role, 'note' => ''];
+        return ['url' => $url, 'name' => $name, 'role' => $role, 'note' => ''];
     }
 
-    /** @return array{field: string, value: string, url: string, quote: string} */
-    private static function seen(string $field, string $value, string $url, string $quote): array
+    /** @return array{field: string, value: string, url: string, quote: string, laboratory: string} */
+    private static function seen(string $field, string $value, string $url, string $quote, string $laboratory = ''): array
     {
-        return ['field' => $field, 'value' => $value, 'url' => $url, 'quote' => $quote];
+        return ['field' => $field, 'value' => $value, 'url' => $url, 'quote' => $quote, 'laboratory' => $laboratory];
     }
 
     private function webCall(int $searches = 3, int $fetches = 2, string $driver = 'anthropic'): AiCall
@@ -249,7 +249,7 @@ final class AttributeResearchTest extends AiTestCase
                 // The weight of the dock is not the weight of the mouse, and a test proves only its own result.
                 self::seen('weight', '40', $adapter, 'Weight 40 g'),
                 self::seen('weight', '75', $lab, 'Weight 75 g'),
-                self::seen('score', '1.8', $lab, 'M185 2026: 1.8'),
+                self::seen('score', '1.8', $lab, 'M185 2026: 1.8', 'Lab'),
                 // The accessory of the next generation, once under the wrong role and once under the right one.
                 self::seen('hub', 'Yes', $next, 'Dock and hub for M185 2'),
                 self::seen('hub', 'Yes', self::OTHER, 'Hub for M185 2'),
@@ -264,6 +264,41 @@ final class AttributeResearchTest extends AiTestCase
         );
         $this->assertSame(['1', '1.8'], [$report->findings['dock']->value, $report->findings['score']->value]);
         $this->assertSame([], $report->findings['hub']->candidates);
+    }
+
+    #[Test]
+    public function the_word_of_another_version_is_learned_from_the_pages_and_a_result_belongs_to_its_laboratory(): void
+    {
+        $this->budget('10');
+        $texts = [
+            'https://one.example/kid' => 'M185 Kid mouse', 'https://two.example/dock' => 'Dock for M185 Kid', 'https://three.example/dock' => 'Dock for M185 black',
+            'https://four.example/kid' => 'Logi M185 Kid, weight 60 g', self::SHOP => 'M185 grey. LAB score 1.8. Other Institute score 5.8',
+        ];
+        [$version, $wrongDock, $dock, $mistaken] = array_keys($texts);
+        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, $texts, [
+            'model' => 'M185',
+            'evidence' => [['field' => 'dock', 'from' => 'compatibility'], ['field' => 'score', 'from' => 'test']],
+            'pages' => [
+                self::page($version, 'version', 'Logi M185 Kid'), self::page($wrongDock, 'fits', 'Dock'), self::page($dock, 'fits', 'Dock'),
+                // The model took the other version for the product itself.
+                self::page($mistaken, 'same', 'Logi M185 Kid'), self::page(self::SHOP, 'same', 'Logi M185 grey'),
+            ],
+            'observations' => [
+                self::seen('dock', 'Yes', $wrongDock, 'Dock for M185 Kid'), self::seen('dock', 'Yes', $dock, 'Dock for M185 black'),
+                self::seen('weight', '60', $mistaken, 'weight 60 g'),
+                self::seen('score', '1.8', self::SHOP, 'LAB score 1.8', 'LAB'), self::seen('score', '5.8', self::SHOP, 'Other Institute score 5.8', 'Other Institute'),
+            ],
+        ]))]);
+
+        $findings = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi'), [
+            new AttributeField('weight', 'Вага, г', 'decimal'),
+            new AttributeField('dock', 'Сумісна з док-станцією', 'select', options: ['1' => 'Yes', '0' => 'No']),
+            new AttributeField('score', 'Оцінка лабораторії LAB', 'decimal'),
+        ], $this->aiModel(), 0)->findings;
+
+        $this->assertSame(['three.example'], $findings['dock']->candidates[0]['sites']);
+        $this->assertSame([], $findings['weight']->candidates);
+        $this->assertSame(['1.8'], array_column($findings['score']->candidates, 'value'));
     }
 
     #[Test]

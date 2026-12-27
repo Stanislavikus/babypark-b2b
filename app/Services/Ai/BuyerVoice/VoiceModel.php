@@ -75,15 +75,35 @@ final readonly class VoiceModel
     /**
      * The text names exactly this model at least once: «Runner 2026» is «Runner», «Runner 2», «Runner G2» and «Runner Pro» are not.
      * A number behind a colon, a comma or a dash is a result and not a version: «Runner: 1.8» is «Runner».
+     *
+     * @param  list<string>  $versions  words that make another version of this very model, see wordBehind()
      */
-    public static function namesExactly(string $text, string $model): bool
+    public static function namesExactly(string $text, string $model, array $versions = []): bool
     {
         $sign = '[:=|;,–—]';
         $text = (string) preg_replace('/(?:(?<!\d)'.$sign.'\s*|'.$sign.'\s+)(?=\d)/u', ' is ', $text);
-        $version = '(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra)';
+        $known = implode('', array_map(static fn (string $word): string => '|'.preg_quote($word, '/'), $versions));
+        $version = '(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra'.$known.')';
         $generation = '(?:g\d{1,2}|'.self::GENERATION.' ?(?:\d{1,2}|i{1,3}|iv|v)|\d{1,2}(?:st|nd|rd|th)? ?'.self::GENERATION.')';
 
         return self::holds($text, $model, '(?! ?(?:'.$version.'|(?:is )?'.$generation.')(?![\p{L}\d])| ?\+)');
+    }
+
+    /**
+     * The word right behind the whole model: «carbon» in «Runner Carbon, black». On a page known to be about another
+     * version it is what makes the version, so no list of such words is kept anywhere. A year is not a version.
+     */
+    public static function wordBehind(string $name, string $model): ?string
+    {
+        $found = self::words($model) !== ''
+            && preg_match('/(?<![\p{L}\d])'.self::pattern($model).' (?!20[12]\d(?!\d))([\p{L}\d]+)/u', self::normalize($name), $match) === 1;
+
+        return $found && ! in_array($match[1], ['0', '1'], true) ? $match[1] : null;
+    }
+
+    private static function pattern(string $words): string
+    {
+        return implode(' ?', array_map(static fn (string $part): string => preg_quote($part, '/'), explode(' ', self::words($words))));
     }
 
     private static function holds(string $text, string $words, string $notBefore = ''): bool
@@ -91,12 +111,8 @@ final readonly class VoiceModel
         if (self::words($words) === '') {
             return false;
         }
-        $pattern = implode(' ?', array_map(
-            static fn (string $part): string => preg_quote($part, '/'),
-            explode(' ', self::words($words)),
-        ));
 
-        return preg_match('/(?<![\p{L}\d])'.$pattern.'(?![\p{L}\d])'.$notBefore.'/u', self::normalize($text)) === 1;
+        return preg_match('/(?<![\p{L}\d])'.self::pattern($words).'(?![\p{L}\d])'.$notBefore.'/u', self::normalize($text)) === 1;
     }
 
     /** «AirX» is one word here and may be two there, so a change of letter case or to a digit is a border too. */

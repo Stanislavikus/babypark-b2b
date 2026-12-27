@@ -192,6 +192,12 @@ final class BuyerVoiceTest extends AiTestCase
         $this->assertTrue(VoiceModel::namesExactly('T14 G2: 1.8', 'T14 G2'));
         $this->assertTrue(VoiceModel::namesExactly('Truck 1:18, 2 parts', 'Truck 1:18'));
         $this->assertFalse(VoiceModel::namesExactly('anything', ''));
+        $this->assertFalse(VoiceModel::namesExactly('Bag for Runner Carbon', 'Runner', ['carbon']));
+        $this->assertTrue(VoiceModel::namesExactly('Bag for Runner black', 'Runner', ['carbon']));
+        $this->assertSame(['carbon', 'kid', null, null], [
+            VoiceModel::wordBehind('Acme Runner Carbon, black', 'Runner'), VoiceModel::wordBehind('T14 Kid', 'T14'),
+            VoiceModel::wordBehind('Runner 2026', 'Runner'), VoiceModel::wordBehind('Acme Runner', 'Runner'),
+        ]);
         $this->assertTrue($drill->isOfBrand('Makita Akku-Schlagbohrschrauber'));
     }
 

@@ -375,7 +375,10 @@ of the trial and, together with the confirmed sites of a brand (ADR-111), the ch
 | another version or generation, anything else | nothing |
 
 - The model gives the role; **code decides what the role allows**. For a page about another thing the quoted words must name
-  exactly this model: "Runner" is not "Runner 2" or "Runner Pro", a year is not a version.
+  exactly this model: "Runner" is not "Runner 2" or "Runner Pro", a year is not a version. The words of other versions are
+  learned from the names of the pages about them ("Runner Carbon" makes "Carbon" a version of this model), so no list grows;
+  a page taken for the product whose name carries such a word is treated as another version.
+- **The result of a laboratory counts only for the field that names this laboratory**, on whatever page it stands.
 - Which characteristics are about compatibility or a test is said once per search for the fields of the product type. Nothing
   about a trade is written in code.
 - A page that does not name the product never proves "does not fit".
@@ -389,6 +392,26 @@ more than half had no proof, among them a shop and a review site. The gain in fi
 
 An old address of a manufacturer may lead to the page of the next generation, so the name is read on the page. Pages that
 answer with a check against robots are not opened by force: they stay unread.
+
+### Which value is taken without a person [Proposed, 2026-12-27]
+
+A proposal (ADR-115), not built. **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
+
+| Values found | Characteristics | Checked by hand | Wrong |
+|---|---|---|---|
+| the rule of ADR-110 alone: the manufacturer or two sites, no equal rival | 355 | 154 | 4 |
+| nobody disputes it, also from one site, a second model confirmed the quote | 465 | 198 | 1 |
+| disputed, the chosen value stands on two sites or more | 45 | 12 | 0 |
+| disputed, the chosen value stands on one site or none | 40 | 17 | 3 |
+
+- The second and the third row (510 of 591) are taken; the last 40, a little more than one per product, go to a
+  person with both quotes. Three of the four known errors are among them.
+- Two sites alone are not safer: shops repeat a simplified value ("ISOFIX" without the support leg) and each other's errors.
+- Searching the 40 disputed values again (81 searches) corrected one value and broke two where shops outvoted the manufacturer,
+  so the second model must be told which site is the confirmed one, and a further search is no cure by itself.
+- An accessory page that says "does not fit" was never read as "fits" (12 planted pages, three readings each).
+
+The rule was found on the products it is measured on. It is tried on new ones before it is used.
 
 ### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
 
