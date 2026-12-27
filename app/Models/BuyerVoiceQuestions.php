@@ -6,6 +6,7 @@ use App\Enums\AiFailure;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * The work for one product and its result: questions of buyers. An answer names the characteristics it comes from;
@@ -18,11 +19,17 @@ class BuyerVoiceQuestions extends Model
 
     protected $table = 'buyer_voice_questions';
 
-    protected $fillable = ['workspace_id', 'product_id', 'model_key', 'facts_hash', 'items', 'failure', 'is_waiting'];
+    protected $fillable = ['workspace_id', 'product_id', 'model_key', 'facts_hash', 'items', 'failure', 'is_waiting', 'started_by'];
 
     protected function casts(): array
     {
         return ['items' => 'array', 'failure' => AiFailure::class, 'is_waiting' => 'boolean'];
+    }
+
+    /** Who asked for the reviews and so for the texts made of them. */
+    public function starter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'started_by');
     }
 
     /** @return list<array{question: array<string, string>, answer: array<string, string>|null, facts: list<string>, missing: string, is_safety: bool}> */

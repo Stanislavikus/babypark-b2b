@@ -1,5 +1,8 @@
 @php
     /** @var \App\Services\Ai\BuyerVoice\BuyerVoiceReport $report */
+    /** @var array<string, array<string, string>> $texts field => language => HTML */
+    /** @var array<string, array<string, \App\Enums\LocalizedValueOrigin|null>> $origins */
+    use App\Enums\LocalizedValueOrigin;
     use App\Models\BuyerVoiceInsight;
 
     $insight = $report->insight;
@@ -12,6 +15,40 @@
     x-data="{ language: @js($report->languages[0]) }"
     @if ($report->isWaiting()) wire:poll.10s @endif
 >
+    @if (count($report->languages) > 1)
+        <div class="flex gap-1" role="group" aria-label="{{ __('buyer_voice.language') }}">
+            @foreach ($report->languages as $language)
+                <button
+                    type="button"
+                    class="rounded-md px-2 py-1 text-xs font-medium uppercase"
+                    x-on:click="language = @js($language)"
+                    x-bind:aria-pressed="language === @js($language)"
+                    x-bind:class="language === @js($language) ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'"
+                >{{ $language }}</button>
+            @endforeach
+        </div>
+    @endif
+
+    <div class="grid gap-3 md:grid-cols-2">
+        @foreach ($texts as $field => $byLanguage)
+            <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <div class="font-medium">{{ __('buyer_voice.texts.'.$field) }}</div>
+                @foreach ($report->languages as $language)
+                    <div lang="{{ $language }}" x-show="language === @js($language)" @if (! $loop->first) x-cloak @endif>
+                        @if (filled($byLanguage[$language] ?? null))
+                            <div class="fi-prose mt-2 max-w-none">{{ str($byLanguage[$language])->sanitizeHtml()->toHtmlString() }}</div>
+                            <div class="mt-2 text-xs text-gray-500 dark:text-gray-400" lang="{{ app()->getLocale() }}">
+                                {{ __($origins[$field][$language] === LocalizedValueOrigin::AiAccepted ? 'buyer_voice.texts.by_ai' : 'buyer_voice.texts.by_person') }}
+                            </div>
+                        @else
+                            <p class="mt-2 text-gray-500 dark:text-gray-400">{{ __('buyer_voice.texts.empty') }}</p>
+                        @endif
+                    </div>
+                @endforeach
+            </div>
+        @endforeach
+    </div>
+
     @if ($report->isWaiting())
         <div class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900" role="status">
             {{ __('buyer_voice.waiting') }}
@@ -32,19 +69,6 @@
                     <span class="text-gray-500 dark:text-gray-400">· {{ __('buyer_voice.found_as', ['title' => $report->foundTitle]) }}</span>
                 @endif
             </p>
-            @if (count($report->languages) > 1)
-                <div class="flex gap-1" role="group" aria-label="{{ __('buyer_voice.language') }}">
-                    @foreach ($report->languages as $language)
-                        <button
-                            type="button"
-                            class="rounded-md px-2 py-1 text-xs font-medium uppercase"
-                            x-on:click="language = @js($language)"
-                            x-bind:aria-pressed="language === @js($language)"
-                            x-bind:class="language === @js($language) ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'"
-                        >{{ $language }}</button>
-                    @endforeach
-                </div>
-            @endif
         </div>
 
         @if ($unanswered !== [])

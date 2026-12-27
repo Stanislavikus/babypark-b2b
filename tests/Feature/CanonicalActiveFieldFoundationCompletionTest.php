@@ -45,6 +45,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         'height_mm' => [AttributeDataType::Number, 'products.height_mm', 'logistics', false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
         'meta_title' => [AttributeDataType::Text, 'products.meta_title', 'seo', false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
         'meta_description' => [AttributeDataType::LongText, 'products.meta_description', 'seo', false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
+        'buyer_summary' => [AttributeDataType::LongText, 'products.buyer_summary', 'descriptions', false, ['en' => 'What Buyers Say', 'uk' => 'Що кажуть покупці', 'ru' => 'Что говорят покупатели']],
+        'faq' => [AttributeDataType::LongText, 'products.faq', 'descriptions', false, ['en' => 'Questions And Answers', 'uk' => 'Питання та відповіді', 'ru' => 'Вопросы и ответы']],
     ];
 
     protected function setUp(): void
@@ -130,8 +132,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         $bindingCount = FieldBinding::withoutWorkspaceScope()->count();
 
         $this->artisan('db:seed', ['--class' => CanonicalActiveFieldSeeder::class, '--force' => true])->assertSuccessful();
-        $this->assertSame($definitionCount + 16, FieldDefinition::withoutWorkspaceScope()->count());
-        $this->assertSame($bindingCount + 18, FieldBinding::withoutWorkspaceScope()->count());
+        $this->assertSame($definitionCount + 18, FieldDefinition::withoutWorkspaceScope()->count());
+        $this->assertSame($bindingCount + 20, FieldBinding::withoutWorkspaceScope()->count());
         $this->assertCanonicalMetadata();
 
         $pattern = $this->binding('pattern', FieldObjectType::Product);

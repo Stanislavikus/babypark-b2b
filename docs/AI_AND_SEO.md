@@ -188,7 +188,8 @@ A name is composed from product fields by a rule. No AI and no request is involv
 ## Reviews and questions of buyers
 
 Owner decisions of 2026-12-25 (ADR-100, ADR-101). Works from the card of a product («Що кажуть покупці»), from the list of
-products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only staff sees the result.
+products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only staff sees the analysis; what may be shown to buyers
+goes into two fields of the product.
 
 **Search** (`BuyerVoiceCollector`)
 
@@ -209,12 +210,12 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
 
 - **Different reviews.** One text left in several shops counts once: spaces, line breaks, marks and letter case do not matter,
   long texts are the same from 85 percent of common words (`ReviewText`). A review is read whole, up to 3000 characters.
-- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Every review that supports a statement
-  is given with its own words. The code drops words that do not stand in that review. Reviews about another product, delivery or a
-  shop, and about used or refurbished items, are not counted.
-- **Check**, a second request that sees only the statements and these words: it takes away reviews that say something else or less
-  and writes the texts of all languages from one statement, as opinions of buyers and not as properties of the product.
-  The words stay under each statement on the card, so a person can check it at a glance.
+- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Reviews about another product, delivery
+  or a shop, and about used or refurbished items, are not counted.
+- **Counting**, a second request that goes review by review and compares each with every statement. A model asked for all reviews of
+  a statement at once named other ones every time (since 2026-12-27). A review counts only with its own words; the code drops words
+  that do not stand in it. The same request writes the texts of all languages from one statement, as opinions of buyers and not as
+  properties of the product. The words stay under each statement on the card, so a person can check it at a glance.
 - **Answers**, one request per product: the model only chooses characteristics that answer a question. The platform writes the
   answer itself: name, value and nothing else, in the languages the shop has filled. So a wrong number, unit or a lost «not»
   cannot appear. A measure without a unit, an option without a translation and a choice between variants are not answers. What
@@ -233,6 +234,17 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
 ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a
 minute) and goes to the end of the queue, because checks and transfers of products use the same one. A request without an answer is repeated only when a person asks again. "Not found" may be asked
 again after 30 days.
+
+**Fields of the product** (`BuyerVoiceTexts`, since 2026-12-27): `buyer_summary` ("What buyers say") and `faq` ("Questions and
+answers"), two optional texts in every language of the shop, kept like the description (CAT-006).
+
+- The person who asks for the reviews asks for these texts too; the text is stored as accepted by them (`ai_accepted`). A start
+  without a person (the console) fills nothing.
+- The summary holds only statements fit for buyers and the note that AI made it from N reviews nobody checked. The questions hold only answers
+  from characteristics and none about safety. The platform writes the markup.
+- A text written or corrected by a person is never overwritten. A text by AI is renewed by the next analysis and taken away when
+  the reviews are not fit any more.
+- Nothing is sent by itself: the fields reach a channel only when a person maps them (CH-006).
 
 Rules for what comes next:
 

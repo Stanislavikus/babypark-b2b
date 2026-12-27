@@ -10,6 +10,7 @@ use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
 use App\Enums\FieldObjectType;
+use App\Enums\LocalizedValueOrigin;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Models\AiConnection;
@@ -21,10 +22,12 @@ use App\Models\BuyerVoiceQuestions;
 use App\Models\BuyerVoiceRecord;
 use App\Models\FieldBinding;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
+use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
 use App\Services\Ai\BuyerVoice\ReviewText;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
@@ -569,6 +572,56 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function the_analysis_fills_the_texts_for_buyers_and_leaves_those_of_a_person(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $this->fill($product, 'material', 'Сталь');
+        $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
+        $this->aiModel();
+        $question = ['question' => ['uk' => 'З чого корпус?', 'en' => 'What is it made of?', 'de' => 'Woraus ist es?']] + self::item('', ['material']);
+        $this->fakeWork(
+            ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний <b>', 'З чого корпус?'), self::theme(false, [4, 5, 6], 'Важкий', ''), self::theme(false, [7], 'Гучний', '')]],
+            ['items' => [$question, ['is_safety' => true] + $question]],
+        );
+        $this->work([$product]);
+        $this->assertSame([], $product->fresh()->buyer_summary_translations, 'Nobody has asked for the texts.');
+
+        $user = $this->staff([WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->work([$product], $user);
+        $product->refresh();
+        $this->assertSame(
+            '<h3>Покупцям подобається</h3><ul><li><p>Потужний &lt;b&gt;</p></li></ul><h3>На що скаржаться</h3><ul><li><p>Важкий</p></li></ul>'
+            .'<p><em>Огляд створено ШІ за 12 відгуками з інших магазинів, справжність яких ми не перевіряли.</em></p>',
+            $product->buyer_summary_translations['uk'],
+        );
+        $this->assertStringContainsString('<h3>Das gefällt Käufern</h3>', $product->buyer_summary_translations['de']);
+        $this->assertSame('<h3>З чого корпус?</h3><p>Матеріал: Сталь.</p>', $product->faq_translations['uk'], 'An answer about safety waits for a person.');
+        $this->assertSame($product->faq_translations['uk'], $product->faq);
+
+        // A person corrects one language in the card, the others stay as AI wrote them.
+        $this->actingAs($user);
+        $action = [['name' => 'buyer_texts', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]];
+        Livewire::test(EditProduct::class, ['record' => $product->id])
+            ->assertSee(__('buyer_voice.texts.by_ai'))
+            ->mountAction($action)
+            ->fillForm(['buyer_summary.uk' => '<p>Мій текст</p>'])
+            ->callMountedAction()
+            ->assertHasNoFormErrors()
+            ->assertSee('Мій текст');
+        $origins = app(BuyerVoiceTexts::class)->origins($product);
+        $this->assertSame(
+            [LocalizedValueOrigin::Manual, LocalizedValueOrigin::AiAccepted, LocalizedValueOrigin::AiAccepted],
+            [$origins['buyer_summary']['uk'], $origins['buyer_summary']['de'], $origins['faq']['uk']],
+        );
+
+        // The reviews are not fit any more.
+        BuyerVoiceInsight::withoutWorkspaceScope()->sole()->update(['doubt' => BuyerVoiceDoubt::OneShop]);
+        $this->work([$product], $user);
+        $this->assertSame(['uk' => '<p>Мій текст</p>'], $product->fresh()->buyer_summary_translations);
+    }
+
+    #[Test]
     public function a_search_service_that_names_no_price_is_counted_by_its_credits(): void
     {
         $connection = AiConnection::query()->create(['driver' => 'serper', 'label' => 's', 'credentials' => ['api_key' => self::KEY], 'is_enabled' => true]);
@@ -656,10 +709,10 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     /** @param list<Product> $products */
-    private function work(array $products): void
+    private function work(array $products, ?User $actor = null): void
     {
         Queue::fake();
-        app(BuyerVoiceWork::class)->start($this->workspace, array_map(static fn (Product $product): int => $product->id, $products));
+        app(BuyerVoiceWork::class)->start($this->workspace, array_map(static fn (Product $product): int => $product->id, $products), $actor);
         $this->runJobs();
     }
 
@@ -692,12 +745,22 @@ final class BuyerVoiceTest extends AiTestCase
      */
     private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0): void
     {
-        $checked = ['items' => array_map(static fn (array $theme, int $place): array => [
-            'number' => $place + 1,
-            'confirmed' => $confirmed ?? array_column($theme['evidence'], 'review'),
-            'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
-            'is_safety' => $isSafety,
-        ], $analysis['themes'], array_keys($analysis['themes']))];
+        $says = [];
+        foreach ($analysis['themes'] as $place => $theme) {
+            foreach ($theme['evidence'] as ['review' => $number, 'quote' => $quote]) {
+                if ($confirmed === null || in_array($number, $confirmed, true)) {
+                    $says[$number][] = ['statement' => $place + 1, 'quote' => $quote];
+                }
+            }
+        }
+        $checked = [
+            'reviews' => array_map(static fn (int $number, array $said): array => ['number' => $number, 'says' => $said], array_keys($says), $says),
+            'items' => array_map(static fn (array $theme, int $place): array => [
+                'number' => $place + 1,
+                'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
+                'is_safety' => $isSafety,
+            ], $analysis['themes'], array_keys($analysis['themes'])),
+        ];
         Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $answers, $seconds) {
             $this->travel($seconds)->seconds();
 

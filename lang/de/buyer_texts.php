@@ -1,0 +1,8 @@
+<?php
+
+/** Texts for buyers, in the language of the text and not of the interface. */
+return [
+    'likes' => 'Das gefällt Käufern',
+    'complaints' => 'Das bemängeln Käufer',
+    'note' => 'Diese Übersicht wurde von einer KI aus :count Bewertungen anderer Shops erstellt. Ob sie echt sind, haben wir nicht geprüft.',
+];

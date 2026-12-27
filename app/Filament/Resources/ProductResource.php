@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Enums\DataSourceType;
+use App\Enums\LocalizedProductField;
 use App\Enums\MediaRole;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
@@ -33,6 +34,7 @@ use App\Models\User;
 use App\Models\VariantMedia;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
+use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Availability\MasterInventoryMutationService;
 use App\Services\Availability\MasterInventoryReadService;
 use App\Services\Catalog\BrandManager;
@@ -588,8 +590,11 @@ class ProductResource extends Resource
                                 ->hiddenLabel()
                                 ->content(fn (Product $record): HtmlString => new HtmlString(view('filament.products.buyer-voice', [
                                     'report' => BuyerVoiceReport::of(app(WorkspaceContext::class)->current(), (int) $record->getKey()),
+                                    // The page keeps its own copy of the product, the texts may be newer.
+                                    'texts' => collect(BuyerVoiceTexts::FIELDS)->mapWithKeys(static fn (LocalizedProductField $field): array => [$field->value => $record->fresh()->{$field->translationsColumn()}])->all(),
+                                    'origins' => app(BuyerVoiceTexts::class)->origins($record),
                                 ])->render())),
-                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['buyer_voice']))
+                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['buyer_voice', 'buyer_texts']))
                                 ->key('product_buyer_voice_actions')->columnSpanFull(),
                         ])
                         ->visible(fn (?Product $record): bool => $record !== null)

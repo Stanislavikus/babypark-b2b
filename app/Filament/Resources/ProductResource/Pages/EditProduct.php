@@ -118,6 +118,7 @@ class EditProduct extends EditRecord
             'change_product_type' => $this->changeProductTypeAction(),
             'optional_groups' => $this->optionalGroupsAction(),
             'buyer_voice' => BuyerVoiceActions::one($this->record),
+            'buyer_texts' => BuyerVoiceActions::texts($this->record),
             default => null,
         };
     }
