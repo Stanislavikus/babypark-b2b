@@ -8,6 +8,8 @@ final readonly class VoiceModel
     /** «A cover for …»: what stands before the brand is an accessory of the model and not the model. */
     private const FOR = '(?:для|до|for|für|do|dla|pro|per|pour|para|voor|pentru|till|til)';
 
+    private const GENERATION = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+
     private function __construct(public string $brand, public string $model, public string $key, public ?string $barcode, public bool $isAccessory) {}
 
     /** @param string|null $name name of the product: tells an accessory of a model from the model itself */
@@ -58,7 +60,7 @@ final readonly class VoiceModel
      */
     public static function namesAnotherVersion(string $title, string $model): bool
     {
-        $words = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+        $words = self::GENERATION;
         preg_match_all(
             '/(?<![\p{L}\d])(?:g(\d{1,2})|'.$words.' ?(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)? ?'.$words.'|(20[12]\d))(?![\p{L}\d])/u',
             self::normalize($title),
@@ -70,10 +72,18 @@ final readonly class VoiceModel
         return array_diff(array_map(static fn (array $match): string => (string) end($match), $found), $ours[0]) !== [];
     }
 
-    /** The text names exactly this model at least once: «Runner 2026» is «Runner», «Runner 2» and «Runner Pro» are not. */
+    /**
+     * The text names exactly this model at least once: «Runner 2026» is «Runner», «Runner 2», «Runner G2» and «Runner Pro» are not.
+     * A number behind a colon, a comma or a dash is a result and not a version: «Runner: 1.8» is «Runner».
+     */
     public static function namesExactly(string $text, string $model): bool
     {
-        return self::holds($text, $model, '(?! ?(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra)(?![\p{L}\d])| ?\+)');
+        $sign = '[:=|;,–—]';
+        $text = (string) preg_replace('/(?:(?<!\d)'.$sign.'\s*|'.$sign.'\s+)(?=\d)/u', ' is ', $text);
+        $version = '(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra)';
+        $generation = '(?:g\d{1,2}|'.self::GENERATION.' ?(?:\d{1,2}|i{1,3}|iv|v)|\d{1,2}(?:st|nd|rd|th)? ?'.self::GENERATION.')';
+
+        return self::holds($text, $model, '(?! ?(?:'.$version.'|(?:is )?'.$generation.')(?![\p{L}\d])| ?\+)');
     }
 
     private static function holds(string $text, string $words, string $notBefore = ''): bool
