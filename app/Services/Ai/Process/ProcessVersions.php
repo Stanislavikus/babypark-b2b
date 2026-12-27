@@ -75,9 +75,11 @@ final class ProcessVersions
         return $this->locked($workspace, function (Collection $versions) use ($user, $workspace, $input): AiProcessVersion {
             // Settings the workspace may not change keep the value of the standard, whatever the browser sends.
             $settings = $this->settings::normalize([...$this->base($workspace), ...$this->allowed($workspace, $input)]);
+            // MySQL returns the keys of a stored object in its own order, so both sides are brought to one shape.
+            $base = $this->settings::normalize($this->base($workspace));
             $changed = array_filter(
                 $settings,
-                fn (mixed $value, string $key): bool => $value !== $this->base($workspace)[$key],
+                static fn (mixed $value, string $key): bool => $value !== $base[$key],
                 ARRAY_FILTER_USE_BOTH,
             );
             $draft = $versions->firstWhere('status', AiProcessVersionStatus::Draft) ?? new AiProcessVersion([

@@ -377,7 +377,9 @@ final class ProductTextWorkTest extends AiTestCase
             ->assertSee(__('ai.texts.levels.product'));
 
         $this->product->refresh();
-        $this->assertSame(['uk' => self::TITLE, 'ru' => 'Стол Nordo'], $this->product->meta_title_translations);
+        // MySQL has its own order of languages.
+        $this->assertEqualsCanonicalizing(['uk' => self::TITLE, 'ru' => 'Стол Nordo'], $this->product->meta_title_translations);
+        $this->assertSame('Стол Nordo', $this->product->meta_title_translations['ru']);
         $this->assertSame('Стіл для опту', ProductChannelText::query()->sole()->text);
         $this->assertSame(['description' => 'off'], ProductContentSetting::query()->sole()->rules);
 
