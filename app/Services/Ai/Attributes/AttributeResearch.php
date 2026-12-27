@@ -11,6 +11,7 @@ use App\Services\Ai\BuyerVoice\VoiceMarket;
 use App\Services\Ai\DataEndpoint;
 use App\Services\Ai\Keywords\KeywordSettings;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Catalog\Brands\BrandSourceRegistry;
 
 /**
  * Finds the characteristics of one product on the internet. Code searches, opens the pages and checks every quote; a cheap
@@ -56,7 +57,7 @@ final class AttributeResearch
         private readonly PageReading $reading,
         private readonly AttributeJudge $judge,
         private readonly AttributeConsensus $consensus,
-        private readonly OfficialPages $official,
+        private readonly BrandSourceRegistry $brandSites,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -88,14 +89,14 @@ final class AttributeResearch
         $country = (string) ProcessVersions::of(KeywordSettings::class)->settings($workspace)['country'];
         $language = VoiceMarket::isKnown($country) ? VoiceMarket::language($country) : 'en';
         $before = $this->memory->spentUsd();
-        $case = new ResearchCase($subject, $fields, array_map(static fn (): FieldPassport => new FieldPassport, array_column($fields, null, 'code')));
+        $case = new ResearchCase((string) $workspace->id, $subject, $fields, array_map(static fn (): FieldPassport => new FieldPassport, array_column($fields, null, 'code')));
         $stopped = null;
         $chosen = $rounds = [];
 
         try {
             $passports = $this->passports->of($workspace, $fields, $reader, $language);
             $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => $passports[$field->code]->evidence !== AttributeEvidence::Shop));
-            $case = new ResearchCase($subject, $fields, $passports);
+            $case = new ResearchCase((string) $workspace->id, $subject, $fields, $passports);
 
             foreach ([1, 2] as $round) {
                 $open = $round === 1 ? $fields : $this->unanswered($case);
@@ -104,7 +105,7 @@ final class AttributeResearch
                 }
                 $queries = $round === 1
                     ? self::firstQueries($subject, $country, $language)
-                    : self::furtherQueries($subject->searchName(), $open, $passports, $country, $language, $this->official->sites($subject));
+                    : self::furtherQueries($subject->searchName(), $open, $passports, $country, $language, $this->brandSites->sites((string) $workspace->id, $subject->brandId, $subject->categoryId));
                 $this->collect($workspace, $case, $open, $reader, $queries, $round);
                 $rounds[] = ['round' => $round, 'searches' => count($queries), 'pages_opened' => count($case->opened), 'answered' => count($fields) - count($this->unanswered($case))];
             }
@@ -168,7 +169,7 @@ final class AttributeResearch
         if ($new !== []) {
             $case->learn($this->sorter->sort($workspace, $case->subject, $new, $reader));
         }
-        foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $this->isMaker($page, $case->subject)) as $url => $provable) {
+        foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
             $case->add($this->reading->one($workspace, $case->subject, $provable, $case->passports, $url, $case->opened[$url], $case->sorted[$url]['role'], $reader));
         }
     }
@@ -229,18 +230,18 @@ final class AttributeResearch
     /** @return array<string, AttributeFinding> */
     private function decide(ResearchCase $case): array
     {
-        $makers = array_map(AttributeConsensus::site(...), array_column(array_filter(
-            $case->sorted,
-            fn (array $page): bool => $this->isMaker($page, $case->subject),
-        ), 'url'));
+        $confirmed = array_filter($case->sorted, fn (array $page): bool => $this->isConfirmed($page['url'], $case));
+        // Its other pages speak for the manufacturer only when one of them is about the product itself.
+        $sites = array_map(AttributeConsensus::site(...), array_column(array_filter($confirmed, static fn (array $page): bool => $page['role']->isTheProduct()), 'url'));
+        $makers = array_filter(array_column($confirmed, 'url'), static fn (string $url): bool => in_array(AttributeConsensus::site($url), $sites, true));
 
-        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values(array_unique($makers)), $case->extracts);
+        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts);
     }
 
-    /** @param array{url: string, role: PageRole} $page */
-    private function isMaker(array $page, AttributeSubject $subject): bool
+    /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */
+    private function isConfirmed(string $url, ResearchCase $case): bool
     {
-        return $page['role']->isTheProduct() && $this->official->confirms($page['url'], $subject);
+        return $this->brandSites->confirms($case->workspaceId, $case->subject->brandId, $url, $case->subject->categoryId);
     }
 
     /** @return list<AttributeField> fields without a proven value */

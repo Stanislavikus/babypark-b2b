@@ -87,7 +87,7 @@ final class OriginalImageUrlIngestService
                 // proxies, capped decoded response, TLS verification and deadlines.
                 $response = $this->transport->send(new ConnectorOutboundRequest(
                     new Request('GET', $current, [
-                        'Accept' => 'image/avif,image/webp,image/png,image/jpeg,image/gif',
+                        'Accept' => 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml',
                         'User-Agent' => self::USER_AGENT,
                     ]),
                     new ConnectorTransportLimits(

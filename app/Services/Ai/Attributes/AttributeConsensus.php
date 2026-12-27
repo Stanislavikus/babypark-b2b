@@ -47,7 +47,7 @@ final class AttributeConsensus
      * @param  list<AttributeField>  $fields
      * @param  list<array{field: string, value: string, url: string, quote: string}>  $observations
      * @param  array<string, string>  $pages  address => text of the pages the model read, to check the quotes
-     * @param  list<string>  $makers  sites of the manufacturer of this product
+     * @param  list<string>  $makers  addresses of pages of the manufacturer; another section of its site may belong to another brand
      * @param  array<string, string>  $extracts  address => extract of the search for pages that were not read
      * @return array<string, AttributeFinding> by the code of the field, in the order of the fields
      */
@@ -72,7 +72,7 @@ final class AttributeConsensus
                     continue;
                 }
                 $proof = $this->proof($field, $value, $observation, $pages, $extracts);
-                $isMaker = in_array(self::site($observation['url']), $makers, true);
+                $isMaker = in_array($observation['url'], $makers, true);
                 $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'extract' => false, 'sources' => []];
                 $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'proof' => $proof, 'maker' => $isMaker];
                 if ($proof === self::VERIFIED) {

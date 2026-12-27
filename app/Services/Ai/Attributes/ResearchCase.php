@@ -36,6 +36,7 @@ final class ResearchCase
      * @param  array<string, FieldPassport>  $passports
      */
     public function __construct(
+        public readonly string $workspaceId,
         public readonly AttributeSubject $subject,
         public readonly array $fields,
         public readonly array $passports,

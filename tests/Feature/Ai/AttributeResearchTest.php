@@ -8,11 +8,16 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
+use App\Enums\BrandSourceReason;
+use App\Enums\BrandSourceState;
 use App\Enums\FieldObjectType;
 use App\Models\AiConnection;
 use App\Models\AiModel;
 use App\Models\AiUsageEntry;
 use App\Models\AttributeGroup;
+use App\Models\Brand;
+use App\Models\BrandSource;
+use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -30,7 +35,6 @@ use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\EvidenceLevel;
-use App\Services\Ai\Attributes\OfficialPages;
 use App\Services\Ai\Attributes\PageReader;
 use App\Services\Ai\Attributes\PdfPageReader;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
@@ -390,28 +394,31 @@ final class AttributeResearchTest extends AiTestCase
     }
 
     #[Test]
-    public function only_a_confirmed_site_of_the_brand_is_the_manufacturer(): void
+    public function only_a_confirmed_address_of_the_brand_and_the_category_is_the_manufacturer(): void
     {
         // The address of a shop may begin with the name of the brand.
         $shop = 'https://logi-shop.example/m185';
         $model = $this->internet([$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], stated: [$shop => [['weight', '80', 'Weight: 80 g']], self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']]]);
-        $weight = fn (): AttributeFinding => $this->research([new AttributeField('weight', 'Вага, г', 'decimal')], $model)->findings['weight'];
+        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Logi']);
+        [$mice, $chairs] = array_map(fn (string $name): int => Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => $name])->id, ['Миші', 'Крісла']);
+        $weight = fn (?int $category): AttributeFinding => app(AttributeResearch::class)->run(
+            $this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi', '5099206027299', brandId: (string) $brand->id, categoryId: $category),
+            [new AttributeField('weight', 'Вага, г', 'decimal')], $model, $model,
+        )->findings['weight'];
+        $source = BrandSource::query()->create([
+            'workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'host' => 'maker.example', 'path' => '', 'reason' => BrandSourceReason::Person,
+            'state' => BrandSourceState::Proposed, 'for_all_categories' => false, 'takes_facts' => true, 'for_buyers' => false,
+        ]);
+        $source->categories()->attach($mice, ['workspace_id' => $this->workspace->id]);
+        $this->assertSame([AttributeFinding::CONFLICT, EvidenceLevel::Disputed], [$weight($mice)->status, $weight($mice)->level]);
 
-        $this->assertSame([AttributeFinding::CONFLICT, EvidenceLevel::Disputed], [$weight()->status, $weight()->level]);
+        $source->update(['state' => BrandSourceState::Confirmed]);
+        $this->assertSame([AttributeFinding::CONFIRMED, '75.2', EvidenceLevel::Manufacturer], [$weight($mice)->status, $weight($mice)->chosen, $weight($mice)->level]);
+        $this->assertSame(EvidenceLevel::Disputed, $weight($chairs)->level);
 
-        $this->app->instance(OfficialPages::class, new class implements OfficialPages
-        {
-            public function sites(AttributeSubject $subject): array
-            {
-                return ['maker.example'];
-            }
-
-            public function confirms(string $url, AttributeSubject $subject): bool
-            {
-                return str_starts_with($url, 'https://maker.example/');
-            }
-        });
-        $this->assertSame([AttributeFinding::CONFIRMED, '75.2', EvidenceLevel::Manufacturer], [$weight()->status, $weight()->chosen, $weight()->level]);
+        // A section of a site that belongs to several brands: its other pages are not of this brand.
+        $source->update(['path' => '/logi']);
+        $this->assertSame(EvidenceLevel::Disputed, $weight($mice)->level);
     }
 
     #[Test]

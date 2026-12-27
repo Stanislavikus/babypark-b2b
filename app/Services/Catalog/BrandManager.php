@@ -9,7 +9,11 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Catalog\Brands\BrandAddress;
+use App\Services\Catalog\Brands\BrandProposals;
+use App\Services\Catalog\Brands\BrandSourceRegistry;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Catalog\Countries;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -20,6 +24,8 @@ final class BrandManager
 {
     public function __construct(
         private readonly WorkspaceAuthorization $authorization,
+        private readonly BrandSourceRegistry $sources,
+        private readonly BrandProposals $proposals,
     ) {}
 
     public function create(
@@ -29,8 +35,11 @@ final class BrandManager
         ?string $shortDescription = null,
         bool $active = true,
         ?string $logoMediaAssetId = null,
+        ?string $countryCode = null,
+        ?string $websiteUrl = null,
+        bool $siteTakesFacts = false,
     ): Brand {
-        return DB::transaction(function () use ($actor, $workspace, $name, $shortDescription, $active, $logoMediaAssetId): Brand {
+        return DB::transaction(function () use ($actor, $workspace, $name, $shortDescription, $active, $logoMediaAssetId, $countryCode, $websiteUrl, $siteTakesFacts): Brand {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $displayName = $this->validatedDisplayName($name);
 
@@ -42,17 +51,22 @@ final class BrandManager
 
             $logoMediaAssetId = $this->validatedLogoMediaAssetId($lockedWorkspace, $logoMediaAssetId);
 
-            return Brand::withoutWorkspaceScope()->create([
+            $brand = Brand::withoutWorkspaceScope()->create([
                 'workspace_id' => $lockedWorkspace->id,
                 'name' => $displayName,
                 'logo_media_asset_id' => $logoMediaAssetId,
                 'short_description' => $this->nullableTrimmedText($shortDescription),
+                'country_code' => $this->validatedCountryCode($countryCode),
+                'website_url' => $this->validatedWebsiteUrl($websiteUrl),
                 'is_active' => $active,
             ]);
+            $this->sources->siteChanged($brand, $actor, $siteTakesFacts);
+
+            return $brand;
         });
     }
 
-    /** @param array{name:mixed,logo_media_asset_id?:mixed,short_description?:mixed,is_active?:mixed} $data */
+    /** @param array{name:mixed,logo_media_asset_id?:mixed,short_description?:mixed,country_code?:mixed,website_url?:mixed,site_takes_facts?:bool,is_active?:mixed} $data */
     public function update(
         User $actor,
         Workspace $workspace,
@@ -96,14 +110,26 @@ final class BrandManager
                 )
                 : $lockedBrand->logo_media_asset_id;
 
+            $previousUrl = $lockedBrand->website_url;
             $lockedBrand->update([
                 'name' => $displayName,
                 'logo_media_asset_id' => $logoMediaAssetId,
                 'short_description' => $this->nullableTrimmedText($data['short_description'] ?? $lockedBrand->short_description),
+                'country_code' => array_key_exists('country_code', $data)
+                    ? $this->validatedCountryCode($data['country_code'])
+                    : $lockedBrand->country_code,
+                'website_url' => array_key_exists('website_url', $data)
+                    ? $this->validatedWebsiteUrl($data['website_url'])
+                    : $lockedBrand->website_url,
                 'is_active' => array_key_exists('is_active', $data)
                     ? (bool) $data['is_active']
                     : (bool) $lockedBrand->is_active,
             ]);
+
+            if ($lockedBrand->wasChanged('website_url')) {
+                $this->sources->siteChanged($lockedBrand, $actor, (bool) ($data['site_takes_facts'] ?? false), $previousUrl);
+            }
+            $this->proposals->refresh($lockedBrand);
 
             return $lockedBrand->refresh();
         });
@@ -316,6 +342,32 @@ final class BrandManager
         }
 
         return (string) $asset->id;
+    }
+
+    private function validatedCountryCode(mixed $code): ?string
+    {
+        if (blank($code)) {
+            return null;
+        }
+        if (! is_string($code) || ! Countries::isKnown($code)) {
+            throw ValidationException::withMessages(['country_code' => __('brand_card.errors.country')]);
+        }
+
+        return $code;
+    }
+
+    private function validatedWebsiteUrl(mixed $url): ?string
+    {
+        $url = $this->nullableTrimmedText($url);
+        if ($url === null) {
+            return null;
+        }
+        $url = preg_match('#^https?://#i', $url) === 1 ? $url : 'https://'.$url;
+        if (mb_strlen($url) > 512 || BrandAddress::parse($url) === null) {
+            throw ValidationException::withMessages(['website_url' => __('brand_card.errors.address')]);
+        }
+
+        return $url;
     }
 
     private function nullableTrimmedText(mixed $value): ?string

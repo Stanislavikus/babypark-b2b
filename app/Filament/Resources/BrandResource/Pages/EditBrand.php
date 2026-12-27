@@ -3,9 +3,13 @@
 namespace App\Filament\Resources\BrandResource\Pages;
 
 use App\Filament\Resources\BrandResource;
+use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\BrandManager;
+use App\Services\Catalog\Brands\BrandChoice;
+use App\Services\Catalog\Brands\BrandLookupService;
+use App\Services\Catalog\Brands\BrandProposals;
 use App\Services\Media\OriginalImageIngestService;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\Media\MediaSaveNotice;
@@ -20,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Js;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\On;
 use Throwable;
 
 class EditBrand extends EditRecord
@@ -30,9 +35,110 @@ class EditBrand extends EditRecord
 
     public ?string $logoPostSaveNotice = null;
 
+    public function getHeading(): string
+    {
+        return $this->record->name;
+    }
+
+    public function getSubheading(): string
+    {
+        return __('brand_card.products', ['count' => $this->record->products()->count()]);
+    }
+
+    /** The search ends while the page is open, or an address was decided in the table below. */
+    #[On('brand-lookup-changed')]
+    public function showFound(): void
+    {
+        $this->record->refresh();
+        foreach (['country_code', 'website_url'] as $field) {
+            // What a person has typed in the meantime stays.
+            if (blank($this->data[$field] ?? null)) {
+                $this->data[$field] = $this->record->{$field};
+            }
+        }
+        $this->dispatch('brand-sources-changed');
+    }
+
+    public function startLookup(): void
+    {
+        app(BrandLookupService::class)->start($this->actor(), app(WorkspaceContext::class)->current(), [$this->record]);
+    }
+
+    /** A proposal beside a field is written at once and alone: other fields of the card wait for «Зберегти». */
+    public function acceptFoundCountry(): void
+    {
+        $this->accept(new BrandChoice(country: true), 'country_code');
+    }
+
+    public function acceptFoundSite(string $sourceId, bool $takesFacts): void
+    {
+        $this->accept(new BrandChoice(commonSiteId: $sourceId, takesFacts: $takesFacts), 'website_url');
+    }
+
+    public function refuseFoundCountry(): void
+    {
+        $value = BrandProposals::values($this->record, BrandProposals::of($this->record))['country_code'] ?? null;
+        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, array_filter(['country_code' => $value]));
+    }
+
+    public function refuseFoundSite(string $sourceId): void
+    {
+        $source = BrandProposals::commonSites($this->record)->firstWhere('id', $sourceId);
+        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, array_filter(['website_url' => $source?->link()]));
+        $this->dispatch('brand-sources-changed');
+    }
+
+    private function accept(BrandChoice $choice, string $field): void
+    {
+        app(BrandLookupService::class)->decide($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $choice);
+        $this->record->refresh();
+        $this->data[$field] = $this->record->{$field};
+        $this->dispatch('brand-sources-changed');
+        Notification::make()->title(__('brand_card.accepted'))->success()->send();
+    }
+
+    public function chooseFoundLogo(string $id): void
+    {
+        try {
+            $assetId = app(BrandLookupService::class)->takeLogo($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $id);
+        } catch (MediaIngestException|ValidationException $exception) {
+            Notification::make()->title(__('brand_card.logo_failed'))->body($exception->getMessage())->danger()->send();
+
+            return;
+        }
+        if ($assetId !== null) {
+            $this->logoPostSaveNotice = null;
+            data_set($this->data, 'logo_upload', null);
+            data_set($this->data, 'logo_media_asset_id', $assetId);
+        }
+    }
+
+    public function refuseFoundLogos(): void
+    {
+        foreach (BrandProposals::logos($this->record, BrandProposals::of($this->record)) as $logo) {
+            app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, ['logo' => $logo['id']]);
+        }
+    }
+
+    private function actor(): User
+    {
+        $actor = auth()->user();
+
+        return $actor instanceof User ? $actor : throw new AuthorizationException('This action is unauthorized.');
+    }
+
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('find_brand_data')
+                ->label(__('brand_card.find'))
+                ->icon('heroicon-o-sparkles')
+                ->color('gray')
+                ->disabled(fn (): bool => BrandProposals::of($this->record)?->state->isWorking() ?? false)
+                ->requiresConfirmation()
+                ->modalHeading(__('brand_card.find'))
+                ->modalDescription(static fn (): string => BrandLookupUi::price(1))
+                ->action(fn () => $this->startLookup()),
             Action::make('close_page')
                 ->label('Закрити')
                 ->icon('heroicon-o-x-mark')
@@ -67,8 +173,15 @@ class EditBrand extends EditRecord
 
         return $name !== trim((string) $this->record->name)
             || $description !== (filled($this->record->short_description) ? trim((string) $this->record->short_description) : null)
+            || $this->isChanged('country_code')
+            || $this->isChanged('website_url')
             || $logoId !== ($this->record->logo_media_asset_id ? (string) $this->record->logo_media_asset_id : null)
             || $isActive !== (bool) $this->record->is_active;
+    }
+
+    private function isChanged(string $field): bool
+    {
+        return trim((string) data_get($this->data, $field, '')) !== trim((string) $this->record->{$field});
     }
 
     private function closeCurrentTab(string $fallbackUrl): null
@@ -97,6 +210,8 @@ class EditBrand extends EditRecord
             'name' => trim((string) $record->name),
             'description' => filled($record->short_description) ? trim((string) $record->short_description) : null,
             'is_active' => (bool) $record->is_active,
+            'country_code' => $record->country_code,
+            'website_url' => $record->website_url,
         ];
         $upload = $this->logoUpload($data['logo_upload'] ?? null);
         $imageIngest = app(OriginalImageIngestService::class);
@@ -154,6 +269,8 @@ class EditBrand extends EditRecord
             $record->setRawAttributes($updatedRecord->getAttributes(), true);
             $record->unsetRelations();
             $this->record = $record;
+            data_set($this->data, 'website_url', $record->website_url);
+            $this->dispatch('brand-sources-changed');
             data_set($this->data, 'logo_media_asset_id', $record->logo_media_asset_id ? (string) $record->logo_media_asset_id : null);
             data_set($this->data, 'logo_upload', null);
 
@@ -163,6 +280,8 @@ class EditBrand extends EditRecord
                     'name' => trim((string) $record->name),
                     'description' => filled($record->short_description) ? trim((string) $record->short_description) : null,
                     'is_active' => (bool) $record->is_active,
+                    'country_code' => $record->country_code,
+                    'website_url' => $record->website_url,
                 ];
 
                 $this->logoPostSaveNotice = $newLogoId === $previousLogoId

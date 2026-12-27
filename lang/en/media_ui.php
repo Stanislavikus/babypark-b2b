@@ -16,7 +16,7 @@ return [
     'cancel_pending_image' => 'Cancel image selection',
     'upload' => 'Upload',
     'drop_label' => 'Drag an image here or choose a file',
-    'upload_hint' => 'JPEG, PNG, GIF, WebP, AVIF · up to 20 MiB / 25 MP',
+    'upload_hint' => 'JPEG, PNG, GIF, WebP, AVIF, SVG · up to 20 MiB / 25 MP',
     'library_hint' => 'Choose an existing image from the library. Files can be reused.',
     'no_logo' => 'No logo',
     'reused_notice' => 'This image is already in the media library. The existing file was used.',

@@ -1,6 +1,7 @@
 FROM php:8.3-fpm-alpine3.22
 
 RUN apk add --no-cache \
+    rsvg-convert \
     bash \
     curl \
     git \

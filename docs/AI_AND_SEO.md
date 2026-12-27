@@ -398,7 +398,7 @@ Fields are not divided into more and less important. Every value, also one about
 manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
 reads the first five sites the search gives and the site of the manufacturer. That site is not always found and may show
 another model: every page is checked for the same model and version, and a page counts as the manufacturer only when the
-model says so and its address carries the name of the brand; otherwise two sites are needed. One shop against the manufacturer does not
+model says so and its address is confirmed for the brand (ADR-110); otherwise two sites are needed. One shop against the manufacturer does not
 change the value; two shops against it make a dispute that more sources decide. Five is a starting number, the trial shows whether three
 are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
 confirms nothing beforehand, and a value a person corrected is never changed.
@@ -408,7 +408,7 @@ Not built: writing into products, switched off for every field until a separate 
 ### What a page may prove [Proposed, 2026-12-27]
 
 A proposal (ADR-116), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"
-of the trial and, together with the confirmed sites of a brand (ADR-114), the check of the address in ADR-113.
+of the trial and, together with the confirmed sites of a brand (ADR-110), the check of the address in ADR-113.
 
 | The page is about | What is taken from it |
 |---|---|
@@ -460,7 +460,8 @@ The rule was found on the products it is measured on. It is tried on new ones be
 
 ### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
 
-A proposal (ADR-114), not approved. It would replace in ADR-113 the way a site is taken for the manufacturer.
+A proposal (ADR-114), not approved, except for the site of the brand: since 2026-12-27 a page is the manufacturer only on an
+address that is confirmed for this brand and the category of the product (ADR-110, ADR-111). That replaces the check in ADR-113.
 
 **Why.** A check of the trial code showed what the address of a site and a quote cannot prove: a shop with the brand in its
 address passes for the manufacturer; a quote "7 kg" may be the weight of the package; a page may describe another version.

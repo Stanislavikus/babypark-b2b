@@ -150,7 +150,7 @@ final class AttributeConsensusTest extends TestCase
             self::numbers('a'),
             [self::seen('a', $value, 'https://nordo.example/x', $quote), self::seen('a', $value, 'https://shop.example/x', $quote)],
             ['https://nordo.example/x' => $page, 'https://shop.example/x' => $page],
-            ['nordo.example'],
+            ['https://nordo.example/x'],
         )['a'];
 
         $this->assertSame([$proof, $proof], array_column($finding->candidates[0]['sources'], 'proof'));
@@ -163,7 +163,7 @@ final class AttributeConsensusTest extends TestCase
         $consensus = new AttributeConsensus(new ValueMatcher);
 
         $alone = [self::seen('a', '7', 'https://nordo.example/x')];
-        $finding = $consensus->decide(self::numbers('a'), $alone, self::pages($alone), ['nordo.example'])['a'];
+        $finding = $consensus->decide(self::numbers('a'), $alone, self::pages($alone), ['https://nordo.example/x'])['a'];
         $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$finding->status, $finding->value]);
         // The same collected data under the stricter rules, without a new search.
         $this->assertSame(
@@ -172,11 +172,11 @@ final class AttributeConsensusTest extends TestCase
         );
 
         $oneShop = [...$alone, self::seen('a', '8', 'https://one.example/x')];
-        $this->assertSame('7', $consensus->decide(self::numbers('a'), $oneShop, self::pages($oneShop), ['nordo.example'])['a']->value);
+        $this->assertSame('7', $consensus->decide(self::numbers('a'), $oneShop, self::pages($oneShop), ['https://nordo.example/x'])['a']->value);
 
         // Two shops against the manufacturer: another version, or an error of somebody. More sources decide, not a rule.
         $twoShops = [...$oneShop, self::seen('a', '8', 'https://two.example/x')];
-        $disputed = $consensus->decide(self::numbers('a'), $twoShops, self::pages($twoShops), ['nordo.example'])['a'];
+        $disputed = $consensus->decide(self::numbers('a'), $twoShops, self::pages($twoShops), ['https://nordo.example/x'])['a'];
         $this->assertSame([AttributeFinding::CONFLICT, null], [$disputed->status, $disputed->value]);
 
         $shop = $consensus->decide(self::numbers('a'), [self::seen('a', '7', 'https://one.example/x')], ['https://one.example/x' => '7'])['a'];
@@ -196,7 +196,7 @@ final class AttributeConsensusTest extends TestCase
             self::seen('disputed', '7', 'https://a.example/x', '7 kg'), self::seen('disputed', '9', 'https://b.example/x', '9 kg'),
             self::seen('rounded', '7.1', 'https://a.example/x', '7.1 kg'), self::seen('rounded', '7', 'https://b.example/x', '7 kg'),
             self::seen('extract', '7', 'https://closed.example/x', '7 kg'),
-        ], $pages, ['nordo.example'], ['https://closed.example/x' => 'Weight 7 kg']);
+        ], $pages, ['https://nordo.example/x'], ['https://closed.example/x' => 'Weight 7 kg']);
 
         $chosen = $consensus->withChoice($fields, $findings, ['two' => '7', 'one' => '7', 'maker' => '7', 'disputed' => '7', 'rounded' => '7.1', 'extract' => '7']);
 
@@ -223,7 +223,7 @@ final class AttributeConsensusTest extends TestCase
         $against = [...$two, self::seen('a', '22', 'https://three.example/x')];
         $this->assertSame(['status' => AttributeFinding::CONFLICT, 'value' => null], $verdict($against));
         $this->assertSame('15', $verdict([...$against, self::seen('a', '15', 'https://four.example/x')])['value']);
-        $this->assertSame('15', $verdict($against, ['one.example'])['value']);
+        $this->assertSame('15', $verdict($against, ['https://one.example/x'])['value']);
     }
 
     #[Test]

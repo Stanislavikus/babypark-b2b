@@ -23,7 +23,7 @@ final class FieldDefinitionInternalOptionValidator
             throw FieldMappingValidationException::mappingNotFound($mapping->sync_configuration_id, $mapping->id);
         }
 
-        if ($this->optionCatalog->isBrandBinding($mapping->fieldBinding)) {
+        if ($this->optionCatalog->hasOptionsOfItsOwn($mapping->fieldBinding)) {
             if (! array_key_exists($internalOptionKey, $this->optionCatalog->optionsForMapping($mapping))) {
                 throw FieldMappingValidationException::invalidInternalOptionKey($internalOptionKey, $definition->id);
             }

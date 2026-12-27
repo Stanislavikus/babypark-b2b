@@ -783,6 +783,11 @@ Existing installations receive this same fourteen-concept subset through
 transactional and idempotent; existing binding IDs and administrator-editable settings
 are preserved. A metadata conflict fails deployment without partial field registration.
 
+Data of the Brand is available to a channel as three System Product bindings with relation storage: `brand_country`,
+`brand_website` and `brand_product_website` (ADR-111, `proposed`). They are calculated from the Brand and the category of the
+product, are edited only in the Brand, and are not offered for import. `brand_country` is where the brand comes from and is not
+`country_of_origin`.
+
 The remaining explicit gates are unchanged: `unit` requires a Product-vs-Variant owner
 decision; `meta_title` and `meta_description` were registered on 2026-12-25 (DEC-014);
 `product_highlights` requires an approved localized multi-value textual contract; and

@@ -50,7 +50,7 @@ final class ResearchAttributesCommand extends Command
         $subjects = [];
         foreach (Product::query()->whereKey(array_map(intval(...), $this->argument('ids')))->with(['brand', 'category', 'productType'])->get() as $product) {
             $subjects[] = [
-                new AttributeSubject($product->name, $product->brand?->name, $product->barcode_ean, null, $product->category?->name, (int) $product->id, $product->brand?->id),
+                new AttributeSubject($product->name, $product->brand?->name, $product->barcode_ean, null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id),
                 $product->productType,
             ];
         }
