@@ -66,14 +66,19 @@ final class ValueMatcher
      */
     public function numberIsIn(string $number, string $quote): bool
     {
+        // "1½" is 1.5.
+        $quote = (string) preg_replace_callback('/(\d*)([¼½¾])/u', static fn (array $m): string => (string) ((float) $m[1] + ['¼' => 0.25, '½' => 0.5, '¾' => 0.75][$m[2]]), $quote);
         preg_match_all('/\d+(?:[\s\x{00A0}\x{202F}.,]\d+)*/u', $quote, $found);
         $stated = [];
         foreach ($found[0] as $token) {
-            // "1 250" may be one number or two: both readings are tried.
+            // "1 250" may be one number or two, "1,800" may be 1800 or 1.8: every reading is tried.
             foreach ([$token, ...preg_split('/[\s\x{00A0}\x{202F}]+/u', $token)] as $part) {
                 $read = $this->number((string) $part);
                 if ($read !== null) {
                     $stated[] = (float) $read;
+                }
+                if (preg_match('/^\d{1,3}(?:[.,]\d{3})+$/', (string) $part) === 1) {
+                    $stated[] = (float) preg_replace('/[.,]/', '', (string) $part);
                 }
             }
         }
