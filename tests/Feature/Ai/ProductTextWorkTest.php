@@ -40,6 +40,7 @@ use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\FieldDefinitionSeeder;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -373,6 +374,12 @@ final class ProductTextWorkTest extends AiTestCase
         Livewire::test(EditProduct::class, ['record' => $this->product->id])
             ->callAction('editText', ['text' => ''], ['field' => 'meta_title', 'locale' => 'uk', 'channel' => $account->id]);
         $this->assertSame(0, ProductChannelText::query()->count());
+
+        // The source owns the common text in the main language of its product.
+        $this->product->forceFill(['onec_guid' => 'source-1'])->save();
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])
+            ->assertActionHidden(TestAction::make('editText')->arguments(['field' => 'meta_title', 'locale' => 'uk', 'channel' => '']))
+            ->assertActionVisible(TestAction::make('editText')->arguments(['field' => 'meta_title', 'locale' => 'ru', 'channel' => '']));
     }
 
     #[Test]

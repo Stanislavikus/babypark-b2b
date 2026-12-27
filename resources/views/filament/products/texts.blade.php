@@ -66,7 +66,9 @@
                                     @if ($item['accepted'] !== null)
                                         {{ ($page->undoTextAction)(['proposal' => $item['accepted']->id]) }}
                                     @endif
-                                    {{ ($page->editTextAction)($where) }}
+                                    @if (($edit = ($page->editTextAction)($where))->isVisible())
+                                        {{ $edit }}
+                                    @endif
                                 </span>
                             @endif
                         </div>
