@@ -70,4 +70,31 @@ class ConnectorDnsResolutionTest extends TestCase
         $this->assertSame([], $result['cname_chain']);
         $this->assertSame('93.184.216.34', $result['terminal']['addresses'][0]['address']);
     }
+
+    #[Test]
+    public function an_alias_answered_together_with_the_addresses_of_its_target_is_followed(): void
+    {
+        $target = [['host' => 'cdn.example', 'type' => 'A', 'ip' => '93.184.216.34']];
+        $answers = [
+            'www.shop.example.' => [...$target, ['host' => 'www.shop.example', 'type' => 'CNAME', 'target' => 'cdn.example']],
+            'cdn.example.' => $target,
+        ];
+
+        $result = ConnectorDnsResolution::resolveHostname('www.shop.example', static fn (string $name): array => $answers[$name]);
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame([['owner' => 'www.shop.example', 'target' => 'cdn.example']], $result['cname_chain']);
+        $this->assertSame(['owner' => 'cdn.example', 'addresses' => [['family' => 'ipv4', 'address' => '93.184.216.34']]], $result['terminal']);
+    }
+
+    #[Test]
+    public function an_alias_with_an_address_of_its_own_name_is_still_refused(): void
+    {
+        $result = ConnectorDnsResolution::resolveHostname('www.shop.example', static fn (): array => [
+            ['host' => 'www.shop.example', 'type' => 'CNAME', 'target' => 'cdn.example'],
+            ['host' => 'WWW.shop.example', 'type' => 'A', 'ip' => '93.184.216.34'],
+        ]);
+
+        $this->assertSame(['error', 'cname_with_address_records'], [$result['status'], $result['reason']]);
+    }
 }

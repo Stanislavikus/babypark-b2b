@@ -215,7 +215,7 @@ final class AttributeResearch
     /** @param array{url: string, role: PageRole} $page */
     private function isMaker(array $page, AttributeSubject $subject): bool
     {
-        return $page['role'] === PageRole::Same && $this->official->confirms($page['url'], $subject);
+        return $page['role']->isTheProduct() && $this->official->confirms($page['url'], $subject);
     }
 
     /** @return list<AttributeField> fields without a proven value */
