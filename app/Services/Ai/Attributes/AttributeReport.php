@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Services\Ai\Attributes;
+
+/** The result of one search for the characteristics of one product. Nothing is written anywhere. */
+final readonly class AttributeReport
+{
+    /**
+     * @param  array<string, AttributeFinding>  $findings  by the code of the field
+     * @param  list<array{url: string, kind: string, same_product: bool, note: string, read: bool}>  $pages  every page the model judged
+     * @param  list<array{round: int, confirmed: int, searches: int, pages_read: int, cost_usd: string}>  $rounds  how far each round got
+     */
+    public function __construct(
+        public AttributeSubject $subject,
+        public string $model,
+        public array $findings,
+        public array $pages,
+        public array $rounds,
+        public string $costUsd,
+        public ?string $stopped = null,
+    ) {}
+
+    /** @return array<string, int> status => number of fields */
+    public function counts(): array
+    {
+        return array_count_values(array_map(static fn (AttributeFinding $finding): string => $finding->status, $this->findings));
+    }
+
+    /**
+     * How many fields each rule of confirmation would confirm on what this search collected, without a new search.
+     *
+     * @return array<string, int> rule => confirmed fields
+     */
+    public function confirmedByPolicy(): array
+    {
+        $confirmed = [];
+        foreach ($this->findings as $finding) {
+            foreach ($finding->policies as $policy => $verdict) {
+                $confirmed[$policy] = ($confirmed[$policy] ?? 0) + (int) ($verdict['status'] === AttributeFinding::CONFIRMED);
+            }
+        }
+
+        return $confirmed;
+    }
+
+    /** @return array<string, mixed> */
+    public function toArray(): array
+    {
+        return [
+            'product' => $this->subject->toPrompt(),
+            'model' => $this->model,
+            'cost_usd' => $this->costUsd,
+            'stopped' => $this->stopped,
+            'counts' => $this->counts(),
+            'confirmed_by_policy' => $this->confirmedByPolicy(),
+            'rounds' => $this->rounds,
+            'pages' => $this->pages,
+            'fields' => array_map(static fn (AttributeFinding $finding): array => (array) $finding, array_values($this->findings)),
+        ];
+    }
+}

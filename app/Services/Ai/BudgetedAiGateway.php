@@ -33,7 +33,12 @@ final class BudgetedAiGateway implements AiGateway
             throw $this->failed($entry, $startedAt, $failure);
         }
 
-        $cost = AiCost::of($pricedModel, $response['input_tokens'], $response['output_tokens']);
+        $searches = (int) ($response['web_searches'] ?? 0);
+        $cost = bcadd(
+            AiCost::of($pricedModel, $response['input_tokens'], $response['output_tokens']),
+            (string) AiCost::ofWebSearches($connection->driver, $searches),
+            6,
+        );
         $valid = $response['data'] !== null;
 
         $this->close($entry, $startedAt, [
@@ -56,6 +61,8 @@ final class BudgetedAiGateway implements AiGateway
             $response['output_tokens'],
             $cost,
             (string) $entry->id,
+            $searches,
+            $response['pages'] ?? [],
         );
     }
 
