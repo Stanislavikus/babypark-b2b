@@ -395,7 +395,7 @@ answer with a check against robots are not opened by force: they stay unread.
 
 ### Which value is taken without a person [Proposed, 2026-12-27]
 
-A proposal (ADR-115), not built. **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
+A proposal (ADR-114), not built. **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
 
 | Values found | Characteristics | Checked by hand | Wrong |
 |---|---|---|---|
@@ -409,7 +409,8 @@ A proposal (ADR-115), not built. **Measured** on the same 30 products (591 chara
 - Two sites alone are not safer: shops repeat a simplified value ("ISOFIX" without the support leg) and each other's errors.
 - Searching the 40 disputed values again (81 searches) corrected one value and broke two where shops outvoted the manufacturer,
   so the second model must be told which site is the confirmed one, and a further search is no cure by itself.
-- An accessory page that says "does not fit" was never read as "fits" (12 planted pages, three readings each).
+- Planted pages that say "does not fit", name another version or speak of another accessory were never read as "fits" (10 pages,
+  three readings each).
 
 The rule was found on the products it is measured on. It is tried on new ones before it is used.
 
