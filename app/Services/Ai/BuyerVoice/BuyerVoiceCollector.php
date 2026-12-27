@@ -34,8 +34,8 @@ final class BuyerVoiceCollector
 {
     public const TASK = 'buyer_voice';
 
-    /** Paid by ten. Twenty show the same picture as fifty. */
-    public const REVIEWS = 20;
+    /** Paid by ten. In stored data the first twenty of fifty missed up to a half of the shops. */
+    public const REVIEWS = 50;
 
     /** Newest products looked through for models. */
     private const NEWEST = 500;

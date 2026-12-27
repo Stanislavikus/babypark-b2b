@@ -89,7 +89,7 @@ final class BuyerVoiceTest extends AiTestCase
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), 'products/task_post')
             && $request[0]['keyword'] === 'Makita DHP 486' && $request[0]['location_code'] === 2804 && $request[0]['language_code'] === 'uk');
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post')
-            && $request[0]['gid'] === 'g-2' && $request[0]['depth'] === 20);
+            && $request[0]['gid'] === 'g-2' && $request[0]['depth'] === 50);
         $this->assertSame(
             ['shopping_reviews' => '0.001500', 'shopping_search' => '0.001000'],
             AiUsageEntry::withoutWorkspaceScope()->orderBy('model_id')->pluck('cost_usd', 'model_id')->map(strval(...))->all(),
@@ -400,6 +400,52 @@ final class BuyerVoiceTest extends AiTestCase
         $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
         $this->assertTrue($insight->themes[0]['is_safety'], 'The check is enough, also when the first reading saw nothing.');
         $this->assertFalse($insight->isFitForBuyers());
+    }
+
+    #[Test]
+    public function a_question_keeps_the_health_mark_of_its_reviews(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [
+            self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?'),
+            ['is_safety' => true] + self::theme(false, [4, 5], 'Нагрівається', 'До якої температури нагрівається?'),
+        ]], ['items' => [
+            self::item('Який момент?', [], 'Момент'),
+            // The model that writes the question sees no danger in any of them.
+            ['numbers' => [1, 2]] + self::item('Яка температура?', [], 'Температура'),
+            ['numbers' => [9]] + self::item('Звідки це питання?', [], 'Щось'),
+        ]]);
+        $this->work([$product]);
+
+        $this->assertSame([false, true, true], array_column(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->items, 'is_safety'));
+    }
+
+    #[Test]
+    public function a_long_list_is_compared_in_portions(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 30], 'Потужний', '')]];
+        $this->fakeWork($analysis, ['items' => []], self::reviews(40));
+        $this->work([$product]);
+
+        $this->assertSame([0, 1, 29], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews'], 'A long list is compared in portions.');
+        $this->assertSame(3, $this->modelCalls(), 'One reading and two portions.');
+    }
+
+    #[Test]
+    public function a_result_that_leaves_out_a_review_is_not_accepted(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', '')]], ['items' => []], skipped: [7]);
+        $this->work([$product]);
+
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $this->assertNull($insight->themes);
+        $this->assertSame(AiFailure::InvalidOutput, $insight->failure);
+        $this->assertSame(3, $this->modelCalls(), 'The missing review was asked about once more.');
     }
 
     #[Test]
@@ -741,7 +787,7 @@ final class BuyerVoiceTest extends AiTestCase
     /** @return array<string, mixed> */
     private static function item(string $question, array $facts, string $missing = ''): array
     {
-        return ['question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'is_safety' => false];
+        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'is_safety' => false];
     }
 
     /**
@@ -749,8 +795,9 @@ final class BuyerVoiceTest extends AiTestCase
      * @param  array<string, mixed>  $answers
      * @param  list<array<string, mixed>>|null  $reviews
      * @param  list<int>|null  $confirmed  numbers of reviews the check finds sufficient, null for all
+     * @param  list<int>  $skipped  numbers of reviews the check never answers for
      */
-    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0): void
+    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0, array $skipped = []): void
     {
         $says = [];
         foreach ($analysis['themes'] as $place => $theme) {
@@ -761,7 +808,7 @@ final class BuyerVoiceTest extends AiTestCase
             }
         }
         $checked = [
-            'reviews' => array_map(static fn (int $number, array $said): array => ['number' => $number, 'says' => $said], array_keys($says), $says),
+            'reviews' => array_map(static fn (int $number): array => ['number' => $number, 'says' => $says[$number] ?? []], array_values(array_diff(range(1, 60), $skipped))),
             'items' => array_map(static fn (array $theme, int $place): array => [
                 'number' => $place + 1,
                 'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],

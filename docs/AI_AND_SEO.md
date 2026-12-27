@@ -203,7 +203,7 @@ goes into two fields of the product.
   hint only, `VoiceMarket`), else none. There is no rule for a brand or a shop.
 - **The right model.** By name the title must hold the brand and the whole model as separate words; by barcode the brand is
   enough. A title of a part for the model is refused. When nothing matches, the state is "not found", never the nearest product.
-- **20 reviews** are bought, by the number of the product (`gid`), once for a workspace.
+- **Up to 50 reviews** are bought (20 until 2026-12-27: in stock data they missed shops and complaints), by the number of the product (`gid`), once for a workspace.
 - **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the shop is saved, names of reviewers are not.
 
 **Analysis** (`BuyerVoiceAnalyst`)
@@ -214,7 +214,8 @@ goes into two fields of the product.
   or a shop, and about used or refurbished items, are not counted.
 - **Counting**, a second request that goes review by review and compares each with every statement. A model asked for all reviews of
   a statement at once named other ones every time (since 2026-12-27). A review counts only with its own words; the code drops words
-  that do not stand in it. The same request writes the texts of all languages from one statement, as opinions of buyers and not as
+  that do not stand in it. Reviews go in portions of 25; one that is missing in the answer is asked about again, and a result with a gap
+  is refused. The same request writes the texts of all languages from one statement, as opinions of buyers and not as
   properties of the product. The words stay under each statement on the card, so a person can check it at a glance.
 - **Answers**, one request per product: the model only chooses characteristics that answer a question. The platform writes the
   answer itself: name, value and nothing else, in the languages the shop has filled. So a wrong number, unit or a lost «not»
@@ -228,7 +229,8 @@ goes into two fields of the product.
 - **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
   least 3. For staff only (`BuyerVoiceDoubt`): 80 percent or more come from one shop and have the highest rating; 20 percent or more
   are about used goods; the title found names a generation, version or year that our model does not. A statement about health or
-  safety never counts as fit by itself: a person confirms it.
+  safety never counts as fit by itself: a person confirms it. The mark goes from a statement to its question and is never taken off
+  by a later request.
 
 **Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
 ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a
