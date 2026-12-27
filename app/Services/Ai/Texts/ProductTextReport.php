@@ -74,7 +74,8 @@ final readonly class ProductTextReport
             $languages, $channels, $rules->for($workspace, [$product])[$product->id], $texts,
             $view === null ? [] : array_values($writer->facts($workspace, $view)),
             ProductTextRun::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNull('finished_at')
-                ->get(['pending_ids'])->contains(static fn (ProductTextRun $run): bool => in_array((int) $product->id, $run->pending_ids, true)),
+                ->get(['pending_ids', 'current_product_id'])
+                ->contains(static fn (ProductTextRun $run): bool => in_array((int) $product->id, [...$run->pending_ids, $run->current_product_id], true)),
         );
     }
 

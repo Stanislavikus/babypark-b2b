@@ -10,6 +10,7 @@ use App\Models\ProductChannelText;
 use App\Services\Localization\Exceptions\LocalizedValueException;
 use App\Support\Fields\FieldLimits;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Texts of a product written for one channel. They are laid over the common texts when the product is checked for that
@@ -64,11 +65,12 @@ final class ChannelTexts
         }
 
         $key = ['workspace_id' => $workspaceId, 'product_id' => $product->getKey(), 'connector_account_id' => $connectorAccountId, 'field' => $field, 'locale' => $locale];
-        if (trim($text) === '') {
-            ProductChannelText::withoutWorkspaceScope()->where($key)->delete();
-
-            return;
-        }
-        ProductChannelText::withoutWorkspaceScope()->updateOrCreate($key, ['text' => $text, 'origin' => $origin, 'confirmed_by_user_id' => $actorId]);
+        DB::transaction(static function () use ($workspaceId, $product, $key, $text, $origin, $actorId): void {
+            // The same lock as for common texts, so a decision about a proposal never writes over a newer text of a person.
+            Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->whereKey($product->getKey())->lockForUpdate()->firstOrFail(['id']);
+            trim($text) === ''
+                ? ProductChannelText::withoutWorkspaceScope()->where($key)->delete()
+                : ProductChannelText::withoutWorkspaceScope()->updateOrCreate($key, ['text' => $text, 'origin' => $origin, 'confirmed_by_user_id' => $actorId]);
+        }, 3);
     }
 }

@@ -28,6 +28,7 @@ use App\Models\ProductTextRun;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Ai\Texts\ProductTextReport;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
 use App\Services\Ai\Texts\TextSettings;
@@ -189,8 +190,17 @@ final class ProductTextWorkTest extends AiTestCase
     {
         $this->aiModel();
         $this->answer(['meta_description' => 'Витримує 80 кг.']);
+        $writing = false;
+        Http::globalRequestMiddleware(function ($request) use (&$writing) {
+            // The card waits for the text also while the model is thinking.
+            $writing = ProductTextReport::of($this->workspace, $this->product)->isWriting;
+
+            return $request;
+        });
         $run = $this->write($this->launch());
 
+        $this->assertTrue($writing);
+        $this->assertFalse(ProductTextReport::of($this->workspace, $this->product)->isWriting);
         $this->assertNotNull($run->finished_at);
         $this->assertGreaterThan(0, (float) $run->cost_usd);
         $this->assertNull($this->product->refresh()->meta_title);

@@ -107,7 +107,7 @@ final class TextWork
             }
             $ids = $locked->pending_ids;
             $id = array_shift($ids);
-            $locked->update($id === null ? ['finished_at' => now()] : ['pending_ids' => $ids]);
+            $locked->update($id === null ? ['finished_at' => now(), 'current_product_id' => null] : ['pending_ids' => $ids, 'current_product_id' => $id]);
 
             return $id;
         });

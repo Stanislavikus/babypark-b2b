@@ -45,6 +45,7 @@ return new class extends Migration
             $table->foreignUuid('connector_account_id')->nullable()->constrained('connector_accounts')->cascadeOnDelete();
             $table->json('choice');
             $table->json('pending_ids');
+            $table->unsignedBigInteger('current_product_id')->nullable();
             $table->unsignedInteger('products');
             $table->decimal('cost_usd', 12, 6)->default(0);
             $table->string('failure', 64)->nullable();
