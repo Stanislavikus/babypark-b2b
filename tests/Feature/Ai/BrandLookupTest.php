@@ -163,6 +163,29 @@ final class BrandLookupTest extends AiTestCase
     }
 
     #[Test]
+    public function different_sections_of_one_site_are_no_agreement(): void
+    {
+        $brand = $this->brandNamed('Holm');
+        $this->web['https://holm-group.com/garden'] = $this->web['https://holm-group.com/kitchen'] = [200, '<title>Holm</title>'];
+        $this->lookUp(self::answer('holm-group.com/garden', 'DK'), self::answer('holm-group.com/kitchen', 'DK'), $brand);
+        $this->assertSame(BrandLookupState::Doubtful, $this->found($brand)->state);
+    }
+
+    #[Test]
+    public function a_site_refused_in_the_table_of_addresses_is_not_accepted_any_more(): void
+    {
+        $this->lookUp(self::answer('nordotools.com', 'SE'), self::answer('nordotools.com', 'SE'));
+        $source = BrandSource::query()->where('host', 'nordotools.com')->sole();
+        $page = Livewire::actingAs($this->actor)->test(EditBrand::class, ['record' => $this->brand->id]);
+        app(BrandSourceRegistry::class)->decide($this->actor, $this->workspace, $source, BrandSourceState::Rejected);
+        $page->dispatch('brand-lookup-changed')->assertSet('data.website_url', null)->assertSet('data.country_code', 'SE');
+        app(BrandLookupService::class)->acceptCertain($this->actor, $this->workspace);
+
+        $this->assertSame(['SE', null], [$this->brand->refresh()->country_code, $this->brand->website_url]);
+        $this->assertFalse($this->confirms('https://nordotools.com/x'));
+    }
+
+    #[Test]
     public function a_site_that_does_not_open_or_does_not_name_the_brand_gives_no_logo_and_no_source(): void
     {
         $this->web['https://other.com'] = [200, '<title>Other company</title><a href="/"><img src="/logo.png"></a>'];

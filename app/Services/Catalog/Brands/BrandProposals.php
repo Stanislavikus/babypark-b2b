@@ -25,9 +25,19 @@ final class BrandProposals
 
         return array_filter(
             ['country_code' => $lookup->country_code, 'website_url' => $lookup->website_url],
-            static fn (?string $value, string $field): bool => filled($value) && blank($brand->{$field}) && ! $lookup->hasRefused($field, $value),
+            static fn (?string $value, string $field): bool => filled($value) && blank($brand->{$field}) && ! $lookup->hasRefused($field, $value)
+                && ($field !== 'website_url' || ! self::isRejectedSource($brand, $value)),
             ARRAY_FILTER_USE_BOTH,
         );
+    }
+
+    /** The same address was refused in the table of official addresses. */
+    private static function isRejectedSource(Brand $brand, string $url): bool
+    {
+        $address = BrandAddress::parse($url);
+
+        return $address !== null && BrandSource::withoutWorkspaceScope()->where('workspace_id', $brand->workspace_id)->where('brand_id', $brand->id)
+            ->where('host', $address->host)->where('path', $address->path)->where('state', BrandSourceState::Rejected)->exists();
     }
 
     /** @return list<array{id: string, url: ?string, svg: ?string, preview: string, format: string, width: int, height: int, host: string}> */

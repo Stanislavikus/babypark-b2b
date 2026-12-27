@@ -51,7 +51,14 @@ class EditBrand extends EditRecord
     public function showFound(): void
     {
         $this->record->refresh();
-        foreach (BrandProposals::values($this->record, BrandProposals::of($this->record)) as $field => $value) {
+        $open = BrandProposals::values($this->record, BrandProposals::of($this->record));
+        foreach (array_diff_key($this->proposed, $open) as $field => $value) {
+            if (($this->data[$field] ?? null) === $value) {
+                $this->data[$field] = $this->record->{$field};
+            }
+            unset($this->proposed[$field]);
+        }
+        foreach ($open as $field => $value) {
             // What a person has typed in the meantime stays.
             if (! isset($this->proposed[$field]) && blank($this->data[$field] ?? null)) {
                 $this->data[$field] = $value;

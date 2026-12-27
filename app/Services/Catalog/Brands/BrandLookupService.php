@@ -298,7 +298,8 @@ final class BrandLookupService
         if ($found === []) {
             return ['site' => null, 'url' => null, 'is_agreed' => false];
         }
-        $isAgreed = count($found) === self::MODELS && $found[0]['site']->address->host === $found[1]['site']->address->host;
+        $isAgreed = count($found) === self::MODELS && $found[0]['site']->address->host === $found[1]['site']->address->host
+            && $found[0]['section'] === $found[1]['section'];
         // The one that names the brand goes first.
         usort($found, static fn (array $a, array $b): int => $b['site']->names($name) <=> $a['site']->names($name));
         ['site' => $site, 'section' => $section] = $found[0];
