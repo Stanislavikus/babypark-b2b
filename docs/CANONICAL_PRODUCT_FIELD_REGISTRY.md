@@ -784,7 +784,7 @@ transactional and idempotent; existing binding IDs and administrator-editable se
 are preserved. A metadata conflict fails deployment without partial field registration.
 
 Data of the Brand is available to a channel as three System Product bindings with relation storage: `brand_country`,
-`brand_website` and `brand_product_website` (ADR-111, `proposed`). They are calculated from the Brand and the category of the
+`brand_website` and `brand_product_website` (ADR-118, `proposed`). They are calculated from the Brand and the category of the
 product, are edited only in the Brand, and are not offered for import. `brand_country` is where the brand comes from and is not
 `country_of_origin`.
 
