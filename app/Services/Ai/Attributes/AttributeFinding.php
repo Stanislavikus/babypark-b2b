@@ -18,7 +18,7 @@ final readonly class AttributeFinding
 
     /**
      * @param  ?string  $value  as the field keeps it: the code of an option or a plain number
-     * @param  list<array{value: string, shown: string, sites: list<string>, maker: bool, sources: list<array{url: string, quote: string, proof: string}>}>  $candidates  best first; only sources with the proof `verified` gave a site
+     * @param  list<array{value: string, shown: string, sites: list<string>, maker: bool, extract: bool, sources: list<array{url: string, quote: string, proof: string, maker: bool}>}>  $candidates  best first; only sources with the proof `verified` gave a site
      * @param  list<array{value: string, url: string, quote: string, reason: string}>  $unusable  stated by a page, but the field cannot keep it
      * @param  array<string, array{status: string, value: ?string}>  $policies  the same observations under each rule of confirmation
      */
@@ -29,7 +29,16 @@ final readonly class AttributeFinding
         public array $candidates = [],
         public array $unusable = [],
         public array $policies = [],
+        /** What the second model takes for proven among the candidates. */
+        public ?string $chosen = null,
+        public EvidenceLevel $level = EvidenceLevel::None,
     ) {}
+
+    /** The chosen value as a person reads it. */
+    public function shown(): ?string
+    {
+        return $this->chosen === null ? null : array_column($this->candidates, 'shown', 'value')[$this->chosen] ?? null;
+    }
 
     public function isConfirmed(): bool
     {

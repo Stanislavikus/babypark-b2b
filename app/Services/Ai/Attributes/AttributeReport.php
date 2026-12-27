@@ -7,8 +7,8 @@ final readonly class AttributeReport
 {
     /**
      * @param  array<string, AttributeFinding>  $findings  by the code of the field
-     * @param  list<array{url: string, name: string, role: PageRole, note: string, read: bool}>  $pages  every page the model judged
-     * @param  list<array{round: int, confirmed: int, searches: int, pages_read: int, cost_usd: string}>  $rounds  how far each round got
+     * @param  list<array{url: string, name: string, role: PageRole, read: bool}>  $pages  every page the model judged
+     * @param  list<array{round: int, searches: int, pages_opened: int, answered: int}>  $rounds  how far each round got
      */
     public function __construct(
         public AttributeSubject $subject,
@@ -24,6 +24,12 @@ final readonly class AttributeReport
     public function counts(): array
     {
         return array_count_values(array_map(static fn (AttributeFinding $finding): string => $finding->status, $this->findings));
+    }
+
+    /** @return array<string, int> level of proof => number of fields */
+    public function levels(): array
+    {
+        return array_count_values(array_map(static fn (AttributeFinding $finding): string => $finding->level->value, $this->findings));
     }
 
     /**
@@ -52,6 +58,7 @@ final readonly class AttributeReport
             'cost_usd' => $this->costUsd,
             'stopped' => $this->stopped,
             'counts' => $this->counts(),
+            'levels' => $this->levels(),
             'confirmed_by_policy' => $this->confirmedByPolicy(),
             'rounds' => $this->rounds,
             'pages' => $this->pages,

@@ -22,7 +22,19 @@ final class AttributeConsensus
 
     public const string THREE = 'three';
 
+    /** The choice of the second model when nobody disputes it, also from one site (ADR-114, compared, not in force). */
+    public const string UNDISPUTED = 'undisputed';
+
+    /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
+    public const string CHOSEN_AND_TWO = 'chosen_and_two';
+
     public const string VERIFIED = 'verified';
+
+    /** The words stand in the extract of a search result; the page itself was not read. */
+    public const string EXTRACT = 'extract';
+
+    /** Part of the triples of words of a quote that must stand on the page: a model may drop a word of a long line. */
+    private const float SAME_WORDS = 0.8;
 
     private static ?Rules $suffixes = null;
 
@@ -33,9 +45,10 @@ final class AttributeConsensus
      * @param  list<array{field: string, value: string, url: string, quote: string}>  $observations
      * @param  array<string, string>  $pages  address => text of the pages the model read, to check the quotes
      * @param  list<string>  $makers  sites of the manufacturer of this product
+     * @param  array<string, string>  $extracts  address => extract of the search for pages that were not read
      * @return array<string, AttributeFinding> by the code of the field, in the order of the fields
      */
-    public function decide(array $fields, array $observations, array $pages = [], array $makers = []): array
+    public function decide(array $fields, array $observations, array $pages = [], array $makers = [], array $extracts = []): array
     {
         $findings = [];
 
@@ -55,13 +68,15 @@ final class AttributeConsensus
 
                     continue;
                 }
-                $proof = $this->proof($field, $value, $observation, $pages);
-                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'sources' => []];
-                $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'proof' => $proof];
+                $proof = $this->proof($field, $value, $observation, $pages, $extracts);
+                $isMaker = in_array(self::site($observation['url']), $makers, true);
+                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'extract' => false, 'sources' => []];
+                $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'proof' => $proof, 'maker' => $isMaker];
                 if ($proof === self::VERIFIED) {
                     $candidates[$value]['sites'] = array_values(array_unique([...$candidates[$value]['sites'], self::site($observation['url'])]));
-                    $candidates[$value]['maker'] = $candidates[$value]['maker'] || in_array(self::site($observation['url']), $makers, true);
+                    $candidates[$value]['maker'] = $candidates[$value]['maker'] || $isMaker;
                 }
+                $candidates[$value]['extract'] = $candidates[$value]['extract'] || $proof === self::EXTRACT;
             }
 
             $candidates = array_values($candidates);
@@ -83,6 +98,76 @@ final class AttributeConsensus
         }
 
         return $findings;
+    }
+
+    /**
+     * Adds the choice of the second model with its level, and what the compared rules would take of it.
+     *
+     * @param  list<AttributeField>  $fields
+     * @param  array<string, AttributeFinding>  $findings
+     * @param  array<string, string>  $chosen  code of the field => value
+     * @return array<string, AttributeFinding>
+     */
+    public function withChoice(array $fields, array $findings, array $chosen): array
+    {
+        foreach ($fields as $field) {
+            $finding = $findings[$field->code];
+            $value = $chosen[$field->code] ?? null;
+            $level = $this->level($field, $finding->candidates, $value);
+            $taken = static fn (EvidenceLevel ...$levels): array => in_array($level, $levels, true)
+                ? ['status' => AttributeFinding::CONFIRMED, 'value' => $value]
+                : ['status' => $finding->status === AttributeFinding::CONFIRMED ? AttributeFinding::CONFLICT : $finding->status, 'value' => null];
+
+            $findings[$field->code] = new AttributeFinding(
+                $finding->field, $finding->status, $finding->value, $finding->candidates, $finding->unusable,
+                [
+                    ...$finding->policies,
+                    self::UNDISPUTED => $taken(EvidenceLevel::Manufacturer, EvidenceLevel::TwoSites, EvidenceLevel::OneSite),
+                    self::CHOSEN_AND_TWO => $taken(EvidenceLevel::Manufacturer, EvidenceLevel::TwoSites),
+                ],
+                $value, $level,
+            );
+        }
+
+        return $findings;
+    }
+
+    /** @param list<array{value: string, sites: list<string>, maker: bool, extract: bool}> $candidates */
+    private function level(AttributeField $field, array $candidates, ?string $value): EvidenceLevel
+    {
+        $own = array_find($candidates, static fn (array $candidate): bool => $value !== null && (string) $candidate['value'] === $value);
+        if ($own === null) {
+            return EvidenceLevel::None;
+        }
+        $against = $this->against($field, $candidates, $own);
+
+        return match (true) {
+            $own['maker'] && $against < 2 => EvidenceLevel::Manufacturer,
+            ! $own['maker'] && count($own['sites']) >= 2 => EvidenceLevel::TwoSites,
+            $against > 0 => EvidenceLevel::Disputed,
+            $own['sites'] !== [] => EvidenceLevel::OneSite,
+            default => EvidenceLevel::Extract,
+        };
+    }
+
+    /** @param list<array{value: string, sites: list<string>}> $candidates */
+    public function isDisputed(AttributeField $field, array $candidates, string $value): bool
+    {
+        return $this->against($field, $candidates, array_column($candidates, null, 'value')[$value]) > 0;
+    }
+
+    /**
+     * The most sites that state one other value which cannot be the same said differently.
+     *
+     * @param  list<array{value: string, sites: list<string>}>  $candidates
+     * @param  array{value: string, sites: list<string>}  $own
+     */
+    private function against(AttributeField $field, array $candidates, array $own): int
+    {
+        return max(0, ...array_map(
+            fn (array $candidate): int => $this->matcher->agree($field, (string) $candidate['value'], (string) $own['value']) ? 0 : count(array_diff($candidate['sites'], $own['sites'])),
+            $candidates,
+        ));
     }
 
     /**
@@ -136,18 +221,37 @@ final class AttributeConsensus
      *
      * @param  array{url: string, quote: string}  $observation
      * @param  array<string, string>  $pages
+     * @param  array<string, string>  $extracts
      */
-    private function proof(AttributeField $field, string $value, array $observation, array $pages): string
+    private function proof(AttributeField $field, string $value, array $observation, array $pages, array $extracts): string
     {
-        $text = $pages[$observation['url']] ?? '';
-        $quote = ValueMatcher::plain($observation['quote']);
+        $text = $pages[$observation['url']] ?? $extracts[$observation['url']] ?? '';
+        $quote = ValueMatcher::words($observation['quote']);
 
         return match (true) {
             $text === '' => 'page_not_read',
             $quote === '' => 'no_quote',
-            ! str_contains(ValueMatcher::plain($text), $quote) => 'quote_not_on_page',
-            $field->isNumber() && $field->options === [] && ! $this->matcher->numberIsIn($value, $observation['quote']) => 'value_not_in_quote',
-            default => self::VERIFIED,
+            ! self::stands($quote, $text) => 'quote_not_on_page',
+            // Zero is mostly said in words («from birth»): whether they mean it is a question for the second model.
+            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($value, $observation['quote']) => 'value_not_in_quote',
+            default => isset($pages[$observation['url']]) ? self::VERIFIED : self::EXTRACT,
         };
+    }
+
+    /** @param string $quote only its words */
+    private static function stands(string $quote, string $text): bool
+    {
+        $text = ' '.ValueMatcher::words($text).' ';
+        if (str_contains($text, " {$quote} ")) {
+            return true;
+        }
+        $words = explode(' ', $quote);
+        $triples = max(0, count($words) - 2);
+        $found = 0;
+        for ($first = 0; $first < $triples; $first++) {
+            $found += (int) str_contains($text, ' '.implode(' ', array_slice($words, $first, 3)).' ');
+        }
+
+        return $triples > 1 && $found >= self::SAME_WORDS * $triples;
     }
 }

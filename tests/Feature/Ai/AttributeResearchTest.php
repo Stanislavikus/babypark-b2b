@@ -9,8 +9,11 @@ use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
+use App\Models\AiConnection;
+use App\Models\AiModel;
 use App\Models\AiUsageEntry;
 use App\Models\AttributeGroup;
+use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
@@ -23,9 +26,15 @@ use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
+use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\AttributeSubject;
+use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\OfficialPages;
+use App\Services\Ai\Attributes\PageReader;
+use App\Support\Connectors\Transport\ConnectorHttpResult;
+use App\Support\Connectors\Transport\ConnectorHttpTransport;
+use App\Support\Connectors\Transport\ConnectorOutboundRequest;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
@@ -37,17 +46,10 @@ final class AttributeResearchTest extends AiTestCase
 
     private const string SHOP = 'https://shop.example/mouse-m185';
 
-    private const string OTHER = 'https://other.example/p/1';
+    private const string SEARCH = 'https://google.serper.dev/*';
 
-    /** @return list<AttributeField> */
-    private function fields(): array
-    {
-        return [
-            new AttributeField('weight', 'Вага, г', 'decimal', true),
-            new AttributeField('connection', 'Підключення', 'select', true, ['1' => 'Wireless ', '2' => 'Wired']),
-            new AttributeField('country', 'Країна виробництва', 'select', false, ['cn' => 'China', 'pl' => 'Poland']),
-        ];
-    }
+    /** @var list<string> addresses that were opened */
+    private array $visited = [];
 
     /**
      * An answer of the provider in which the model searched and read pages by itself.
@@ -77,16 +79,76 @@ final class AttributeResearchTest extends AiTestCase
         return [...$this->anthropicAnswer(input: 20_000, output: 1_000), 'content' => $content];
     }
 
-    /** @return array{url: string, name: string, role: string, note: string} */
-    private static function page(string $url, string $role = 'same', string $name = ''): array
+    /**
+     * An internet of these pages, and models that answer by the task they are given.
+     *
+     * @param  array<string, string|int>  $pages  address => text of the page, or the status it refuses with
+     * @param  array<string, array{string, string}>  $roles  address => role and name; without it the page is the product itself
+     * @param  array<string, list<array{string, string, string, string}>>  $stated  address => field, value, quote, laboratory
+     * @param  array<string, array<string, string>>  $passports  code of the field => what differs from an ordinary field
+     * @param  array<string, int>  $choices  code of the field => number of the offered value, the first one without it
+     * @param  array<string, list<string>>  $results  part of the query => addresses found; the rest finds nothing
+     */
+    private function internet(array $pages, array $roles = [], array $stated = [], array $passports = [], array $choices = [], array $results = []): AiModel
     {
-        return ['url' => $url, 'name' => $name, 'role' => $role, 'note' => ''];
+        $this->budget('10');
+        $connection = AiConnection::query()->create(['driver' => 'serper', 'label' => 'Search', 'credentials' => ['api_key' => 'k'], 'is_enabled' => true]);
+        $this->assertTrue($connection->exists);
+        $this->app->instance(ConnectorHttpTransport::class, new class($pages, $this->visited) implements ConnectorHttpTransport
+        {
+            public function __construct(private array $pages, private array &$visited) {}
+
+            public function send(ConnectorOutboundRequest $request): ConnectorHttpResult
+            {
+                $url = (string) $request->request->getUri();
+                $this->visited[] = $url;
+                $page = $this->pages[$url] ?? 404;
+
+                return new ConnectorHttpResult(is_int($page) ? $page : 200, ['Content-Type' => ['text/html; charset=utf-8']],
+                    is_int($page) ? '' : '<html><head><title>'.$page.'</title></head><body><p>'.$page.'</p><p>'.str_repeat('Good things for the desk of every office worker. ', 10).'</p></body></html>');
+            }
+        });
+        $results = $results === [] ? ['Миша' => array_keys($pages)] : $results;
+
+        Http::fake([
+            self::SEARCH => static function (Request $request) use ($results, $pages) {
+                $urls = array_merge(...array_values(array_filter($results, static fn (string $part): bool => str_contains((string) $request['q'], $part), ARRAY_FILTER_USE_KEY)), ...[[]]);
+
+                return Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url, 'title' => 'Logi M185', 'snippet' => is_int($pages[$url]) ? 'Weight: 75.2 g' : 'Mouse'], $urls)]);
+            },
+            self::ANTHROPIC => function (Request $request) use ($roles, $stated, $passports, $choices) {
+                $prompt = self::prompt($request);
+                $answer = match (true) {
+                    isset($prompt['language']) => ['fields' => array_map(static fn (array $field): array => [
+                        'field' => $field['field'], 'from' => 'product', 'meaning' => 'The '.$field['field'], 'words' => 'слово '.$field['field'], 'english' => $field['field'], 'where' => '', ...$passports[$field['field']] ?? [],
+                    ], $prompt['fields'])],
+                    isset($prompt['wanted']['name'], $prompt['pages']) => ['model' => 'M185', 'pages' => array_map(static fn (array $page): array => [
+                        'page' => $page['page'], 'role' => $roles[$page['url']][0] ?? 'same', 'name' => $roles[$page['url']][1] ?? 'Logi M185',
+                    ], $prompt['pages'])],
+                    isset($prompt['items']) => ['decisions' => array_map(static fn (array $item): array => ['field' => $item['field'], 'choice' => $choices[$item['field']] ?? 0], $prompt['items'])],
+                    default => ['values' => array_merge(...array_map(static fn (array $page): array => array_map(
+                        static fn (array $seen): array => ['field' => $seen[0], 'value' => $seen[1], 'page' => $page['page'], 'quote' => $seen[2], 'laboratory' => $seen[3] ?? ''],
+                        array_values(array_filter($stated[$page['url']] ?? [], static fn (array $seen): bool => in_array($seen[0], array_column($prompt['fields'], 'field'), true))),
+                    ), $prompt['pages']))],
+                };
+
+                return Http::response($this->anthropicAnswer(json_encode($answer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+            },
+        ]);
+
+        return $this->aiModel();
     }
 
-    /** @return array{field: string, value: string, url: string, quote: string, laboratory: string} */
-    private static function seen(string $field, string $value, string $url, string $quote, string $laboratory = ''): array
+    /** @return array<string, mixed> */
+    private static function prompt(Request $request): array
     {
-        return ['field' => $field, 'value' => $value, 'url' => $url, 'quote' => $quote, 'laboratory' => $laboratory];
+        return json_decode($request['messages'][0]['content'][0]['text'] ?? $request['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** @param list<AttributeField> $fields */
+    private function research(array $fields, AiModel $model): AttributeReport
+    {
+        return app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi', '5099206027299'), $fields, $model, $model);
     }
 
     private function webCall(int $searches = 3, int $fetches = 2, string $driver = 'anthropic'): AiCall
@@ -175,126 +237,111 @@ final class AttributeResearchTest extends AiTestCase
     }
 
     #[Test]
-    public function a_value_is_confirmed_by_two_sites_and_the_rest_is_searched_again(): void
+    public function a_value_is_shown_with_its_sources_and_what_is_missing_is_searched_again(): void
     {
-        $this->budget('10');
-        $model = $this->aiModel();
-        Http::fakeSequence(self::ANTHROPIC)
-            ->push($this->webAnswer(2, [self::MAKER => 'Weight: 75.2 g. Wireless.', self::SHOP => 'Вага 75,2 г'], [
-                'pages' => [self::page(self::MAKER), self::page(self::SHOP), self::page(self::OTHER, 'version')],
-                'observations' => [
-                    self::seen('weight', '75.2', self::MAKER, 'Weight: 75.2 g'),
-                    self::seen('weight', '75,2', self::SHOP, 'Вага 75,2 г'),
-                    self::seen('connection', 'wireless', self::MAKER, 'Wireless'),
-                    // Another model of the same mouse: the model itself said so, the value must not count.
-                    self::seen('weight', '71.8', self::OTHER, '71.8 g'),
-                    self::seen('country', 'Китай', self::SHOP, 'made up, not on the page'),
-                ],
-            ]))
-            ->push($this->webAnswer(1, ['https://third.example/m185' => 'Бездротова миша'], [
-                'pages' => [self::page('https://third.example/m185')],
-                'observations' => [self::seen('connection', 'Wireless', 'https://third.example/m185', 'Бездротова')],
-            ]))
-            ->push($this->webAnswer(1, [], ['pages' => [], 'observations' => []]));
+        $third = 'https://third.example/m185';
+        $model = $this->internet(
+            [self::MAKER => 'Logi M185. Weight: 75.2 g. Wireless.', self::SHOP => 'Миша Logi M185. Вага 75,2 г', $third => 'Logi M185. Made in China'],
+            stated: [
+                self::MAKER => [['weight', '75.2', 'Weight: 75.2 g'], ['connection', 'wireless', 'Wireless']],
+                self::SHOP => [['weight', '75,2', 'Вага 75,2 г'], ['country', 'Польща', 'made up, not on the page']],
+                $third => [['country', 'Китай', 'Made in China']],
+            ],
+            passports: ['cost' => ['from' => 'shop']],
+            results: ['Миша' => [self::MAKER, self::SHOP], 'слово country' => [self::MAKER, $third]],
+        );
 
-        $report = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185', 'Logi', '5099206027299'), $this->fields(), $model);
+        $report = $this->research($this->fields(), $model);
 
-        $weight = $report->findings['weight'];
-        $this->assertSame([AttributeFinding::CONFIRMED, '75.2'], [$weight->status, $weight->value]);
-        $this->assertSame(['maker.example', 'shop.example'], $weight->candidates[0]['sites']);
-        $this->assertSame(['verified', 'verified'], array_column($weight->candidates[0]['sources'], 'proof'));
+        // The price belongs to the shop: nobody looks for it.
+        $this->assertSame(['weight' => 'two_sites', 'connection' => 'one_site', 'country' => 'one_site'], array_map(static fn (AttributeFinding $finding): string => $finding->level->value, $report->findings));
+        $this->assertSame(['75.2', '1', 'cn'], array_column($report->findings, 'chosen'));
+        $this->assertSame(['maker.example', 'shop.example'], $report->findings['weight']->candidates[0]['sites']);
+        // Under the rule in force one site is still not enough.
+        $this->assertSame([AttributeFinding::CONFIRMED, AttributeFinding::SINGLE], [$report->findings['weight']->status, $report->findings['connection']->status]);
+        $this->assertSame([2, 3], array_column($report->rounds, 'answered'));
 
-        // One site after the first round, a second site in the next one.
-        $connection = $report->findings['connection'];
-        $this->assertSame([AttributeFinding::CONFIRMED, '1'], [$connection->status, $connection->value]);
-        $this->assertSame([1, 2, 2], array_column($report->rounds, 'confirmed'));
+        // The words that are not on the page are kept for the report and prove nothing.
+        $invented = array_column($report->findings['country']->candidates, null, 'value')['pl'];
+        $this->assertSame([[], 'quote_not_on_page'], [$invented['sites'], $invented['sources'][0]['proof']]);
 
-        // The quote is not on the page the model named: the value is kept for the report and proves nothing.
-        $country = $report->findings['country'];
-        $this->assertSame([AttributeFinding::MISSING, null], [$country->status, $country->value]);
-        $this->assertSame(['cn', [], 'quote_not_on_page'], [$country->candidates[0]['value'], $country->candidates[0]['sites'], $country->candidates[0]['sources'][0]['proof']]);
-
-        Http::assertSentCount(3);
-        $second = Http::recorded()[1][0];
-        $prompt = json_decode($second['messages'][0]['content'][0]['text'] ?? $second['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
-        $this->assertSame(['connection', 'country'], array_column($prompt['fields'], 'field'));
-        $this->assertSame('confirmed elsewhere needed', $prompt['to_find_again'][0]['state']);
-        $this->assertContains(self::MAKER, $prompt['already_read']);
-        // 4 searches at $0.01 and three answers of $0.05 in tokens.
-        $this->assertSame('0.190000', $report->costUsd);
+        // The second model is not asked about what two sites state without a rival, and every page is opened once.
+        $judged = collect(Http::recorded())->map(static fn (array $pair): array => isset($pair[0]['messages']) ? self::prompt($pair[0]) : [])->firstWhere('items');
+        $this->assertSame(['connection', 'country'], array_column($judged['items'], 'field'));
+        $this->assertSame([self::MAKER, self::SHOP, $third], $this->visited);
+        $this->assertEqualsWithDelta((float) AiUsageEntry::withoutWorkspaceScope()->sum('cost_usd'), (float) $report->costUsd, 0.000001);
         $this->assertSame(0, Product::query()->count());
+
+        // The same question about the same evidence is not paid twice.
+        $sent = count(Http::recorded());
+        $again = $this->research($this->fields(), $model);
+        $this->assertSame([$sent, '0.000000', $report->findings['weight']->chosen], [count(Http::recorded()), $again->costUsd, $again->findings['weight']->chosen]);
+    }
+
+    /** @return list<AttributeField> */
+    private function fields(): array
+    {
+        return [
+            new AttributeField('weight', 'Вага, г', 'decimal', true),
+            new AttributeField('connection', 'Підключення', 'select', true, ['1' => 'Wireless ', '2' => 'Wired']),
+            new AttributeField('country', 'Країна виробництва', 'select', false, ['cn' => 'China', 'pl' => 'Poland']),
+            new AttributeField('cost', 'Закупівельна ціна', 'decimal'),
+        ];
     }
 
     #[Test]
     public function a_page_proves_only_what_its_role_allows(): void
     {
-        $this->budget('10');
-        $adapter = 'https://maker.example/dock-for-m185';
+        $dock = 'https://maker.example/dock-for-m185';
         $next = 'https://one.example/dock-for-m185-2';
         $lab = 'https://lab.example/mice';
-        $fields = [
+        $other = 'https://other.example/p/1';
+        $model = $this->internet(
+            [$dock => 'Dock for the Logi M185 mouse. Weight 40 g', $next => 'Dock and hub for M185 2', $lab => 'M185 2026: 1.8. Weight 75 g', $other => 'Hub for M185 2, weight 80 g'],
+            [$dock => ['fits', 'Dock'], $next => ['fits', 'Dock'], $lab => ['test', 'Mice'], $other => ['version', 'Logi M185 2']],
+            [
+                $dock => [['dock', 'Yes', 'Dock for the Logi M185 mouse'], ['weight', '40', 'Weight 40 g']],
+                $lab => [['score', '1.8', 'M185 2026: 1.8', 'Lab'], ['weight', '75', 'Weight 75 g']],
+                // The accessory of the next generation, once under the wrong role and once under the right one.
+                $next => [['hub', 'Yes', 'Dock and hub for M185 2']], $other => [['hub', 'Yes', 'Hub for M185 2']],
+            ],
+            ['dock' => ['from' => 'compatibility'], 'hub' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+        );
+
+        $findings = $this->research([
             new AttributeField('weight', 'Вага, г', 'decimal'),
             new AttributeField('dock', 'Сумісна з док-станцією', 'select', options: ['1' => 'Yes', '0' => 'No']),
             new AttributeField('hub', 'Сумісна з хабом', 'select', options: ['1' => 'Yes', '0' => 'No']),
             new AttributeField('score', 'Оцінка лабораторії LAB', 'decimal'),
-        ];
-        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, [
-            $adapter => 'Dock for the Logi M185 mouse. Weight 40 g', $next => 'Dock and hub for M185 2', $lab => 'M185 2026: 1.8. Weight 75 g', self::OTHER => 'Hub for M185 2, weight 80 g',
-        ], [
-            'model' => 'M185',
-            'evidence' => [['field' => 'dock', 'from' => 'compatibility'], ['field' => 'hub', 'from' => 'compatibility'], ['field' => 'score', 'from' => 'test'], ['field' => 'weight', 'from' => 'product']],
-            'pages' => [self::page($adapter, 'fits'), self::page($next, 'fits'), self::page($lab, 'test'), self::page(self::OTHER, 'version')],
-            'observations' => [
-                self::seen('dock', 'Yes', $adapter, 'Dock for the Logi M185 mouse'),
-                // The weight of the dock is not the weight of the mouse, and a test proves only its own result.
-                self::seen('weight', '40', $adapter, 'Weight 40 g'),
-                self::seen('weight', '75', $lab, 'Weight 75 g'),
-                self::seen('score', '1.8', $lab, 'M185 2026: 1.8', 'Lab'),
-                // The accessory of the next generation, once under the wrong role and once under the right one.
-                self::seen('hub', 'Yes', $next, 'Dock and hub for M185 2'),
-                self::seen('hub', 'Yes', self::OTHER, 'Hub for M185 2'),
-            ],
-        ]))]);
+        ], $model)->findings;
 
-        $report = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi'), $fields, $this->aiModel(), 0);
-
-        $this->assertSame(
-            ['weight' => 'missing', 'dock' => 'single', 'hub' => 'missing', 'score' => 'single'],
-            array_map(static fn (AttributeFinding $finding): string => $finding->status, $report->findings),
-        );
-        $this->assertSame(['1', '1.8'], [$report->findings['dock']->value, $report->findings['score']->value]);
-        $this->assertSame([], $report->findings['hub']->candidates);
+        $this->assertSame(['weight' => null, 'dock' => '1', 'hub' => null, 'score' => '1.8'], array_map(static fn (AttributeFinding $finding): ?string => $finding->chosen, $findings));
+        $this->assertSame([], $findings['hub']->candidates);
     }
 
     #[Test]
     public function the_word_of_another_version_is_learned_from_the_pages_and_a_result_belongs_to_its_laboratory(): void
     {
-        $this->budget('10');
-        $texts = [
-            'https://one.example/kid' => 'M185 Kid mouse', 'https://two.example/dock' => 'Dock for M185 Kid', 'https://three.example/dock' => 'Dock for M185 black',
-            'https://four.example/kid' => 'Logi M185 Kid, weight 60 g', self::SHOP => 'M185 grey. LAB score 1.8. Other Institute score 5.8',
-        ];
-        [$version, $wrongDock, $dock, $mistaken] = array_keys($texts);
-        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, $texts, [
-            'model' => 'M185',
-            'evidence' => [['field' => 'dock', 'from' => 'compatibility'], ['field' => 'score', 'from' => 'test']],
-            'pages' => [
-                self::page($version, 'version', 'Logi M185 Kid'), self::page($wrongDock, 'fits', 'Dock'), self::page($dock, 'fits', 'Dock'),
-                // The model took the other version for the product itself.
-                self::page($mistaken, 'same', 'Logi M185 Kid'), self::page(self::SHOP, 'same', 'Logi M185 grey'),
+        [$version, $wrongDock, $dock, $mistaken] = ['https://one.example/kid', 'https://two.example/dock', 'https://three.example/dock', 'https://four.example/kid'];
+        $model = $this->internet(
+            [
+                $version => 'M185 Kid mouse', $wrongDock => 'Dock for M185 Kid', $dock => 'Dock for M185 black',
+                $mistaken => 'Logi M185 Kid, weight 60 g', self::SHOP => 'M185 grey. LAB score 1.8. Other Institute score 5.8',
             ],
-            'observations' => [
-                self::seen('dock', 'Yes', $wrongDock, 'Dock for M185 Kid'), self::seen('dock', 'Yes', $dock, 'Dock for M185 black'),
-                self::seen('weight', '60', $mistaken, 'weight 60 g'),
-                self::seen('score', '1.8', self::SHOP, 'LAB score 1.8', 'LAB'), self::seen('score', '5.8', self::SHOP, 'Other Institute score 5.8', 'Other Institute'),
+            // The model took one page of the other version for the product itself.
+            [$version => ['version', 'Logi M185 Kid'], $wrongDock => ['fits', 'Dock'], $dock => ['fits', 'Dock'], $mistaken => ['same', 'Logi M185 Kid'], self::SHOP => ['same', 'Logi M185 grey']],
+            [
+                $wrongDock => [['dock', 'Yes', 'Dock for M185 Kid']], $dock => [['dock', 'Yes', 'Dock for M185 black']], $mistaken => [['weight', '60', 'weight 60 g']],
+                self::SHOP => [['score', '1.8', 'LAB score 1.8', 'LAB'], ['score', '5.8', 'Other Institute score 5.8', 'Other Institute']],
             ],
-        ]))]);
+            ['dock' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+        );
 
-        $findings = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi'), [
+        $findings = $this->research([
             new AttributeField('weight', 'Вага, г', 'decimal'),
             new AttributeField('dock', 'Сумісна з док-станцією', 'select', options: ['1' => 'Yes', '0' => 'No']),
             new AttributeField('score', 'Оцінка лабораторії LAB', 'decimal'),
-        ], $this->aiModel(), 0)->findings;
+        ], $model)->findings;
 
         $this->assertSame(['three.example'], $findings['dock']->candidates[0]['sites']);
         $this->assertSame([], $findings['weight']->candidates);
@@ -304,20 +351,12 @@ final class AttributeResearchTest extends AiTestCase
     #[Test]
     public function only_a_confirmed_site_of_the_brand_is_the_manufacturer(): void
     {
-        $this->budget('10');
-        $model = $this->aiModel();
         // The address of a shop may begin with the name of the brand.
         $shop = 'https://logi-shop.example/m185';
-        $answer = $this->webAnswer(1, [$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], [
-            'model' => 'M185', 'evidence' => [],
-            'pages' => [self::page($shop), self::page(self::MAKER)],
-            'observations' => [self::seen('weight', '80', $shop, 'Weight: 80 g'), self::seen('weight', '75.2', self::MAKER, 'Weight: 75.2 g')],
-        ]);
-        Http::fake([self::ANTHROPIC => Http::response($answer)]);
-        $weight = fn (): AttributeFinding => app(AttributeResearch::class)
-            ->run($this->workspace, new AttributeSubject('Миша Logi M185', 'Logi'), $this->fields(), $model, 0)->findings['weight'];
+        $model = $this->internet([$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], stated: [$shop => [['weight', '80', 'Weight: 80 g']], self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']]]);
+        $weight = fn (): AttributeFinding => $this->research([new AttributeField('weight', 'Вага, г', 'decimal')], $model)->findings['weight'];
 
-        $this->assertSame(AttributeFinding::CONFLICT, $weight()->status);
+        $this->assertSame([AttributeFinding::CONFLICT, EvidenceLevel::Disputed], [$weight()->status, $weight()->level]);
 
         $this->app->instance(OfficialPages::class, new class implements OfficialPages
         {
@@ -326,36 +365,56 @@ final class AttributeResearchTest extends AiTestCase
                 return str_starts_with($url, 'https://maker.example/');
             }
         });
-        $this->assertSame([AttributeFinding::CONFIRMED, '75.2'], [$weight()->status, $weight()->value]);
+        $this->assertSame([AttributeFinding::CONFIRMED, '75.2', EvidenceLevel::Manufacturer], [$weight()->status, $weight()->chosen, $weight()->level]);
     }
 
     #[Test]
-    public function a_round_that_cannot_be_paid_keeps_what_was_found_before(): void
+    public function the_second_model_may_reject_a_value_and_an_extract_of_a_closed_page_stays_apart(): void
     {
-        $model = $this->aiModel();
-        $research = app(AttributeResearch::class);
-        $call = $research->call($this->workspace, new AttributeSubject('Миша Logi M185'), $this->fields(), $model, 6, 8);
-        $this->assertSame(6, $call->webSearches);
-        // Enough for one round at its highest price, not for two.
-        $this->budget('0.6');
-        Http::fakeSequence(self::ANTHROPIC)->push($this->webAnswer(1, [self::MAKER => 'Weight: 75.2 g'], [
-            'pages' => [self::page(self::MAKER)],
-            'observations' => [self::seen('weight', '75.2', self::MAKER, 'Weight: 75.2 g')],
-        ]));
+        $closed = 'https://closed.example/m185';
+        $model = $this->internet(
+            [self::MAKER => 'Logi M185. Package 120 g', $closed => 403, 'https://www.ours.example/m185' => 'Logi M185. Weight: 99 g'],
+            stated: ['https://www.ours.example/m185' => [['weight', '99', 'Weight: 99 g']], self::MAKER => [['height', '120', 'Package 120 g']], $closed => [['weight', '75.2', 'Weight: 75.2 g']]],
+            choices: ['height' => -1],
+        );
+        // The own site of the shop is found too, and is not asked: it repeats what the shop wrote.
+        ConnectorAccount::factory()->create(['workspace_id' => $this->workspace->id, 'base_url' => 'https://ours.example']);
 
-        $report = $research->run($this->workspace, new AttributeSubject('Миша Logi M185'), $this->fields(), $model);
+        $findings = $this->research([new AttributeField('weight', 'Вага, г', 'decimal'), new AttributeField('height', 'Висота, мм', 'decimal')], $model)->findings;
+
+        $this->assertSame([EvidenceLevel::Extract, '75.2', AttributeFinding::MISSING], [$findings['weight']->level, $findings['weight']->chosen, $findings['weight']->status]);
+        $this->assertSame([EvidenceLevel::None, null], [$findings['height']->level, $findings['height']->chosen]);
+        $this->assertSame([self::MAKER, $closed], $this->visited);
+    }
+
+    #[Test]
+    public function a_search_that_can_no_longer_be_paid_keeps_what_was_found_before(): void
+    {
+        $model = $this->internet([self::MAKER => 'Weight: 75.2 g'], stated: [self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']]]);
+        // The limit is reached at the second model, whose answer is reserved at its highest price.
+        $this->budget('0.1');
+
+        $report = $this->research([new AttributeField('weight', 'Вага, г', 'decimal')], $model);
 
         $this->assertSame(AiFailure::BudgetExceeded->value, $report->stopped);
-        $this->assertSame(AttributeFinding::SINGLE, $report->findings['weight']->status);
-        $this->assertSame(['single' => 1, 'missing' => 2], $report->counts());
-        Http::assertSentCount(1);
+        $this->assertSame([AttributeFinding::SINGLE, null], [$report->findings['weight']->status, $report->findings['weight']->chosen]);
+    }
+
+    #[Test]
+    public function a_page_is_read_as_lines_of_name_and_value_without_menus(): void
+    {
+        $page = app(PageReader::class)->read('<html><head><title>M185</title><script type="application/ld+json">{"@type":"Product","name":"Logi M185","weight":"75.2 g"}</script></head><body>
+            <nav><ul><li><a href="/a">Keyboards</a></li><li><a href="/b">Chairs</a></li></ul></nav><table><tr><td>Weight</td><td>75.2 g</td></tr></table><dl><dt>Color</dt><dd>grey</dd></dl></body></html>');
+
+        $this->assertStringContainsString('Weight: 75.2 g', $page->text);
+        $this->assertStringContainsString('Color: grey', $page->text);
+        $this->assertStringNotContainsString('Chairs', $page->text);
+        $this->assertStringContainsString('Logi M185', implode(' ', $page->data));
     }
 
     #[Test]
     public function the_command_takes_the_characteristics_from_the_product_type_and_pays_only_when_told(): void
     {
-        $this->budget('10');
-        $this->aiModel();
         $ids = ['workspace_id' => $this->workspace->id];
         $type = ProductType::withoutWorkspaceScope()->create([...$ids, 'code' => 'mice', 'localized_labels' => ['uk' => 'Миші'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]);
         $group = ProductTypeGroupPlacement::withoutWorkspaceScope()->create([...$ids, 'product_type_id' => $type->id, 'sort_order' => 1, 'is_optional' => false, 'default_active' => true,
@@ -372,20 +431,16 @@ final class AttributeResearchTest extends AiTestCase
                 ])->id,
             ]);
         }
-        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, [self::MAKER => 'Wireless', self::SHOP => 'Підключення: Бездротове'], [
-            'pages' => [self::page(self::MAKER), self::page(self::SHOP)],
-            'observations' => [self::seen('mice_connection', 'Бездротове', self::MAKER, 'Wireless'), self::seen('mice_connection', 'бездротове', self::SHOP, 'Бездротове')],
-        ]))]);
-        $subject = ['--name' => 'Миша Logi M185', '--brand' => 'Logi', '--type' => 'mice', '--rounds' => 0];
+        $this->internet([self::MAKER => 'Wireless', self::SHOP => 'Підключення: Бездротове'], stated: [self::MAKER => [['mice_connection', 'Бездротове', 'Wireless']], self::SHOP => [['mice_connection', 'бездротове', 'Бездротове']]]);
+        $subject = ['--name' => 'Миша Logi M185', '--brand' => 'Logi', '--type' => 'mice'];
 
         $this->artisan('products:research-attributes', $subject)->expectsOutputToContain('1 characteristics')->expectsOutputToContain('Highest cost')->assertSuccessful();
         Http::assertNothingSent();
 
         $file = tempnam(sys_get_temp_dir(), 'research');
         $this->artisan('products:research-attributes', [...$subject, '--pay' => true, '--json' => $file])
-            ->expectsOutputToContain('confirmed  mice_connection = Бездротове (maker.example, shop.example)')->assertSuccessful();
-        Http::assertSentCount(1);
-        $this->assertSame('1', json_decode((string) file_get_contents($file), true)[0]['fields'][0]['value'] ?? null);
+            ->expectsOutputToContain('two_sites    mice_connection = Бездротове (maker.example, shop.example)')->assertSuccessful();
+        $this->assertSame('1', json_decode((string) file_get_contents($file), true)[0]['fields'][0]['chosen'] ?? null);
         unlink($file);
     }
 }

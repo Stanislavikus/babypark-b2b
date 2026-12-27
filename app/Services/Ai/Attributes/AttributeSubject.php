@@ -15,6 +15,26 @@ final readonly class AttributeSubject
         public ?int $brandId = null,
     ) {}
 
+    /**
+     * The name as sources of other countries write it: the words in Latin letters and the numbers of the first part of the
+     * name. The whole name when nothing of it is written so.
+     */
+    public function searchName(): string
+    {
+        preg_match_all('/[A-Za-zÀ-ž][\p{Latin}\d.\-]*|(?<![\p{L}\d])\d[\w.\-]*/u', explode(',', $this->name)[0], $found);
+        $latin = implode(' ', $found[0]);
+
+        return preg_match('/\p{Latin}{2}/u', $latin) === 1 ? $latin : $this->name;
+    }
+
+    /** @return list<string> */
+    public function modelWords(): array
+    {
+        preg_match_all('/[\p{L}\d]+/u', mb_strtolower($this->searchName()), $found);
+
+        return $found[0];
+    }
+
     /** @return array<string, string> */
     public function toPrompt(): array
     {

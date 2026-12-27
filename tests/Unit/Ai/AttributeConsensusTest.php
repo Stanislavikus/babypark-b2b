@@ -130,7 +130,11 @@ final class AttributeConsensusTest extends TestCase
         yield 'a decimal written the same way' => ['1.8', 'Вага 1,800 кг', 'Вага 1,800 кг', 'verified'];
         yield 'a fraction sign' => ['1.5', 'Width 1½ in', 'Width 1½ in', 'verified'];
         yield 'the model read 17 where the page says 7' => ['17', 'Weight: 7 kg', 'Weight: 7 kg', 'value_not_in_quote'];
-        yield 'words without the number' => ['0', 'від народження', 'від народження', 'value_not_in_quote'];
+        yield 'words without the number' => ['2', 'для двох', 'для двох', 'value_not_in_quote'];
+        yield 'zero said in words' => ['0', 'від народження', 'від народження', 'verified'];
+        yield 'years for months' => ['36', 'до 3 років', 'до 3 років', 'verified'];
+        yield 'pounds for kilograms' => ['22.7', 'up to 50 lbs', 'up to 50 lbs', 'verified'];
+        yield 'a line with one word dropped' => ['7', 'the whole frame with its seat and wheels weighs only 7 kg', 'the whole folding frame with its seat and wheels weighs only 7 kg', 'verified'];
         yield 'the quote is not on the page' => ['7', 'Weight: 7 kg', 'Weight: 9 kg', 'quote_not_on_page'];
         yield 'the page was not read' => ['7', 'Weight: 7 kg', '', 'page_not_read'];
         yield 'no quote' => ['7', '', 'Weight: 7 kg', 'no_quote'];
@@ -175,5 +179,43 @@ final class AttributeConsensusTest extends TestCase
 
         $shop = $consensus->decide(self::numbers('a'), [self::seen('a', '7', 'https://one.example/x')], ['https://one.example/x' => '7'])['a'];
         $this->assertSame(AttributeFinding::SINGLE, $shop->status);
+    }
+
+    #[Test]
+    public function the_level_says_how_well_the_choice_of_the_second_model_is_proven(): void
+    {
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $fields = self::numbers('two', 'one', 'maker', 'disputed', 'rounded', 'extract', 'none');
+        $pages = ['https://nordo.example/x' => 'Weight: 7 kg', 'https://a.example/x' => 'Weight: 7 kg 9 kg 7.1 kg', 'https://b.example/x' => 'Weight: 7 kg 9 kg'];
+        $findings = $consensus->decide($fields, [
+            self::seen('two', '7', 'https://a.example/x', '7 kg'), self::seen('two', '7', 'https://b.example/x', '7 kg'),
+            self::seen('one', '7', 'https://a.example/x', '7 kg'),
+            self::seen('maker', '7', 'https://nordo.example/x', '7 kg'), self::seen('maker', '9', 'https://a.example/x', '9 kg'),
+            self::seen('disputed', '7', 'https://a.example/x', '7 kg'), self::seen('disputed', '9', 'https://b.example/x', '9 kg'),
+            self::seen('rounded', '7.1', 'https://a.example/x', '7.1 kg'), self::seen('rounded', '7', 'https://b.example/x', '7 kg'),
+            self::seen('extract', '7', 'https://closed.example/x', '7 kg'),
+        ], $pages, ['nordo.example'], ['https://closed.example/x' => 'Weight 7 kg']);
+
+        $chosen = $consensus->withChoice($fields, $findings, ['two' => '7', 'one' => '7', 'maker' => '7', 'disputed' => '7', 'rounded' => '7.1', 'extract' => '7']);
+
+        $this->assertSame(
+            ['two' => 'two_sites', 'one' => 'one_site', 'maker' => 'manufacturer', 'disputed' => 'disputed', 'rounded' => 'one_site', 'extract' => 'extract', 'none' => 'none'],
+            array_map(static fn (AttributeFinding $finding): string => $finding->level->value, $chosen),
+        );
+        // The compared rules see the level; the status stays under the rule in force.
+        $this->assertSame(['confirmed', 'missing'], [$chosen['one']->policies['undisputed']['status'] ?? null, $chosen['extract']->status]);
+        $this->assertSame(['single', 'single'], [$chosen['one']->status, $chosen['one']->policies['chosen_and_two']['status']]);
+        $this->assertNotSame('confirmed', $chosen['disputed']->policies['undisputed']['status']);
+    }
+
+    #[Test]
+    public function an_option_with_fewer_details_does_not_contradict_but_another_number_does(): void
+    {
+        $matcher = new ValueMatcher;
+        $field = new AttributeField('x', 'X', 'select', options: ['a' => 'Hook', 'b' => 'Hook with a lock', 'c' => 'Group 0', 'd' => 'Group 0+', 'e' => 'Group 0 1']);
+
+        $this->assertTrue($matcher->agree($field, 'a', 'b'));
+        $this->assertFalse($matcher->agree($field, 'c', 'd'));
+        $this->assertFalse($matcher->agree($field, 'c', 'e'));
     }
 }

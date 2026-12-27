@@ -6,12 +6,12 @@ use App\Models\AiConnection;
 use App\Models\AiModel;
 use App\Models\Product;
 use App\Models\ProductType;
-use App\Services\Ai\AiCost;
+use App\Models\Workspace;
 use App\Services\Ai\AiModelChoice;
 use App\Services\Ai\Attributes\AttributeFields;
-use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\AttributeSubject;
+use App\Services\Ai\Attributes\ResearchMemory;
 use App\Support\Workspace\WorkspaceContext;
 use Illuminate\Console\Command;
 
@@ -24,25 +24,25 @@ final class ResearchAttributesCommand extends Command
         {--barcode= : Its barcode}
         {--code= : Its code of the supplier or the manufacturer}
         {--type= : Code of its product type; the characteristics are taken from that type}
-        {--model= : Model to use; without it the usual model of the shop}
-        {--rounds=2 : How many times what is not confirmed is searched again}
-        {--searches=6 : Searches the model may make in one round}
-        {--fetches=8 : Pages the model may read in one round}
+        {--model= : Model that sorts and reads the pages; without it the usual model of the shop}
+        {--judge= : Second model, best of another provider; without it the first one decides too}
         {--json= : Also save the full result to this file}
         {--pay : Send the paid requests; without it only the highest cost is shown}';
 
-    protected $description = 'Let a model search the internet for the characteristics of products and show what at least two sites confirm. Writes nothing into products.';
+    protected $description = 'Search the internet for the characteristics of products and show every value with its sources and how well it is proven. Writes nothing into products.';
 
     public function handle(AttributeResearch $research, AttributeFields $fields, WorkspaceContext $context): int
     {
         $workspace = $context->current();
-        $model = $this->option('model') === null
-            ? AiModelChoice::for($workspace)
-            : AiModel::query()
-                ->whereIn('ai_connection_id', AiConnection::usableBy((string) $workspace->id)->select('id'))
-                ->where('model_id', $this->option('model'))->first();
-        if ($model === null) {
+        $model = $this->option('model') === null ? AiModelChoice::for($workspace) : self::model($workspace, $this->option('model'));
+        $judge = $this->option('judge') === null ? $model : self::model($workspace, $this->option('judge'));
+        if ($model === null || $judge === null) {
             $this->error('No such model is switched on for this shop.');
+
+            return self::FAILURE;
+        }
+        if (ResearchMemory::searchConnection($workspace) === null) {
+            $this->error('No search service is connected for this shop.');
 
             return self::FAILURE;
         }
@@ -61,7 +61,6 @@ final class ResearchAttributesCommand extends Command
             ];
         }
 
-        [$rounds, $searches, $fetches] = [(int) $this->option('rounds'), (int) $this->option('searches'), (int) $this->option('fetches')];
         $total = '0';
         $saved = [];
 
@@ -75,24 +74,18 @@ final class ResearchAttributesCommand extends Command
             }
 
             if (! $this->option('pay')) {
-                $call = $research->call($workspace, $subject, $list, $model, $searches, $fetches);
-                $round = bcadd(
-                    AiCost::of($model, $call->estimatedInputTokens() + $call->estimatedWebTokens(), $call->maxOutputTokens),
-                    (string) AiCost::ofWebSearches((string) AiConnection::usableBy((string) $workspace->id)->find($model->ai_connection_id)?->driver, $searches),
-                    6,
-                );
-                $total = bcadd($total, bcmul($round, (string) (1 + $rounds), 6), 6);
-                $this->line(sprintf('  %d characteristics, up to %d rounds', count($list), 1 + $rounds));
+                $total = bcadd($total, AttributeResearch::highestCost($model, $judge, count($list)), 6);
+                $this->line(sprintf('  %d characteristics', count($list)));
 
                 continue;
             }
 
-            $report = $research->run($workspace, $subject, $list, $model, $rounds, $searches, $fetches);
+            $report = $research->run($workspace, $subject, $list, $model, $judge);
             $total = bcadd($total, $report->costUsd, 6);
             $saved[] = $report->toArray();
 
             foreach ($report->rounds as $round) {
-                $this->line(sprintf('  round %d: confirmed %d of %d, searches %d, pages read %d, $%s', $round['round'], $round['confirmed'], count($list), $round['searches'], $round['pages_read'], $round['cost_usd']));
+                $this->line(sprintf('  round %d: %d searches, %d pages opened, %d of %d characteristics stated', $round['round'], $round['searches'], $round['pages_opened'], $round['answered'], count($report->findings)));
             }
             $this->line('  confirmed under each rule: '.implode(', ', array_map(
                 static fn (string $policy, int $confirmed): string => $policy.' '.$confirmed,
@@ -103,12 +96,12 @@ final class ResearchAttributesCommand extends Command
                 $this->warn('  stopped: '.$report->stopped);
             }
             foreach ($report->findings as $finding) {
-                $best = $finding->candidates[0] ?? null;
-                $this->line(sprintf('  %-10s %s%s', $finding->status, $finding->field, match ($finding->status) {
-                    AttributeFinding::CONFIRMED, AttributeFinding::SINGLE => ' = '.$best['shown'].' ('.implode(', ', $best['sites']).')',
-                    AttributeFinding::CONFLICT => ': '.implode(' | ', array_map(static fn (array $candidate): string => $candidate['shown'].' ('.implode(', ', $candidate['sites']).')', $finding->candidates)),
-                    default => $finding->unusable === [] ? '' : ': stated but not usable: '.implode(' | ', array_unique(array_column($finding->unusable, 'value'))),
-                }));
+                $sites = array_column($finding->candidates, 'sites', 'value')[$finding->chosen] ?? [];
+                $others = array_filter($finding->candidates, static fn (array $candidate): bool => (string) $candidate['value'] !== $finding->chosen && $candidate['sites'] !== []);
+                $this->line(sprintf('  %-12s %s%s%s', $finding->level->value, $finding->field,
+                    $finding->chosen === null ? '' : ' = '.$finding->shown().' ('.implode(', ', $sites).')',
+                    $others === [] ? '' : ', also stated: '.implode(' | ', array_map(static fn (array $candidate): string => $candidate['shown'].' ('.implode(', ', $candidate['sites']).')', $others)),
+                ));
             }
         }
 
@@ -118,5 +111,12 @@ final class ResearchAttributesCommand extends Command
         $this->info(sprintf($this->option('pay') ? 'Cost: $%s' : 'Highest cost: $%s', $total));
 
         return self::SUCCESS;
+    }
+
+    private static function model(Workspace $workspace, string $id): ?AiModel
+    {
+        return AiModel::query()
+            ->whereIn('ai_connection_id', AiConnection::usableBy((string) $workspace->id)->select('id'))
+            ->where('model_id', $id)->first();
     }
 }

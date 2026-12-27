@@ -12,6 +12,8 @@ use ResourceBundle;
  */
 final class ValueMatcher
 {
+    private const float ROUNDING = 0.03;
+
     /** @var array<string, string>|null normalised name of a country in any language => its code */
     private static ?array $countries = null;
 
@@ -33,6 +35,32 @@ final class ValueMatcher
     public static function plain(string $text): string
     {
         return trim((string) preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', mb_strtolower($text)), " \t\n\r\0\x0B.,;:");
+    }
+
+    /** Only the words and numbers: a quote is the same whatever signs stand between them. */
+    public static function words(string $text): string
+    {
+        return trim((string) preg_replace('/[^\p{L}\d]+/u', ' ', mb_strtolower($text)));
+    }
+
+    /**
+     * Two values that do not contradict each other: a rounded number, or an option that says the same with fewer details
+     * («Hook» and «Hook with a lock»).
+     */
+    public function agree(AttributeField $field, string $one, string $other): bool
+    {
+        if ($field->options === []) {
+            return $field->isNumber() && abs((float) $one - (float) $other) <= self::ROUNDING * max(abs((float) $one), abs((float) $other));
+        }
+        [$first, $second] = array_map(static function (string $code) use ($field): array {
+            preg_match_all('/[\p{L}\d+]+/u', mb_strtolower($field->options[$code] ?? $code), $found);
+
+            return $found[0];
+        }, [$one, $other]);
+        $more = [...array_diff($first, $second), ...array_diff($second, $first)];
+
+        // A number is never a mere detail: «Group 1» and «Group 1 2 3» are different values.
+        return (array_diff($first, $second) === [] || array_diff($second, $first) === []) && preg_grep('/\d/', $more) === [];
     }
 
     private function option(AttributeField $field, string $value): ?string
@@ -62,7 +90,7 @@ final class ValueMatcher
 
     /**
      * Whether a quote carries the number, as written or in another unit of the same measure (7 kg and 7000 g, 65 cm and
-     * 650 mm). A number that stands only in words ("from birth") is not found: it stays a candidate without proof.
+     * 650 mm, 3 years and 36 months). A number that stands only in words ("from birth") is not found: it stays a candidate without proof.
      */
     public function numberIsIn(string $number, string $quote): bool
     {
@@ -86,6 +114,12 @@ final class ValueMatcher
         foreach ($stated as $candidate) {
             foreach ([1, 10, 100, 1000, 0.1, 0.01, 0.001] as $factor) {
                 if (abs($candidate * $factor - (float) $number) <= 1e-9 * max(1.0, abs((float) $number))) {
+                    return true;
+                }
+            }
+            // Years and months, pounds and inches: such a conversion is rounded.
+            foreach ([12, 1 / 12, 0.4536, 2.54] as $factor) {
+                if ($candidate > 0 && abs($candidate * $factor - (float) $number) <= 0.012 * abs((float) $number)) {
                     return true;
                 }
             }
