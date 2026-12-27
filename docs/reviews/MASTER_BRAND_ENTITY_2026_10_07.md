@@ -248,7 +248,7 @@ Google Merchant Center gives the same rule: send a brand only when it is known, 
 
 ## Amendment 2026-12-27 — country, official site, trusted addresses and their search
 
-Approved by the owner on 2026-12-27 (ADR-109). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
+Approved by the owner on 2026-12-27 (ADR-110). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
 
 - **Fields.** `country_code` (ISO 3166-1, where the brand comes from, not where goods are made) and `website_url` (the address for buyers).
 - **Trusted addresses.** `brand_sources` keeps the addresses of the manufacturer: a host, optionally one section of it, the language,
