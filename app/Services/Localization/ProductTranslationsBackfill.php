@@ -6,6 +6,7 @@ use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * L-1b-1 backfill (docs/03-DOMAIN_MODEL.md → "Multilingual product content" §12):
@@ -44,8 +45,13 @@ final class ProductTranslationsBackfill
         $primaries = DB::table('workspaces')->pluck('content_primary_locale', 'id')->all();
         $now = now();
 
+        // The migration of the first fields also runs this, before the columns of later fields exist.
+        $fields = array_values(array_filter(
+            LocalizedProductField::cases(),
+            static fn (LocalizedProductField $field): bool => Schema::hasColumn('products', $field->translationsColumn()),
+        ));
         $columns = ['id', 'workspace_id'];
-        foreach (LocalizedProductField::cases() as $field) {
+        foreach ($fields as $field) {
             $columns[] = $field->projectionColumn();
             $columns[] = $field->translationsColumn();
         }
@@ -53,9 +59,9 @@ final class ProductTranslationsBackfill
         DB::table('products')
             ->when($workspaceId !== null, static fn ($query) => $query->where('workspace_id', $workspaceId))
             ->select('id')
-            ->chunkById($this->chunkSize, function ($products) use (&$stats, $columns, $supported, $primaries, $now): void {
+            ->chunkById($this->chunkSize, function ($products) use (&$stats, $fields, $columns, $supported, $primaries, $now): void {
                 foreach ($products as $product) {
-                    foreach ($this->fill((int) $product->id, $columns, $supported, $primaries, $now) as $key => $count) {
+                    foreach ($this->fill((int) $product->id, $fields, $columns, $supported, $primaries, $now) as $key => $count) {
                         $stats[$key] += $count;
                     }
                 }
@@ -68,14 +74,15 @@ final class ProductTranslationsBackfill
      * One product under the row lock ProductLocalizedValueWriter takes, so a translation saved while the backfill runs
      * is seen here and stays.
      *
+     * @param  list<LocalizedProductField>  $fields
      * @param  list<string>  $columns
      * @param  list<string>  $supported
      * @param  array<string, ?string>  $primaries
      * @return array<string, int>
      */
-    private function fill(int $productId, array $columns, array $supported, array $primaries, CarbonInterface $now): array
+    private function fill(int $productId, array $fields, array $columns, array $supported, array $primaries, CarbonInterface $now): array
     {
-        return DB::transaction(function () use ($productId, $columns, $supported, $primaries, $now): array {
+        return DB::transaction(function () use ($productId, $fields, $columns, $supported, $primaries, $now): array {
             $product = DB::table('products')->where('id', $productId)->lockForUpdate()->first($columns);
 
             if ($product === null) {
@@ -87,7 +94,7 @@ final class ProductTranslationsBackfill
             $stats = ['products_scanned' => 1, 'values_copied' => 0, 'null_columns_normalized' => 0];
             $update = $provenanceRows = [];
 
-            foreach (LocalizedProductField::cases() as $field) {
+            foreach ($fields as $field) {
                 $translationsColumn = $field->translationsColumn();
                 $scalar = $product->{$field->projectionColumn()};
                 $canFill = $primaryUsable
