@@ -90,23 +90,25 @@ class BrandResource extends Resource
                     ->options(static fn (): array => BrandLookupUi::countries())
                     ->searchable()
                     ->belowContent(BrandLookupUi::foundCountry()),
-                TextInput::make('website_url')
-                    ->label(__('brand_card.website'))
-                    ->placeholder('https://')
-                    ->maxLength(512)
-                    ->live(onBlur: true)
-                    ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
-                        if (filled($value) && BrandAddress::parse((string) $value) === null) {
-                            $fail(__('brand_card.errors.address'));
-                        }
-                    })
-                    ->belowContent(BrandLookupUi::foundSites()),
-                Checkbox::make('site_takes_facts')
-                    ->label(__('brand_card.takes_facts_from_site'))
-                    ->default(true)
-                    ->afterStateHydrated(static fn (Checkbox $component) => $component->state(true))
-                    // Only a new address needs the answer; later it is changed in the table of sites.
-                    ->visible(static fn (Get $get, ?Brand $record): bool => filled($get('website_url')) && trim((string) $get('website_url')) !== (string) $record?->website_url),
+                Group::make([
+                    TextInput::make('website_url')
+                        ->label(__('brand_card.website'))
+                        ->placeholder('https://')
+                        ->maxLength(512)
+                        ->live(onBlur: true)
+                        ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                            if (filled($value) && BrandAddress::parse((string) $value) === null) {
+                                $fail(__('brand_card.errors.address'));
+                            }
+                        })
+                        ->belowContent(BrandLookupUi::foundSites()),
+                    Checkbox::make('site_takes_facts')
+                        ->label(__('brand_card.takes_facts_from_site'))
+                        ->default(true)
+                        ->afterStateHydrated(static fn (Checkbox $component) => $component->state(true))
+                        // Only a new address needs the answer; later it is changed in the table of sites.
+                        ->visible(static fn (Get $get, ?Brand $record): bool => filled($get('website_url')) && trim((string) $get('website_url')) !== (string) $record?->website_url),
+                ]),
                 Textarea::make('short_description')
                     ->label('Короткий опис бренду')
                     ->placeholder(__('brand_card.optional'))
@@ -115,8 +117,9 @@ class BrandResource extends Resource
                 Toggle::make('is_active')
                     ->label('Активний')
                     ->helperText('Неактивний бренд залишається у Master і на існуючих товарах, але не пропонується для нового призначення.')
-                    ->default(true),
-            ])->columnSpan(['default' => 1, 'xl' => 3]),
+                    ->default(true)
+                    ->columnSpanFull(),
+            ])->columns(['default' => 1, 'md' => 2])->columnSpanFull(),
             Group::make([
                 Section::make(__('media_ui.section'))
                     ->extraAttributes(['class' => 'bp-brand-media-section'])
@@ -368,8 +371,8 @@ class BrandResource extends Resource
                     ->columnSpanFull()
                     ->visible(fn (Get $get, ?Brand $record): bool => self::formLogoAsset($get, $record) instanceof MediaAsset)
                     ->extraAttributes(['class' => 'bp-brand-media-footer-metadata']),
-            ])->columnSpan(['default' => 1, 'xl' => 2]),
-        ])->columns(['default' => 1, 'xl' => 5]);
+            ])->columnSpanFull(),
+        ]);
     }
 
     /**

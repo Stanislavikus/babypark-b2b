@@ -33,6 +33,7 @@ final class BrandLookupUi
     {
         return [
             Callout::make(__('brand_card.searching'))
+                ->columnSpanFull()
                 ->info()
                 ->icon('heroicon-o-arrow-path')
                 ->description(__('brand_card.searching_help'))
@@ -42,6 +43,7 @@ final class BrandLookupUi
                 ->color('gray')
                 ->icon('heroicon-o-information-circle')
                 ->description(static fn (?Brand $record): string => self::lookup($record)?->failure?->message() ?? __('brand_card.not_found_help'))
+                ->columnSpanFull()
                 ->visible(static fn (?Brand $record): bool => in_array(self::lookup($record)?->state, [BrandLookupState::Failed, BrandLookupState::NotFound], true)),
         ];
     }
