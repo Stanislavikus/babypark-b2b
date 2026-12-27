@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Sync;
 
 use App\Filament\Pages\Sync\Concerns\ManagesNewProductsRule;
+use App\Filament\Pages\Sync\Concerns\ManagesStoreViewLanguages;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Models\User;
 use App\Models\Workspace;
@@ -33,6 +34,7 @@ class ManageAdobeProductsExportSetup extends Page implements HasForms
 {
     use InteractsWithForms;
     use ManagesNewProductsRule;
+    use ManagesStoreViewLanguages;
     use RequiresFreshWorkspaceSyncConfigurationPermission;
     use ResolvesMagentoWorkbenchTabAccess;
 

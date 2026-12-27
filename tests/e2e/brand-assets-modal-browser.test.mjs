@@ -146,7 +146,7 @@ test('Brand Media accepts real Chromium file drop near the dashed edge and nativ
       const panel = document.querySelector(
         '.bp-brand-media-dropzone .filepond--item[data-filepond-item-state="processing-complete"] .filepond--item-panel',
       );
-      return panel && Number(getComputedStyle(panel).opacity) <= 0.001;
+      return panel && getComputedStyle(panel).opacity === '0';
     }, null, { timeout: 10_000 });
     const realPreview = await area.evaluate(element => {
       const completed = element.querySelector('.filepond--item[data-filepond-item-state="processing-complete"]');

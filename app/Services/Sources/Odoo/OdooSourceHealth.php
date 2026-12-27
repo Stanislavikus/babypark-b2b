@@ -23,15 +23,14 @@ final class OdooSourceHealth
 
         $settings = OdooSourceSettings::from($dataSource, $account);
 
-        $scopes = [];
-        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT, 'product.template:reconcile', 'product.product:reconcile'] as $scope) {
-            $row = SourceSyncCursor::withoutWorkspaceScope()
-                ->where('workspace_id', $dataSource->workspace_id)
-                ->where('data_source_id', $dataSource->id)
-                ->where('scope', $scope)
-                ->first();
+        $rows = SourceSyncCursor::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->get()->keyBy('scope');
 
-            $scopes[$scope] = $this->scopeHealth($row);
+        $scopes = [];
+        foreach ([OdooProductReader::SCOPE_TEMPLATE, OdooProductReader::SCOPE_VARIANT, 'product.template:reconcile', 'product.product:reconcile', OdooImportLagCheck::SCOPE] as $scope) {
+            $scopes[$scope] = $this->scopeHealth($rows->get($scope));
         }
 
         $keyWarnings = $this->keyWarnings($settings->keyExpiresAt);
@@ -132,12 +131,17 @@ final class OdooSourceHealth
             'last_error_at' => $row->last_error_at?->toIso8601String(),
         ];
 
+        if ($mapped === 'error' && $row->last_error_code === OdooImportLagCheck::BEHIND) {
+            $payload['import_behind'] = true;
+        }
+
         if (($cursor['read_scope_limit_reached'] ?? false) === true) {
             $payload['read_scope_limit_reached'] = true;
         }
 
         if (
             $row->last_error_at !== null
+            && $row->last_error_code !== OdooImportLagCheck::BEHIND
             && ($row->last_success_at === null || $row->last_error_at->gt($row->last_success_at))
             && $row->last_error_at->lte(now()->subHours(3))
         ) {
@@ -226,7 +230,31 @@ final class OdooSourceHealth
             }
         }
 
-        return 'ok';
+        return $this->silentHours($dataSource) === null ? 'ok' : 'error';
+    }
+
+    /** Hours without a successful read when the schedule should have made several; null while reads go on. */
+    public function silentHours(DataSource $dataSource): ?int
+    {
+        $last = $this->lastSuccessfulReadAt($dataSource);
+        $interval = max(1, (int) ($dataSource->settings['read_interval_minutes'] ?? 15));
+        if (! $dataSource->is_active || $last === null || $last->gt(CarbonImmutable::now()->subMinutes(max(120, 4 * $interval)))) {
+            return null;
+        }
+
+        return (int) $last->diffInHours(CarbonImmutable::now());
+    }
+
+    /** A light answer for the menu: whether a person should open the page of the source. */
+    public function needsAttention(DataSource $dataSource): bool
+    {
+        return (bool) ($dataSource->settings['reading_verified'] ?? false)
+            && $dataSource->is_active
+            && ($this->silentHours($dataSource) !== null || SourceSyncCursor::withoutWorkspaceScope()
+                ->where('workspace_id', $dataSource->workspace_id)
+                ->where('data_source_id', $dataSource->id)
+                ->whereIn('state', [SourceSyncCursorState::AuthFailed, SourceSyncCursorState::Error, SourceSyncCursorState::Paused])
+                ->exists());
     }
 
     public function nextScheduledReadAt(DataSource $dataSource): ?CarbonImmutable

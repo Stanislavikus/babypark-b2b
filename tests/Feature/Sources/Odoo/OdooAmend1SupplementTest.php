@@ -7,11 +7,14 @@ use App\Enums\SourceSyncCursorState;
 use App\Jobs\Sources\OdooReadJob;
 use App\Models\SourceRecord;
 use App\Models\SourceSyncCursor;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooBrandMappingService;
 use App\Services\Sources\Odoo\OdooCategoryReader;
+use App\Services\Sources\Odoo\OdooImportLagCheck;
 use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooReconciler;
+use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Services\Sources\Records\SourceRecordInput;
 use App\Services\Sources\Records\SourceRecordUpserter;
 use Carbon\CarbonImmutable;
@@ -382,6 +385,9 @@ final class OdooAmend1SupplementTest extends TestCase
             app(OdooCategoryReader::class),
             app(OdooAutoIntakeService::class),
             app(OdooBrandMappingService::class),
+            app(ProductPreparationService::class),
+            app(OdooImportLagCheck::class),
+            app(OdooNameAutoReturn::class),
         );
 
         $this->assertSame([], $this->odooTransport->recorded);

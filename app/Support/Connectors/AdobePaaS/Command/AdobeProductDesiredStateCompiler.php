@@ -428,6 +428,11 @@ final class AdobeProductDesiredStateCompiler
                 }
 
                 if ($externalValue === null || $externalValue === '') {
+                    // Empty here means "not known", so the value of the store stays. It is erased only on an explicit order.
+                    if (($entry['clear_external_value'] ?? false) !== true) {
+                        continue;
+                    }
+
                     unset($customAttributes[$externalFieldKey]);
                     $clearedCustomAttributeKeys[$externalFieldKey] = true;
                     $customAttributeClearIntents[$externalFieldKey] = new AdobeProductCustomAttributeClearIntent(

@@ -20,9 +20,17 @@ final class OdooReconcileJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /** The default queue stops a job after 60 seconds, which is not enough to list a large catalogue. */
+    public int $timeout = 900;
+
+    public bool $failOnTimeout = true;
+
     public function __construct(
         private readonly string $dataSourceId,
-    ) {}
+    ) {
+        $this->onConnection('database_connectors');
+        $this->onQueue('connectors');
+    }
 
     public function handle(OdooReconciler $reconciler): void
     {

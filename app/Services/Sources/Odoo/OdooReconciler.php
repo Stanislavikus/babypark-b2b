@@ -26,6 +26,9 @@ final class OdooReconciler
 
     private const int EXISTENCE_CHECK_BATCH = 500;
 
+    /** Longer than the job may run, so a second worker never enters a listing that is still being read. */
+    private const int LEASE_SECONDS = 1000;
+
     public function __construct(
         private readonly OdooJson2Client $client,
         private readonly OdooFieldAllowlist $fieldAllowlist,
@@ -108,6 +111,18 @@ final class OdooReconciler
     }
 
     /**
+     * The limit is for old products: a product created after the start of work is never held back by it.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function isCreatedSince(array $row, ?CarbonImmutable $since): bool
+    {
+        $created = $row['create_date'] ?? null;
+
+        return $since !== null && is_string($created) && CarbonImmutable::parse($created, 'UTC')->gte($since);
+    }
+
+    /**
      * @param  array<string, int>  $templateVariantCounts
      * @param  array<string, int>  $variantCountsFromTemplatePass
      */
@@ -121,7 +136,7 @@ final class OdooReconciler
         array $variantCountsFromTemplatePass,
     ): OdooRunCounters {
         $scope = $this->reconcileScope($model);
-        $token = $dryRun ? null : $this->cursorStore->acquire($dataSource, $scope);
+        $token = $dryRun ? null : $this->cursorStore->acquire($dataSource, $scope, self::LEASE_SECONDS);
 
         if (! $dryRun && $token === null) {
             return new OdooRunCounters;
@@ -149,8 +164,10 @@ final class OdooReconciler
             $maxTemplatesRemaining = max(0, $settings->readScope->maxTemplates - $storedTemplates);
         }
 
+        $newSince = $this->intakeSinceService->boundary($dataSource->settings['intake_since'] ?? null);
+
         $fields = $model === OdooProductReader::SCOPE_TEMPLATE
-            ? ['id', 'write_date', 'active', 'product_variant_count']
+            ? ['id', 'write_date', 'create_date', 'active', 'product_variant_count']
             : ['id', 'write_date', 'active', 'product_tmpl_id'];
 
         while (true) {
@@ -199,6 +216,8 @@ final class OdooReconciler
                 break;
             }
 
+            $existingRecords = $this->existingRecordsForPage($dataSource, $model, $rows);
+
             foreach ($rows as $row) {
                 if (! is_array($row) || ! isset($row['id']) || ! is_int($row['id'])) {
                     $listingComplete = false;
@@ -239,12 +258,7 @@ final class OdooReconciler
                     $seenActive[$externalId] = true;
                 }
 
-                $existing = SourceRecord::withoutWorkspaceScope()
-                    ->where('workspace_id', $dataSource->workspace_id)
-                    ->where('data_source_id', $dataSource->id)
-                    ->where('external_model', $model)
-                    ->where('external_id', $externalId)
-                    ->first();
+                $existing = $existingRecords[$externalId] ?? null;
 
                 $writeDate = $row['write_date'] ?? null;
                 $changed = $existing === null;
@@ -261,7 +275,7 @@ final class OdooReconciler
                 }
 
                 if ($changed) {
-                    if ($existing === null && $maxTemplatesRemaining !== null) {
+                    if ($existing === null && $maxTemplatesRemaining !== null && ! $this->isCreatedSince($row, $newSince)) {
                         if ($maxTemplatesRemaining > 0) {
                             $changedIds[] = (int) $row['id'];
                             $maxTemplatesRemaining--;
@@ -373,6 +387,36 @@ final class OdooReconciler
         }
 
         return $counters;
+    }
+
+    /**
+     * One query per page of the listing: a query per row does not finish on a large catalogue.
+     *
+     * @param  array<int, mixed>  $rows
+     * @return array<string, SourceRecord>
+     */
+    private function existingRecordsForPage(DataSource $dataSource, string $model, array $rows): array
+    {
+        $externalIds = [];
+
+        foreach ($rows as $row) {
+            if (is_array($row) && is_int($row['id'] ?? null)) {
+                $externalIds[] = (string) $row['id'];
+            }
+        }
+
+        if ($externalIds === []) {
+            return [];
+        }
+
+        return SourceRecord::withoutWorkspaceScope()
+            ->where('workspace_id', $dataSource->workspace_id)
+            ->where('data_source_id', $dataSource->id)
+            ->where('external_model', $model)
+            ->whereIn('external_id', $externalIds)
+            ->get(['id', 'external_id', 'source_updated_at', 'source_snapshot'])
+            ->keyBy('external_id')
+            ->all();
     }
 
     /**

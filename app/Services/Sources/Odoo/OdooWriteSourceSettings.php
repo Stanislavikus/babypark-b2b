@@ -14,6 +14,8 @@ final readonly class OdooWriteSourceSettings
         public bool $writeEnabled,
         public OdooWriteScope $writeScope,
         public ?string $odooDatabase,
+        /** Approved names of products taken from the queue go back by themselves, also outside the list of the write scope. */
+        public bool $returnsNames = false,
     ) {}
 
     public static function from(DataSource $dataSource, ?ConnectorAccount $writerAccount = null): self
@@ -39,6 +41,7 @@ final readonly class OdooWriteSourceSettings
             writeEnabled: $writeEnabled,
             writeScope: OdooWriteScope::fromDataSourceSettings($settings),
             odooDatabase: $odooDb,
+            returnsNames: (bool) ($settings['return_names'] ?? false),
         );
     }
 

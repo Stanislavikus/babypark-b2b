@@ -2,10 +2,11 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
+use App\Enums\BuyerVoiceSearch;
 use Illuminate\Support\Carbon;
 use Throwable;
 
-/** Reads answers of DataForSEO Google Shopping (v3/merchant/google) and of Serper. Nothing missing is made up. */
+/** Reads answers of DataForSEO Google Shopping (v3/merchant/google). Nothing missing is made up. */
 final class ShoppingAnswer
 {
     /** Codes of a task that is still in the queue. */
@@ -32,13 +33,13 @@ final class ShoppingAnswer
      * @param  array<string, mixed>  $answer
      * @return array{id: ?string, title: string, reviews: int}|null
      */
-    public static function product(array $answer, VoiceModel $model): ?array
+    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by): ?array
     {
         $best = null;
         foreach (self::items($answer) as $item) {
             foreach ([$item, ...(is_array($item['items'] ?? null) ? $item['items'] : [])] as $product) {
                 $title = is_array($product) ? (string) ($product['title'] ?? '') : '';
-                if ($title === '' || ! $model->isNamedIn($title)) {
+                if ($title === '' || ! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($title) : $model->isNamedIn($title))) {
                     continue;
                 }
                 $id = filled($product['gid'] ?? null) ? (string) $product['gid'] : null;
@@ -81,32 +82,6 @@ final class ShoppingAnswer
         }
 
         return $reviews;
-    }
-
-    /**
-     * Only the question is kept: an answer comes from confirmed data of the product, never from another site.
-     *
-     * @param  array<string, mixed>  $answer
-     * @return list<array<string, mixed>> attributes of records
-     */
-    public static function questions(array $answer): array
-    {
-        $questions = [];
-        foreach ($answer['peopleAlsoAsk'] ?? [] as $row) {
-            $text = trim((string) ($row['question'] ?? ''));
-            if ($text === '') {
-                continue;
-            }
-            $url = self::url($row['link'] ?? null);
-            $questions[] = [
-                'text' => $text,
-                'source_name' => $url === null ? null : self::text(parse_url($url, PHP_URL_HOST), 191),
-                'source_url' => $url,
-                'fingerprint' => hash('sha256', mb_strtolower($text)),
-            ];
-        }
-
-        return $questions;
     }
 
     /** @return list<array<string, mixed>> */

@@ -138,18 +138,6 @@ final class AdobeProductExportSemanticPlanner
 
         $findings = array_merge($findings, $this->evaluateRequiredProductMappedValues($aggregate));
 
-        if ($metadata !== null && $attributeSetId !== null) {
-            $findings = array_merge(
-                $findings,
-                $this->evaluateDefaultSetStrollerColorRequirement(
-                    $aggregate,
-                    $mappedBindings,
-                    $metadata,
-                    $attributeSetId,
-                ),
-            );
-        }
-
         $findings = array_merge(
             $findings,
             $this->evaluateCategories($aggregate, $configurationSnapshot, $classification),
@@ -1299,74 +1287,6 @@ final class AdobeProductExportSemanticPlanner
     /**
      * @param  array<string, scalar|null>  $context
      */
-    /**
-     * @param  array<string, array<string, mixed>>  $mappedBindings
-     * @return list<AdobeProductExportSemanticFinding>
-     */
-    private function evaluateDefaultSetStrollerColorRequirement(
-        ProductExecutionAggregate $aggregate,
-        array $mappedBindings,
-        AdobeProductExportExecutionMetadata $metadata,
-        int $attributeSetId,
-    ): array {
-        $scopedMetadata = $metadata->forAttributeSetId($attributeSetId);
-        $attribute = $scopedMetadata->attributeByCode('c_strollers_color');
-
-        if ($attribute === null || $attribute->isRequired !== true) {
-            return [];
-        }
-
-        if ($this->hasMappedStrollerColorValue($aggregate, $mappedBindings)) {
-            return [];
-        }
-
-        $attributeSetName = '';
-
-        foreach ($scopedMetadata->attributeSets as $attributeSet) {
-            if (($attributeSet['attribute_set_id'] ?? null) === $attributeSetId) {
-                $attributeSetName = (string) ($attributeSet['attribute_set_name'] ?? '');
-
-                break;
-            }
-        }
-
-        return [$this->finding('default_set_requires_stroller_color', subject: $aggregate->productId, context: [
-            'attribute_set_name' => $attributeSetName,
-            'attribute_set_id' => $attributeSetId,
-        ])];
-    }
-
-    /**
-     * @param  array<string, array<string, mixed>>  $mappedBindings
-     */
-    private function hasMappedStrollerColorValue(
-        ProductExecutionAggregate $aggregate,
-        array $mappedBindings,
-    ): bool {
-        foreach ($mappedBindings as $bindingId => $mapping) {
-            if (($mapping['external_field_key'] ?? null) !== 'c_strollers_color') {
-                continue;
-            }
-
-            $bindingId = (string) $bindingId;
-            $productMapped = $aggregate->productValues[$bindingId] ?? null;
-
-            if ($productMapped !== null && ! $this->isEmptyMappedValue($productMapped->value)) {
-                return true;
-            }
-
-            foreach ($aggregate->variants as $variantSlice) {
-                $variantMapped = $variantSlice->values[$bindingId] ?? null;
-
-                if ($variantMapped !== null && ! $this->isEmptyMappedValue($variantMapped->value)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     private function finding(string $code, string $subject = '', array $context = [], bool $isBlocking = true): AdobeProductExportSemanticFinding
     {
         return new AdobeProductExportSemanticFinding($code, $subject, $context, $isBlocking);

@@ -43,6 +43,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         'depth_mm' => [AttributeDataType::Number, 'products.depth_mm', 'logistics', false, ['en' => 'Depth', 'uk' => 'Глибина', 'ru' => 'Глубина']],
         'width_mm' => [AttributeDataType::Number, 'products.width_mm', 'logistics', false, ['en' => 'Width', 'uk' => 'Ширина', 'ru' => 'Ширина']],
         'height_mm' => [AttributeDataType::Number, 'products.height_mm', 'logistics', false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
+        'meta_title' => [AttributeDataType::Text, 'products.meta_title', 'seo', false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
+        'meta_description' => [AttributeDataType::LongText, 'products.meta_description', 'seo', false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
     ];
 
     protected function setUp(): void
@@ -86,7 +88,7 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         $this->assertSame($counts, [FieldDefinition::withoutWorkspaceScope()->count(), FieldBinding::withoutWorkspaceScope()->count()]);
 
         $this->assertSame(0, FieldDefinition::withoutWorkspaceScope()->whereIn('code', [
-            'unit', 'meta_title', 'meta_description', 'product_highlights', 'age_group', 'gender',
+            'unit', 'product_highlights', 'age_group', 'gender',
         ])->count());
     }
 
@@ -128,8 +130,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         $bindingCount = FieldBinding::withoutWorkspaceScope()->count();
 
         $this->artisan('db:seed', ['--class' => CanonicalActiveFieldSeeder::class, '--force' => true])->assertSuccessful();
-        $this->assertSame($definitionCount + 14, FieldDefinition::withoutWorkspaceScope()->count());
-        $this->assertSame($bindingCount + 16, FieldBinding::withoutWorkspaceScope()->count());
+        $this->assertSame($definitionCount + 16, FieldDefinition::withoutWorkspaceScope()->count());
+        $this->assertSame($bindingCount + 18, FieldBinding::withoutWorkspaceScope()->count());
         $this->assertCanonicalMetadata();
 
         $pattern = $this->binding('pattern', FieldObjectType::Product);

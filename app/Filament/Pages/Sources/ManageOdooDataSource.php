@@ -14,6 +14,7 @@ use App\Services\Sources\Odoo\OdooDataSourceLocator;
 use App\Services\Sources\Odoo\OdooSourceSettings;
 use App\Services\Sources\Odoo\OdooWriterConnectionSetupService;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
+use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooConnectionCheckMessages;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
@@ -109,6 +110,7 @@ class ManageOdooDataSource extends Page implements HasForms
                 'reading_enabled' => $source->is_active,
                 'write_key_expires_at' => is_array($writer?->settings) ? ($writer->settings['key_expires_at'] ?? null) : null,
                 'write_enabled' => $writeSettings->writeEnabled,
+                'return_names' => $writeSettings->returnsNames,
                 'auto_intake_enabled' => $autoIntake->enabled,
             ]);
         } else {
@@ -183,6 +185,11 @@ class ManageOdooDataSource extends Page implements HasForms
                             ->live()
                             ->label(__('odoo.write.fields.write_enabled'))
                             ->helperText(fn (): ?string => $this->writingVerified() ? null : __('odoo.write.hints.verify_first'))
+                            ->disabled(fn (): bool => ! $this->writingVerified()),
+                        Toggle::make('return_names')
+                            ->live()
+                            ->label(__('odoo.write.fields.return_names'))
+                            ->helperText(__('odoo.write.hints.return_names'))
                             ->disabled(fn (): bool => ! $this->writingVerified()),
                     ])
                     ->footerActions([
@@ -278,6 +285,22 @@ class ManageOdooDataSource extends Page implements HasForms
             OdooUiExceptionMapper::notify($this, $throwable);
             $settings = is_array($source->settings) ? $source->settings : [];
             $this->data['auto_intake_enabled'] = OdooAutoIntakeSettings::fromDataSourceSettings($settings)->enabled;
+        }
+    }
+
+    public function updatedDataReturnNames(bool $value, OdooNameAutoReturn $nameReturn, OdooDataSourceLocator $locator): void
+    {
+        $user = Auth::user();
+        $source = $locator->forWorkspace(app(WorkspaceContext::class)->current());
+        if (! $user instanceof User || $source === null) {
+            return;
+        }
+
+        try {
+            $nameReturn->setEnabled($user, $source, $value);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+            $this->data['return_names'] = OdooWriteSourceSettings::from($source)->returnsNames;
         }
     }
 

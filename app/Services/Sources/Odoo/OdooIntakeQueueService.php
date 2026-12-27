@@ -2,6 +2,7 @@
 
 namespace App\Services\Sources\Odoo;
 
+use App\Enums\LocalizedValueOrigin;
 use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
 use App\Models\DataSource;
@@ -11,6 +12,7 @@ use App\Models\SourceRecord;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\MasterProductDraftCreator;
+use App\Services\Localization\LocalizedWriteContext;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeAlreadyProcessedException;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeValidationException;
 use App\Services\Sources\Records\SourceRecordConflictDetector;
@@ -116,8 +118,11 @@ final class OdooIntakeQueueService
         $variantCountHint = (int) ($record->source_snapshot['variant_count'] ?? 1);
         $variantRowsHint = $variantCountHint > 1 ? $this->queueQuery->variantRowsForTemplate($record) : [];
 
+        // Only a name a person typed is protected as corrected by hand.
+        $origin = $input['name'] === ($record->source_snapshot['name'] ?? null) ? LocalizedValueOrigin::Import : LocalizedValueOrigin::Manual;
+
         try {
-            $product = DB::transaction(function () use ($workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
+            $product = LocalizedWriteContext::withOrigin($origin, fn (): Product => DB::transaction(function () use ($workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
                 $locked = $this->lockMutableRow($record);
                 $this->assertTemplateCreatesCard($locked, $variantCountHint, $variantRowsHint);
 
@@ -184,7 +189,7 @@ final class OdooIntakeQueueService
                 $this->linkTemplate($locked, $product);
 
                 return $product->fresh(['variants']);
-            });
+            }));
         } catch (UniqueConstraintViolationException) {
             throw new OdooIntakeValidationException(__('odoo.intake.errors.already_linked'));
         }

@@ -299,7 +299,7 @@ class FieldOptionMappingTest extends TestCase
             $account,
             $configuration->id,
             $mapping->id,
-            'purple',
+            'no_such_color',
             '93',
         );
     }

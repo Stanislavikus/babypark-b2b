@@ -628,7 +628,7 @@ final class ProductNamesTest extends AiTestCase
         );
         $this->assertEqualsCanonicalizing([
             'getTitle', 'getSubheading', 'getBreadcrumbs', 'mount', 'updatedLevel', 'activateVersionAction',
-            'setOrder', 'addField', 'useCommonOrder', 'addWord', 'removeWord', 'showProduct',
+            'setOrder', 'addField', 'useCommonOrder', 'addWord', 'removeWord', 'showProduct', 'togglePreparation',
         ], array_values(array_map(static fn (\ReflectionMethod $method): string => $method->getName(), $public)));
 
         $keys = array_map(static fn (AiNameProblem $problem): string => 'ai.name_problem.'.$problem->value, AiNameProblem::cases());

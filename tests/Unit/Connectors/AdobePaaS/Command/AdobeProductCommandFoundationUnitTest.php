@@ -185,6 +185,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
             $providerManagedMappings['binding-'.$key] = [
                 'external_field_key' => $key,
                 'external_value' => '',
+                'clear_external_value' => true,
                 'external_frontend_input' => 'text',
                 'external_scope' => 'global',
                 'external_is_required' => false,
@@ -238,6 +239,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
                 'binding-has-options' => [
                     'external_field_key' => 'has_options',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'global',
                     'external_is_required' => false,
@@ -276,6 +278,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
                 'binding-minimal-price' => [
                     'external_field_key' => 'minimal_price',
                     'external_value' => '',
+                    'clear_external_value' => true,
                 ],
                 'binding-description' => [
                     'external_field_key' => 'description',
@@ -842,6 +845,26 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
     }
 
     #[Test]
+    public function an_empty_value_is_not_sent_and_erases_nothing(): void
+    {
+        $desired = (new AdobeProductDesiredStateCompiler)->compileFromSemanticResult(
+            AdobeProductCommandTestFixtures::semanticResult([
+                'mapped_product_values' => [
+                    'binding-empty' => ['external_field_key' => 'meta_description', 'external_value' => null],
+                    'binding-filled' => ['external_field_key' => 'meta_title', 'external_value' => 'Title'],
+                ],
+                'mapped_variant_values' => [
+                    'binding-variant' => ['external_field_key' => 'meta_title', 'external_value' => ''],
+                ],
+            ]),
+        );
+
+        $this->assertSame(['meta_title' => 'Title'], $desired->customAttributes);
+        $this->assertSame([], $desired->clearedCustomAttributeKeys);
+        $this->assertSame([], $desired->customAttributeClearIntents);
+    }
+
+    #[Test]
     public function compiler_preserves_controlled_custom_attribute_clear_intent(): void
     {
         $desired = (new AdobeProductDesiredStateCompiler)->compileFromSemanticResult(
@@ -850,6 +873,7 @@ class AdobeProductCommandFoundationUnitTest extends TestCase
                     'binding-custom-text' => [
                         'external_field_key' => 'custom_text',
                         'external_value' => '',
+                        'clear_external_value' => true,
                     ],
                 ],
             ]),

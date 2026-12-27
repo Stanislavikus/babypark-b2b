@@ -4,6 +4,7 @@ namespace Tests\Feature\Ai;
 
 use App\Filament\Pages\Ai\ManageKeywords;
 use App\Filament\Pages\Ai\ManageNames;
+use App\Filament\Pages\Catalog\ManageVariantGroups;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
@@ -19,7 +20,7 @@ final class ProcessCodeTest extends AiTestCase
     /** @return array<string, array{0: class-string, 1: string}> */
     public static function screens(): array
     {
-        return ['keywords' => [ManageKeywords::class, 'KeywordSelector.php'], 'names' => [ManageNames::class, 'NameParser.php']];
+        return ['keywords' => [ManageKeywords::class, 'KeywordSelector.php'], 'names' => [ManageNames::class, 'NameParser.php'], 'variant groups' => [ManageVariantGroups::class, 'GroupFinder.php']];
     }
 
     /** @param class-string $screen */

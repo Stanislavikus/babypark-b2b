@@ -381,6 +381,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-meta-title' => [
                     'external_field_key' => 'meta_title',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'store',
                     'external_is_required' => false,
@@ -425,6 +426,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-meta-keyword' => [
                     'external_field_key' => 'meta_keyword',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'textarea',
                     'external_scope' => 'store',
                     'external_is_required' => false,
@@ -468,6 +470,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-country' => [
                     'external_field_key' => 'country_of_manufacture',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'select',
                     'external_scope' => 'global',
                     'external_is_required' => false,
@@ -510,6 +513,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-custom-design-from' => [
                     'external_field_key' => 'custom_design_from',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'date',
                     'external_scope' => 'store',
                     'external_is_required' => false,
@@ -536,6 +540,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-rating' => [
                     'external_field_key' => 'c_carseats_adac_rating',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'price',
                     'external_scope' => 'website',
                     'external_is_required' => false,
@@ -562,6 +567,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-required-text' => [
                     'external_field_key' => 'required_text',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'store',
                     'external_is_required' => true,
@@ -588,6 +594,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-global-text' => [
                     'external_field_key' => 'global_text',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'global',
                     'external_is_required' => false,
@@ -614,6 +621,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-has-options' => [
                     'external_field_key' => 'has_options',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'global',
                     'external_is_required' => false,
@@ -621,6 +629,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-required-options' => [
                     'external_field_key' => 'required_options',
                     'external_value' => '',
+                    'clear_external_value' => true,
                     'external_frontend_input' => 'text',
                     'external_scope' => 'global',
                     'external_is_required' => false,
@@ -648,6 +657,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-custom-text' => [
                     'external_field_key' => 'custom_text',
                     'external_value' => '',
+                    'clear_external_value' => true,
                 ],
             ],
         ]);
@@ -669,6 +679,7 @@ class MagentoV1ModulelessSimpleWriteTest extends TestCase
                 'binding-custom-text' => [
                     'external_field_key' => 'custom_text',
                     'external_value' => '',
+                    'clear_external_value' => true,
                 ],
             ],
         ]);

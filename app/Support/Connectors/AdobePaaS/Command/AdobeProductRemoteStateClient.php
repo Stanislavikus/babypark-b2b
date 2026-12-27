@@ -156,6 +156,15 @@ final class AdobeProductRemoteStateClient
     }
 
     /**
+     * @param  array<string, string>  $texts
+     * @return array{0: ?ConnectorHttpResult, 1: ?ConnectorTransportException}
+     */
+    public function putStoreViewTexts(AdobePaaSRequestContext $context, string $sku, array $texts): array
+    {
+        return $this->send($this->requestFactory->buildPutStoreViewTexts($context, $sku, $texts, $this->newSigningContext()));
+    }
+
+    /**
      * @return array{0: ?ConnectorHttpResult, 1: ?ConnectorTransportException}
      */
     public function deleteProduct(

@@ -9,9 +9,9 @@ One place for a developer to see every AI and SEO part of the product, where it 
 | Platform connections (AI models, DataForSEO, Serper), limits, usage | Platform | «Налаштування» → «ШІ та SEO» | Built (SEO-1a, SEO-1b stage 1) |
 | Common process screen, keyword selection, settings versions | Platform | «ШІ та SEO» → «Процеси» → «Ключові слова» | Built on demonstration data (SEO-1b stage 2) |
 | Product names by rules from any product field, dictionaries of the shop, parsing of supplier names | Platform | «ШІ та SEO» → «Процеси» → «Назва товару» | Built as a preview: no product is changed |
-| Descriptions, quality checks, their human acceptance | Platform | «ШІ та SEO» | Later stages |
-| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Not built: field definitions and transfer |
-| Search for reviews and questions of buyers | Platform | Console command, no screen yet | Trial: products and channels are not changed |
+| Descriptions, meta titles and meta descriptions written from characteristics | Platform | Console command, no screen yet | Built (`ProductTextWriter`), tried on test products: paid requests need the owner's permission |
+| Meta title and meta description as product fields and their transfer | Platform → channel | Field mapping | Stored in the product card with translations and limits. Fields are in the matrix and suggested for Magento; a person confirms the mapping once. The language of the main shop is transferred; other store views get their language once it is chosen in the settings of the channel (ADR-107, not certified yet) |
+| Reviews of buyers: search, analysis, questions and answers | Platform | Card and list of products | Works for staff: products and channels are not changed |
 | Paid keyword and demand requests | Platform | «ШІ та SEO» | Later, needs the owner's separate permission |
 | XML and HTML sitemaps, canonical, hreflang, rich snippets, redirects | Magento | Separate Magento project | Out of scope of the platform |
 
@@ -133,7 +133,24 @@ A name is composed from product fields by a rule. No AI and no request is involv
   the same in several languages. It is only a check against the declared language and moves no text.
 - `NameCatalog` reads the shop's own products, at most 500 newest at once. Examples are in `resources/ai/demo/names.json`.
 
-### Before names are written (not built, needs the owner's separate approval)
+### Filling of new products (switched off)
+
+`ProductPreparationService` runs after every reading of a source and fills drafts created after the shop switched it on
+(`prepare_since` of the names settings). It uses the version in force, never a draft.
+
+- **Category:** a row of the types dictionary names a category of the shop. It is filled only when it is empty.
+- **Brand:** an active brand of the shop found in the supplier name, only when it is empty.
+- **Name:** every language that can be composed, when the only remarks say where a part came from (`brand_from_name`,
+  `model_from_name`, `color_unconfirmed`, `color_field_differs`). Any other remark leaves the name to a person.
+- **Characteristics:** the model, the colour and every word of the values dictionary that has a field, only when the field is empty
+  and the name passed the same check as above. A colour of a choice list is the filter colour of the shade; the platform list has
+  the basic colours. A value missing in a list is left out, two values for one text are left to a person. A field of variants is
+  filled only when the product has one variant. The attribute set of a channel needs nothing here: it follows from the category (CH-004).
+- `product_preparations` keeps the values before and after. A field in it is never filled again, also after an undo.
+- A name the source gave is stored as `import`; only a name typed by a person at the intake is `manual`.
+- `php artisan products:prepare {ids}` shows what would be filled, `--apply=<user>` writes, `--undo=<user>` takes it back.
+
+### Before names of other products are written (not built, needs the owner's separate approval)
 
 - The write repeats the check under a row lock: the original text, the settings version and the value of the language must
   be the ones the person saw. A stale proposal is refused, so it never overwrites the change of another person.
@@ -154,26 +171,129 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - Names per market (DE, AT, CH) are a later extension of the language level and are not built now.
 - Every page gets one contextual «Інструкція». Its text for these pages is written after the whole workflow is approved.
 
+## Product texts process
+
+`App\Services\Ai\Texts\ProductTextWriter` writes the description, meta title and meta description of a product.
+
+- One paid request covers all missing texts in all languages of the shop. The model gets names, brand, category and filled
+  characteristics, nothing else. It writes in each language, it does not translate.
+- Only empty fields are ordered and written; a text of a person is never replaced, also when it appears during the request.
+- Checked here, not by the model: every number must stand in the given data, no word in the letters of another language except names, the brand once in a title, length limits, no foreign markup (the platform
+  builds the HTML). A text that fails is left out with a reason.
+- Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.
+- The texts are kept in `product_preparations` and are taken back by the same undo as the other prepared values.
+- `php artisan products:write-texts {ids}` shows what is missing and the highest cost, `--pay` sends the requests, `--apply=<user>` writes.
+- Not built: use of keywords (waits for real demand data), a screen, a depth per category or brand (ADR-054).
+
 ## Reviews and questions of buyers
 
-Owner decisions of 2026-12-25 (ADR-100, ADR-101). Built is only the search: `php artisan buyer-voice:collect`.
+Owner decisions of 2026-12-25 (ADR-100, ADR-101). Works from the card of a product («Що кажуть покупці»), from the list of
+products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only staff sees the result.
 
-- **Once per model.** A lookup belongs to brand, model and country, so cards of one model in several colours share it, and
-  every language uses the same material. The model is read by `NameParser`. A model that was asked is not paid for again.
-- **The right model.** A found product counts only when its title holds the brand and the whole model as separate words. When
-  nothing matches, the state is "not found", never the nearest product.
-- **Two sources.** Full reviews come from Google Shopping (DataForSEO, by `gid`). Google questions ("People also ask") come from
-  Serper, only the question is kept. Fragments of search results are not reviews and are never counted as such.
-- **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the link and the name of the source are
-  saved, names of reviewers are not.
-- **Countries.** World brands are also searched in other countries. Texts keep their language; a translation is made later.
-- **Steps.** The first run sends searches, later runs pick up prepared answers. Without `--confirm` nothing is sent. `--max-usd`
-  limits all runs together. A request without an answer is not repeated by itself.
+**Search** (`BuyerVoiceCollector`)
+
+- **Once per model.** A lookup belongs to brand, model, country and the way of searching, so cards of one model in several
+  colours share it. The model is read by `NameParser`. An accessory («чохол для …») is another model and is searched by its
+  barcode only.
+- **Steps.** By name, then by barcode, in the main country of the shop (`KeywordSettings`); then the same in one more country.
+  The next step is paid for only while no product with reviews is found: the service gives one product the same number and the
+  same reviews in every country, so a second country adds nothing to a found product.
+- **The second country** is where products of the brand were found before, else where the barcode was registered (GS1 prefix, a
+  hint only, `VoiceMarket`), else none. There is no rule for a brand or a shop.
+- **The right model.** By name the title must hold the brand and the whole model as separate words; by barcode the brand is
+  enough. A title of a part for the model is refused. When nothing matches, the state is "not found", never the nearest product.
+- **20 reviews** are bought, by the number of the product (`gid`), once for a workspace.
+- **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the shop is saved, names of reviewers are not.
+
+**Analysis** (`BuyerVoiceAnalyst`)
+
+- **Different reviews.** One text left in several shops counts once: spaces, line breaks, marks and letter case do not matter,
+  long texts are the same from 85 percent of common words (`ReviewText`). A review is read whole, up to 3000 characters.
+- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Every review that supports a statement
+  is given with its own words. The code drops words that do not stand in that review. Reviews about another product, delivery or a
+  shop, and about used or refurbished items, are not counted.
+- **Check**, a second request that sees only the statements and these words: it takes away reviews that say something else or less
+  and writes the texts of all languages from one statement, as opinions of buyers and not as properties of the product.
+  The words stay under each statement on the card, so a person can check it at a glance.
+- **Answers**, one request per product: the model only chooses characteristics that answer a question. The platform writes the
+  answer itself: name, value and nothing else, in the languages the shop has filled. So a wrong number, unit or a lost «not»
+  cannot appear. A measure without a unit, an option without a translation and a choice between variants are not answers. What
+  stays unanswered is shown as data the card lacks. The same card and the same reviews are not paid for twice.
+- **Limits of this.** A value of the card is taken as it is: where it came from is not stored for characteristics, so an error of a
+  supplier shows in the answer as well as in the table of characteristics. Fields kept in the product itself (net weight and sizes
+  of the package) are not used. Units belong to ADR-016.
+- A result knows the version of its instructions. An older one is not fit for buyers and is made again when a person asks.
+- The model is the shop's own one, else the cheapest one switched on with a price.
+- **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
+  least 3. For staff only (`BuyerVoiceDoubt`): 80 percent or more come from one shop and have the highest rating; 20 percent or more
+  are about used goods; the title found names a generation, version or year that our model does not. A statement about health or
+  safety never counts as fit by itself: a person confirms it.
+
+**Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
+ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a
+minute) and goes to the end of the queue, because checks and transfers of products use the same one. A request without an answer is repeated only when a person asks again. "Not found" may be asked
+again after 30 days.
 
 Rules for what comes next:
 
-- The summary needs at least 5 reviews; every statement leads to its quotes and sources and is marked as made by AI.
-- Outside reviews never enter the shop's rating, `AggregateRating` markup or the Merchant Center feed: Google forbids it.
-- A question is published only with an answer from confirmed product data. A question without one becomes a missing
-  characteristic of the card. Fewer good questions are better than a full list.
+- Showing to buyers is a setting of each channel, off by default. The text goes through the existing mapping of fields; a missing
+  field never stops a product. Label: "Made by AI from N reviews of other shops whose authenticity we did not check".
+- An answer about safety is confirmed by a person.
+- Single outside reviews are never published, also not reworded, and never enter the shop's rating, `AggregateRating` markup or
+  the Merchant Center feed.
+- There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
+
+## Filling of characteristics and filters [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
+types (CAT-004), the mappings of a channel (CH-006), the table of a channel (CH-001), the import of a file (CAT-011), the reading
+back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table, list of fields or mapping.
+
+**Eight rules**
+
+1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
+   where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
+   safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
+2. **Code first, a model second.** Ready tables of a page (variants with their articles, structured product data, tables of
+   characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
+3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
+   colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
+4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
+   (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
+5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety never get it.
+6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
+   shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
+7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
+   file or page appeared, not on a schedule. Nothing is sent outside without a person.
+8. **Check after the transfer.** Values are read back from the channel and filters are checked on a sample. A product made of
+   several items whose filter values differ is marked before the transfer: the store finds it by any combination of them.
+
+**Order of work.** Identify the product, fill the characteristics, then build the final variant groups and the name, then SEO,
+then the check of the channel. A characteristic found at the manufacturer may change a group or a name; an approved name is
+never changed by itself, a correction is proposed (ADR-035).
+
+**Levels.** The three levels of ADR-103 stay. Exact: the manufacturer or a file of the supplier, the exact model, no
+contradiction, or a value computed by an approved rule of the shop. To confirm: a contradiction or one weak source in a field
+the transfer needs, as one question per cause (ADR-042); data about safety, as one action for the shown list of identical
+versions (ADR-095). Missing: an optional field with a weak or disputed source stays empty without a question.
+
+**What is guaranteed by construction**: no value without a source, a value corrected by a person is not changed, every mass
+change can be undone, a field without proven accuracy is not written by itself.
+
+**What is only measured** (ADR-097 stays): the share of the whole incoming batch that is ready without a person, questions and
+errors per 1,000 products, and completeness as three separate numbers: required characteristics, all that apply, all filters
+that apply. Hard products are not left out. All work of a person is counted: questions, confirmations of safety, the monthly
+check of a random sample, minutes; the first load and the later ones are shown apart. The target for errors is proven only on
+about 600 fully checked products without an error; until then the platform proposes.
+
+**Universal by rule.** Brands, categories, characteristics and lists are data and settings of a shop. The core knows
+characteristics and filters; what is special for a store system lives in its connector, which also keeps which attributes are
+filters, for the catalogue and for the search separately. The reading model is a setting. A shop of another trade is connected
+without a change of code, and that is proven by a second test shop.
+
+**Steps.** A trial on test products without writing, with the part of each step measured apart (own data, ready tables, the
+model, the second check, a person) and with wrong documents the model must refuse. Then 100 new products, then the second test
+shop. Not in this version: a second model, reading of photos, a model that studies corrections of people, a common list of
+brand sites.

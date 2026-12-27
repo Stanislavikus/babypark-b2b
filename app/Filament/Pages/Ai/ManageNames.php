@@ -5,6 +5,7 @@ namespace App\Filament\Pages\Ai;
 use App\Enums\AiNameAction;
 use App\Enums\AiNameBlock;
 use App\Enums\AiNameScope;
+use App\Models\Category;
 use App\Models\FieldDefinition;
 use App\Services\Ai\Names\DemoNames;
 use App\Services\Ai\Names\NameCatalog;
@@ -152,6 +153,13 @@ class ManageNames extends ProcessPage
         ));
     }
 
+    /** From now on new products of a source are filled by the dictionary, or not any more. Works after the version is in force. */
+    public function togglePreparation(): void
+    {
+        abort_if($this->levelWorkspace() === null, 404);
+        $this->data['prepare_since'] = $this->edited()['prepare_since'] === '' ? now()->toIso8601String() : '';
+    }
+
     public function showProduct(string $key): void
     {
         $this->product = $key;
@@ -173,6 +181,13 @@ class ManageNames extends ProcessPage
             static fn (FieldDefinition $definition): string => $definition->localizedLabel(),
             app(NameCatalog::class)->fields($this->levelWorkspace()),
         ));
+    }
+
+    /** @return array<int, string> categories of the shop; the platform standard has none */
+    protected function categories(): array
+    {
+        return $this->levelWorkspace() === null ? [] : $this->once('categories', static fn (): array => Category::query()
+            ->where('workspace_id', self::workspace()->id)->where('is_active', true)->orderBy('sort_order')->orderBy('name')->pluck('name', 'id')->all());
     }
 
     protected function blockLabel(string $block): string
@@ -524,6 +539,7 @@ class ManageNames extends ProcessPage
         return match ($key) {
             'required' => $this->blockNames($value) ?: __('ai.keywords.none'),
             'keep_manual', 'trust_color_field' => $value ? __('ai.keywords.yes') : __('ai.keywords.no'),
+            'prepare_since' => $value !== '' ? __('ai.keywords.yes') : __('ai.keywords.no'),
             'type_blocks' => __('ai.names.own_rules', ['count' => count($value)]),
             'block_options' => $this->blockNames(array_keys($value)) ?: __('ai.keywords.none'),
             default => (string) $value,

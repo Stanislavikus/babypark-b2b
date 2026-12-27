@@ -6,6 +6,7 @@ use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Filament\Resources\ProductResource\Support\BuyerVoiceActions;
 use App\Filament\Resources\ProductResource\Support\OdooWriteBackBulkAction;
 use App\Models\Brand;
 use App\Models\Product;
@@ -58,6 +59,7 @@ trait ConfiguresProductListTables
                 self::makeChannelBulkAction(adding: true),
                 self::makeCategoryBulkAction()->color('gray'),
                 BulkActionGroup::make([
+                    BuyerVoiceActions::bulk(),
                     self::makeChannelBulkAction(adding: false),
                     ...self::tagBulkActions(),
                 ]),

@@ -18,6 +18,7 @@ use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticFinding;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticOperation;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
+use App\Support\Connectors\AdobePaaS\StoreView\AdobeProductStoreViewTextExecutor;
 use App\Support\Sync\Live\SyncLiveConnectorCapability;
 use App\Support\Sync\Live\SyncLiveConsequentialWriteGate;
 use App\Support\Sync\Live\SyncLiveFinding;
@@ -42,6 +43,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
         private readonly AdobeProductExternalRecordLinkGuard $linkGuard,
         private readonly AdobeProductMediaLiveExecutor $mediaLiveExecutor,
         private readonly AdobeProductCategoryRelationExecutor $categoryRelationExecutor,
+        private readonly AdobeProductStoreViewTextExecutor $storeViewTextExecutor,
     ) {}
 
     /**
@@ -135,7 +137,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
 
             $primaryStepApplied = $coreResult->outcome === SyncLiveOutcome::Synchronized;
 
-            return $this->categoryRelationExecutor->executeAfterProduct(
+            $productResult = $this->categoryRelationExecutor->executeAfterProduct(
                 $aggregate,
                 $snapshot,
                 $semanticResult,
@@ -144,6 +146,16 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
                 $runContext,
                 $consequentialWriteGate,
                 isConfigurablePath: true,
+            );
+
+            return $this->storeViewTextExecutor->executeAfterProduct(
+                $aggregate,
+                $snapshot,
+                $semanticResult,
+                $productResult,
+                $primaryStepApplied,
+                $runContext,
+                $consequentialWriteGate,
             );
         }
 
@@ -192,7 +204,7 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
 
         $primaryStepApplied = $coreResult->outcome === SyncLiveOutcome::Synchronized;
 
-        return $this->categoryRelationExecutor->executeAfterProduct(
+        $productResult = $this->categoryRelationExecutor->executeAfterProduct(
             $aggregate,
             $snapshot,
             $semanticResult,
@@ -201,6 +213,16 @@ final class AdobeProductExportLiveCapability implements SyncLiveConnectorCapabil
             $runContext,
             $consequentialWriteGate,
             isConfigurablePath: false,
+        );
+
+        return $this->storeViewTextExecutor->executeAfterProduct(
+            $aggregate,
+            $snapshot,
+            $semanticResult,
+            $productResult,
+            $primaryStepApplied,
+            $runContext,
+            $consequentialWriteGate,
         );
     }
 

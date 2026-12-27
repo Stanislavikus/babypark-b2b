@@ -3,12 +3,14 @@
 namespace App\Services\Sources\Odoo;
 
 use App\Models\SourceRecord;
+use Carbon\CarbonImmutable;
 use InvalidArgumentException;
 
 /**
  * Limits which Odoo product records are fetched during incremental read and night reconcile.
  *
- * Note: {@see self::$maxTemplates} caps stored product.template rows only; product.product rows
+ * Note: {@see self::$maxTemplates} limits how many old products are taken. When it is full, products created after the
+ * start of work and changes of the products already taken are still read (ADR-033). It counts product.template rows only; product.product rows
  * still follow the same read_scope filters and may include variants whose templates sit above the cap.
  * For exact slices (1/10/100/1000 cards) use {@see self::$odooIds}.
  */
@@ -145,6 +147,24 @@ final readonly class OdooReadScope
         }
 
         return array_merge(['&'], $scopeDomain, $paginationDomain);
+    }
+
+    /**
+     * The domain of a read whose limit is full: new products and the products already taken.
+     *
+     * @param  array<int, mixed>  $domain
+     * @param  list<int>  $knownIds
+     * @return array<int, mixed>
+     */
+    public static function withoutUnknownOldTemplates(array $domain, array $knownIds, ?CarbonImmutable $newSince): array
+    {
+        $allowed = [['id', 'in', $knownIds]];
+
+        if ($newSince !== null) {
+            $allowed = ['|', ['create_date', '>=', $newSince->format('Y-m-d H:i:s')], ...$allowed];
+        }
+
+        return $domain === [] ? $allowed : ['&', ...$allowed, ...$domain];
     }
 
     /**
