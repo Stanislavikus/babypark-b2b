@@ -34,7 +34,7 @@ final class ConnectorDnsResolution
                 return self::errorEnvelope($depth === 0 ? 'lookup_failed' : 'no_terminal_address');
             }
 
-            $hop = self::interpretRecords($records, $current);
+            $hop = self::interpretRecords(self::recordsOf($current, $records));
             if ($hop['type'] === 'error') {
                 return self::errorEnvelope($hop['reason']);
             }
@@ -76,20 +76,26 @@ final class ConnectorDnsResolution
     }
 
     /**
-     * An alias and the addresses of its target usually come in one answer. Only an address of the same name as the alias
-     * contradicts it; the addresses of the target are left out here, because the target is looked up by itself next.
+     * A resolver usually answers with the whole chain at once: the alias and the addresses of its target. Only records of the
+     * asked name are read here; the target is asked in the next step and its addresses are checked there.
      *
      * @param  list<array<string, mixed>>  $records
-     * @param  ?string  $owner  the name that was looked up
+     * @return list<array<string, mixed>>
+     */
+    private static function recordsOf(string $hostname, array $records): array
+    {
+        return array_values(array_filter(
+            $records,
+            static fn (array $record): bool => ! isset($record['host']) || self::normalizeHostname((string) $record['host']) === $hostname,
+        ));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $records
      * @return array{type: 'cname', target: string}|array{type: 'terminal', addresses: list<array{family: string, address: string}>}|array{type: 'error', reason: string}
      */
-    public static function interpretRecords(array $records, ?string $owner = null): array
+    public static function interpretRecords(array $records): array
     {
-        $isAlias = static fn (array $record): bool => ($record['type'] ?? '') === 'CNAME';
-        if ($owner !== null && array_filter($records, $isAlias) !== []) {
-            $records = array_filter($records, static fn (array $record): bool => self::normalizeHostname((string) ($record['host'] ?? $owner)) === $owner);
-        }
-
         $cnames = [];
         $addresses = [];
 
