@@ -12,6 +12,7 @@ final readonly class AttributeSubject
         public ?string $code = null,
         public ?string $kind = null,
         public ?int $productId = null,
+        public ?int $brandId = null,
     ) {}
 
     /** @return array<string, string> */

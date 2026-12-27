@@ -182,6 +182,10 @@ final class BuyerVoiceTest extends AiTestCase
 
         $this->assertFalse($drill->isOfBrand('Bezug für Makita DHP 486'));
         $this->assertTrue($cover->isOfBrand('Bezug für Makita DHP 486'));
+        foreach (['Runner (2026 model)' => true, 'adapters for Runner and Runner 2' => true, 'Runner 2 adapters' => false, 'RunnerPro' => false, 'Runner+' => false, 'Forerunner' => false] as $text => $named) {
+            $this->assertSame($named, VoiceModel::namesExactly($text, 'Runner'), $text);
+        }
+        $this->assertFalse(VoiceModel::namesExactly('anything', ''));
         $this->assertTrue($drill->isOfBrand('Makita Akku-Schlagbohrschrauber'));
     }
 

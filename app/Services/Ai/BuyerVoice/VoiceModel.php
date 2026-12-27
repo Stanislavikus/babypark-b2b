@@ -70,14 +70,23 @@ final readonly class VoiceModel
         return array_diff(array_map(static fn (array $match): string => (string) end($match), $found), $ours[0]) !== [];
     }
 
-    private static function holds(string $text, string $words): bool
+    /** The text names exactly this model at least once: «Runner 2026» is «Runner», «Runner 2» and «Runner Pro» are not. */
+    public static function namesExactly(string $text, string $model): bool
     {
+        return self::holds($text, $model, '(?! ?(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra)(?![\p{L}\d])| ?\+)');
+    }
+
+    private static function holds(string $text, string $words, string $notBefore = ''): bool
+    {
+        if (self::words($words) === '') {
+            return false;
+        }
         $pattern = implode(' ?', array_map(
             static fn (string $part): string => preg_quote($part, '/'),
             explode(' ', self::words($words)),
         ));
 
-        return preg_match('/(?<![\p{L}\d])'.$pattern.'(?![\p{L}\d])/u', self::normalize($text)) === 1;
+        return preg_match('/(?<![\p{L}\d])'.$pattern.'(?![\p{L}\d])'.$notBefore.'/u', self::normalize($text)) === 1;
     }
 
     /** «AirX» is one word here and may be two there, so a change of letter case or to a digit is a border too. */

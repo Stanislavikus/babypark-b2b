@@ -156,10 +156,6 @@ final class AttributeConsensusTest extends TestCase
     {
         $consensus = new AttributeConsensus(new ValueMatcher);
 
-        $this->assertTrue(AttributeConsensus::isOfBrand('https://www.nordo-home.example/t/140', 'Nordo Home'));
-        $this->assertFalse(AttributeConsensus::isOfBrand('https://shop.example/nordo-home/140', 'Nordo Home'));
-        $this->assertFalse(AttributeConsensus::isOfBrand('https://shop.example/x', null));
-
         $alone = [self::seen('a', '7', 'https://nordo.example/x')];
         $finding = $consensus->decide(self::numbers('a'), $alone, self::pages($alone), ['nordo.example'])['a'];
         $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$finding->status, $finding->value]);

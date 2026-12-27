@@ -110,18 +110,6 @@ final class AttributeConsensus
     }
 
     /**
-     * The site of the manufacturer, when its address carries the name of the brand: the model only says that a page is
-     * of the manufacturer, and a shop that is called so by mistake must not confirm a value alone. A shop whose address
-     * carries the brand still passes: who owns a site is not known from its address.
-     */
-    public static function isOfBrand(string $url, ?string $brand): bool
-    {
-        $name = (string) preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower((string) $brand));
-
-        return mb_strlen($name) >= 3 && str_contains((string) preg_replace('/[^\p{L}\p{N}]+/u', '', self::site($url)), $name);
-    }
-
-    /**
      * One site is one registered domain: `uk.shop.example`, `m.shop.example` and `www.shop.example` are the same shop,
      * `one.co.uk` and `two.co.uk` are not. The public suffix list tells where the registered name starts.
      */

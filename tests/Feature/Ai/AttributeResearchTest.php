@@ -25,6 +25,7 @@ use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\AttributeSubject;
+use App\Services\Ai\Attributes\OfficialPages;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
@@ -76,10 +77,10 @@ final class AttributeResearchTest extends AiTestCase
         return [...$this->anthropicAnswer(input: 20_000, output: 1_000), 'content' => $content];
     }
 
-    /** @return array{url: string, kind: string, same_product: bool, note: string} */
-    private static function page(string $url, bool $same = true, string $kind = 'shop'): array
+    /** @return array{url: string, role: string, note: string} */
+    private static function page(string $url, string $role = 'same'): array
     {
-        return ['url' => $url, 'kind' => $kind, 'same_product' => $same, 'note' => ''];
+        return ['url' => $url, 'role' => $role, 'note' => ''];
     }
 
     /** @return array{field: string, value: string, url: string, quote: string} */
@@ -180,7 +181,7 @@ final class AttributeResearchTest extends AiTestCase
         $model = $this->aiModel();
         Http::fakeSequence(self::ANTHROPIC)
             ->push($this->webAnswer(2, [self::MAKER => 'Weight: 75.2 g. Wireless.', self::SHOP => 'Вага 75,2 г'], [
-                'pages' => [self::page(self::MAKER, kind: 'manufacturer'), self::page(self::SHOP), self::page(self::OTHER, same: false)],
+                'pages' => [self::page(self::MAKER), self::page(self::SHOP), self::page(self::OTHER, 'version')],
                 'observations' => [
                     self::seen('weight', '75.2', self::MAKER, 'Weight: 75.2 g'),
                     self::seen('weight', '75,2', self::SHOP, 'Вага 75,2 г'),
@@ -222,6 +223,75 @@ final class AttributeResearchTest extends AiTestCase
         // 4 searches at $0.01 and three answers of $0.05 in tokens.
         $this->assertSame('0.190000', $report->costUsd);
         $this->assertSame(0, Product::query()->count());
+    }
+
+    #[Test]
+    public function a_page_proves_only_what_its_role_allows(): void
+    {
+        $this->budget('10');
+        $adapter = 'https://maker.example/dock-for-m185';
+        $next = 'https://one.example/dock-for-m185-2';
+        $lab = 'https://lab.example/mice';
+        $fields = [
+            new AttributeField('weight', 'Вага, г', 'decimal'),
+            new AttributeField('dock', 'Сумісна з док-станцією', 'select', options: ['1' => 'Yes', '0' => 'No']),
+            new AttributeField('hub', 'Сумісна з хабом', 'select', options: ['1' => 'Yes', '0' => 'No']),
+            new AttributeField('score', 'Оцінка лабораторії LAB', 'decimal'),
+        ];
+        Http::fake([self::ANTHROPIC => Http::response($this->webAnswer(1, [
+            $adapter => 'Dock for the Logi M185 mouse. Weight 40 g', $next => 'Dock and hub for M185 2', $lab => 'M185 2026: 1.8. Weight 75 g', self::OTHER => 'Hub for M185 2, weight 80 g',
+        ], [
+            'model' => 'M185',
+            'evidence' => [['field' => 'dock', 'from' => 'compatibility'], ['field' => 'hub', 'from' => 'compatibility'], ['field' => 'score', 'from' => 'test'], ['field' => 'weight', 'from' => 'product']],
+            'pages' => [self::page($adapter, 'fits'), self::page($next, 'fits'), self::page($lab, 'test'), self::page(self::OTHER, 'version')],
+            'observations' => [
+                self::seen('dock', 'Yes', $adapter, 'Dock for the Logi M185 mouse'),
+                // The weight of the dock is not the weight of the mouse, and a test proves only its own result.
+                self::seen('weight', '40', $adapter, 'Weight 40 g'),
+                self::seen('weight', '75', $lab, 'Weight 75 g'),
+                self::seen('score', '1.8', $lab, 'M185 2026: 1.8'),
+                // The accessory of the next generation, once under the wrong role and once under the right one.
+                self::seen('hub', 'Yes', $next, 'Dock and hub for M185 2'),
+                self::seen('hub', 'Yes', self::OTHER, 'Hub for M185 2'),
+            ],
+        ]))]);
+
+        $report = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi'), $fields, $this->aiModel(), 0);
+
+        $this->assertSame(
+            ['weight' => 'missing', 'dock' => 'single', 'hub' => 'missing', 'score' => 'single'],
+            array_map(static fn (AttributeFinding $finding): string => $finding->status, $report->findings),
+        );
+        $this->assertSame(['1', '1.8'], [$report->findings['dock']->value, $report->findings['score']->value]);
+        $this->assertSame([], $report->findings['hub']->candidates);
+    }
+
+    #[Test]
+    public function only_a_confirmed_site_of_the_brand_is_the_manufacturer(): void
+    {
+        $this->budget('10');
+        $model = $this->aiModel();
+        // The address of a shop may begin with the name of the brand.
+        $shop = 'https://logi-shop.example/m185';
+        $answer = $this->webAnswer(1, [$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], [
+            'model' => 'M185', 'evidence' => [],
+            'pages' => [self::page($shop), self::page(self::MAKER)],
+            'observations' => [self::seen('weight', '80', $shop, 'Weight: 80 g'), self::seen('weight', '75.2', self::MAKER, 'Weight: 75.2 g')],
+        ]);
+        Http::fake([self::ANTHROPIC => Http::response($answer)]);
+        $weight = fn (): AttributeFinding => app(AttributeResearch::class)
+            ->run($this->workspace, new AttributeSubject('Миша Logi M185', 'Logi'), $this->fields(), $model, 0)->findings['weight'];
+
+        $this->assertSame(AttributeFinding::CONFLICT, $weight()->status);
+
+        $this->app->instance(OfficialPages::class, new class implements OfficialPages
+        {
+            public function confirms(string $url, AttributeSubject $subject): bool
+            {
+                return str_starts_with($url, 'https://maker.example/');
+            }
+        });
+        $this->assertSame([AttributeFinding::CONFIRMED, '75.2'], [$weight()->status, $weight()->value]);
     }
 
     #[Test]

@@ -315,7 +315,7 @@ allowed values were not shown to the model, and a value written in another langu
 2. **The model searches and reads by itself** with the search and the page reader of its provider, through `AiGateway`
    (AI-001). It gets the name, the brand, the barcode and the code of the product, makes its own queries (the barcode, the
    brand with the code, the name of the model, other languages), opens the first five sites of the search and the manufacturer (ADR-110), and says for
-   every page whether it is the same product, another version, a set or another product.
+   every page what it may be used for (see [what a page may prove](#what-a-page-may-prove-proposed-2026-12-27)).
 3. **Every statement is kept with its site**: the characteristic, the value, the address and the words of the page. A statement
    from a page of another product is not counted. Only a proven statement counts: the text of the page came back to the
    platform, the words are in it, and for a number the words carry that number, as written or in another unit of the same
@@ -360,6 +360,35 @@ are enough. A value of one shop, or a dispute, is not taken; nothing is guessed.
 confirms nothing beforehand, and a value a person corrected is never changed.
 
 Not built: writing into products, switched off for every field until a separate decision.
+
+### What a page may prove [Proposed, 2026-12-27]
+
+A proposal (ADR-113), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"
+of the trial and, together with the confirmed sites of a brand (ADR-111), the check of the address in ADR-110.
+
+| The page is about | What is taken from it |
+|---|---|
+| exactly this model, also in another colour, its manual | every characteristic |
+| a set with it, or a part of it | what is said about the product itself |
+| another thing that fits it (an adapter, an accessory) | only whether the two work together |
+| a test in which it has its own result | only that result |
+| another version or generation, anything else | nothing |
+
+- The model gives the role; **code decides what the role allows**. For a page about another thing the quoted words must name
+  exactly this model: "Runner" is not "Runner 2" or "Runner Pro", a year is not a version.
+- Which characteristics are about compatibility or a test is said once per search for the fields of the product type. Nothing
+  about a trade is written in code.
+- A page that does not name the product never proves "does not fit".
+- **The manufacturer is only a site confirmed for the brand** (`OfficialPages`). Until brands keep such sites, nobody is the
+  manufacturer and a value needs two sites.
+
+**Measured 2026-12-27** on 30 products of 5 trades, 802 pages already found, without writing anything. Compatibility was read
+from accessory pages for 8 products and was right for all 8; for one of them the answer was found nowhere else. The new sorting
+returned 23 pages of the product or its set that had been thrown away and closed one more field. Of the sites the old rule called the manufacturer,
+more than half had no proof, among them a shop and a review site. The gain in filled fields is small (two of 591), the gain in proof is larger.
+
+An old address of a manufacturer may lead to the page of the next generation, so the name is read on the page. Pages that
+answer with a check against robots are not opened by force: they stay unread.
 
 ### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
 
