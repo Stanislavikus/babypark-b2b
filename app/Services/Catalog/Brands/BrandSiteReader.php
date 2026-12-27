@@ -25,6 +25,9 @@ final class BrandSiteReader
 
     private const int MAX_INLINE_SVG = 200_000;
 
+    /** Width of an inline drawing divided by its height. */
+    private const float MIN_INLINE_WIDTH = 1.4;
+
     private const int MAX_LOGOS = 8;
 
     private const string USER_AGENT = 'Mozilla/5.0 (compatible; ProductDataPlatform/1.0)';
@@ -198,11 +201,14 @@ final class BrandSiteReader
             return null;
         }
         $viewBox = $drawing->getAttribute('viewbox');
-        if ($viewBox !== '') {
-            // The parser of HTML turns names into lower case, and a drawing cares about them.
-            $drawing->removeAttribute('viewbox');
-            $drawing->setAttribute('viewBox', $viewBox);
+        // Arrows and other signs of a menu are square; a name is wider than high.
+        $size = preg_split('/[\s,]+/', trim($viewBox)) ?: [];
+        if (count($size) !== 4 || (float) $size[3] <= 0 || (float) $size[2] / (float) $size[3] < self::MIN_INLINE_WIDTH) {
+            return null;
         }
+        // The parser of HTML turns names into lower case, and a drawing cares about them.
+        $drawing->removeAttribute('viewbox');
+        $drawing->setAttribute('viewBox', $viewBox);
         $drawing->setAttribute('xmlns', 'http://www.w3.org/2000/svg');
         $drawing->removeAttribute('class');
         $svg = (string) $drawing->ownerDocument?->saveXML($drawing);

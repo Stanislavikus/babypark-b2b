@@ -35,6 +35,14 @@ final class BrandSourceRegistry
             ->first()?->state === BrandSourceState::Confirmed;
     }
 
+    /** @return list<string> confirmed addresses without the scheme, to search on them */
+    public function sites(string $workspaceId, ?string $brandId): array
+    {
+        return $brandId === null ? [] : BrandSource::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->where('brand_id', $brandId)
+            ->where('state', BrandSourceState::Confirmed)->orderByRaw("case reason when 'official_site' then 0 when 'person' then 1 else 2 end")->orderBy('host')->orderBy('path')
+            ->get(['host', 'path'])->map(static fn (BrandSource $source): string => $source->host.$source->path)->all();
+    }
+
     /** An address typed by a person is confirmed by that. */
     public function add(User $actor, Workspace $workspace, Brand $brand, string $url): BrandSource
     {

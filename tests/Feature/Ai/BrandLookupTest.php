@@ -123,6 +123,7 @@ final class BrandLookupTest extends AiTestCase
         $this->assertTrue($this->confirms('https://shop.nordotools.com/drill'));
         $this->assertTrue($this->confirms('https://nordotools.de/bohrer'), 'A linked site named exactly like the brand is its regional site.');
         $this->assertFalse($this->confirms('https://nordotoolsparts.com/x'), 'A name inside a longer one is decided by a person.');
+        $this->assertSame(['nordotools.com', 'nordotools.de'], app(BrandSourceRegistry::class)->sites((string) $this->workspace->id, $this->brand->id));
         $this->assertSame(BrandLookupState::Doubtful, $this->found()->state);
     }
 

@@ -34,7 +34,7 @@ final class ConnectorDnsResolution
                 return self::errorEnvelope($depth === 0 ? 'lookup_failed' : 'no_terminal_address');
             }
 
-            $hop = self::interpretRecords($records);
+            $hop = self::interpretRecords(self::recordsOf($current, $records));
             if ($hop['type'] === 'error') {
                 return self::errorEnvelope($hop['reason']);
             }
@@ -73,6 +73,21 @@ final class ConnectorDnsResolution
         }
 
         return self::errorEnvelope('depth_exceeded');
+    }
+
+    /**
+     * A resolver usually answers with the whole chain at once: the alias and the addresses of its target. Only records of the
+     * asked name are read here; the target is asked in the next step and its addresses are checked there.
+     *
+     * @param  list<array<string, mixed>>  $records
+     * @return list<array<string, mixed>>
+     */
+    private static function recordsOf(string $hostname, array $records): array
+    {
+        return array_values(array_filter(
+            $records,
+            static fn (array $record): bool => ! isset($record['host']) || self::normalizeHostname((string) $record['host']) === $hostname,
+        ));
     }
 
     /**
