@@ -29,6 +29,7 @@ final class PageFetcher
     public function __construct(
         private readonly ConnectorHttpTransport $transport,
         private readonly PageReader $reader,
+        private readonly PdfPageReader $pdf,
     ) {}
 
     public function open(string $url): ?WebPage
@@ -37,7 +38,7 @@ final class PageFetcher
             $address = (new Uri($url))->withFragment('');
             for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
                 $response = $this->transport->send(new ConnectorOutboundRequest(
-                    new Request('GET', $address, ['Accept' => 'text/html,application/xhtml+xml', 'Accept-Language' => '*', 'User-Agent' => self::USER_AGENT]),
+                    new Request('GET', $address, ['Accept' => 'text/html,application/xhtml+xml,application/pdf', 'Accept-Language' => '*', 'User-Agent' => self::USER_AGENT]),
                     new ConnectorTransportLimits(5.0, 20.0, self::MAX_BYTES),
                 ));
                 $headers = array_change_key_case($response->headers);
@@ -47,12 +48,14 @@ final class PageFetcher
                     continue;
                 }
                 $type = (string) ($headers['content-type'][0] ?? 'text/html');
-                if ($response->statusCode !== 200 || ! str_contains($type, 'html')) {
-                    return null;
-                }
-                $page = $this->reader->read($response->body, preg_match('/charset=["\']?([\w-]+)/i', $type, $found) === 1 ? $found[1] : null);
+                $page = match (true) {
+                    $response->statusCode !== 200 => null,
+                    str_starts_with($response->body, '%PDF') => $this->pdf->read($response->body),
+                    str_contains($type, 'html') => $this->reader->read($response->body, preg_match('/charset=["\']?([\w-]+)/i', $type, $found) === 1 ? $found[1] : null),
+                    default => null,
+                };
 
-                return mb_strlen($page->text) > self::MIN_LETTERS ? $page : null;
+                return $page !== null && mb_strlen($page->text) > self::MIN_LETTERS ? $page : null;
             }
         } catch (ConnectorTransportException|InvalidArgumentException) {
             // One page that does not open is not a failure of the search.

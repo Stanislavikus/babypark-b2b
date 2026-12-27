@@ -32,6 +32,7 @@ use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\OfficialPages;
 use App\Services\Ai\Attributes\PageReader;
+use App\Services\Ai\Attributes\PdfPageReader;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
@@ -114,7 +115,7 @@ final class AttributeResearchTest extends AiTestCase
             self::SEARCH => static function (Request $request) use ($results, $pages) {
                 $urls = array_merge(...array_values(array_filter($results, static fn (string $part): bool => str_contains((string) $request['q'], $part), ARRAY_FILTER_USE_KEY)), ...[[]]);
 
-                return Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url, 'title' => 'Logi M185', 'snippet' => is_int($pages[$url]) ? 'Weight: 75.2 g' : 'Mouse'], $urls)]);
+                return Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url.'?srsltid=x1', 'title' => 'Logi M185', 'snippet' => is_int($pages[$url]) ? 'Weight: 75.2 g' : 'Mouse'], $urls)]);
             },
             self::ANTHROPIC => function (Request $request) use ($roles, $stated, $passports, $choices) {
                 $prompt = self::prompt($request);
@@ -360,6 +361,11 @@ final class AttributeResearchTest extends AiTestCase
 
         $this->app->instance(OfficialPages::class, new class implements OfficialPages
         {
+            public function sites(AttributeSubject $subject): array
+            {
+                return ['maker.example'];
+            }
+
             public function confirms(string $url, AttributeSubject $subject): bool
             {
                 return str_starts_with($url, 'https://maker.example/');
@@ -398,6 +404,28 @@ final class AttributeResearchTest extends AiTestCase
 
         $this->assertSame(AiFailure::BudgetExceeded->value, $report->stopped);
         $this->assertSame([AttributeFinding::SINGLE, null], [$report->findings['weight']->status, $report->findings['weight']->chosen]);
+    }
+
+    #[Test]
+    public function a_data_sheet_is_read_and_a_broken_file_is_not(): void
+    {
+        $stream = 'BT /F1 12 Tf 72 700 Td (Weight: 75.2 g) Tj ET';
+        $pdf = "%PDF-1.4\n";
+        $places = [];
+        foreach ([
+            '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+            '<< /Length '.strlen($stream)." >>\nstream\n{$stream}\nendstream", '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        ] as $number => $object) {
+            $places[] = strlen($pdf);
+            $pdf .= ($number + 1)." 0 obj\n{$object}\nendobj\n";
+        }
+        $table = strlen($pdf);
+        $pdf .= "xref\n0 6\n0000000000 65535 f \n".implode('', array_map(static fn (int $place): string => sprintf("%010d 00000 n \n", $place), $places))
+            ."trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{$table}\n%%EOF";
+
+        $this->assertStringContainsString('Weight: 75.2 g', (string) app(PdfPageReader::class)->read($pdf)?->text);
+        $this->assertNull(app(PdfPageReader::class)->read('%PDF-1.4 broken'));
     }
 
     #[Test]

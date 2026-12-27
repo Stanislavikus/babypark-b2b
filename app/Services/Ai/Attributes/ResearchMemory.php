@@ -73,7 +73,7 @@ final class ResearchMemory
                 }
                 $facts = array_filter((array) ($item['attributes'] ?? []), is_scalar(...));
                 $found[] = [
-                    'url' => explode('#', (string) $item['link'])[0],
+                    'url' => self::address((string) $item['link']),
                     'title' => (string) ($item['title'] ?? ''),
                     'text' => implode("\n", [(string) ($item['title'] ?? ''), (string) ($item['snippet'] ?? ''), ...array_map(static fn (string|int $name, mixed $value): string => "{$name}: {$value}", array_keys($facts), $facts)]),
                 ];
@@ -99,6 +99,12 @@ final class ResearchMemory
     public static function searchConnection(Workspace $workspace): ?AiConnection
     {
         return AiConnection::usableBy((string) $workspace->id)->where('driver', DataEndpoint::WebSearch->driver())->where('is_enabled', true)->first();
+    }
+
+    /** One page has one address: without the place on it and without the marks the search adds for its statistics. */
+    private static function address(string $url): string
+    {
+        return rtrim((string) preg_replace('/(?<=[?&])(?:srsltid|utm_\w+|gclid)=[^&]*(?:&|$)/', '', explode('#', $url)[0]), '?&');
     }
 
     private function key(string $workspaceId, string $kind, string $what): string
