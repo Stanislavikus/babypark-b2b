@@ -142,7 +142,12 @@ final class LaravelAiTransport implements AiTransport
         $badKey = in_array($status, [401, 403], true)
             || collect($response?->json('error.details') ?? [])->contains('reason', 'API_KEY_INVALID');
 
+        // A limit the owner of the key set in the console of the provider reads like an empty account to the SDK.
+        $said = mb_strtolower((string) $response?->json('error.message').' '.(string) $response?->json('error.type'));
+        $spendLimit = str_contains($said, 'api usage limits') || str_contains($said, 'spend_limit');
+
         return match (true) {
+            $spendLimit => new AiCallFailed(AiFailure::ProviderSpendLimit, $status),
             $exception instanceof InsufficientCreditsException => new AiCallFailed(AiFailure::NoCredits, $status),
             $badKey => new AiCallFailed(AiFailure::InvalidKey, $status),
             $exception instanceof RateLimitedException, $status === 429 => new AiCallFailed(AiFailure::RateLimited, $status),

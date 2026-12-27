@@ -1623,6 +1623,7 @@
     "ai.failure.web_tools_unsupported": "This provider cannot search the internet by itself here.",
     "ai.failure.invalid_key": "The provider rejected the key. Check that it was copied in full and is active.",
     "ai.failure.no_credits": "The provider account is out of credits.",
+    "ai.failure.provider_spend_limit": "The spending limit set at the provider for this key is reached. Raise it in the console of the provider; the account itself has money.",
     "ai.failure.model_unavailable": "The model is not available for this key.",
     "ai.failure.rate_limited": "Too many requests. Try again in a minute.",
     "ai.failure.overloaded": "The provider is overloaded. Try again later.",

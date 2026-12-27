@@ -18,6 +18,10 @@ enum AiFailure: string
     case WebToolsUnsupported = 'web_tools_unsupported';
     case InvalidKey = 'invalid_key';
     case NoCredits = 'no_credits';
+
+    /** The owner of the key set a spending limit at the provider and it is reached: money is there, the limit is to be raised. */
+    case ProviderSpendLimit = 'provider_spend_limit';
+
     case ModelUnavailable = 'model_unavailable';
     case RateLimited = 'rate_limited';
     case Overloaded = 'overloaded';
