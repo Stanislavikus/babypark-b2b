@@ -35,6 +35,16 @@ class EditBrand extends EditRecord
 
     public ?string $logoPostSaveNotice = null;
 
+    public function getHeading(): string
+    {
+        return $this->record->name;
+    }
+
+    public function getSubheading(): string
+    {
+        return __('brand_card.products', ['count' => $this->record->products()->count()]);
+    }
+
     /** The search ends while the page is open, or an address was decided in the table below. */
     #[On('brand-lookup-changed')]
     public function showFound(): void

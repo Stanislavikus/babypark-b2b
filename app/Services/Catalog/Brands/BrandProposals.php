@@ -55,7 +55,15 @@ final class BrandProposals
     /** @return Collection<int, BrandSource> possible sites of the brand itself, the ones that fit its products first */
     public static function commonSites(Brand $brand): Collection
     {
-        return $brand->website_url !== null ? new Collection : self::open($brand)
+        if ($brand->website_url !== null) {
+            return new Collection;
+        }
+        // The found site may already be confirmed in the table as a source. It is still not the site of the brand.
+        $found = BrandAddress::parse(self::values($brand, self::of($brand))['website_url'] ?? null)?->text();
+
+        return self::sites($brand)
+            ->filter(static fn (BrandSource $source): bool => $source->state === BrandSourceState::Proposed
+                || ($source->state === BrandSourceState::Confirmed && $found !== null && $source->address()?->text() === $found))
             ->filter(static fn (BrandSource $source): bool => $source->for_all_categories && $source->reason !== BrandSourceReason::LinkedFromOfficialSite)
             ->sortBy(static fn (BrandSource $source): int => match ($source->fits) {
                 true => 0, null => 1, false => 2
@@ -79,7 +87,13 @@ final class BrandProposals
     /** @return Collection<int, BrandSource> */
     private static function open(Brand $brand): Collection
     {
-        return BrandSource::withoutWorkspaceScope()->where('workspace_id', $brand->workspace_id)->where('brand_id', $brand->id)->where('state', BrandSourceState::Proposed)
+        return self::sites($brand)->where('state', BrandSourceState::Proposed);
+    }
+
+    /** @return Collection<int, BrandSource> */
+    private static function sites(Brand $brand): Collection
+    {
+        return BrandSource::withoutWorkspaceScope()->where('workspace_id', $brand->workspace_id)->where('brand_id', $brand->id)
             ->with(['categories' => static fn ($query) => $query->withoutGlobalScopes()])->orderBy('host')->orderBy('path')->get();
     }
 

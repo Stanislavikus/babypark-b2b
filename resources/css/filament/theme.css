@@ -1166,7 +1166,7 @@ button.bp-category-tree-header-cell {
 .bp-brand-proposed { display: inline-flex; align-items: center; gap: 0.25rem; }
 .bp-brand-proposed svg, .bp-brand-sparkle { width: 1rem; height: 1rem; flex: none; color: var(--info-600); }
 .bp-brand-logo-proposed .bp-media-preview-frame { outline: 1px dashed var(--info-400); outline-offset: 1px; }
-.fi-sc:has(> * > :is(.bp-brand-suggestion, .bp-brand-suggestions)), .fi-sc > :has(> :is(.bp-brand-suggestion, .bp-brand-suggestions)) { width: 100%; }
+.fi-fo-field :has(:is(.bp-brand-suggestion, .bp-brand-suggestions)) { width: 100%; }
 .bp-brand-suggestions { display: grid; gap: 0.5rem; width: 100%; }
 .bp-brand-suggestion { display: flex; align-items: center; gap: 0.625rem; width: 100%; padding: 0.5rem 0.75rem; border-radius: 0.625rem; background: var(--info-50); }
 .bp-brand-suggestion-text { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }

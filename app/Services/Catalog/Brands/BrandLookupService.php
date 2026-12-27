@@ -4,6 +4,7 @@ namespace App\Services\Catalog\Brands;
 
 use App\Enums\AiFailure;
 use App\Enums\BrandLookupState;
+use App\Enums\BrandSourceState;
 use App\Jobs\Ai\LookUpBrandJob;
 use App\Models\AiModel;
 use App\Models\Brand;
@@ -244,6 +245,10 @@ final class BrandLookupService
         $url = BrandProposals::values($brand->refresh(), BrandProposals::of($brand))['website_url'] ?? null;
         $address = BrandAddress::parse($url)?->text();
         $site = $address === null ? null : BrandProposals::commonSites($brand)->first(static fn (BrandSource $source): bool => $source->address()?->text() === $address);
+
+        if ($site?->state === BrandSourceState::Confirmed) {
+            $takesFacts = $site->takes_facts;
+        }
 
         return $this->decide($actor, $workspace, $brand, new BrandChoice(country: true, commonSiteId: $site?->id, takesFacts: $takesFacts));
     }

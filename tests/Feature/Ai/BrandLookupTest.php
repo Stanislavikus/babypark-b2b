@@ -150,6 +150,19 @@ final class BrandLookupTest extends AiTestCase
     }
 
     #[Test]
+    public function a_site_confirmed_in_the_table_is_still_offered_as_the_site_of_the_brand(): void
+    {
+        $this->lookUp(self::answer('nordotools.com', 'SE'), self::answer('nordotools.com', 'SE'));
+        $source = BrandSource::query()->where('host', 'nordotools.com')->sole();
+        app(BrandSourceRegistry::class)->change($this->actor, $this->workspace, $source, null, false, false);
+
+        app(BrandLookupService::class)->acceptCertain($this->actor, $this->workspace);
+        $this->assertSame('https://nordotools.com', $this->brand->refresh()->website_url);
+        $this->assertFalse($source->refresh()->takes_facts, 'The choice of a person stays.');
+        $this->assertSame(BrandLookupState::ChooseLogo, $this->found()->state);
+    }
+
+    #[Test]
     public function different_answers_wait_for_a_person(): void
     {
         $this->web['https://nordo.example.com'] = [200, '<title>Nordo music band</title>'];
