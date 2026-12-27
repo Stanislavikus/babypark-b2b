@@ -14,6 +14,12 @@ final class ValueMatcher
 {
     private const float ROUNDING = 0.03;
 
+    /** Pounds and ounces after a number: outside their own system nobody keeps a weight in them. */
+    private const string POUNDS = '(?:lbs?|pounds?|oz|ounces?|фунт\p{L}*|унці\p{L}*|унци\p{L}*)(?!\p{L})';
+
+    /** Inches after a number, but not «2 in 1». */
+    private const string INCHES = '(?:[″"]|(?:inch(?:es)?|дюйм\p{L}*)(?!\p{L})|in(?!\p{L})(?!\s+[\p{L}\d]))';
+
     /** @var array<string, string>|null normalised name of a country in any language => its code */
     private static ?array $countries = null;
 
@@ -91,14 +97,23 @@ final class ValueMatcher
     /**
      * Whether a quote carries the number, as written or in another unit of the same measure (7 kg and 7000 g, 65 cm and
      * 650 mm, 3 years and 36 months). A number that stands only in words ("from birth") is not found: it stays a candidate without proof.
+     * «50 lbs» proves 22.7 and not 50, unless the name of the field asks for pounds. Inches are refused as written only when
+     * the name of the field asks for a metric unit: wheels and screens are measured in inches everywhere.
      */
-    public function numberIsIn(string $number, string $quote): bool
+    public function numberIsIn(string $number, string $quote, string $label = ''): bool
     {
         // "1½" is 1.5.
         $quote = (string) preg_replace_callback('/(\d*)([¼½¾])/u', static fn (array $m): string => (string) ((float) $m[1] + ['¼' => 0.25, '½' => 0.5, '¾' => 0.75][$m[2]]), $quote);
-        preg_match_all('/\d+(?:[\s\x{00A0}\x{202F}.,]\d+)*/u', $quote, $found);
+        preg_match_all('/\d+(?:[\s\x{00A0}\x{202F}.,]\d+)*/u', $quote, $found, PREG_OFFSET_CAPTURE);
+        $foreign = self::foreignUnit($label);
         $stated = [];
-        foreach ($found[0] as $token) {
+        $converted = [];
+        foreach ($found[0] as [$token, $at]) {
+            if ($foreign !== null && preg_match('/^\s*-?\s*'.$foreign.'/iu', substr($quote, $at + strlen($token))) === 1) {
+                $converted[] = (float) $this->number((string) preg_replace('/^.*[\s\x{00A0}\x{202F}]/u', '', $token));
+
+                continue;
+            }
             // "1 250" may be one number or two, "1,800" may be 1800 or 1.8: every reading is tried.
             foreach ([$token, ...preg_split('/[\s\x{00A0}\x{202F}]+/u', $token)] as $part) {
                 $read = $this->number((string) $part);
@@ -117,6 +132,8 @@ final class ValueMatcher
                     return true;
                 }
             }
+        }
+        foreach ([...$stated, ...$converted] as $candidate) {
             // Years and months, pounds and inches: such a conversion is rounded.
             foreach ([12, 1 / 12, 0.4536, 2.54] as $factor) {
                 if ($candidate > 0 && abs($candidate * $factor - (float) $number) <= 0.012 * abs((float) $number)) {
@@ -126,6 +143,18 @@ final class ValueMatcher
         }
 
         return false;
+    }
+
+    /** The unit whose number is another number for this field, as a pattern; null when every number may stand as written. */
+    private static function foreignUnit(string $label): ?string
+    {
+        $names = static fn (string $unit): bool => preg_match('/(?<!\p{L})'.$unit.'/iu', $label) === 1;
+        $units = array_filter([
+            $names(self::POUNDS) ? null : self::POUNDS,
+            $names('(?:mm|cm|m|мм|см|м)(?!\p{L})') ? self::INCHES : null,
+        ]);
+
+        return $units === [] ? null : '(?:'.implode('|', $units).')';
     }
 
     /** "22 999,50", "1.250,5", "12.1 кг" is not a number: units belong to the field, not to the value. */

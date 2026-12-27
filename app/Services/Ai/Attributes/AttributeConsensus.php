@@ -28,6 +28,9 @@ final class AttributeConsensus
     /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
     public const string CHOSEN_AND_TWO = 'chosen_and_two';
 
+    /** The rule in force, and no other value may have half as many sites behind it (ADR-116, compared, not in force). */
+    public const string CLEARLY_MORE = 'clearly_more';
+
     public const string VERIFIED = 'verified';
 
     /** The words stand in the extract of a search result; the page itself was not read. */
@@ -86,6 +89,7 @@ final class AttributeConsensus
             foreach ([self::PRIMARY_OR_TWO, self::TWO, self::THREE] as $policy) {
                 $policies[$policy] = self::judge($candidates, $policy);
             }
+            $policies[self::CLEARLY_MORE] = $this->clearlyMore($field, $candidates);
 
             $findings[$field->code] = new AttributeFinding(
                 $field->code,
@@ -154,6 +158,26 @@ final class AttributeConsensus
     public function isDisputed(AttributeField $field, array $candidates, string $value): bool
     {
         return $this->against($field, $candidates, array_column($candidates, null, 'value')[$value]) > 0;
+    }
+
+    /**
+     * What the rule in force confirms, unless the shops that state it are at most twice as many as those that state one
+     * other value. The word of the manufacturer stays under the rule in force.
+     *
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
+     * @return array{status: string, value: ?string}
+     */
+    public function clearlyMore(AttributeField $field, array $candidates): array
+    {
+        $verdict = self::judge($candidates, self::PRIMARY_OR_TWO);
+        if ($verdict['status'] !== AttributeFinding::CONFIRMED) {
+            return $verdict;
+        }
+        $own = array_find($candidates, static fn (array $candidate): bool => (string) $candidate['value'] === (string) $verdict['value']);
+
+        return $own['maker'] || count($own['sites']) > 2 * $this->against($field, $candidates, $own)
+            ? $verdict
+            : ['status' => AttributeFinding::CONFLICT, 'value' => null];
     }
 
     /**
@@ -233,7 +257,7 @@ final class AttributeConsensus
             $quote === '' => 'no_quote',
             ! self::stands($quote, $text) => 'quote_not_on_page',
             // Zero is mostly said in words («from birth»): whether they mean it is a question for the second model.
-            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($value, $observation['quote']) => 'value_not_in_quote',
+            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($value, $observation['quote'], $field->label) => 'value_not_in_quote',
             default => isset($pages[$observation['url']]) ? self::VERIFIED : self::EXTRACT,
         };
     }

@@ -335,7 +335,7 @@ nothing into products.
 **Levels of proof**, shown for every value: the manufacturer; two sites or more; one site that nobody disputes; disputed; only the
 extract of a search result, when the page did not open; none. A level is no permission to write. The status of a value
 follows ADR-110, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
-undisputed (ADR-114), and the choice of the second model with two sites or the manufacturer.
+undisputed (ADR-114), clearly more sites (ADR-116), and the choice of the second model with two sites or the manufacturer.
 
 **Money.** Searches and models are paid through `AiGateway` with its limits. Pages, answers and searches are kept 30 days per
 shop, so a repeated run is not paid and does not change a value while its evidence is the same. When the limit is reached, what
@@ -362,14 +362,33 @@ service ran out of paid searches after 33 of the planned 100 products.
 - Height, weight, group, direction, fixation, standard and use on a stroller of car seats: 55 of 55 right under the rule in force,
   59 of 60 under ADR-114.
 - 12 of the 13 errors are numbers (sizes, weights, ages), 11 of the 13 are stated by two shops or more; 5 differ by at most 1.5 cm
-  or 0.2 kg. So two shops with one text are one source, and the earlier note that a detector of copies changes nothing is wrong.
-- One error took 50 pounds for 50 kilograms: a number with a unit of another system must be converted or refused.
+  or 0.2 kg.
+- One error took 50 pounds for 50 kilograms. Fixed: a number in pounds proves only its kilograms, unless the name of the field
+  asks for pounds; inches prove only centimetres when the name of the field asks for a metric unit.
 - Only 53 values came from a confirmed site of the brand; 23 of them were checked and all were right. Leaving out the pages found only by the barcode and
   the article takes away 35 of the 479 values. The sites of brands were given by hand, without the registry of brand sites.
 - A new product costs 3.8 cents.
 
+**Two ways to fewer errors, compared on the same evidence** (239 of its 241 pages were opened again, no paid request):
+
+| Rule | Taken | Right | Wrong | Wrong on the 14 earlier products, two runs |
+|---|---|---|---|---|
+| In force, ADR-110 | 479 | 152 | 9 | 3 and 1 |
+| Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
+| **More than twice as many sites as any other value, ADR-116** | 452 | 149 | 6 | 2 and 0 |
+| No site disputes the value | 411 | 136 | 4 | 1 and 0 |
+
+- Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
+  their own. So a detector of copies is **not built**. The literature finds copying by shared false values, not by shared words
+  ([Dong and others](https://lunadong.com/publication/dependence_vldb.pdf)); that needs many checked products per shop.
+- The large errors had one thing in common: a third site stated another value and two sites outvoted it. ADR-116 leaves such a
+  value to a person. It is a **proposal**: three errors fewer for three right values fewer, on few checked cases. The
+  threshold was chosen on the new products; the 14 earlier ones were not used to choose it, but they are few and known.
+- The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
+  their rank or date, Oracle by a confidence level per source and attribute; the barcode lookup of Odoo takes one paid catalogue.
+
 **Not built**: a stored result per model, a screen, writing, fields that do not apply, facts about a brand (its country belongs to
-the card of the brand), scans without text, a check for copied texts of shops, a check of units of another system.
+the card of the brand), scans without text, a unit as a property of the field (ADR-016).
 
 ### One rule for every field [Approved, 2026-12-26]
 

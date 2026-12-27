@@ -134,6 +134,8 @@ final class AttributeConsensusTest extends TestCase
         yield 'zero said in words' => ['0', 'від народження', 'від народження', 'verified'];
         yield 'years for months' => ['36', 'до 3 років', 'до 3 років', 'verified'];
         yield 'pounds for kilograms' => ['22.7', 'up to 50 lbs', 'up to 50 lbs', 'verified'];
+        yield 'pounds taken for kilograms' => ['50', 'up to 50 lbs', 'up to 50 lbs', 'value_not_in_quote'];
+        yield 'both units side by side' => ['22', '22 kg / 50 pounds', '22 kg / 50 pounds', 'verified'];
         yield 'a line with one word dropped' => ['7', 'the whole frame with its seat and wheels weighs only 7 kg', 'the whole folding frame with its seat and wheels weighs only 7 kg', 'verified'];
         yield 'the quote is not on the page' => ['7', 'Weight: 7 kg', 'Weight: 9 kg', 'quote_not_on_page'];
         yield 'the page was not read' => ['7', 'Weight: 7 kg', '', 'page_not_read'];
@@ -165,7 +167,7 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$finding->status, $finding->value]);
         // The same collected data under the stricter rules, without a new search.
         $this->assertSame(
-            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE],
+            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE, AttributeConsensus::CLEARLY_MORE => AttributeFinding::CONFIRMED],
             array_map(static fn (array $verdict): string => $verdict['status'], $finding->policies),
         );
 
@@ -206,6 +208,35 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame(['confirmed', 'missing'], [$chosen['one']->policies['undisputed']['status'] ?? null, $chosen['extract']->status]);
         $this->assertSame(['single', 'single'], [$chosen['one']->status, $chosen['one']->policies['chosen_and_two']['status']]);
         $this->assertNotSame('confirmed', $chosen['disputed']->policies['undisputed']['status']);
+    }
+
+    #[Test]
+    public function two_shops_do_not_outweigh_a_third_one_under_the_compared_rule(): void
+    {
+        $two = [self::seen('a', '15', 'https://one.example/x'), self::seen('a', '15', 'https://two.example/x')];
+        $verdict = static fn (array $seen, array $makers = []): array => (new AttributeConsensus(new ValueMatcher))
+            ->decide(self::numbers('a'), $seen, self::pages($seen), $makers)['a']->policies[AttributeConsensus::CLEARLY_MORE];
+
+        $this->assertSame('15', $verdict($two)['value']);
+        // Rounded: the same value said differently.
+        $this->assertSame('15', $verdict([...$two, self::seen('a', '15.2', 'https://three.example/x')])['value']);
+        $against = [...$two, self::seen('a', '22', 'https://three.example/x')];
+        $this->assertSame(['status' => AttributeFinding::CONFLICT, 'value' => null], $verdict($against));
+        $this->assertSame('15', $verdict([...$against, self::seen('a', '15', 'https://four.example/x')])['value']);
+        $this->assertSame('15', $verdict($against, ['one.example'])['value']);
+    }
+
+    #[Test]
+    public function the_name_of_the_field_says_which_unit_a_number_may_stand_in(): void
+    {
+        $matcher = new ValueMatcher;
+
+        $this->assertTrue($matcher->numberIsIn('50', 'up to 50 lb', 'Max weight, lb'));
+        $this->assertTrue($matcher->numberIsIn('12', 'wheels 12"', 'Wheel size'));
+        $this->assertFalse($matcher->numberIsIn('24', 'width 24 inches', 'Width (cm)'));
+        $this->assertTrue($matcher->numberIsIn('61', 'width 24 inches', 'Width (cm)'));
+        $this->assertTrue($matcher->numberIsIn('2', 'system 2 in 1', 'Width (cm)'));
+        $this->assertTrue($matcher->numberIsIn('15', 'вага 15 кг, 33 фунти', 'Вага'));
     }
 
     #[Test]
