@@ -5,6 +5,8 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\BrandResource\Pages\CreateBrand;
 use App\Filament\Resources\BrandResource\Pages\EditBrand;
 use App\Filament\Resources\BrandResource\Pages\ListBrands;
+use App\Filament\Resources\BrandResource\RelationManagers\SourcesRelationManager;
+use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Filament\Support\MediaPreviewFrame;
 use App\Filament\Support\MediaSourceArea;
 use App\Filament\Support\MediaUrlSourceAction;
@@ -12,15 +14,18 @@ use App\Filament\Support\OriginalImageAssetPicker;
 use App\Models\Brand;
 use App\Models\MediaAsset;
 use App\Models\User;
+use App\Services\Catalog\Brands\BrandAddress;
 use App\Services\Media\MediaAssetSourceResolver;
 use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -69,10 +74,28 @@ class BrandResource extends Resource
     {
         return $schema->components([
             Section::make()->schema([
+                ...BrandLookupUi::notices(),
                 TextInput::make('name')
                     ->label('Назва')
                     ->required()
                     ->maxLength(255),
+                Group::make([
+                    BrandLookupUi::proposed(Select::make('country_code')
+                        ->label(__('brand_card.country'))
+                        ->helperText(__('brand_card.country_help'))
+                        ->options(static fn (): array => BrandLookupUi::countries())
+                        ->searchable()),
+                    BrandLookupUi::proposed(TextInput::make('website_url')
+                        ->label(__('brand_card.website'))
+                        ->helperText(__('brand_card.website_help'))
+                        ->placeholder('https://')
+                        ->maxLength(512)
+                        ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                            if (filled($value) && BrandAddress::parse((string) $value) === null) {
+                                $fail(__('brand_card.errors.address'));
+                            }
+                        })),
+                ])->columns(['default' => 1, 'md' => 2])->columnSpanFull(),
                 Section::make(__('media_ui.section'))
                     ->extraAttributes(['class' => 'bp-brand-media-section'])
                     ->description(fn (Get $get, ?Brand $record): string => self::formLogoAsset($get, $record) instanceof MediaAsset ? __('media_ui.one_image') : __('media_ui.zero_images'))
@@ -155,6 +178,7 @@ class BrandResource extends Resource
                             ->extraAttributes(['class' => 'bp-brand-media-current-layout'])
                             ->columnSpanFull()
                             ->visible(fn (Get $get, ?Brand $record): bool => self::formLogoAsset($get, $record) instanceof MediaAsset),
+                        BrandLookupUi::logos(),
                         MediaSourceArea::make([
                             // A library/URL selection previews its existing canonical Original,
                             // never creating a second upload or MediaAsset identity.
@@ -198,10 +222,11 @@ class BrandResource extends Resource
                                             'image/gif',
                                             'image/webp',
                                             'image/avif',
+                                            'image/svg+xml',
                                         ])
                                         ->validationMessages([
                                             'max' => 'Файл завеликий. Максимальний розмір зображення — 20 МіБ.',
-                                            'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF або AVIF. SVG поки не підтримується.',
+                                            'mimetypes' => 'Підтримуються JPEG, PNG, WebP, GIF, AVIF або SVG.',
                                         ])
                                         ->live()
                                         ->afterStateUpdated(function (Set $set, Get $get, mixed $state, Component $livewire, ?Brand $record): void {
@@ -365,6 +390,17 @@ class BrandResource extends Resource
                     'default' => 1,
                     'md' => 2,
                 ])->columnSpanFull(),
+                Group::make([
+                    TextEntry::make('country_code')
+                        ->label(__('brand_card.country'))
+                        ->formatStateUsing(static fn (string $state): string => BrandLookupUi::country($state))
+                        ->placeholder('—'),
+                    TextEntry::make('website_url')
+                        ->label(__('brand_card.website'))
+                        ->formatStateUsing(static fn (string $state): string => BrandLookupUi::site($state))
+                        ->url(static fn (Brand $record): ?string => $record->website_url, shouldOpenInNewTab: true)
+                        ->placeholder('—'),
+                ])->columns(2)->columnSpanFull(),
                 TextEntry::make('short_description')
                     ->label('Короткий опис бренду')
                     ->placeholder('—')
@@ -389,6 +425,22 @@ class BrandResource extends Resource
                     ->label('Назва')
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('country_code')
+                    ->label(__('brand_card.country_column'))
+                    ->formatStateUsing(static fn (string $state): string => BrandLookupUi::country($state))
+                    ->placeholder('—')
+                    ->sortable(),
+                TextColumn::make('website_url')
+                    ->label(__('brand_card.website_column'))
+                    ->formatStateUsing(static fn (string $state): string => BrandLookupUi::site($state))
+                    ->url(static fn (Brand $record): ?string => $record->website_url, shouldOpenInNewTab: true)
+                    ->color('primary')
+                    ->placeholder('—'),
+                TextColumn::make('data_state')
+                    ->label(__('brand_card.data_column'))
+                    ->state(static fn (Brand $record): string => BrandLookupUi::stateLabel($record))
+                    ->color(static fn (Brand $record): string => BrandLookupUi::stateColor($record))
+                    ->badge(),
                 TextColumn::make('products_count')
                     ->label('Товарів')
                     ->counts('products')
@@ -398,6 +450,7 @@ class BrandResource extends Resource
                     ->boolean()
                     ->sortable(),
             ])
+            ->filters([BrandLookupUi::filter()])
             ->defaultSort('name')
             ->recordUrl(null)
             ->recordAction('inspect')
@@ -429,6 +482,11 @@ class BrandResource extends Resource
             ->toolbarActions([]);
     }
 
+    public static function getRelations(): array
+    {
+        return [SourcesRelationManager::class];
+    }
+
     public static function getPages(): array
     {
         return [
@@ -441,7 +499,7 @@ class BrandResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            ->with('logo')
+            ->with(['logo', 'lookup:id,brand_id,workspace_id,state'])
             ->where('workspace_id', app(WorkspaceContext::class)->id());
     }
 
@@ -499,7 +557,7 @@ class BrandResource extends Resource
             ->first();
     }
 
-    private static function canManageCurrentWorkspaceProducts(): bool
+    public static function canManageCurrentWorkspaceProducts(): bool
     {
         $actor = auth()->user();
 

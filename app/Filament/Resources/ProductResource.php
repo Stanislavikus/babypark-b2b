@@ -318,6 +318,7 @@ class ProductResource extends Resource
                                                 'image/gif',
                                                 'image/webp',
                                                 'image/avif',
+                                                'image/svg+xml',
                                             ])
                                             ->live()
                                             ->afterStateUpdated(function (Component $livewire, Set $set, mixed $state): void {

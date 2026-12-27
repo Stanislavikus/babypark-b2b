@@ -245,3 +245,26 @@ Google Merchant Center gives the same rule: send a brand only when it is known, 
 - The decision belongs to the name it was made for. If the source renames that record, the value is
   shown as undecided again.
 - Products that already have a Brand are not changed. The platform has no word list: the merchant decides.
+
+## Amendment 2026-12-27 — country, official site, trusted addresses and their search
+
+Approved by the owner on 2026-12-27 (ADR-109). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
+
+- **Fields.** `country_code` (ISO 3166-1, where the brand comes from, not where goods are made) and `website_url` (the address for buyers).
+- **Trusted addresses.** `brand_sources` keeps the addresses of the manufacturer: a host, optionally one section of it, the language,
+  why it was proposed, the state and who decided. `BrandSourceRegistry::confirms()` is the only answer to «is this page from the
+  manufacturer»: the same host or its subdomain, a section by whole parts of the path, the most exact address decides. Only
+  `confirmed` counts. `rejected` is kept, so the address is not proposed again. Shops and distributors carry the name of a brand
+  too, so the name in an address is no proof.
+- **Accepting the site** confirms its address, and of the sites it links to those whose domain is exactly the name of the brand.
+  Other linked sites with the name inside stay proposals.
+- **Search.** `BrandLookupService` asks up to two models of different providers through the AI gateway, giving the name and a few products, and
+  opens the sites through the protected transport. «Certain» means: both named one site (after redirects) and one country, and the
+  opened site names the brand in its domain or title. A brand whose country and site are filled is searched for logos without a paid request.
+- **Decisions of people.** Found data waits in `brand_lookups` and changes no brand. Filled fields are not proposed.
+  A value that was changed or cleared in the card before saving is refused and not proposed again.
+- **Logo.** Only pictures the site presents as its logo are offered, at most three, and always chosen by a person. The file enters
+  the media library only when it is chosen.
+- **SVG** is accepted wherever an original image is. It is turned into a PNG up to 1000 px by `rsvg-convert` and the SVG
+  is not stored; files with entities are refused. This replaces the rule «SVG not admitted» of `MASTER_ASSETS_V1_CORE_2026_10_08.md`.
+  A server without `rsvg-convert` refuses SVG with the earlier message.

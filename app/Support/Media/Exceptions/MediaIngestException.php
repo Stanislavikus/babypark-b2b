@@ -26,6 +26,11 @@ final class MediaIngestException extends RuntimeException
         return new self('SVG поки не підтримується. Завантажте PNG, JPEG або WebP.');
     }
 
+    public static function svgUnsafe(): self
+    {
+        return new self('Не вдалося прочитати цей SVG. Завантажте PNG, JPEG або WebP.');
+    }
+
     public static function derivativeHashConflict(): self
     {
         return new self('Такий файл уже існує як технічна похідна версія. Завантажте вихідний Original.');

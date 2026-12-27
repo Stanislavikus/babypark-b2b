@@ -1069,3 +1069,38 @@ button.bp-category-tree-header-cell {
         width: 100%;
     }
 }
+
+/* Logos found for a brand: a choice of pictures above the upload area. */
+.bp-brand-found { display: grid; gap: 0.5rem; justify-items: start; }
+.bp-brand-found-title { font-weight: 600; }
+.bp-brand-found-help { font-size: 0.875rem; color: var(--gray-500); }
+.bp-brand-found-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem; width: 100%; max-width: 44rem; }
+.bp-brand-found-logo {
+    display: grid;
+    gap: 0.125rem;
+    align-content: start;
+    padding: 0.5rem;
+    border: 1px solid var(--gray-300);
+    border-radius: 0.75rem;
+    font-size: 0.8125rem;
+    text-align: start;
+    cursor: pointer;
+}
+.bp-brand-found-logo:hover, .bp-brand-found-logo:focus-visible { border-color: var(--primary-500); }
+.bp-brand-found-logo:disabled { opacity: 0.6; cursor: wait; }
+/* Both white and black logos on a transparent background stay visible on the squares. */
+.bp-brand-found-picture {
+    display: grid;
+    place-items: center;
+    height: 6rem;
+    margin-bottom: 0.25rem;
+    padding: 0.5rem;
+    border-radius: 0.5rem;
+    background: repeating-conic-gradient(#c3c7ce 0% 25%, #dde0e5 0% 50%) 0 0 / 16px 16px;
+}
+.bp-brand-found-picture img { max-width: 100%; max-height: 5rem; object-fit: contain; }
+.bp-brand-found-source { font-weight: 600; overflow-wrap: anywhere; }
+.bp-brand-found-small { color: var(--warning-600); }
+.bp-brand-found-choose { margin-top: 0.25rem; font-weight: 600; color: var(--primary-600); }
+.bp-brand-found-none { font-size: 0.875rem; color: var(--gray-500); text-decoration: underline; cursor: pointer; }
+.dark .bp-brand-found-logo { border-color: var(--gray-700); }

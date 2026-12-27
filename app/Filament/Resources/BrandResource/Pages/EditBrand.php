@@ -3,9 +3,12 @@
 namespace App\Filament\Resources\BrandResource\Pages;
 
 use App\Filament\Resources\BrandResource;
+use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Catalog\BrandManager;
+use App\Services\Catalog\Brands\BrandLookupService;
+use App\Services\Catalog\Brands\BrandProposals;
 use App\Services\Media\OriginalImageIngestService;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\Media\MediaSaveNotice;
@@ -20,6 +23,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Js;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Throwable;
 
 class EditBrand extends EditRecord
@@ -30,9 +35,102 @@ class EditBrand extends EditRecord
 
     public ?string $logoPostSaveNotice = null;
 
+    /** @var array<string, string> found values that stand in the form and are not saved yet */
+    #[Locked]
+    public array $proposed = [];
+
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $this->proposed = BrandProposals::values($this->record, BrandProposals::of($this->record));
+
+        return [...$data, ...$this->proposed];
+    }
+
+    /** The search ends while the page is open, or an address was decided in the table below. */
+    #[On('brand-lookup-changed')]
+    public function showFound(): void
+    {
+        $this->record->refresh();
+        foreach (BrandProposals::values($this->record, BrandProposals::of($this->record)) as $field => $value) {
+            // What a person has typed in the meantime stays.
+            if (! isset($this->proposed[$field]) && blank($this->data[$field] ?? null)) {
+                $this->data[$field] = $value;
+                $this->proposed[$field] = $value;
+            }
+        }
+        $this->dispatch('brand-sources-changed');
+    }
+
+    public function startLookup(): void
+    {
+        app(BrandLookupService::class)->start($this->actor(), app(WorkspaceContext::class)->current(), [$this->record]);
+    }
+
+    public function acceptFound(): void
+    {
+        $this->record = app(BrandLookupService::class)->accept($this->actor(), app(WorkspaceContext::class)->current(), $this->record);
+        foreach (array_keys($this->proposed) as $field) {
+            $this->data[$field] = $this->record->{$field};
+        }
+        $this->proposed = [];
+        $this->dispatch('brand-sources-changed');
+        Notification::make()->title(__('brand_card.accepted'))->success()->send();
+    }
+
+    public function refuseFound(): void
+    {
+        app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $this->proposed);
+        foreach ($this->proposed as $field => $value) {
+            if (($this->data[$field] ?? null) === $value) {
+                $this->data[$field] = $this->record->{$field};
+            }
+        }
+        $this->proposed = [];
+        $this->dispatch('brand-sources-changed');
+    }
+
+    public function chooseFoundLogo(string $id): void
+    {
+        try {
+            $assetId = app(BrandLookupService::class)->takeLogo($this->actor(), app(WorkspaceContext::class)->current(), $this->record, $id);
+        } catch (MediaIngestException|ValidationException $exception) {
+            Notification::make()->title(__('brand_card.logo_failed'))->body($exception->getMessage())->danger()->send();
+
+            return;
+        }
+        if ($assetId !== null) {
+            $this->logoPostSaveNotice = null;
+            data_set($this->data, 'logo_upload', null);
+            data_set($this->data, 'logo_media_asset_id', $assetId);
+        }
+    }
+
+    public function refuseFoundLogos(): void
+    {
+        foreach (BrandProposals::logos($this->record, BrandProposals::of($this->record)) as $logo) {
+            app(BrandLookupService::class)->refuse($this->actor(), app(WorkspaceContext::class)->current(), $this->record, ['logo' => $logo['id']]);
+        }
+    }
+
+    private function actor(): User
+    {
+        $actor = auth()->user();
+
+        return $actor instanceof User ? $actor : throw new AuthorizationException('This action is unauthorized.');
+    }
+
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('find_brand_data')
+                ->label(__('brand_card.find'))
+                ->icon('heroicon-o-sparkles')
+                ->color('gray')
+                ->disabled(fn (): bool => BrandProposals::of($this->record)?->state->isWorking() ?? false)
+                ->requiresConfirmation()
+                ->modalHeading(__('brand_card.find'))
+                ->modalDescription(static fn (): string => BrandLookupUi::price(1))
+                ->action(fn () => $this->startLookup()),
             Action::make('close_page')
                 ->label('Закрити')
                 ->icon('heroicon-o-x-mark')
@@ -67,8 +165,18 @@ class EditBrand extends EditRecord
 
         return $name !== trim((string) $this->record->name)
             || $description !== (filled($this->record->short_description) ? trim((string) $this->record->short_description) : null)
+            || $this->isChanged('country_code')
+            || $this->isChanged('website_url')
             || $logoId !== ($this->record->logo_media_asset_id ? (string) $this->record->logo_media_asset_id : null)
             || $isActive !== (bool) $this->record->is_active;
+    }
+
+    /** A found value that nobody has touched is no change of a person. */
+    private function isChanged(string $field): bool
+    {
+        $value = trim((string) data_get($this->data, $field, ''));
+
+        return $value !== trim((string) ($this->record->{$field} ?? $this->proposed[$field] ?? ''));
     }
 
     private function closeCurrentTab(string $fallbackUrl): null
@@ -97,6 +205,8 @@ class EditBrand extends EditRecord
             'name' => trim((string) $record->name),
             'description' => filled($record->short_description) ? trim((string) $record->short_description) : null,
             'is_active' => (bool) $record->is_active,
+            'country_code' => $record->country_code,
+            'website_url' => $record->website_url,
         ];
         $upload = $this->logoUpload($data['logo_upload'] ?? null);
         $imageIngest = app(OriginalImageIngestService::class);
@@ -154,6 +264,7 @@ class EditBrand extends EditRecord
             $record->setRawAttributes($updatedRecord->getAttributes(), true);
             $record->unsetRelations();
             $this->record = $record;
+            $this->settleFound($actor, $workspace);
             data_set($this->data, 'logo_media_asset_id', $record->logo_media_asset_id ? (string) $record->logo_media_asset_id : null);
             data_set($this->data, 'logo_upload', null);
 
@@ -163,6 +274,8 @@ class EditBrand extends EditRecord
                     'name' => trim((string) $record->name),
                     'description' => filled($record->short_description) ? trim((string) $record->short_description) : null,
                     'is_active' => (bool) $record->is_active,
+                    'country_code' => $record->country_code,
+                    'website_url' => $record->website_url,
                 ];
 
                 $this->logoPostSaveNotice = $newLogoId === $previousLogoId
@@ -184,6 +297,16 @@ class EditBrand extends EditRecord
 
             throw $exception;
         }
+    }
+
+    /** The form showed the found values; one that was changed or cleared before saving is refused. */
+    private function settleFound(User $actor, Workspace $workspace): void
+    {
+        $refused = array_filter($this->proposed, fn (string $value, string $field): bool => $this->record->{$field} !== $value, ARRAY_FILTER_USE_BOTH);
+        app(BrandLookupService::class)->refuse($actor, $workspace, $this->record, $refused);
+        $this->proposed = [];
+        data_set($this->data, 'website_url', $this->record->website_url);
+        $this->dispatch('brand-sources-changed');
     }
 
     protected function getSavedNotification(): ?Notification

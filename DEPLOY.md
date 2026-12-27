@@ -39,6 +39,11 @@ Typical checkout path (adjust if your host differs):
 /var/www/babypark-b2b
 ```
 
+### System packages
+
+`rsvg-convert` (package `librsvg2-bin`) turns uploaded and found SVG logos into PNG. Without it everything else works and
+SVG files are refused with a message.
+
 ### Scheduler cron (pilot)
 
 The bare-host pilot must run Laravel's scheduler through the repository-owned

@@ -166,6 +166,8 @@ Small or non-square Originals may exist. Product, Brand, Google, Magento or othe
 quality/readiness requirements are downstream usage rules and must never mutate the
 MediaAsset admission contract.
 
+> Superseded on 2026-12-27 by ADR-109: SVG is accepted and turned into PNG on arrival; the SVG itself is not stored.
+
 SVG rejection must be explicit and merchant-readable, for example:
 
 > SVG поки не підтримується. Завантажте PNG, JPEG або WebP.
