@@ -43,6 +43,12 @@ final readonly class BrandAddress
         return $host === $this->host || str_ends_with($host, '.'.$this->host);
     }
 
+    /** The own part of the domain, the same for every country: `name` in `shop.name.co.uk`. */
+    public function label(): string
+    {
+        return preg_match('/(?:^|\.)([a-z0-9-]+)\.(?:(?:com?|org?|net)\.)?[a-z0-9-]{2,}$/', $this->host, $found) === 1 ? $found[1] : $this->host;
+    }
+
     public function text(): string
     {
         return (idn_to_utf8($this->host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46) ?: $this->host).$this->path;

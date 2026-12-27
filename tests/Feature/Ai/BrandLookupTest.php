@@ -146,6 +146,13 @@ final class BrandLookupTest extends AiTestCase
         $this->lookUp(self::answer('old-nordo.com', 'SE'), self::answer('nordotools.com', 'SE'));
         $this->assertTrue($this->found()->is_certain);
 
+        $regional = $this->brandNamed('Fjeld');
+        $this->web['https://fjeld.com'] = 'https://www.fjeld.at/?shop=1';
+        $this->web['https://www.fjeld.at/?shop=1'] = [200, '<title>Fjeld</title>'];
+        $this->lookUp(self::answer('fjeld.com', 'NO'), self::answer('fjeld.com', 'NO'), $regional);
+        $this->assertSame('https://fjeld.com', $this->found($regional)->website_url, 'The country of the server decides nothing.');
+        $this->assertSame(['fjeld.at', 'fjeld.com'], BrandSource::query()->where('brand_id', $regional->id)->orderBy('host')->pluck('host')->all());
+
         $section = $this->brandNamed('Holm Garden');
         $this->web['https://holm-group.com/garden'] = [200, '<title>Holm Garden</title>'];
         $this->lookUp(self::answer('holm-group.com/garden', 'DK'), self::answer('holm-group.com/garden/', 'DK'), $section);

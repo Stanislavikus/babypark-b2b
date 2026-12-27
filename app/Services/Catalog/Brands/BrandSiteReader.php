@@ -36,23 +36,26 @@ final class BrandSiteReader
 
     public function open(string $url, BrandNameMatch $brand): ?BrandSite
     {
-        [$uri, $html] = $this->get($url, 'text/html,application/xhtml+xml', self::MAX_PAGE_BYTES) ?? [null, ''];
-        $address = $uri === null ? null : BrandAddress::parse((string) $uri);
+        [$visited, $html] = $this->get($url, 'text/html,application/xhtml+xml', self::MAX_PAGE_BYTES) ?? [[], ''];
+        $uri = end($visited);
+        $address = $uri === false ? null : BrandAddress::parse((string) $uri);
         if ($address === null || trim($html) === '') {
             return null;
         }
+        // The server stands in some country, so «name.com» may have sent it to «name.at». The first address of the same name counts.
+        $entry = array_find($visited, static fn (Uri $step): bool => BrandAddress::parse((string) $step)?->label() === $address->label()) ?? $uri;
+        $links = self::links($page = self::page($html), $uri);
+        if ($entry->getHost() !== $uri->getHost()) {
+            $links[] = ['url' => (string) $uri, 'language' => null];
+        }
 
-        $document = new DOMDocument;
-        // The prefix tells the parser the encoding; without it letters outside ASCII are broken.
-        @$document->loadHTML('<?xml encoding="utf-8"?>'.mb_convert_encoding($html, 'UTF-8', self::encoding($html)), LIBXML_NONET | LIBXML_NOERROR);
-        $page = new DOMXPath($document);
         $language = strtolower(substr(trim((string) $page->evaluate('string(//html/@lang)')), 0, 12));
 
         return new BrandSite(
-            (string) $uri, $address,
+            $entry->getScheme().'://'.$entry->getHost(), BrandAddress::parse($entry->getHost()) ?? $address,
             mb_substr(trim((string) $page->evaluate('string(//title)')).' '.trim((string) $page->evaluate('string(//meta[@property="og:site_name"]/@content)')), 0, 500),
             preg_match('/^[a-z]{2,3}(-[a-z0-9]+)?$/', $language) === 1 ? $language : null,
-            self::links($page, $uri), self::logos($page, $uri, $address, $brand),
+            $links, self::logos($page, $uri, $address, $brand),
         );
     }
 
@@ -62,21 +65,23 @@ final class BrandSiteReader
         return $this->get($url, 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml', self::MAX_IMAGE_BYTES)[1] ?? null;
     }
 
-    /** @return array{0: Uri, 1: string}|null the final address and the body */
+    /** @return array{0: non-empty-list<Uri>, 1: string}|null the opened addresses, the last one gave the body */
     private function get(string $url, string $accept, int $maxBytes): ?array
     {
         try {
             $uri = new Uri($url);
+            $visited = [];
             for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
                 if (! in_array($uri->getScheme(), ['http', 'https'], true) || $uri->getHost() === '' || $uri->getUserInfo() !== '') {
                     return null;
                 }
+                $visited[] = $uri;
                 $response = $this->transport->send(new ConnectorOutboundRequest(
                     new Request('GET', $uri->withFragment(''), ['Accept' => $accept, 'Accept-Language' => 'en', 'User-Agent' => self::USER_AGENT]),
                     new ConnectorTransportLimits(connectTimeoutSeconds: 5.0, totalTimeoutSeconds: 20.0, maxResponseBodyBytes: $maxBytes),
                 ));
                 if ($response->statusCode === 200) {
-                    return [$uri, $response->body];
+                    return [$visited, $response->body];
                 }
                 $location = array_change_key_case($response->headers)['location'][0] ?? '';
                 if ($location === '' || ! in_array($response->statusCode, [301, 302, 303, 307, 308], true)) {
@@ -89,6 +94,15 @@ final class BrandSiteReader
         }
 
         return null;
+    }
+
+    private static function page(string $html): DOMXPath
+    {
+        $document = new DOMDocument;
+        // The prefix tells the parser the encoding; without it letters outside ASCII are broken.
+        @$document->loadHTML('<?xml encoding="utf-8"?>'.mb_convert_encoding($html, 'UTF-8', self::encoding($html)), LIBXML_NONET | LIBXML_NOERROR);
+
+        return new DOMXPath($document);
     }
 
     private static function encoding(string $html): string
@@ -114,8 +128,8 @@ final class BrandSiteReader
     }
 
     /**
-     * Only pictures with a sign that they are the logo of this brand: the site names it as its logo, the picture is a link to
-     * the first page, or its name says «logo» and names the brand. Signs of payment systems and awards have none of these.
+     * The site names a picture as its logo, or two of three signs agree: it is a link to the first page, its name says «logo»,
+     * its name names the brand. Signs of payment systems, awards and banners have at most one.
      *
      * @return list<array{url: ?string, svg: ?string}>
      */
@@ -143,7 +157,7 @@ final class BrandSiteReader
             $isLogo = stripos($words, 'logo') !== false;
             $isNamed = $brand->isInText($words);
             $isHome = self::isLinkToFirstPage($image, $base, $site);
-            if ($isHome || ($isLogo && $isNamed)) {
+            if ((int) $isHome + (int) $isLogo + (int) $isNamed >= 2) {
                 $add(($isHome ? 3 : 0) + ($isNamed ? 2 : 0) + ($isLogo ? 1 : 0), $url);
             }
         }

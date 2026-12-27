@@ -20,9 +20,7 @@ final readonly class BrandNameMatch
     /** The name is a whole part of the domain itself: `name.com`, `name.com.ua`, but not `name.shop.com`. */
     public function isDomain(string $host): bool
     {
-        return $this->key !== ''
-            && preg_match('/(?:^|\.)([a-z0-9-]+)\.(?:(?:com?|org?|net)\.)?[a-z]{2,}$/', $host, $found) === 1
-            && self::key($found[1]) === $this->key;
+        return $this->key !== '' && self::key((string) BrandAddress::parse($host)?->label()) === $this->key;
     }
 
     public function isInHost(string $host): bool

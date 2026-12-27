@@ -10,6 +10,7 @@ final readonly class BrandSite
      * @param  list<array{url: ?string, svg: ?string}>  $logos  pictures the site itself presents as the logo of the brand, best first
      */
     public function __construct(
+        /** First page of the site as buyers of every country open it, before it sends them to a site of their country. */
         public string $url,
         public BrandAddress $address,
         public string $title,

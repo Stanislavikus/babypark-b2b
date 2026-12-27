@@ -292,7 +292,7 @@ final class BrandLookupService
                 }
             }
             if ($opened[$key] !== null) {
-                $found[] = ['site' => $opened[$key], 'section' => self::section($asked, $opened[$key]->address)];
+                $found[] = ['site' => $opened[$key], 'section' => self::section($asked, $opened[$key])];
             }
         }
         if ($found === []) {
@@ -303,15 +303,15 @@ final class BrandLookupService
         usort($found, static fn (array $a, array $b): int => $b['site']->names($name) <=> $a['site']->names($name));
         ['site' => $site, 'section' => $section] = $found[0];
 
-        return ['site' => $site, 'url' => 'https://'.parse_url($site->url, PHP_URL_HOST).$section, 'is_agreed' => $isAgreed];
+        return ['site' => $site, 'url' => $site->url.$section, 'is_agreed' => $isAgreed];
     }
 
     /** The part of the address that belongs to the brand on a site of several. Languages and first pages are no such part. */
-    private static function section(BrandAddress $asked, BrandAddress $final): string
+    private static function section(BrandAddress $asked, BrandSite $site): string
     {
         $isSection = $asked->path !== '' && preg_match('#^(?:/(?:[a-z]{2}(?:[-_][a-z]{2})?|global|international|home|index[^/]*))+$#i', $asked->path) !== 1;
 
-        return $isSection && str_starts_with($final->path.'/', $asked->path.'/') ? $asked->path : '';
+        return $isSection && $asked->host === $site->address->host ? $asked->path : '';
     }
 
     /** @return list<array{address: BrandAddress, language: ?string}> */
