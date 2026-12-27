@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Lang;
 
 /**
  * The two fields of a product for buyers: what others say about the model, and questions with answers. The analysis fills
- * them, the platform writes the markup. A text a person has written or corrected is never touched.
+ * them, the platform writes the markup. A text a person has written, corrected or emptied is never touched.
  */
 final class BuyerVoiceTexts
 {
@@ -39,12 +39,14 @@ final class BuyerVoiceTexts
     {
         return DB::transaction(function () use ($workspace, $productId, $insight, $questions, $actor): int {
             $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productId)->lockForUpdate()->first();
+            // Read after the lock: a person may have emptied a text while the analysis was running.
+            $questions->refresh();
             $changed = 0;
             foreach ($product === null ? [] : $this->locales->enabled($workspace) as $locale) {
                 foreach (self::FIELDS as $field) {
                     $text = $field === LocalizedProductField::Faq ? self::faq($questions, $locale) : self::summary($insight, $locale);
                     $now = $product->{$field->translationsColumn()}[$locale] ?? '';
-                    if ($text === $now || ($now !== '' && $this->origins($product)[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted)) {
+                    if ($text === $now || in_array($field->value.'.'.$locale, $questions->emptied ?? [], true) || ($now !== '' && $this->origins($product)[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted)) {
                         continue;
                     }
                     $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $actor->id);
@@ -64,14 +66,24 @@ final class BuyerVoiceTexts
      */
     public function edit(Product $product, array $before, array $after, User $actor): void
     {
-        foreach (self::FIELDS as $field) {
-            foreach ($this->locales->enabled((string) $product->workspace_id) as $locale) {
-                $text = self::orEmpty($after[$field->value][$locale] ?? null);
-                if ($text !== self::orEmpty($before[$field->value][$locale] ?? null)) {
+        DB::transaction(function () use ($product, $before, $after, $actor): void {
+            // The product first, as in fill(): an analysis must not write between the text and its mark.
+            Product::withoutWorkspaceScope()->whereKey($product->getKey())->lockForUpdate()->first();
+            $questions = BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $product->workspace_id)->where('product_id', $product->getKey())->first();
+            $emptied = $questions->emptied ?? [];
+            foreach (self::FIELDS as $field) {
+                foreach ($this->locales->enabled((string) $product->workspace_id) as $locale) {
+                    $text = self::orEmpty($after[$field->value][$locale] ?? null);
+                    if ($text === self::orEmpty($before[$field->value][$locale] ?? null)) {
+                        continue;
+                    }
                     $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::Manual, actorId: $actor->id);
+                    $key = $field->value.'.'.$locale;
+                    $emptied = $text === '' ? [...$emptied, $key] : array_diff($emptied, [$key]);
                 }
             }
-        }
+            $questions?->update(['emptied' => array_values(array_unique($emptied))]);
+        });
     }
 
     /** @return array<string, array<string, LocalizedValueOrigin|null>> field => language => who wrote the text */

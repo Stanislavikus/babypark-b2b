@@ -41,7 +41,7 @@
                                 {{ __($origins[$field][$language] === LocalizedValueOrigin::AiAccepted ? 'buyer_voice.texts.by_ai' : 'buyer_voice.texts.by_person') }}
                             </div>
                         @else
-                            <p class="mt-2 text-gray-500 dark:text-gray-400">{{ __('buyer_voice.texts.empty') }}</p>
+                            <p class="mt-2 text-gray-500 dark:text-gray-400">{{ __(in_array($field.'.'.$language, $report->work?->emptied ?? [], true) ? 'buyer_voice.texts.emptied' : 'buyer_voice.texts.empty') }}</p>
                         @endif
                     </div>
                 @endforeach

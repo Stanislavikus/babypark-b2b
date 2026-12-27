@@ -242,7 +242,7 @@ answers"), two optional texts in every language of the shop, kept like the descr
   without a person (the console) fills nothing.
 - The summary holds only statements fit for buyers and the note that AI made it from N reviews nobody checked. The questions hold only answers
   from characteristics and none about safety. The platform writes the markup.
-- A text written or corrected by a person is never overwritten. A text by AI is renewed by the next analysis and taken away when
+- A text written or corrected by a person is never overwritten, one emptied by a person is not filled again. A text by AI is renewed by the next analysis and taken away when
   the reviews are not fit any more.
 - Nothing is sent by itself: the fields reach a channel only when a person maps them (CH-006).
 

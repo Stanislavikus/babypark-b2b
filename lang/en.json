@@ -2193,6 +2193,7 @@
     "buyer_voice.texts.saved": "The texts are saved",
     "buyer_voice.texts.buyer_summary": "What buyers say",
     "buyer_voice.texts.faq": "Questions and answers",
+    "buyer_voice.texts.emptied": "Emptied by a person, not filled automatically.",
     "buyer_voice.texts.by_ai": "Written by AI, renewed by a new analysis",
     "buyer_voice.texts.by_person": "Changed by a person, not overwritten automatically",
     "buyer_voice.texts.empty": "The field is empty."

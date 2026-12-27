@@ -19,11 +19,11 @@ class BuyerVoiceQuestions extends Model
 
     protected $table = 'buyer_voice_questions';
 
-    protected $fillable = ['workspace_id', 'product_id', 'model_key', 'facts_hash', 'items', 'failure', 'is_waiting', 'started_by'];
+    protected $fillable = ['workspace_id', 'product_id', 'model_key', 'facts_hash', 'items', 'failure', 'is_waiting', 'started_by', 'emptied'];
 
     protected function casts(): array
     {
-        return ['items' => 'array', 'failure' => AiFailure::class, 'is_waiting' => 'boolean'];
+        return ['items' => 'array', 'failure' => AiFailure::class, 'is_waiting' => 'boolean', 'emptied' => 'array'];
     }
 
     /** Who asked for the reviews and so for the texts made of them. */

@@ -2174,6 +2174,7 @@
     "buyer_voice.texts.saved": "Тексты сохранены",
     "buyer_voice.texts.buyer_summary": "Что говорят покупатели",
     "buyer_voice.texts.faq": "Вопросы и ответы",
+    "buyer_voice.texts.emptied": "Очищено человеком, автоматически не заполняется.",
     "buyer_voice.texts.by_ai": "Составил ИИ, обновляется после нового анализа",
     "buyer_voice.texts.by_person": "Изменено человеком, автоматически не перезаписывается",
     "buyer_voice.texts.empty": "Поле пустое."

@@ -17,6 +17,8 @@ return new class extends Migration
         });
         Schema::table('buyer_voice_questions', function (Blueprint $table): void {
             $table->foreignId('started_by')->nullable()->after('is_waiting')->constrained('users')->nullOnDelete();
+            // Texts a person has emptied: the next analysis does not write them again.
+            $table->json('emptied')->nullable()->after('started_by');
         });
     }
 
@@ -24,6 +26,7 @@ return new class extends Migration
     {
         Schema::table('buyer_voice_questions', function (Blueprint $table): void {
             $table->dropConstrainedForeignId('started_by');
+            $table->dropColumn('emptied');
         });
         Schema::table('products', function (Blueprint $table): void {
             $table->dropColumn(['buyer_summary', 'faq', 'buyer_summary_translations', 'faq_translations']);

@@ -2358,6 +2358,7 @@
     "buyer_voice.texts.saved": "Тексти збережено",
     "buyer_voice.texts.buyer_summary": "Що кажуть покупці",
     "buyer_voice.texts.faq": "Питання та відповіді",
+    "buyer_voice.texts.emptied": "Очищено людиною, автоматично не заповнюється.",
     "buyer_voice.texts.by_ai": "Склав ШІ, оновлюється після нового аналізу",
     "buyer_voice.texts.by_person": "Змінено людиною, автоматично не перезаписується",
     "buyer_voice.texts.empty": "Поле порожнє."

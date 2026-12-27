@@ -615,6 +615,13 @@ final class BuyerVoiceTest extends AiTestCase
             [$origins['buyer_summary']['uk'], $origins['buyer_summary']['de'], $origins['faq']['uk']],
         );
 
+        // A text that a person has emptied stays empty.
+        Livewire::test(EditProduct::class, ['record' => $product->id])
+            ->mountAction($action)->fillForm(['faq.uk' => ''])->callMountedAction()->assertHasNoFormErrors()
+            ->assertSee(__('buyer_voice.texts.emptied'));
+        $this->work([$product], $user);
+        $this->assertArrayNotHasKey('uk', $product->fresh()->faq_translations);
+
         // The reviews are not fit any more.
         BuyerVoiceInsight::withoutWorkspaceScope()->sole()->update(['doubt' => BuyerVoiceDoubt::OneShop]);
         $this->work([$product], $user);
