@@ -1,0 +1,402 @@
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Enums\AiFailure;
+use App\Enums\ContentRule;
+use App\Enums\FieldObjectType;
+use App\Enums\LocalizedProductField;
+use App\Enums\LocalizedValueOrigin;
+use App\Enums\SyncDataDomain;
+use App\Enums\SyncSemanticOperation;
+use App\Enums\TextProposalState;
+use App\Filament\Pages\Ai\ManageTexts;
+use App\Filament\Resources\ProductResource\Pages\EditProduct;
+use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Filament\Resources\ProductResource\Pages\ReviewProductTexts;
+use App\Jobs\Ai\WriteProductTextsJob;
+use App\Models\AiProcessVersion;
+use App\Models\Brand;
+use App\Models\Category;
+use App\Models\ConnectorAccount;
+use App\Models\FieldBinding;
+use App\Models\Product;
+use App\Models\ProductChannelText;
+use App\Models\ProductContentSetting;
+use App\Models\ProductTextProposal;
+use App\Models\ProductTextRun;
+use App\Models\SyncConfiguration;
+use App\Models\User;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Ai\Texts\TextLaunch;
+use App\Services\Ai\Texts\TextRules;
+use App\Services\Ai\Texts\TextSettings;
+use App\Services\Ai\Texts\TextWork;
+use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\Localization\ChannelTexts;
+use App\Services\Localization\ProductLocalizedValueWriter;
+use App\Services\Sync\ProductCheckSignatureService;
+use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\FieldDefinitionSeeder;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\Test;
+
+/** A furniture shop on purpose: nothing here may depend on the trade of the first client. */
+final class ProductTextWorkTest extends AiTestCase
+{
+    private const string TITLE = 'Стіл Nordo Oak 140';
+
+    private const array ALL = ['description', 'meta_title', 'meta_description'];
+
+    private Product $product;
+
+    private Brand $brand;
+
+    private Category $category;
+
+    private User $editor;
+
+    private TextWork $work;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->seed(ConnectorFoundationSeeder::class);
+        $this->budget('10');
+        $this->editor = $this->staff([WorkspacePermissions::MANAGE_PRODUCTS, WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS]);
+        $this->brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Nordo', 'is_active' => true]);
+        $parent = Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Меблі']);
+        $this->category = Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Столи', 'parent_id' => $parent->id]);
+        $this->product = $this->furniture('T-1');
+        $this->work = app(TextWork::class);
+    }
+
+    private function furniture(string $sku): Product
+    {
+        $product = Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => $sku, 'name' => self::TITLE, 'brand_id' => $this->brand->id, 'category_id' => $this->category->id]);
+        foreach (['material' => 'дуб', 'style' => 'лофт', 'pattern' => 'смуга 4 мм'] as $code => $value) {
+            $binding = FieldBinding::withoutWorkspaceScope()->where('object_type', FieldObjectType::Product)
+                ->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+            app(GovernedDynamicFieldValueWriter::class)->set((string) $this->workspace->id, FieldObjectType::Product, $product->id, $binding->id, $value);
+        }
+
+        return $product->refresh();
+    }
+
+    /** @param array<string, mixed> $change changes of the Ukrainian texts */
+    private function answer(array $change = []): void
+    {
+        $texts = [
+            'description_paragraphs' => ['Стіл із дуба в стилі лофт.'], 'description_points' => ['Смуга 4 мм'],
+            'meta_title' => self::TITLE, 'meta_description' => 'Стіл Nordo Oak 140 із дуба.',
+        ];
+        Http::fake([self::ANTHROPIC => Http::response($this->anthropicAnswer(json_encode(['uk' => [...$texts, ...$change], 'ru' => $texts], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)))]);
+    }
+
+    private function launch(array $rules = self::ALL, ?string $channel = null, bool $withFilled = false, bool $byRules = true): TextLaunch
+    {
+        return new TextLaunch($rules, ['uk'], $channel, $withFilled, $byRules);
+    }
+
+    /** @param list<Product>|null $products */
+    private function write(TextLaunch $launch, ?array $products = null): ProductTextRun
+    {
+        Queue::fake();
+        $run = $this->work->start($this->workspace, $this->editor, array_column($products ?? [$this->product], 'id'), $launch);
+        while ($this->work->step($run)) {
+        }
+
+        return $run->refresh();
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function publish(array $settings): void
+    {
+        $versions = ProcessVersions::of(TextSettings::class);
+        $versions->activate($this->editor, $this->workspace, $versions->saveDraft($this->editor, $this->workspace, $settings)->id);
+    }
+
+    /** @return array<string, mixed> */
+    private function set(array $rules, array $targets, string $name = 'Набір'): array
+    {
+        return ['id' => sha1($name), 'name' => $name, 'rules' => $rules, 'brands' => [], 'categories' => [], 'channels' => [], ...$targets];
+    }
+
+    private function channel(string $name = 'Опт', bool $ownTexts = true, string $wishes = ''): ConnectorAccount
+    {
+        $account = $this->createConnectorAccount($this->workspace, ['name' => $name]);
+        SyncConfiguration::query()->create([
+            'workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'data_domain' => SyncDataDomain::Products,
+            'external_context' => [], 'enabled_operations' => [SyncSemanticOperation::Export->value], 'operational_state' => 'enabled', 'configuration_revision' => 1,
+        ]);
+        $this->publish(['channels' => [['id' => $account->id, 'own_texts' => $ownTexts, 'wishes' => $wishes]]]);
+
+        return $account;
+    }
+
+    #[Test]
+    public function the_rule_nearest_to_the_product_wins(): void
+    {
+        $rule = fn (?string $channel = null): array => array_map(
+            static fn ($rule): array => [$rule->isOn, $rule->level],
+            app(TextRules::class)->for($this->workspace, [$this->product], $channel)[$this->product->id],
+        );
+        $this->assertSame([true, 'platform'], $rule()['description']);
+
+        $channel = (string) $this->channel()->id;
+        $this->publish([
+            'rules' => ['meta_title'],
+            'sets' => [
+                $this->set(['description' => 'on', 'meta_title' => 'off', 'meta_description' => 'on'], ['channels' => [$channel]], 'Канал'),
+                $this->set(['description' => 'off', 'meta_title' => 'on'], ['categories' => [$this->category->parent_id]], 'Меблі'),
+                $this->set(['description' => 'on'], ['brands' => [$this->brand->id]], 'Бренд'),
+            ],
+        ]);
+        $this->assertSame(['description' => [true, 'brand'], 'meta_title' => [true, 'category'], 'meta_description' => [false, 'shop']], $rule());
+        // The rules of a channel count only when a text is written for it.
+        $this->assertSame([true, 'channel'], $rule($channel)['meta_description']);
+
+        ProductContentSetting::query()->create(['product_id' => $this->product->id, 'rules' => ['description' => 'off']]);
+        $this->assertSame([false, 'product'], $rule()['description']);
+        $this->assertSame([true, 'category'], $rule()['meta_title']);
+    }
+
+    #[Test]
+    public function the_price_is_shown_first_and_the_rules_of_a_product_are_followed(): void
+    {
+        $this->aiModel();
+        Http::fake();
+        $second = $this->furniture('T-2');
+        ProductContentSetting::query()->create(['product_id' => $second->id, 'rules' => ['description' => 'off', 'meta_description' => 'off', 'meta_title' => 'off']]);
+        $ids = [$this->product->id, $second->id];
+
+        $plan = $this->work->plan($this->workspace, $ids, $this->launch());
+        $this->assertSame([2, 1, 3], [$plan->products, $plan->withTexts, $plan->texts]);
+        $this->assertGreaterThan(0, (float) $plan->costUsd);
+        $this->assertSame(6, $this->work->plan($this->workspace, $ids, $this->launch(byRules: false))->texts);
+        Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function texts_wait_for_a_person_and_can_be_taken_back(): void
+    {
+        $this->aiModel();
+        $this->answer(['meta_description' => 'Витримує 80 кг.']);
+        $run = $this->write($this->launch());
+
+        $this->assertNotNull($run->finished_at);
+        $this->assertGreaterThan(0, (float) $run->cost_usd);
+        $this->assertNull($this->product->refresh()->meta_title);
+        $left = ProductTextProposal::query()->where('state', TextProposalState::LeftOut)->sole();
+        $this->assertSame(['meta_description', 'unknown_number', null], [$left->field->value, $left->reason, $left->text]);
+
+        // Nobody pays twice for what already waits for a decision.
+        $this->assertSame(1, $this->work->plan($this->workspace, [$this->product->id], $this->launch())->texts);
+
+        $this->assertSame(2, $this->work->accept($this->workspace, $this->editor, $ids = $this->work->checked($this->workspace)));
+        $this->assertSame(self::TITLE, $this->product->refresh()->meta_title);
+        $this->assertSame(0, $this->work->accept($this->workspace, $this->editor, $ids));
+
+        // A text a person has changed since is not taken away from them.
+        app(ProductLocalizedValueWriter::class)->set($this->product, LocalizedProductField::MetaTitle, 'uk', 'Мій заголовок', LocalizedValueOrigin::Manual);
+        $this->assertSame(1, $this->work->undo($this->workspace, $this->editor, $ids));
+        $this->product->refresh();
+        $this->assertNull($this->product->description);
+        $this->assertSame('Мій заголовок', $this->product->meta_title);
+    }
+
+    #[Test]
+    public function a_written_text_is_replaced_only_one_by_one(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $values = app(ProductLocalizedValueWriter::class);
+        $values->set($this->product, LocalizedProductField::MetaTitle, 'uk', 'Мій заголовок', LocalizedValueOrigin::Manual);
+        $this->write($this->launch(['meta_title'], withFilled: true));
+
+        $proposal = ProductTextProposal::query()->sole();
+        $this->assertSame(['Мій заголовок', LocalizedValueOrigin::Manual], [$proposal->before, $proposal->before_origin]);
+        $this->assertSame([], $this->work->checked($this->workspace));
+
+        $this->assertSame(1, $this->work->accept($this->workspace, $this->editor, [$proposal->id]));
+        $this->assertSame(self::TITLE, $this->product->refresh()->meta_title);
+        $this->assertSame(1, $this->work->undo($this->workspace, $this->editor, [$proposal->id]));
+        $this->assertSame('Мій заголовок', $this->product->refresh()->meta_title);
+
+        // Changed while the proposal was waiting.
+        $this->write($this->launch(['meta_title'], withFilled: true));
+        $values->set($this->product, LocalizedProductField::MetaTitle, 'uk', 'Ще новіший', LocalizedValueOrigin::Manual);
+        $this->assertSame(0, $this->work->accept($this->workspace, $this->editor, ProductTextProposal::query()->where('state', TextProposalState::Proposed)->pluck('id')->all()));
+        $this->assertSame('Ще новіший', $this->product->refresh()->meta_title);
+    }
+
+    #[Test]
+    public function a_channel_gets_its_own_text_and_the_product_keeps_the_common_one(): void
+    {
+        $this->aiModel();
+        $account = $this->channel(wishes: 'Коротко, для оптових покупців');
+        $other = $this->createConnectorAccount($this->workspace, ['name' => 'Інший']);
+        app(ProductLocalizedValueWriter::class)->set($this->product, LocalizedProductField::MetaTitle, 'uk', 'Спільний заголовок', LocalizedValueOrigin::Manual);
+        $this->answer();
+        $this->write($this->launch(['meta_title'], (string) $account->id));
+        Http::assertSent(static fn (Request $request): bool => str_contains($body = json_encode($request->data(), JSON_UNESCAPED_UNICODE), 'для оптових покупців') && str_contains($body, 'Спільний заголовок'));
+
+        $sent = fn (?string $channel): mixed => array_values(app(ProductExecutionAggregateBuilder::class)->buildForProductIds((string) $this->workspace->id, [(string) $this->product->id], ['field_mappings' => [
+            ['field_binding_id' => FieldBinding::withoutWorkspaceScope()->where('storage_path', 'products.meta_title')->sole()->id, 'external_field_key' => 'meta_title'],
+        ]], $channel)[0]->productValues)[0]->value;
+        $this->travel(5)->seconds();
+        $signature = fn (string $channel): ?string => app(ProductCheckSignatureService::class)->signatures((string) $this->workspace->id, $channel, [$this->product->id], [])[$this->product->id];
+        $before = [$signature((string) $account->id), $signature((string) $other->id)];
+        $this->assertSame('Спільний заголовок', $sent((string) $account->id));
+
+        $this->assertSame(1, $this->work->accept($this->workspace, $this->editor, $ids = $this->work->checked($this->workspace)));
+        $this->travel(5)->seconds();
+        $this->assertSame(self::TITLE, $sent((string) $account->id));
+        $this->assertSame('Спільний заголовок', $sent((string) $other->id));
+        $this->assertSame('Спільний заголовок', $sent(null));
+        $this->assertSame('Спільний заголовок', $this->product->refresh()->meta_title);
+        // Only the channel with a new text is checked again.
+        $this->assertNotSame($before[0], $signature((string) $account->id));
+        $this->assertSame($before[1], $signature((string) $other->id));
+
+        $this->work->undo($this->workspace, $this->editor, $ids);
+        $this->assertSame(0, ProductChannelText::query()->count());
+    }
+
+    #[Test]
+    public function data_of_another_company_is_out_of_reach(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $this->write($this->launch(['meta_title']));
+        $other = $this->otherWorkspace();
+        $id = ProductTextProposal::query()->sole()->id;
+
+        $this->assertSame(0, $this->work->accept($other, $this->editor, [$id]) + $this->work->decline($other, $this->editor, [$id]));
+        $this->assertSame([], $this->work->checked($other));
+        $this->assertNull($this->work->start($other, $this->editor, [$this->product->id], $this->launch()));
+        $foreign = $this->createConnectorAccount($other);
+        $this->expectException(\Exception::class);
+        app(ChannelTexts::class)->set($this->product, (string) $foreign->id, LocalizedProductField::MetaTitle, 'uk', 'Чужий', LocalizedValueOrigin::Manual, null);
+    }
+
+    #[Test]
+    public function without_money_the_work_stops_at_once(): void
+    {
+        $this->aiModel();
+        $this->budget('0.000001');
+        Http::fake();
+        $run = $this->write($this->launch(), [$this->product, $this->furniture('T-2')]);
+
+        $this->assertSame(AiFailure::BudgetExceeded, $run->failure);
+        $this->assertNotNull($run->finished_at);
+        $this->assertCount(1, $run->pending_ids);
+        Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function a_list_is_started_from_the_table_and_unfinished_rules_cannot_be_chosen(): void
+    {
+        $this->aiModel();
+        Queue::fake();
+        $this->actingAs($this->editor);
+
+        Livewire::test(ListProducts::class)
+            ->selectTableRecords([$this->product->id])
+            ->mountAction([['name' => 'write_texts', 'context' => ['table' => true, 'bulk' => true]]])
+            ->assertMountedActionModalSee([ContentRule::Competitors->label(), __('ai.texts.soon')])
+            ->fillForm(['rules' => ['keywords']])
+            ->callMountedAction()
+            ->assertHasFormErrors(['rules.0']);
+        Queue::assertNothingPushed();
+
+        Livewire::test(ListProducts::class)
+            ->selectTableRecords([$this->product->id])
+            ->callAction([['name' => 'write_texts', 'context' => ['table' => true, 'bulk' => true]]], ['rules' => ['meta_title', 'buyer_voice'], 'languages' => ['uk']])
+            ->assertHasNoFormErrors();
+        Queue::assertPushedOn('connectors', WriteProductTextsJob::class);
+        $this->assertSame(['meta_title', 'buyer_voice'], ProductTextRun::query()->sole()->choice['rules']);
+    }
+
+    #[Test]
+    public function the_review_page_takes_and_declines_texts(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $this->write($this->launch());
+        $this->actingAs($this->editor);
+        $proposals = ProductTextProposal::query()->get()->keyBy(static fn (ProductTextProposal $row): string => $row->field->value);
+
+        $page = Livewire::test(ReviewProductTexts::class)
+            ->assertCanSeeTableRecords($proposals)
+            ->selectTableRecords([$proposals['meta_title']->id])
+            ->callAction([['name' => 'decline', 'context' => ['table' => true, 'bulk' => true]]]);
+        $page->callAction('accept_checked');
+        $this->assertSame([null, 'Стіл Nordo Oak 140 із дуба.'], [$this->product->refresh()->meta_title, $this->product->meta_description]);
+
+        $this->actingAs($this->staff([WorkspacePermissions::MANAGE_TAX_SETTINGS]));
+        Livewire::test(ReviewProductTexts::class)->assertForbidden();
+    }
+
+    #[Test]
+    public function the_card_shows_every_language_and_changes_one_text(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $account = $this->channel();
+        $this->write($this->launch(['meta_title']));
+        $this->actingAs($this->editor);
+        $proposal = ProductTextProposal::query()->sole();
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])
+            ->assertSee(__('ai.texts.card.offered'))
+            ->assertSee('Опт')
+            ->assertSee(ContentRule::PhotoCaptions->label())
+            ->callAction('acceptText', arguments: ['proposal' => $proposal->id])
+            ->assertSet('data.meta_title', self::TITLE)
+            ->callAction('editText', ['text' => 'Стол Nordo'], ['field' => 'meta_title', 'locale' => 'ru', 'channel' => ''])
+            ->callAction('editText', ['text' => 'Стіл для опту'], ['field' => 'meta_title', 'locale' => 'uk', 'channel' => $account->id])
+            ->callAction('textRules', ['description' => 'off', 'meta_title' => 'inherit', 'meta_description' => 'inherit'])
+            ->assertSee(__('ai.texts.levels.product'));
+
+        $this->product->refresh();
+        $this->assertSame(['uk' => self::TITLE, 'ru' => 'Стол Nordo'], $this->product->meta_title_translations);
+        $this->assertSame('Стіл для опту', ProductChannelText::query()->sole()->text);
+        $this->assertSame(['description' => 'off'], ProductContentSetting::query()->sole()->rules);
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])
+            ->callAction('editText', ['text' => ''], ['field' => 'meta_title', 'locale' => 'uk', 'channel' => $account->id]);
+        $this->assertSame(0, ProductChannelText::query()->count());
+    }
+
+    #[Test]
+    public function settings_are_published_and_start_nothing(): void
+    {
+        Http::fake();
+        Queue::fake();
+        $account = $this->channel(ownTexts: false);
+        $this->actingAs($this->editor);
+
+        $page = Livewire::test(ManageTexts::class)->assertSee('Опт')->assertSee(__('ai.texts.order.title'));
+        $sets = $page->get('data.sets');
+        [$first, $second] = array_keys($sets);
+        $page->set("data.sets.$first.brands", [$this->brand->id])->set("data.sets.$second.brands", [$this->brand->id])
+            ->callAction('saveDraft')->assertHasErrors('data.sets');
+        $page->set("data.sets.$second.brands", [])->set('data.channels.'.array_key_first($page->get('data.channels')).'.own_texts', true)
+            ->callAction('publish')->assertHasNoErrors();
+
+        $settings = AiProcessVersion::ownedBy($this->workspace, 'texts')->latest('version')->first()->settings;
+        $this->assertSame([(string) $this->brand->id], $settings['sets'][0]['brands']);
+        $this->assertSame(['description' => 'off'], $settings['sets'][0]['rules']);
+        $this->assertSame([(string) $account->id], array_keys(app(TextRules::class)->channelsWithOwnTexts($this->workspace)));
+        $this->assertFalse(app(TextRules::class)->for($this->workspace, [$this->product])[$this->product->id]['description']->isOn);
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+    }
+}

@@ -6,7 +6,9 @@ use App\Enums\ProductLifecycleStatus;
 use App\Exceptions\Catalog\MasterProductLifecycleMutationException;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\Concerns\HasProductPageClose;
+use App\Filament\Resources\ProductResource\Pages\Concerns\HasProductTexts;
 use App\Filament\Resources\ProductResource\Support\BuyerVoiceActions;
+use App\Filament\Resources\ProductResource\Support\ProductTextActions;
 use App\Filament\Resources\ProductResource\Support\ProductWorkspaceFieldEditor;
 use App\Filament\Resources\ProductResource\Support\ProductWorkspaceFieldEditStaleException;
 use App\Models\MediaAsset;
@@ -70,6 +72,7 @@ use Illuminate\Validation\ValidationException;
 class EditProduct extends EditRecord
 {
     use HasProductPageClose;
+    use HasProductTexts;
 
     protected static string $resource = ProductResource::class;
 
@@ -118,6 +121,7 @@ class EditProduct extends EditRecord
             'change_product_type' => $this->changeProductTypeAction(),
             'optional_groups' => $this->optionalGroupsAction(),
             'buyer_voice' => BuyerVoiceActions::one($this->record),
+            'write_texts' => ProductTextActions::one($this->record),
             default => null,
         };
     }

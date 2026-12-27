@@ -1,0 +1,235 @@
+<?php
+
+namespace App\Filament\Resources\ProductResource\Support;
+
+use App\Enums\ContentRule;
+use App\Filament\Pages\Ai\ManageTexts;
+use App\Filament\Resources\ProductResource;
+use App\Models\Product;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
+use App\Services\Ai\Texts\TextLaunch;
+use App\Services\Ai\Texts\TextRules;
+use App\Services\Ai\Texts\TextWork;
+use App\Services\Localization\ContentLocaleResolver;
+use App\Support\Workspace\WorkspaceContext;
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Support\Enums\Width;
+use Illuminate\Support\Collection;
+use Illuminate\Support\HtmlString;
+
+/** Preparing texts for one product and for the chosen ones: the same rules, the same price before the start, the same work. */
+final class ProductTextActions
+{
+    public static function one(Product $product): Action
+    {
+        return self::common(Action::make('write_texts'), static fn (): array => [(int) $product->getKey()], $product)
+            ->label(__('ai.texts.actions.write_one'));
+    }
+
+    public static function bulk(): BulkAction
+    {
+        return self::common(BulkAction::make('write_texts'), static fn (Collection $records): array => array_map(intval(...), $records->modelKeys()))
+            ->label(__('ai.texts.actions.write_many'))
+            ->deselectRecordsAfterCompletion();
+    }
+
+    /**
+     * @template T of Action
+     *
+     * @param  T  $action
+     * @param  callable(): list<int>  $ids
+     * @return T
+     */
+    private static function common(Action $action, callable $ids, ?Product $product = null): Action
+    {
+        return $action
+            ->icon('heroicon-o-sparkles')
+            ->visible(BuyerVoiceActions::isAllowed(...))
+            ->slideOver()
+            ->modalWidth(Width::Large)
+            ->modalHeading(__('ai.texts.launch.title'))
+            ->modalDescription(__('ai.texts.launch.about'))
+            ->modalSubmitActionLabel(__('ai.texts.launch.start'))
+            ->fillForm(static fn (): array => self::defaults($product))
+            ->schema(static fn (?Collection $records = null): array => self::schema($product === null ? $ids($records ?? new Collection) : $ids(), $product === null))
+            ->action(static function (array $data, ?Collection $records = null) use ($ids, $product): void {
+                self::start($product === null ? $ids($records ?? new Collection) : $ids(), $data);
+            });
+    }
+
+    /** @return array<string, mixed> */
+    private static function defaults(?Product $product): array
+    {
+        $rules = app(TextRules::class);
+        $settings = $rules->settings(self::workspace());
+        $on = $product === null
+            ? $settings['rules']
+            : array_keys(array_filter($rules->for(self::workspace(), [$product])[$product->id], static fn ($rule): bool => $rule->isOn));
+
+        return [
+            'rules' => $on,
+            'languages' => array_values(array_intersect($locales = array_keys(self::languages()), $settings['languages'] ?: $locales)),
+            'channel' => null,
+            'with_filled' => false,
+            // For one product a person sees the rules and chooses them; for many the settings of each one decide.
+            'by_rules' => $product === null,
+        ];
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array<Component>
+     */
+    private static function schema(array $ids, bool $many): array
+    {
+        $channels = app(TextRules::class)->channelsWithOwnTexts(self::workspace());
+
+        return [
+            CheckboxList::make('rules')
+                ->label(__('ai.texts.launch.rules'))
+                ->options(self::rules(ContentRule::cases()))
+                ->descriptions(self::hints(ContentRule::cases()))
+                ->disableOptionWhen(static fn (string $value): bool => ! ContentRule::from($value)->isReady())
+                ->required()
+                ->live(),
+            CheckboxList::make('languages')
+                ->label(__('ai.texts.launch.languages'))
+                ->options(self::languages())
+                ->columns(2)
+                ->required()
+                ->live(),
+            Select::make('channel')
+                ->label(__('ai.texts.launch.channel'))
+                ->options($channels)
+                ->placeholder(__('ai.texts.launch.all_channels'))
+                ->helperText($channels === [] ? new HtmlString(e(__('ai.texts.launch.no_channels')).' '.self::settingsLink()) : __('ai.texts.launch.channel_hint'))
+                ->disabled($channels === [])
+                ->live(),
+            Toggle::make('by_rules')
+                ->label(__('ai.texts.launch.by_rules'))
+                ->helperText(new HtmlString(e(__('ai.texts.launch.by_rules_hint')).' '.self::settingsLink()))
+                ->visible($many)
+                ->live(),
+            Toggle::make('with_filled')
+                ->label(__('ai.texts.launch.with_filled'))
+                ->helperText(__('ai.texts.launch.with_filled_hint'))
+                ->live(),
+            Placeholder::make('plan')
+                ->label(__('ai.texts.launch.plan'))
+                ->content(static fn (Get $get): HtmlString => self::plan($ids, TextLaunch::from([
+                    'rules' => $get('rules'), 'languages' => $get('languages'), 'channel' => $get('channel'),
+                    'with_filled' => $get('with_filled'), 'by_rules' => $many && $get('by_rules'),
+                ]))),
+        ];
+    }
+
+    /**
+     * Names of the rules; the ones still being made look and behave as not available.
+     *
+     * @param  list<ContentRule>  $rules
+     * @return array<string, string|HtmlString>
+     */
+    public static function rules(array $rules): array
+    {
+        return collect($rules)->mapWithKeys(static fn (ContentRule $rule): array => [$rule->value => $rule->isReady() ? $rule->label() : new HtmlString(
+            '<span class="text-gray-400 dark:text-gray-500">'.e($rule->label()).'</span> '
+            .'<span class="ms-1 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500 dark:bg-gray-800 dark:text-gray-400">'.e(__('ai.texts.soon')).'</span>',
+        )])->all();
+    }
+
+    /**
+     * @param  list<ContentRule>  $rules
+     * @return array<string, string>
+     */
+    public static function hints(array $rules): array
+    {
+        return collect($rules)->mapWithKeys(static fn (ContentRule $rule): array => [$rule->value => $rule->hint()])->all();
+    }
+
+    /** @return array<string, string> languages of the shop */
+    public static function languages(): array
+    {
+        $locales = app(ContentLocaleResolver::class)->enabled(self::workspace());
+
+        return array_combine($locales, array_map(static fn (string $locale): string => __('ai.language.'.$locale), $locales));
+    }
+
+    /** @param list<int> $ids */
+    private static function plan(array $ids, TextLaunch $launch): HtmlString
+    {
+        $lines = [];
+        if (count($ids) > TextWork::MAX_PRODUCTS) {
+            $lines[] = __('ai.texts.plan.too_many', ['max' => TextWork::MAX_PRODUCTS]);
+        }
+        if (array_intersect($launch->rules, ContentRule::textValues()) !== []) {
+            $plan = app(TextWork::class)->plan(self::workspace(), $ids, $launch);
+            $lines = [...$lines, ...match (true) {
+                $plan->failure !== null => [$plan->failure->message()],
+                $plan->withTexts === 0 => [__('ai.texts.plan.nothing')],
+                default => array_filter([
+                    __('ai.texts.plan.texts', ['texts' => $plan->texts, 'products' => $plan->withTexts, 'all' => $plan->products]),
+                    $plan->onlyTitle > 0 ? __('ai.texts.plan.only_title', ['count' => $plan->onlyTitle]) : null,
+                    $plan->withTexts < $plan->products ? __('ai.texts.plan.complete', ['count' => $plan->products - $plan->withTexts]) : null,
+                    __('ai.texts.plan.cost', ['cost' => number_format((float) $plan->costUsd, 2, '.', '')]),
+                ]),
+            }];
+        }
+        if ($launch->has(ContentRule::BuyerVoice)) {
+            $lines[] = ContentRule::BuyerVoice->label().'. '.BuyerVoiceActions::description(min(count($ids), BuyerVoiceWork::MAX_PRODUCTS));
+        }
+
+        return new HtmlString('<div class="space-y-1 text-sm">'.implode('', array_map(static fn (string $line): string => '<p>'.e($line).'</p>', $lines)).'</div>');
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @param  array<string, mixed>  $data
+     */
+    private static function start(array $ids, array $data): void
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User && BuyerVoiceActions::isAllowed(), 403);
+        $launch = TextLaunch::from([...$data, 'by_rules' => $data['by_rules'] ?? false]);
+        $work = app(TextWork::class);
+
+        if ($launch->has(ContentRule::BuyerVoice)) {
+            BuyerVoiceActions::start($ids);
+        }
+        if (array_intersect($launch->rules, ContentRule::textValues()) === []) {
+            return;
+        }
+        $plan = $work->plan(self::workspace(), $ids, $launch);
+        if ($plan->failure !== null || $plan->withTexts === 0) {
+            Notification::make()->warning()->title($plan->failure?->message() ?? __('ai.texts.plan.nothing'))->send();
+
+            return;
+        }
+        $work->start(self::workspace(), $user, $ids, $launch);
+        Notification::make()->success()->title(__('ai.texts.started', ['count' => $plan->withTexts]))
+            ->body(__('ai.texts.started_hint'))
+            ->actions([Action::make('review')->label(__('ai.texts.actions.review'))->url(ProductResource::getUrl('texts'))])
+            ->send();
+    }
+
+    private static function settingsLink(): string
+    {
+        return ManageTexts::canAccess()
+            ? '<a class="text-primary-600 underline dark:text-primary-400" href="'.e(ManageTexts::getUrl()).'">'.e(__('ai.texts.actions.settings')).'</a>'
+            : '';
+    }
+
+    private static function workspace(): Workspace
+    {
+        return app(WorkspaceContext::class)->current();
+    }
+}

@@ -12,6 +12,7 @@ use App\Models\ProductFieldValue;
 use App\Models\ProductVariant;
 use App\Models\VariantFieldValue;
 use App\Services\Catalog\ProductMediaReadService;
+use App\Services\Localization\ChannelTexts;
 use App\Services\Pricing\PriceResolver;
 use App\Services\Pricing\Resolution\PriceResolutionStatus;
 use App\Services\Pricing\ResolvedPrice;
@@ -23,14 +24,16 @@ class ProductExecutionAggregateBuilder
     public function __construct(
         private readonly PriceResolver $priceResolver,
         private readonly ProductMediaReadService $mediaReadService,
+        private readonly ChannelTexts $channelTexts,
     ) {}
 
     /**
      * @param  list<string>  $productIds
      * @param  array<string, mixed>  $configurationSnapshot
+     * @param  ?string  $connectorAccountId  the channel whose own texts replace the common ones
      * @return list<ProductExecutionAggregate>
      */
-    public function buildForProductIds(string $workspaceId, array $productIds, array $configurationSnapshot): array
+    public function buildForProductIds(string $workspaceId, array $productIds, array $configurationSnapshot, ?string $connectorAccountId = null): array
     {
         if ($productIds === []) {
             return [];
@@ -66,6 +69,10 @@ class ProductExecutionAggregateBuilder
             ])
             ->orderBy('id')
             ->get();
+
+        if ($connectorAccountId !== null) {
+            $this->channelTexts->lay($workspaceId, $connectorAccountId, $products);
+        }
 
         $loadedProductIds = $products->pluck('id')->all();
         $variantIds = $products->flatMap(static fn (Product $product) => $product->variants->pluck('id'))->all();

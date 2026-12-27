@@ -6,8 +6,8 @@ use App\Enums\ProductLifecycleStatus;
 use App\Enums\TagBulkOperation;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
-use App\Filament\Resources\ProductResource\Support\BuyerVoiceActions;
 use App\Filament\Resources\ProductResource\Support\OdooWriteBackBulkAction;
+use App\Filament\Resources\ProductResource\Support\ProductTextActions;
 use App\Models\Brand;
 use App\Models\Product;
 use App\Models\ProductType;
@@ -55,11 +55,11 @@ trait ConfiguresProductListTables
             ])
             ->filters(self::masterCatalogFilters())
             ->toolbarActions([
+                ProductTextActions::bulk()->color('primary'),
                 OdooWriteBackBulkAction::make(),
                 self::makeChannelBulkAction(adding: true),
                 self::makeCategoryBulkAction()->color('gray'),
                 BulkActionGroup::make([
-                    BuyerVoiceActions::bulk(),
                     self::makeChannelBulkAction(adding: false),
                     ...self::tagBulkActions(),
                 ]),

@@ -213,6 +213,7 @@ final class AdobeProductEntityTrustLinkReadinessProjector
             $account->workspace_id,
             [(string) $product->id],
             $snapshot,
+            (string) $account->id,
         );
 
         if ($aggregates === []) {

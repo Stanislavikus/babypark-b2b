@@ -19,6 +19,7 @@ use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListB2bProducts;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Filament\Resources\ProductResource\Pages\ProductImport;
+use App\Filament\Resources\ProductResource\Pages\ReviewProductTexts;
 use App\Filament\Resources\ProductResource\Pages\ViewProduct;
 use App\Filament\Resources\ProductResource\Support\CategoryBulkUi;
 use App\Filament\Resources\ProductResource\Support\TagBulkUi;
@@ -33,6 +34,7 @@ use App\Models\User;
 use App\Models\VariantMedia;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
+use App\Services\Ai\Texts\ProductTextReport;
 use App\Services\Availability\MasterInventoryMutationService;
 use App\Services\Availability\MasterInventoryReadService;
 use App\Services\Catalog\BrandManager;
@@ -596,15 +598,8 @@ class ProductResource extends Resource
                         ->collapsible(),
 
                     Section::make('SEO та пошук')
-                        ->description('SEO-поля заповнюються вручну. Підбір ключових слів і AI-опис підключимо пізніше.')
+                        ->description(__('ai.texts.card.about'))
                         ->schema([
-                            Placeholder::make('seo_connection_state')
-                                ->hiddenLabel()
-                                ->content(new HtmlString(
-                                    '<div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;">'.
-                                    '<div style="font-size:12px;">SEO-поля заповнюються вручну. Підбір ключових слів і AI-опис підключимо пізніше.</div>'.
-                                    '</div>'
-                                )),
                             FieldCharacterCounter::applyTextInput(
                                 TextInput::make('meta_title')
                                     ->label('SEO title')
@@ -621,26 +616,16 @@ class ProductResource extends Resource
                                     ->columnSpanFull(),
                                 FieldLimits::CODE_META_DESCRIPTION,
                             ),
-                            SchemaActions::make([
-                                self::pendingCapabilityAction(
-                                    'seo_keywords',
-                                    'Отримати ключові слова',
-                                    'Пошук і підбір ключових слів буде доступний після підключення фінального SEO-модуля.',
-                                    'heroicon-o-magnifying-glass',
-                                ),
-                                self::pendingCapabilityAction(
-                                    'seo_ai_description',
-                                    'Створити опис з AI',
-                                    'AI зможе підготувати опис для перевірки перед збереженням після підключення фінального модуля.',
-                                    'heroicon-o-sparkles',
-                                ),
-                                self::pendingCapabilityAction(
-                                    'seo_performance',
-                                    'Аналіз пошуку',
-                                    'Аналіз даних Google Search Console, Merchant Center і маркетплейсів буде підключено окремим фінальним етапом.',
-                                    'heroicon-o-chart-bar',
-                                ),
-                            ])->key('seo_pending_actions'),
+                            Placeholder::make('workspace_texts')
+                                ->hiddenLabel()
+                                ->content(fn (Product $record, $livewire): HtmlString => new HtmlString(view('filament.products.texts', [
+                                    'report' => ProductTextReport::of(app(WorkspaceContext::class)->current(), $record),
+                                    'page' => $livewire instanceof EditProduct ? $livewire : null,
+                                ])->render()))
+                                ->visible(fn (?Product $record): bool => $record !== null)
+                                ->columnSpanFull(),
+                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['write_texts']))
+                                ->key('product_text_actions')->columnSpanFull(),
                         ])
                         ->collapsible(),
                 ])->columnSpan(2),
@@ -940,6 +925,7 @@ class ProductResource extends Resource
             'index' => ListProducts::route('/'),
             'b2b' => ListB2bProducts::route('/b2b'),
             'import' => ProductImport::route('/import'),
+            'texts' => ReviewProductTexts::route('/texts'),
             'create' => CreateProduct::route('/create'),
             'view' => ViewProduct::route('/{record}'),
             'edit' => EditProduct::route('/{record}/edit'),

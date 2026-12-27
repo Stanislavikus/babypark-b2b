@@ -12,11 +12,9 @@ use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
-use Filament\Actions\BulkAction;
 use Filament\Notifications\Notification;
-use Illuminate\Support\Collection;
 
-/** Reviews of buyers for one product and for the chosen ones. Both start the same work. */
+/** Reviews of buyers for one product. For many products they are one of the rules in ProductTextActions. */
 final class BuyerVoiceActions
 {
     public static function one(Product $product): Action
@@ -36,20 +34,7 @@ final class BuyerVoiceActions
             ->action(static fn () => self::start([(int) $product->getKey()]));
     }
 
-    public static function bulk(): BulkAction
-    {
-        return BulkAction::make('buyer_voice')
-            ->label(__('buyer_voice.actions.find'))
-            ->icon('heroicon-o-chat-bubble-left-right')
-            ->visible(self::isAllowed(...))
-            ->requiresConfirmation()
-            ->modalHeading(__('buyer_voice.actions.find'))
-            ->modalDescription(static fn (Collection $records): string => self::description(min($records->count(), BuyerVoiceWork::MAX_PRODUCTS)))
-            ->deselectRecordsAfterCompletion()
-            ->action(static fn (Collection $records) => self::start(array_map(intval(...), $records->modelKeys())));
-    }
-
-    private static function description(int $products): string
+    public static function description(int $products): string
     {
         $analysis = app(BuyerVoiceAnalyst::class)->estimate(app(WorkspaceContext::class)->current());
         if ($analysis === null) {
@@ -64,7 +49,7 @@ final class BuyerVoiceActions
     }
 
     /** @param list<int> $productIds */
-    private static function start(array $productIds): void
+    public static function start(array $productIds): void
     {
         abort_unless(self::isAllowed(), 403);
         $taken = app(BuyerVoiceWork::class)->start(app(WorkspaceContext::class)->current(), $productIds);
@@ -72,7 +57,7 @@ final class BuyerVoiceActions
         Notification::make()->title(__('buyer_voice.started', ['count' => $taken]))->success()->send();
     }
 
-    private static function isAllowed(): bool
+    public static function isAllowed(): bool
     {
         $actor = auth()->user();
 

@@ -9,6 +9,7 @@ use App\Models\MediaAsset;
 use App\Models\PriceList;
 use App\Models\PriceListItem;
 use App\Models\Product;
+use App\Models\ProductChannelText;
 use App\Models\ProductFieldValue;
 use App\Models\ProductMedia;
 use App\Models\ProductVariant;
@@ -47,8 +48,15 @@ final class ProductCheckSignatureService
         foreach (array_chunk($productIds, self::CHUNK) as $chunk) {
             $sources = $this->productFacts($workspaceId, $connectorAccountId, $chunk, $now);
 
+            $channelTexts = $this->facts(ProductChannelText::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
+                ->where('connector_account_id', $connectorAccountId)->whereIntegerInRaw('product_id', $chunk), 'product_id');
+
             foreach ($chunk as $productId) {
                 $facts = array_map(static fn (array $source): ?array => $source[$productId] ?? null, $sources);
+                // Added only where they exist, so products without own texts keep the result of their last check.
+                if (isset($channelTexts[$productId])) {
+                    $facts[] = $channelTexts[$productId];
+                }
                 $lastChange = max(array_map(static fn (?array $fact): string => (string) ($fact['changed'] ?? ''), $facts));
                 $signatures[$productId] = $lastChange >= $now->copy()->subSecond()->format('Y-m-d H:i:s')
                     ? null

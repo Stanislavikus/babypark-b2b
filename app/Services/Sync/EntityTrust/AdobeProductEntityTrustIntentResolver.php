@@ -48,6 +48,7 @@ final class AdobeProductEntityTrustIntentResolver
             $configuration->workspace_id,
             [(string) $product->id],
             $snapshot,
+            (string) $configuration->connector_account_id,
         );
 
         if ($aggregates === []) {

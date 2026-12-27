@@ -93,7 +93,7 @@
                                 </td>
                                 <td class="{{ $cell }}">
                                     <x-filament::badge :color="$page === null ? 'gray' : 'warning'">
-                                        {{ $page === null ? __('ai.process.planned') : __($process === 'name' ? 'ai.process.preview' : 'ai.process.demo') }}
+                                        {{ $page === null ? __('ai.process.planned') : __(match ($process) { 'name' => 'ai.process.preview', 'content' => 'ai.process.by_hand', default => 'ai.process.demo' }) }}
                                     </x-filament::badge>
                                 </td>
                                 <td class="{{ $cell }}">

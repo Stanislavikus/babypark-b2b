@@ -383,7 +383,7 @@ class ManageAi extends Page
     {
         return [
             'data' => null, 'name' => ManageNames::class, 'category' => null, 'specs' => null, 'keywords' => ManageKeywords::class,
-            'questions' => null, 'reviews' => null, 'content' => null, 'facts' => null,
+            'questions' => null, 'reviews' => null, 'content' => ManageTexts::class, 'facts' => null,
         ];
     }
 
