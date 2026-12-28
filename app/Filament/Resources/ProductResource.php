@@ -13,6 +13,7 @@ use App\Exceptions\Catalog\InvalidTagBulkSelectionException;
 use App\Exceptions\Pricing\MasterOfferMutationException;
 use App\Filament\Concerns\HasProductLightbox;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Filament\Resources\ProductResource\Concerns\ConfiguresProductListTables;
 use App\Filament\Resources\ProductResource\Pages;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
@@ -320,6 +321,7 @@ class ProductResource extends Resource
                                                 'image/gif',
                                                 'image/webp',
                                                 'image/avif',
+                                                'image/svg+xml',
                                             ])
                                             ->live()
                                             ->afterStateUpdated(function (Component $livewire, Set $set, mixed $state): void {
@@ -716,7 +718,9 @@ class ProductResource extends Resource
                                         (string) $data['name'],
                                     )->getKey();
                                 })
-                                ->disabled(fn (?Product $record): bool => self::brandAssignmentIsReadOnly($record)),
+                                ->disabled(fn (?Product $record): bool => self::brandAssignmentIsReadOnly($record))
+                                ->live()
+                                ->helperText(static fn (Get $get): ?HtmlString => BrandLookupUi::siteForProduct($get('brand_id'), $get('category_id'))),
                             Placeholder::make('workspace_product_type')
                                 ->label('Сімейство товару')
                                 ->content(fn (?Product $record): string => $record

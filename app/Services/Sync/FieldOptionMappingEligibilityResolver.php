@@ -28,14 +28,14 @@ final class FieldOptionMappingEligibilityResolver
             return false;
         }
 
-        if ($this->optionCatalog->isBrandBinding($binding)) {
+        if ($this->optionCatalog->hasOptionsOfItsOwn($binding)) {
             return $this->isEligibleBrandMapping($mapping, $binding, $definition);
         }
 
         return $this->isEligibleBindingAndDefinition($binding, $definition);
     }
 
-    /** Brand needs option mapping only when the channel field is a single-choice list. */
+    /** Data of a brand needs option mapping only when the channel field is a single-choice list. */
     private function isEligibleBrandMapping(FieldMapping $mapping, FieldBinding $binding, FieldDefinition $definition): bool
     {
         if ($binding->status !== AttributeStatus::Active || $definition->status !== AttributeStatus::Active) {

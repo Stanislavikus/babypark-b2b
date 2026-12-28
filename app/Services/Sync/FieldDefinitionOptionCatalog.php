@@ -6,6 +6,8 @@ use App\Models\Brand;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
+use App\Services\Catalog\Brands\BrandFieldPath;
+use App\Support\Catalog\Countries;
 
 final class FieldDefinitionOptionCatalog
 {
@@ -35,6 +37,12 @@ final class FieldDefinitionOptionCatalog
                 ->all();
         }
 
+        if ($binding->storage_path === BrandFieldPath::COUNTRY) {
+            // Only countries in use: a list of all of them would ask for decisions nobody needs.
+            return array_intersect_key(Countries::options($locale), Brand::withoutWorkspaceScope()->where('workspace_id', $mapping->workspace_id)
+                ->whereNotNull('country_code')->distinct()->pluck('country_code', 'country_code')->all());
+        }
+
         $options = [];
 
         foreach ($this->currentOptionCodes($definition) as $code) {
@@ -42,6 +50,12 @@ final class FieldDefinitionOptionCatalog
         }
 
         return $options;
+    }
+
+    /** Text of the platform that becomes a choice when the field of the channel is a list. */
+    public function hasOptionsOfItsOwn(FieldBinding $binding): bool
+    {
+        return $this->isBrandBinding($binding) || $binding->storage_path === BrandFieldPath::COUNTRY;
     }
 
     public function isBrandBinding(FieldBinding $binding): bool

@@ -79,6 +79,8 @@ class CreateBrand extends CreateRecord
                     $data['short_description'] ?? null,
                     (bool) ($data['is_active'] ?? true),
                     filled($data['logo_media_asset_id'] ?? null) ? (string) $data['logo_media_asset_id'] : null,
+                    $data['country_code'] ?? null,
+                    $data['website_url'] ?? null,
                 );
             });
         } catch (Throwable $exception) {
