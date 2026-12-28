@@ -444,6 +444,9 @@ class BrandResource extends Resource
                 TextColumn::make('name')
                     ->label('Назва')
                     ->weight(FontWeight::SemiBold)
+                    ->color('primary')
+                    // The row opens the panel beside the list, the name opens the card.
+                    ->url(static fn (Brand $record): ?string => self::canEdit($record) ? self::getUrl('edit', ['record' => $record]) : null)
                     ->description(static fn (Brand $record): HtmlString => BrandLookupUi::shown($record, 'country_code'))
                     ->searchable(query: static fn (Builder $query, string $search): Builder => $query->where(static fn (Builder $query): Builder => $query
                         ->where('name', 'like', '%'.addcslashes($search, '%_\\').'%')->orWhere('website_url', 'like', '%'.addcslashes($search, '%_\\').'%')))

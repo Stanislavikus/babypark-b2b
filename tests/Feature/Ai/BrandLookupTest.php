@@ -5,6 +5,7 @@ namespace Tests\Feature\Ai;
 use App\Enums\AiFailure;
 use App\Enums\BrandLookupState;
 use App\Enums\BrandSourceState;
+use App\Filament\Resources\BrandResource;
 use App\Filament\Resources\BrandResource\Livewire\BrandReview;
 use App\Filament\Resources\BrandResource\Pages\EditBrand;
 use App\Filament\Resources\BrandResource\Pages\ListBrands;
@@ -453,6 +454,7 @@ final class BrandLookupTest extends AiTestCase
         Livewire::actingAs($this->actor)->test(ListBrands::class)
             ->filterTable('data_state', [BrandLookupState::Doubtful->value])->assertCanNotSeeTableRecords([$this->brand])
             ->filterTable('data_state', [BrandLookupState::Certain->value])->assertCanSeeTableRecords([$this->brand])
+            ->assertSeeHtml('href="'.BrandResource::getUrl('edit', ['record' => $this->brand]).'"')
             ->callTableAction('review', $this->brand)->assertDispatched('brand-review-open');
 
         $site = BrandSource::query()->where('host', 'nordotools.com')->sole();
