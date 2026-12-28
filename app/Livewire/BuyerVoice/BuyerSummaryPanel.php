@@ -32,7 +32,20 @@ final class BuyerSummaryPanel extends BuyerVoicePanel
     {
         $this->product();
         $summary = $this->summary();
-        app(BuyerVoiceDecisions::class)->forgetStatement(self::workspace(), $summary->insight->model_key, $this->statement($summary, $key)['key']);
+        app(BuyerVoiceDecisions::class)->forgetStatement(self::workspace(), $summary->insight->model_key, $this->statement($summary, $key));
+        $this->follow(__('buyer_voice.panel.saved'));
+    }
+
+    /** Back to the prepared words in this language; other languages and the decision to show it stay. */
+    public function forgetText(string $key): void
+    {
+        $this->product();
+        $summary = $this->summary();
+        $statement = $this->statement($summary, $key);
+        app(BuyerVoiceDecisions::class)->decideStatement(
+            self::workspace(), $summary->insight->model_key, $statement, true, $this->user(),
+            array_map(fn (array $texts): array => array_diff_key($texts, [$this->language => true]), $statement['written']),
+        );
         $this->follow(__('buyer_voice.panel.saved'));
     }
 
@@ -62,8 +75,9 @@ final class BuyerSummaryPanel extends BuyerVoicePanel
         $summary = $this->summary();
         $statement = $this->statement($summary, $this->editing);
         app(BuyerVoiceDecisions::class)->decideStatement(self::workspace(), $summary->insight->model_key, $statement, true, $this->user(), [
-            'texts' => [...$statement['texts'], $this->language => trim($this->text)],
-            'short' => array_filter([...$statement['short'], $this->language => trim($this->short)]),
+            // Only the words of this language belong to the person.
+            'texts' => [...$statement['written']['texts'] ?? [], $this->language => trim($this->text)],
+            'short' => array_filter([...$statement['written']['short'] ?? [], $this->language => trim($this->short)]),
         ]);
         $this->follow(__('buyer_voice.panel.saved'));
     }

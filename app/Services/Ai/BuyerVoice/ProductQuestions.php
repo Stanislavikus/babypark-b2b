@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
  */
 final readonly class ProductQuestions
 {
-    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, values: array<string, string>, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
+    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, written: list<string>, outdated: list<string>, shown: list<string>, resembles: array<string, string>|null, wording: string, values: array<string, string>, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
     private function __construct(public BuyerVoiceQuestions $work, public QuestionSettings $settings, public array $items) {}
 
     /**
@@ -37,19 +37,42 @@ final readonly class ProductQuestions
             $lacksUnit = $isKnown && $empty === [] && ($item['is_measure'] || array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit']));
             $answer = ! $isKnown || $empty !== [] || $lacksUnit ? [] : self::answer($item, $chosen, $settings->fullSentence, $languages);
             $change = $edits['items'][$key] ?? [];
-            $isWritten = array_filter($change['answer'] ?? []) !== [];
             $automatic = $answer;
+            // Every language is written, confirmed and given back on its own.
+            $written = array_filter($change['answer'] ?? []);
             $values = self::valuesOf($item['codes'], $facts);
             // Written for other values: buyers would read something that is not true any more.
-            $isOutdated = $isWritten && isset($change['values']) && $change['values'] != $values;
+            $outdated = array_keys(array_filter($written, static fn (string $text, string $language): bool => isset($change['values'][$language])
+                && array_filter($change['values'][$language], filled(...)) != array_filter($values, filled(...)), ARRAY_FILTER_USE_BOTH));
             $question = array_filter($change['question'] ?? []) + $item['question'];
-            $answer = array_filter($change['answer'] ?? []) + $answer;
+            $answer = $written + $answer;
             $topic = self::topicOf($item, $settings, $question);
+            // Perhaps a question a person has hidden, in words the model has not recognised.
+            $resembles = isset($item['resembles']) && ($edits['items'][$item['resembles']]['is_hidden'] ?? false)
+                ? array_find($work->items ?? [], static fn (array $other): bool => $other['id'] === $item['resembles'])['question'] ?? null
+                : null;
+            $asks = ($topic !== null || $resembles !== null) && ! ($change['is_shown'] ?? false) ? array_keys(array_diff_key($automatic, $written)) : [];
+            $status = match (true) {
+                $change['is_hidden'] ?? false, $topic !== null && ! ($change['is_shown'] ?? false) && in_array($topic, $hidden, true) => BuyerVoiceStatus::Hidden,
+                ReviewSettings::wordIn($settings->skipWords, $question) !== null => BuyerVoiceStatus::Skipped,
+                // The buyer sees and chooses it on the page.
+                array_any($chosen, static fn (array $fact): bool => $fact['is_choice']) => BuyerVoiceStatus::Skipped,
+                $answer === [] => BuyerVoiceStatus::Missing,
+                $outdated !== [] => BuyerVoiceStatus::Outdated,
+                $asks !== [] => BuyerVoiceStatus::Asks,
+                default => BuyerVoiceStatus::Shown,
+            };
             $items[$key] = [
                 'key' => $key,
                 'question' => $question,
                 'answer' => $answer,
-                'automatic' => $isWritten ? $automatic : [],
+                'automatic' => $automatic,
+                'written' => array_keys($written),
+                'outdated' => $outdated,
+                'shown' => in_array($status, [BuyerVoiceStatus::Shown, BuyerVoiceStatus::Asks, BuyerVoiceStatus::Outdated], true)
+                    ? array_values(array_diff(array_keys($answer), $outdated, $asks)) : [],
+                'resembles' => $resembles,
+                'wording' => self::wordingOf($item),
                 'values' => $values,
                 'facts' => $labels,
                 'codes' => $item['codes'],
@@ -64,47 +87,68 @@ final readonly class ProductQuestions
                 'is_safety' => $item['is_safety'],
                 'topic' => $topic,
                 'is_own' => false,
-                'is_edited' => $isWritten,
+                'is_edited' => $written !== [],
                 'is_decided' => ($change['is_hidden'] ?? false) || ($change['is_shown'] ?? false),
-                'status' => match (true) {
-                    $change['is_hidden'] ?? false, $topic !== null && ! ($change['is_shown'] ?? false) && in_array($topic, $hidden, true) => BuyerVoiceStatus::Hidden,
-                    ReviewSettings::wordIn($settings->skipWords, $question) !== null => BuyerVoiceStatus::Skipped,
-                    // The buyer sees and chooses it on the page.
-                    array_any($chosen, static fn (array $fact): bool => $fact['is_choice']) => BuyerVoiceStatus::Skipped,
-                    $answer === [] => BuyerVoiceStatus::Missing,
-                    $isOutdated => BuyerVoiceStatus::Outdated,
-                    $topic !== null && ! ($change['is_shown'] ?? false) && ! $isWritten => BuyerVoiceStatus::Asks,
-                    default => BuyerVoiceStatus::Shown,
-                },
+                'status' => $status,
             ];
         }
         foreach ($edits['own'] ?? [] as $own) {
-            // Asked in the last analysis: it stands among the others now.
-            if (($own['is_asked'] ?? false) && $own['answer'] === []) {
+            $isAnswered = $own['answer'] !== [];
+            // The analysis has taken it up: it stands among the others now. One that was left out stays here.
+            if (! $isAnswered && isset($items[$own['asked_as'] ?? '']) && $items[$own['asked_as']]['status'] !== BuyerVoiceStatus::Skipped) {
                 continue;
             }
+            $isHidden = $own['is_hidden'] ?? false;
             $items[$own['key']] = [
                 'key' => $own['key'],
                 'question' => $own['question'],
                 'answer' => $own['answer'],
                 'automatic' => [],
+                'written' => array_keys($own['answer']),
+                'outdated' => [],
+                'shown' => $isHidden ? [] : array_keys($own['answer']),
+                'resembles' => null,
+                'wording' => '',
                 'values' => [],
                 'facts' => [],
                 'codes' => [],
-                'missing' => $own['answer'] === [] ? __('buyer_voice.own_waits') : '',
+                'missing' => $isAnswered ? '' : __('buyer_voice.own_waits'),
                 'empty' => [],
                 'is_safety' => false,
                 'topic' => null,
                 'is_own' => true,
                 'is_edited' => true,
                 'is_decided' => true,
-                'status' => $own['answer'] === [] ? BuyerVoiceStatus::Missing : BuyerVoiceStatus::Shown,
+                'status' => match (true) {
+                    $isHidden => BuyerVoiceStatus::Hidden,
+                    $isAnswered => BuyerVoiceStatus::Shown,
+                    default => BuyerVoiceStatus::Missing,
+                },
             ];
         }
         $order = array_flip($edits['order'] ?? []);
         uksort($items, static fn (string $a, string $b): int => ($order[$a] ?? PHP_INT_MAX) <=> ($order[$b] ?? PHP_INT_MAX));
 
         return new self($work, $settings, array_values($items));
+    }
+
+    /**
+     * The words a check of a person was made for. MySQL returns the languages in another order.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private static function wordingOf(array $item): string
+    {
+        $texts = [$item['question'], $item['sentence'] ?? [], $item['negative'] ?? []];
+        array_walk($texts, static fn (array &$text): bool => ksort($text));
+
+        return hash('sha256', json_encode($texts, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return list<string> keys of the questions buyers may read in at least one language */
+    public function publishable(): array
+    {
+        return array_column(array_filter($this->items, static fn (array $item): bool => $item['shown'] !== []), 'key');
     }
 
     /**
@@ -138,7 +182,7 @@ final readonly class ProductQuestions
     /** @param list<string>|null $keys  only these questions, null for all that are ready */
     public function html(string $locale, ?array $keys = null): string
     {
-        $items = array_filter($this->having(BuyerVoiceStatus::Shown), static fn (array $item): bool => ($keys === null || in_array($item['key'], $keys, true))
+        $items = array_filter($this->items, static fn (array $item): bool => in_array($locale, $item['shown'], true) && ($keys === null || in_array($item['key'], $keys, true))
             && filled($item['question'][$locale] ?? null) && filled($item['answer'][$locale] ?? null));
 
         return implode('', array_map(static fn (array $item): string => '<h3>'.e($item['question'][$locale]).'</h3><p>'.e($item['answer'][$locale]).'</p>', $items));

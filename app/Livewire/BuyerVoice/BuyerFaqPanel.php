@@ -82,21 +82,37 @@ final class BuyerFaqPanel extends BuyerVoicePanel
         ]);
         if (isset($change['answer'])) {
             // The answer is true for these values; with other ones a person looks at it again.
-            $change['values'] = $item['values'];
+            $change['values'] = [...$this->saved($item['key'], 'values'), $this->language => $item['values']];
         }
         $change === [] ? $this->stop() : $this->change($item['key'], $change);
     }
 
     /** The characteristic has changed, the words of the person are still right. */
-    public function keepAnswer(string $key): void
+    public function keepAnswer(string $key, string $language): void
     {
-        $this->change($key, ['values' => $this->item($key)['values']]);
+        $item = $this->item($key);
+        abort_unless(in_array($language, $item['outdated'], true), 404);
+        $this->change($key, ['values' => [...$this->saved($key, 'values'), $language => $item['values']]]);
     }
 
-    /** Back to the answer that follows its characteristic. */
-    public function followFact(string $key): void
+    /** Back to the answer that follows its characteristic, in one language: words of a person in another one stay. */
+    public function followFact(string $key, string $language): void
     {
-        $this->change($key, ['answer' => [], 'values' => []]);
+        abort_unless(isset($this->item($key)['automatic'][$language]), 404);
+        $this->change($key, [
+            'answer' => array_diff_key($this->saved($key, 'answer'), [$language => true]),
+            'values' => array_diff_key($this->saved($key, 'values'), [$language => true]),
+        ]);
+    }
+
+    /** For good; the cross only hides. */
+    public function delete(string $key): void
+    {
+        $this->product();
+        $item = $this->item($key);
+        abort_unless($item['is_own'], 404);
+        app(BuyerVoiceDecisions::class)->deleteQuestion($this->questions()->work, $item['key']);
+        $this->follow(__('buyer_voice.panel.saved'));
     }
 
     /** @param list<string> $keys  the shown questions in their new order */
@@ -180,7 +196,7 @@ final class BuyerFaqPanel extends BuyerVoicePanel
         $this->follow(__('buyer_voice.panel.saved'));
     }
 
-    /** @return array<string, string> what people have written before, by language */
+    /** @return array<string, mixed> what people have written before, by language */
     private function saved(string $key, string $what): array
     {
         return $this->questions()->work->edits['items'][$key][$what] ?? [];

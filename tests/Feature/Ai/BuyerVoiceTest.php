@@ -462,7 +462,69 @@ final class BuyerVoiceTest extends AiTestCase
         $this->assertSame([BuyerVoiceStatus::Hidden, 'Корпус ржавіє?'], [$items[$rust]['status'], $items[$rust]['question']['uk']]);
         $this->assertSame(BuyerVoiceStatus::Shown, $items[$body]['status']);
         $this->assertSame('Так.', $items[$belt]['answer']['uk'], 'An answer of a person does not disappear with the question of the model.');
-        $this->assertSame(BuyerVoiceStatus::Shown, array_last($this->questions($product)->having(BuyerVoiceStatus::Shown))['status']);
+        $this->assertSame(BuyerVoiceStatus::Asks, $this->questions($product)->having(BuyerVoiceStatus::Asks)[0]['status'], 'A new question on the characteristic of a hidden one waits for a person.');
+    }
+
+    #[Test]
+    public function a_model_that_takes_questions_for_each_other_moves_no_decision_of_a_person(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $this->fill($product, 'material', 'Сталь');
+        $this->fill($product, 'country_of_origin', 'Японія');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Міцний', 'З чого корпус?')]];
+        $this->fakeWork($analysis, ['items' => [self::item('З чого корпус?', ['material']), self::item('Чи не іржавіє корпус?', ['material'])]]);
+        $this->work([$product]);
+        [$body, $rust] = array_column($this->questions($product)->items, 'key');
+        $decisions = app(BuyerVoiceDecisions::class);
+        $decisions->changeQuestion($this->questions($product)->work, $body, ['answer' => ['uk' => 'Зі сталі.'], 'values' => ['uk' => ['material' => 'Сталь']]]);
+        $decisions->changeQuestion($this->questions($product)->work, $rust, ['is_hidden' => true]);
+
+        // The hidden question is not recognised, and one about the country is taken for the answered one.
+        $this->answers = ['items' => [self::item('Корпус ржавіє?', ['material']), ['same_as' => 1] + self::item('Де виготовлено?', ['country_of_origin'])]];
+        BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->update(['facts_hash' => null]);
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $items = array_column($questions->items, null, 'key');
+        $this->assertSame(['З чого корпус?', 'Зі сталі.'], [$items[$body]['question']['uk'], $items[$body]['answer']['uk']]);
+        $this->assertSame(BuyerVoiceStatus::Hidden, $items[$rust]['status']);
+        $asks = $questions->having(BuyerVoiceStatus::Asks);
+        $this->assertSame(['Корпус ржавіє?', 'Чи не іржавіє корпус?'], [$asks[0]['question']['uk'], $asks[0]['resembles']['uk']]);
+        $this->assertStringNotContainsString('ржавіє', $questions->html('uk'));
+        $this->assertStringContainsString('Де виготовлено?', $questions->html('uk'), 'Another characteristic is another question.');
+        $decisions->changeQuestion($questions->work, $asks[0]['key'], ['is_shown' => true, 'is_hidden' => false]);
+        $this->assertStringContainsString('ржавіє', $this->questions($product)->html('uk'));
+    }
+
+    #[Test]
+    public function a_question_of_the_staff_stays_until_the_analysis_has_really_taken_it_up(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $this->fill($product, 'material', 'Сталь');
+        $this->aiModel();
+        $decisions = app(BuyerVoiceDecisions::class);
+        $decisions->addQuestion($this->workspace, $product->id, ['uk' => 'Чи є підніжка?'], []);
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Міцний', 'З чого корпус?')]];
+        $this->fakeWork($analysis, ['items' => [['numbers' => [1]] + self::item('З чого корпус?', ['material'])]]);
+        $this->work([$product]);
+        $words = fn (): array => array_map(static fn (array $item): string => $item['question']['uk'], $this->questions($product)->items);
+        $this->assertSame(['З чого корпус?', 'Чи є підніжка?'], $words(), 'The model has left it out.');
+
+        $this->answers = ['items' => [['numbers' => [1]] + self::item('З чого корпус?', ['material']), ['numbers' => [2]] + self::item('Підніжка в комплекті?', [], 'Підніжка')]];
+        BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->update(['facts_hash' => null]);
+        $this->work([$product]);
+        $this->assertSame(['З чого корпус?', 'Чи є підніжка?'], $words(), 'Once, and in the words of the person.');
+        $key = array_last($this->questions($product)->items)['key'];
+        $this->assertStringStartsWith('question:', $key);
+
+        // Left out once more: it keeps its place and does not come twice.
+        $this->answers = ['items' => [['numbers' => [1]] + self::item('З чого корпус?', ['material'])]];
+        BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->update(['facts_hash' => null]);
+        $this->work([$product]);
+        $this->assertSame([$key], array_column($this->questions($product)->having(BuyerVoiceStatus::Missing), 'key'));
     }
 
     #[Test]

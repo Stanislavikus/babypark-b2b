@@ -33,6 +33,7 @@ final readonly class BuyerVoiceTrial
      * @param  int  $ready  results with something to show
      * @param  int  $asks  of them wait for a decision of a person
      * @param  int  $checked  results a person has checked just as the rules show them now
+     * @param  int  $made  results a person has ever checked, also those that have changed since
      * @param  int  $items  statements or answers in them
      * @param  int  $errors  of them wrong
      * @param  int  $dangers  of them about safety and not marked so
@@ -43,6 +44,7 @@ final readonly class BuyerVoiceTrial
         public int $ready,
         public int $asks,
         public int $checked,
+        public int $made,
         public int $items,
         public int $errors,
         public int $dangers,
@@ -114,10 +116,13 @@ final readonly class BuyerVoiceTrial
         return $this->items === 0 ? 0.0 : ceil(1000 * $this->errors / $this->items) / 10;
     }
 
-    /** The errors found so far let the automation go on. */
+    /**
+     * The errors found so far let the automation go on. When other rules or a new analysis have changed most of what was checked,
+     * the check proves nothing about the texts of today.
+     */
     public function isWithinLimits(): bool
     {
-        return $this->checked >= self::LEAST_CHECKED && $this->errors * 100 <= $this->items * self::ERRORS && $this->dangers === 0;
+        return $this->checked >= self::LEAST_CHECKED && $this->checked * 2 >= $this->made && $this->errors * 100 <= $this->items * self::ERRORS && $this->dangers === 0;
     }
 
     public function canStart(): bool
@@ -146,6 +151,7 @@ final readonly class BuyerVoiceTrial
             ready: count($ready),
             asks: count(array_filter($ready, static fn (ReviewSummary|ProductQuestions $result): bool => $result->needsPerson())),
             checked: count($valid),
+            made: count($checks),
             items: array_sum(array_map(static fn (array $check): int => count($check['seen']), $checks)),
             errors: array_sum(array_map(static fn (array $check): int => count(array_unique([...$check['errors'], ...$check['safety']])), $checks)),
             dangers: array_sum(array_map(static fn (array $check): int => count($check['safety']), $checks)),

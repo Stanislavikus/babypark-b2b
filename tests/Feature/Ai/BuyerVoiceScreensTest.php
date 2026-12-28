@@ -26,9 +26,11 @@ use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\Ai\BuyerVoice\BuyerVoiceAnalyst;
+use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTrial;
+use App\Services\Ai\BuyerVoice\ProductQuestions;
 use App\Services\Ai\BuyerVoice\QuestionSettings;
 use App\Services\Ai\BuyerVoice\ReviewSettings;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
@@ -196,9 +198,9 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $this->artisan('buyer-voice:refresh');
         $this->assertStringNotContainsString('Півтора кілограма.', $product->fresh()->faq_translations['uk'], 'Buyers do not read an answer for a value that has changed.');
         $panel->call('look')->assertSee(__('buyer_voice.panel.outdated', ['field' => 'Вага, кг']))->assertSee('Вага, кг: 3.')
-            ->call('keepAnswer', $ids['Скільки важить?']);
+            ->call('keepAnswer', $ids['Скільки важить?'], 'uk');
         $this->assertStringContainsString('Півтора кілограма.', $product->fresh()->faq_translations['uk'], 'The person has looked at it.');
-        $panel->call('followFact', $ids['Скільки важить?']);
+        $panel->call('followFact', $ids['Скільки важить?'], 'uk');
         $this->assertStringContainsString('Вага, кг: 3.', $product->fresh()->faq_translations['uk']);
     }
 
@@ -211,6 +213,116 @@ final class BuyerVoiceScreensTest extends AiTestCase
             ->call('edit', BuyerFaqPanel::ADDED)->set('question', 'Чи є кейс?')->set('answer', 'Так.')->call('save')->assertHasNoErrors()
             ->call('accept');
         $this->assertSame('<h3>Чи є кейс?</h3><p>Так.</p>', $product->fresh()->faq_translations['uk']);
+    }
+
+    #[Test]
+    public function the_cross_hides_every_question_and_an_own_one_is_deleted_only_on_purpose(): void
+    {
+        $product = $this->product('OWN 1');
+        $panel = Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $product->id])
+            ->call('edit', BuyerFaqPanel::ADDED)->set('question', 'Чи є кейс?')->set('answer', 'Так.')->call('save')->call('accept');
+        $key = $this->questions($product)->items[0]['key'];
+
+        $panel->call('decide', $key, false)->assertSee(__('buyer_voice.panel.back'))->assertSee(__('buyer_voice.panel.delete'));
+        $this->assertSame([], $product->fresh()->faq_translations);
+        $panel->call('forget', $key);
+        $this->assertSame('Так.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk'], 'The work of a person comes back.');
+
+        $panel->call('decide', $key, false)->call('delete', $key)->assertDontSee('Чи є кейс?');
+        $this->assertSame([], $this->questions($product)->items);
+    }
+
+    #[Test]
+    public function a_question_of_the_analysis_is_never_deleted(): void
+    {
+        $product = $this->collected([], items: [self::item('Скільки важить?', ['c_weight'])]);
+        Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $product->id])
+            ->call('delete', $this->questions($product)->items[0]['key'])->assertNotFound();
+    }
+
+    #[Test]
+    public function every_language_of_an_answer_is_confirmed_and_given_back_on_its_own(): void
+    {
+        $product = $this->collected([], items: [self::item('Скільки важить?', ['c_weight'], ['uk' => 'Важить {c_weight} кг.', 'en' => 'It weighs {c_weight} kg.'])]);
+        $this->fill($product, 'c_weight', '1.5');
+        $key = $this->questions($product)->items[0]['key'];
+        $panel = Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $product->id])
+            ->call('edit', $key)->set('answer', 'Півтора.')->call('save');
+        // Only Ukrainian is written by a person: English goes on following the characteristic.
+        $this->fill($product, 'c_weight', '2');
+        $this->assertSame(['', '<h3>en Скільки важить?</h3><p>It weighs 2 kg.</p>'], [$this->questions($product)->html('uk'), $this->questions($product)->html('en')]);
+
+        $panel->call('choose', 'en')->call('edit', $key)->set('answer', 'Two kilos.')->call('save');
+        $this->assertSame(['uk'], $this->questions($product)->items[0]['outdated'], 'Writing in English does not confirm Ukrainian.');
+        $this->fill($product, 'c_weight', '3');
+        $this->assertSame(['uk', 'en'], array_values(array_intersect(['uk', 'en'], $this->questions($product)->items[0]['outdated'])));
+
+        $panel->call('followFact', $key, 'uk');
+        $item = $this->questions($product)->items[0];
+        $this->assertSame(['Важить 3 кг.', 'Two kilos.', ['en']], [$item['answer']['uk'], $item['answer']['en'], $item['outdated']]);
+        $panel->call('keepAnswer', $key, 'en');
+        $this->assertSame([['en'], []], [$this->questions($product)->items[0]['written'], $this->questions($product)->items[0]['outdated']]);
+    }
+
+    #[Test]
+    public function every_language_of_a_statement_is_given_back_on_its_own(): void
+    {
+        $product = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $statement = fn (): array => $this->summary([])->statements[0];
+        $key = $statement()['key'];
+        $panel = Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $product->id])
+            ->call('edit', $key)->set('text', 'Дуже потужний')->set('short', 'велика потужність')->call('save');
+        $this->assertSame(['uk'], array_keys($statement()['written']['texts']), 'The other languages are not taken for words of the person.');
+        $panel->call('choose', 'en')->call('edit', $key)->set('text', 'Very strong')->call('save')
+            ->call('choose', 'uk')->call('forgetText', $key);
+        $this->assertSame(['Потужний', 'Very strong'], [$statement()['texts']['uk'], $statement()['texts']['en']]);
+
+        $panel->call('decide', $key, false)->call('decide', $key, true);
+        $this->assertSame('Very strong', $statement()['texts']['en'], 'Hiding and bringing back keeps the words.');
+    }
+
+    #[Test]
+    public function a_question_without_an_answer_reaches_buyers_in_no_language_until_it_has_one(): void
+    {
+        $product = $this->collected([], items: [
+            self::item('Скільки важить?', ['c_weight']),
+            self::item('Чи є кейс?', [], missing: 'Кейс'),
+            self::item('Чи не гріється корпус?', ['material'], topic: BuyerVoiceTopic::Heat),
+        ]);
+        $this->fill($product, 'material', 'Сталь');
+        [$weight, $case, $heat] = array_column($this->questions($product)->items, 'key');
+        $panel = Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $product->id])
+            ->call('edit', BuyerFaqPanel::ADDED)->set('question', 'Чи є ремінь?')->call('save')->call('accept');
+        $all = fn (): array => array_map($this->questions($product)->html(...), ['uk', 'en']);
+        $this->assertSame(['', ''], $all());
+        $this->assertSame([], $product->fresh()->faq_translations ?? []);
+
+        $this->fill($product, 'c_weight', '1.5');
+        $this->assertSame(['<h3>Скільки важить?</h3><p>Вага, кг: 1,5.</p>', '<h3>en Скільки важить?</h3><p>Weight, kg: 1.5.</p>'], $all());
+        $panel->call('edit', $case)->set('answer', 'Так, у комплекті.')->call('save');
+        $this->assertStringContainsString('Так, у комплекті.', $all()[0]);
+        $this->assertStringNotContainsString('кейс', $all()[1], 'An answer in one language is not an answer in another.');
+        $this->assertStringNotContainsString('гріється', implode($all()), 'A danger waits for a person.');
+    }
+
+    #[Test]
+    public function the_automation_stops_when_most_of_what_was_checked_has_changed(): void
+    {
+        $trial = fn (): BuyerVoiceTrial => BuyerVoiceTrial::ofReviews(ReviewSettings::from([]), app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::from([])));
+        foreach (range(1, 24) as $number) {
+            $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)], 'M '.$number);
+        }
+        foreach (app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::from([])) as $summary) {
+            app(BuyerVoiceDecisions::class)->check($summary, [], []);
+        }
+        $this->assertSame([24, true], [$trial()->checked, $trial()->isWithinLimits()]);
+
+        $change = static fn (int $count) => BuyerVoiceInsight::withoutWorkspaceScope()->orderBy('model_key')->limit($count)->get()
+            ->each(static fn (BuyerVoiceInsight $insight) => $insight->update(['themes' => [...$insight->themes, self::theme('Легкий', 3)]]));
+        $change(12);
+        $this->assertSame([12, true], [$trial()->checked, $trial()->isWithinLimits()]);
+        $change(13);
+        $this->assertSame([11, false], [$trial()->checked, $trial()->isWithinLimits()], 'Eleven checks are enough to go on, but they are not most of the 24.');
     }
 
     #[Test]
@@ -266,8 +378,20 @@ final class BuyerVoiceScreensTest extends AiTestCase
         // Other rules show a statement nobody has checked, so the check has to go on before texts do.
         $this->assertSame(10, BuyerVoiceTrial::ofReviews(ReviewSettings::inForce($this->workspace), app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::inForce($this->workspace)))->checked);
         BuyerVoiceInsight::withoutWorkspaceScope()->get()->each(static fn (BuyerVoiceInsight $insight) => $insight->update(['themes' => [...$insight->themes, self::theme('Легкий', 3)]]));
-        $this->assertFalse(BuyerVoiceTrial::isAutomatic($this->workspace->fresh(), ReviewSettings::PROCESS) && BuyerVoiceTrial::ofReviews(ReviewSettings::inForce($this->workspace), app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::inForce($this->workspace)))->checked > 0);
         $this->assertCount(10, BuyerVoiceTrial::ofReviews(ReviewSettings::inForce($this->workspace), app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::inForce($this->workspace)))->unchecked);
+
+        // The same question in other words is not what a person has checked.
+        $product = $this->collected([], 'WORDS 1', [self::item('Скільки важить?', ['c_weight'], ['uk' => 'Важить {c_weight} кг.', 'en' => 'It weighs {c_weight} kg.'])]);
+        $this->fill($product, 'c_weight', '1.5');
+        app(BuyerVoiceDecisions::class)->check($this->questions($product), [], []);
+        $this->assertSame([], BuyerVoiceDecisions::unseen($this->questions($product)));
+        $this->fill($product, 'c_weight', '2');
+        $this->assertSame([], BuyerVoiceDecisions::unseen($this->questions($product)), 'A new value needs no new check.');
+        $work = BuyerVoiceQuestions::withoutWorkspaceScope()->where('product_id', $product->id)->sole();
+        $items = $work->items;
+        $items[0]['sentence']['uk'] = 'Вага пристрою {c_weight} кг.';
+        $work->update(['items' => $items]);
+        $this->assertCount(1, BuyerVoiceDecisions::unseen($this->questions($product)));
 
         // One mistake in twenty statements is five percent.
         $key = $this->summary([], 'makita|m 1')->having(BuyerVoiceStatus::Shown)[0]['key'];
@@ -392,6 +516,11 @@ final class BuyerVoiceScreensTest extends AiTestCase
     private function summary(array $settings, string $model = 'makita|dhp 486'): ReviewSummary
     {
         return app(BuyerVoiceReader::class)->summary($this->workspace, $model, ReviewSettings::from($settings));
+    }
+
+    private function questions(Product $product): ProductQuestions
+    {
+        return app(BuyerVoiceReader::class)->question($this->workspace, $product->id);
     }
 
     /**

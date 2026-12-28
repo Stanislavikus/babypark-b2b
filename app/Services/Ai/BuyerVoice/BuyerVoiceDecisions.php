@@ -40,19 +40,24 @@ final class BuyerVoiceDecisions
      */
     public function decideStatement(Workspace $workspace, string $modelKey, array $statement, bool $isShown, User $actor, ?array $texts = null): void
     {
+        // The decision may stand under the words of an earlier analysis.
+        $this->deleteStatement($statement);
         $this->save($workspace, ReviewSettings::PROCESS, $modelKey, $statement['key'], [
             'is_shown' => $isShown,
             'quotes' => $statement['quotes'],
-            ...($texts === null ? [] : ['texts' => $texts]),
+            'texts' => array_filter($texts ?? $statement['written']) ?: null,
         ], $actor);
         $this->makeStale($workspace, $modelKey);
     }
 
-    /** Back to the rules of the shop. */
-    public function forgetStatement(Workspace $workspace, string $modelKey, string $key): void
+    /**
+     * Back to the rules of the shop.
+     *
+     * @param  array<string, mixed>  $statement  of a `ReviewSummary`
+     */
+    public function forgetStatement(Workspace $workspace, string $modelKey, array $statement): void
     {
-        BuyerVoiceDecision::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('process', ReviewSettings::PROCESS)
-            ->where('model_key', $modelKey)->where('subject', $key)->delete();
+        $this->deleteStatement($statement);
         $this->makeStale($workspace, $modelKey);
     }
 
@@ -67,19 +72,14 @@ final class BuyerVoiceDecisions
     /**
      * Changes one question of one product.
      *
-     * @param  array{is_hidden?: bool, is_shown?: bool, question?: array<string, string>, answer?: array<string, string>, values?: array<string, string>}  $change
+     * @param  array{is_hidden?: bool, is_shown?: bool, question?: array<string, string>, answer?: array<string, string>, values?: array<string, array<string, string>>}  $change  answers and the values they stand on by language
      */
     public function changeQuestion(BuyerVoiceQuestions $work, string $key, array $change): void
     {
         $this->change($work, static function (array $edits) use ($key, $change): array {
             foreach ($edits['own'] ?? [] as $place => $own) {
                 if ($own['key'] === $key) {
-                    if ($change['is_hidden'] ?? false) {
-                        unset($edits['own'][$place]);
-                        $edits['own'] = array_values($edits['own']);
-                    } else {
-                        $edits['own'][$place] = [...$own, ...array_intersect_key($change, ['question' => true, 'answer' => true])];
-                    }
+                    $edits['own'][$place] = [...$own, ...array_intersect_key($change, ['question' => true, 'answer' => true, 'is_hidden' => true])];
 
                     return $edits;
                 }
@@ -98,10 +98,19 @@ final class BuyerVoiceDecisions
     {
         $work = BuyerVoiceQuestions::withoutWorkspaceScope()->createOrFirst(['workspace_id' => $workspace->id, 'product_id' => $productId]);
         $this->change($work, static function (array $edits) use ($question, $answer): array {
-            $edits['own'][] = ['key' => 'own:'.Str::lower(Str::random(12)), 'question' => $question, 'answer' => $answer, 'is_asked' => false];
+            $edits['own'][] = ['key' => 'own:'.Str::lower(Str::random(12)), 'question' => $question, 'answer' => $answer];
 
             return $edits;
         });
+    }
+
+    /** Only a question the staff has written itself: the analysis would ask another one again. */
+    public function deleteQuestion(BuyerVoiceQuestions $work, string $key): void
+    {
+        $this->change($work, static fn (array $edits): array => [
+            ...$edits,
+            'own' => array_values(array_filter($edits['own'] ?? [], static fn (array $own): bool => $own['key'] !== $key)),
+        ]);
     }
 
     /** @param list<string> $keys  all questions in the wanted order */
@@ -161,10 +170,10 @@ final class BuyerVoiceDecisions
             static fn (array $item): bool => ! $item['is_edited'],
         );
 
-        // A new value of a characteristic needs no new check, another question or characteristic does.
+        // A new value of a characteristic needs no new check, other words or another characteristic do.
         return array_column(array_map(static fn (array $item): array => [
             'key' => $item['key'],
-            'mark' => substr(hash('sha256', json_encode($result instanceof ReviewSummary ? $item['key'] : [$item['key'], $item['codes'], $item['is_safety'], $result->settings->fullSentence], JSON_THROW_ON_ERROR)), 0, 16),
+            'mark' => substr(hash('sha256', json_encode($result instanceof ReviewSummary ? [$item['key'], $item['wording'], $item['is_safety']] : [$item['key'], $item['wording'], $item['codes'], $item['is_safety'], $result->settings->fullSentence], JSON_THROW_ON_ERROR)), 0, 16),
         ], $items), 'mark', 'key');
     }
 
@@ -179,6 +188,12 @@ final class BuyerVoiceDecisions
     private function saveCheck(ReviewSummary|ProductQuestions $result, array $check): void
     {
         ($result instanceof ReviewSummary ? $result->insight : $result->work)->update(['checked' => $check]);
+    }
+
+    /** @param array<string, mixed> $statement */
+    private function deleteStatement(array $statement): void
+    {
+        BuyerVoiceDecision::withoutWorkspaceScope()->whereKey($statement['decision'])->delete();
     }
 
     /** @param array<string, mixed> $values */

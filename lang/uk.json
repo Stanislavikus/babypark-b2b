@@ -2578,7 +2578,7 @@
     "buyer_voice.panel.answer_hint": "Коли характеристика зміниться, платформа попросить перевірити вашу відповідь.",
     "buyer_voice.panel.answer_new_hint": "Можна лишити порожньою: відповідь знайдемо в характеристиках під час наступної підготовки.",
     "buyer_voice.panel.add": "Додати питання",
-    "buyer_voice.panel.delete": "Видалити",
+    "buyer_voice.panel.delete": "Видалити назавжди",
     "buyer_voice.panel.by_staff": "Ваше питання.",
     "buyer_voice.panel.answer_edited": "Ваша відповідь.",
     "buyer_voice.panel.answer_follows": "З характеристики: :field. Оновлюється сама.",
@@ -2586,7 +2586,6 @@
     "buyer_voice.panel.fact_save": "Зберегти в характеристики",
     "buyer_voice.panel.fact_saved": "Збережено в характеристики",
     "buyer_voice.panel.wrong_value": "Це значення не підходить для поля або його вже заповнили.",
-    "buyer_voice.panel.do_not_ask": "Не питати про це",
     "buyer_voice.panel.others": "Без відповіді: :count",
     "buyer_voice.panel.hidden": "Приховані: :count",
     "buyer_voice.panel.state.person": "Ваш текст. Нові відгуки його не змінюють.",
@@ -2611,5 +2610,7 @@
     "buyer_voice.trial.choose": "Оберіть оцінку",
     "buyer_voice.topics.never_about": "Рішення діє для всіх товарів магазину, зараз таких: :count. Покупцям ця тема й так не показується без вашого дозволу; ви лише перестанете отримувати запитання. Платформа й далі рахує такі скарги в цій таблиці.",
     "buyer_voice.topics.ask_again_about": "Платформа знову питатиме вас про цю тему в кожному товарі. Зараз таких: :count.",
-    "ai.questions.status.outdated": "Перевірте відповідь"
+    "ai.questions.status.outdated": "Перевірте відповідь",
+    "buyer_voice.panel.resembles": "Схоже на питання, яке ви приховали: «:question» Показувати покупцям?",
+    "buyer_voice.panel.delete_confirm": "Видалити ваше питання назавжди?"
 }

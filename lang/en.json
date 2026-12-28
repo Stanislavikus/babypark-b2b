@@ -2413,7 +2413,7 @@
     "buyer_voice.panel.answer_hint": "When the characteristic changes, the platform asks you to check your answer.",
     "buyer_voice.panel.answer_new_hint": "May stay empty: the next preparation looks for it in the characteristics.",
     "buyer_voice.panel.add": "Add a question",
-    "buyer_voice.panel.delete": "Delete",
+    "buyer_voice.panel.delete": "Delete for good",
     "buyer_voice.panel.by_staff": "Your question.",
     "buyer_voice.panel.answer_edited": "Your answer.",
     "buyer_voice.panel.answer_follows": "From the characteristic: :field. Renews itself.",
@@ -2421,7 +2421,6 @@
     "buyer_voice.panel.fact_save": "Save to characteristics",
     "buyer_voice.panel.fact_saved": "Saved to characteristics",
     "buyer_voice.panel.wrong_value": "This value does not fit the field, or it has been filled already.",
-    "buyer_voice.panel.do_not_ask": "Do not ask about this",
     "buyer_voice.panel.others": "Without an answer: :count",
     "buyer_voice.panel.hidden": "Hidden: :count",
     "buyer_voice.panel.state.person": "Your text. New reviews do not change it.",
@@ -2446,5 +2445,7 @@
     "buyer_voice.trial.choose": "Choose a mark",
     "buyer_voice.topics.never_about": "This holds for all products of the shop, now :count. Buyers do not see this topic without your permission anyway; you only stop getting questions. The platform goes on counting such complaints in this table.",
     "buyer_voice.topics.ask_again_about": "The platform asks you about this topic in every product again. Now :count.",
-    "ai.questions.status.outdated": "Check the answer"
+    "ai.questions.status.outdated": "Check the answer",
+    "buyer_voice.panel.resembles": "It looks like a question you have hidden: “:question” Show it to buyers?",
+    "buyer_voice.panel.delete_confirm": "Delete your question for good?"
 }

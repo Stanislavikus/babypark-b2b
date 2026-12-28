@@ -2,7 +2,6 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
-use App\Enums\BuyerVoiceStatus;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Models\BuyerVoiceQuestions;
@@ -134,7 +133,7 @@ final class BuyerVoiceTexts
                 return null;
             }
             if ($isAll) {
-                $accepted = array_column($questions->having(BuyerVoiceStatus::Shown), 'key');
+                $accepted = $questions->publishable();
                 $work->update(['edits' => [...$work->edits ?? [], 'accepted' => $accepted]]);
             }
 

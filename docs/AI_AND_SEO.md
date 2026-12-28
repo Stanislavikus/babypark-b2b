@@ -252,7 +252,8 @@ put together, so a change is tried on everything collected at no cost and withou
 - *Automatic* can be switched on only inside the limits: 100 prepared results checked by a person (a smaller shop all it has, at
   least 10), 95 percent without a person, at most 2 percent of errors, no missed danger. The form cannot go round the limits.
 - No mark is chosen in advance. A check belongs to the text that was seen: when other rules show something nobody has marked, that
-  result counts as unchecked again.
+  result counts as unchecked again, also when the question or its answer is worded in another way. The automation stops when more
+  than half of the checked results have changed since.
 - A mistake reported later in a card counts at once. When the errors leave the limits, the automation stops by itself; texts that are in cards stay.
 - The check is made in the main language of the shop.
 
@@ -263,7 +264,12 @@ put together, so a change is tried on everything collected at no cost and withou
 - Questions with their answers in a list: change, hide, drag. An own question needs no collected reviews. Below are the ones without
   an answer, with the field of the missing characteristic, and the hidden ones, which come back with one press.
 - **A question keeps its number** when a new analysis puts it in other words or in another order (`same_as`), so what a person has
-  hidden or written stays with it. A question a person has touched stays also when the analysis no longer asks it.
+  hidden or written stays with it. A question a person has touched stays also when the analysis no longer asks it. The model is not
+  believed when the characteristics differ, so an answer never moves to another question. A new question that names a hidden one, or
+  stands on its characteristic, waits for a person: a hidden question does not come back to buyers in words nobody has recognised.
+- The cross hides any question; an own one can be deleted for good from the hidden ones. An own question without an answer stays in
+  the list until the analysis has really taken it up, in the words of the person.
+- Every language is written, confirmed and given back on its own, in answers and in statements.
 - **An answer of a person remembers the values it was written for.** When a characteristic changes, the answer leaves the text for
   buyers and waits (`BuyerVoiceStatus::Outdated`): take the new automatic one or confirm the own one.
 

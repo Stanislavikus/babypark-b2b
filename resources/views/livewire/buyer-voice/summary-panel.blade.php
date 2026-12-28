@@ -101,8 +101,8 @@
                                 </ul>
                                 <div class="flex flex-wrap gap-4">
                                     <button type="button" class="{{ $link }}" wire:click="edit('{{ $item['key'] }}')">{{ __('buyer_voice.panel.change') }}</button>
-                                    @if ($item['is_edited'])
-                                        <button type="button" class="{{ $link }}" wire:click="forget('{{ $item['key'] }}')">{{ __('buyer_voice.panel.back_text') }}</button>
+                                    @if (isset($item['written']['texts'][$language]) || isset($item['written']['short'][$language]))
+                                        <button type="button" class="{{ $link }}" wire:click="forgetText('{{ $item['key'] }}')">{{ __('buyer_voice.panel.back_text') }}</button>
                                     @else
                                         <button type="button" class="{{ $link }}" wire:click="reportError('{{ $item['key'] }}')" title="{{ __('buyer_voice.panel.error_hint') }}">{{ __('buyer_voice.panel.error') }}</button>
                                     @endif
@@ -122,7 +122,7 @@
                             <span>{{ $in($item['texts']) }}</span>
                             <span class="{{ $muted }}">{{ $item['status'] === BuyerVoiceStatus::Few ? __('buyer_voice.panel.few', ['count' => $item['count']]) : ($item['status'] === BuyerVoiceStatus::Hidden ? '' : $item['status']->label()) }}</span>
                             @if ($item['status'] === BuyerVoiceStatus::Hidden)
-                                <button type="button" class="{{ $link }}" wire:click="{{ $item['is_decided'] ? 'forget' : 'decide' }}('{{ $item['key'] }}'{{ $item['is_decided'] ? '' : ', true' }})">{{ __('buyer_voice.panel.back') }}</button>
+                                <button type="button" class="{{ $link }}" wire:click="{{ $item['is_decided'] && ! $item['is_edited'] ? 'forget' : 'decide' }}('{{ $item['key'] }}'{{ $item['is_decided'] && ! $item['is_edited'] ? '' : ', true' }})">{{ __('buyer_voice.panel.back') }}</button>
                             @endif
                         </li>
                     @endforeach

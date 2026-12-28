@@ -2394,7 +2394,7 @@
     "buyer_voice.panel.answer_hint": "Когда характеристика изменится, платформа попросит проверить ваш ответ.",
     "buyer_voice.panel.answer_new_hint": "Можно оставить пустым: ответ найдём в характеристиках при следующей подготовке.",
     "buyer_voice.panel.add": "Добавить вопрос",
-    "buyer_voice.panel.delete": "Удалить",
+    "buyer_voice.panel.delete": "Удалить навсегда",
     "buyer_voice.panel.by_staff": "Ваш вопрос.",
     "buyer_voice.panel.answer_edited": "Ваш ответ.",
     "buyer_voice.panel.answer_follows": "Из характеристики: :field. Обновляется сама.",
@@ -2402,7 +2402,6 @@
     "buyer_voice.panel.fact_save": "Сохранить в характеристики",
     "buyer_voice.panel.fact_saved": "Сохранено в характеристики",
     "buyer_voice.panel.wrong_value": "Это значение не подходит для поля или его уже заполнили.",
-    "buyer_voice.panel.do_not_ask": "Не спрашивать об этом",
     "buyer_voice.panel.others": "Без ответа: :count",
     "buyer_voice.panel.hidden": "Скрытые: :count",
     "buyer_voice.panel.state.person": "Ваш текст. Новые отзывы его не меняют.",
@@ -2427,5 +2426,7 @@
     "buyer_voice.trial.choose": "Выберите оценку",
     "buyer_voice.topics.never_about": "Решение действует для всех товаров магазина, сейчас таких: :count. Покупателям эта тема и так не показывается без вашего разрешения; вы лишь перестанете получать вопросы. Платформа и дальше считает такие жалобы в этой таблице.",
     "buyer_voice.topics.ask_again_about": "Платформа снова будет спрашивать вас об этой теме в каждом товаре. Сейчас таких: :count.",
-    "ai.questions.status.outdated": "Проверьте ответ"
+    "ai.questions.status.outdated": "Проверьте ответ",
+    "buyer_voice.panel.resembles": "Похоже на вопрос, который вы скрыли: «:question» Показывать покупателям?",
+    "buyer_voice.panel.delete_confirm": "Удалить ваш вопрос навсегда?"
 }

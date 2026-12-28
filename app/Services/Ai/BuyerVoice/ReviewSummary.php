@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Lang;
 final readonly class ReviewSummary
 {
     /**
-     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, is_safety: bool, topic: string|null, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
+     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, is_safety: bool, topic: string|null, wording: string, written: array<string, array<string, string>>, decision: string|null, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
      * @param  list<BuyerVoiceDecision>  $lost  decisions about statements a new analysis no longer has
      */
     private function __construct(
@@ -53,6 +53,9 @@ final readonly class ReviewSummary
                 'quotes' => $theme['quotes'] ?? [],
                 'is_safety' => $theme['is_safety'],
                 'topic' => $topic,
+                'wording' => self::wordingOf($theme),
+                'written' => $decision->texts ?? [],
+                'decision' => $decision?->id,
                 'is_edited' => $decision?->texts !== null,
                 'is_decided' => $decision !== null,
                 'status' => match (true) {
@@ -76,6 +79,15 @@ final readonly class ReviewSummary
         ksort($texts);
 
         return 'statement:'.substr(hash('sha256', ($theme['is_like'] ? '+' : '-').reset($texts)), 0, 24);
+    }
+
+    /** The words a check of a person was made for, in all languages. */
+    private static function wordingOf(array $theme): string
+    {
+        $texts = [$theme['texts'], $theme['short'] ?? []];
+        array_walk($texts, static fn (array &$text): bool => ksort($text));
+
+        return hash('sha256', json_encode($texts, JSON_THROW_ON_ERROR));
     }
 
     /** @return list<array<string, mixed>> */

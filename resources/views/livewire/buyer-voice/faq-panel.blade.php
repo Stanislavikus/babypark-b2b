@@ -16,28 +16,35 @@
     $asked = [];
 @endphp
 <div class="flex flex-col gap-3 border-t border-gray-200 pt-5 text-sm text-gray-950 dark:border-gray-700 dark:text-white" @if ($report->isWaiting()) wire:poll.10s @endif>
-    @include('livewire.buyer-voice.head', ['decisions' => count($asks) + count($outdated)])
+    @include('livewire.buyer-voice.head', ['decisions' => count($asks) + array_sum(array_map(fn (array $item): int => count($item['outdated']), $outdated))])
 
     @foreach ($outdated as $item)
-        <section class="{{ $box }}" wire:key="outdated-{{ $item['key'] }}">
-            <p class="font-medium">{{ __('buyer_voice.panel.outdated', ['field' => implode(', ', $item['facts'])]) }}</p>
-            <p class="pt-1"><strong>{{ $in($item['question']) }}</strong></p>
-            <p>{{ __('buyer_voice.panel.yours') }} {{ $in($item['answer']) }}</p>
-            @if ($item['automatic'] !== [])
-                <p>{{ __('buyer_voice.panel.by_fact') }} {{ $in($item['automatic']) }}</p>
-            @endif
-            <div class="flex flex-wrap gap-2 pt-2">
-                @if ($item['automatic'] !== [])
-                    <x-filament::button size="sm" wire:click="followFact('{{ $item['key'] }}')">{{ __('buyer_voice.panel.take_fact') }}</x-filament::button>
+        @foreach ($item['outdated'] as $code)
+            <section class="{{ $box }}" wire:key="outdated-{{ $item['key'] }}-{{ $code }}">
+                <p class="font-medium">{{ __('buyer_voice.panel.outdated', ['field' => implode(', ', $item['facts'])]) }}</p>
+                @if (count($report->languages) > 1)
+                    <p class="{{ $muted }}">{{ \Illuminate\Support\Facades\Lang::has('ai.language.'.$code) ? __('ai.language.'.$code) : mb_strtoupper($code) }}</p>
                 @endif
-                <x-filament::button size="sm" color="gray" wire:click="keepAnswer('{{ $item['key'] }}')">{{ __('buyer_voice.panel.keep_yours') }}</x-filament::button>
-            </div>
-        </section>
+                <p class="pt-1"><strong>{{ $item['question'][$code] ?? $in($item['question']) }}</strong></p>
+                <p>{{ __('buyer_voice.panel.yours') }} {{ $item['answer'][$code] }}</p>
+                @isset($item['automatic'][$code])
+                    <p>{{ __('buyer_voice.panel.by_fact') }} {{ $item['automatic'][$code] }}</p>
+                @endisset
+                <div class="flex flex-wrap gap-2 pt-2">
+                    @isset($item['automatic'][$code])
+                        <x-filament::button size="sm" wire:click="followFact('{{ $item['key'] }}', '{{ $code }}')">{{ __('buyer_voice.panel.take_fact') }}</x-filament::button>
+                    @endisset
+                    <x-filament::button size="sm" color="gray" wire:click="keepAnswer('{{ $item['key'] }}', '{{ $code }}')">{{ __('buyer_voice.panel.keep_yours') }}</x-filament::button>
+                </div>
+            </section>
+        @endforeach
     @endforeach
     @foreach ($asks as $item)
         <section class="{{ $box }}" wire:key="asks-{{ $item['key'] }}">
             <p><strong>{{ $in($item['question']) }}</strong> {{ $in($item['answer']) }}</p>
-            <p class="{{ $muted }}">{{ __('buyer_voice.panel.asks_answer', ['topic' => Str::lcfirst(BuyerVoiceDecisions::topicLabel($item['topic'])), 'fields' => implode(', ', $item['facts'])]) }}</p>
+            <p class="{{ $muted }}">{{ $item['topic'] === null
+                ? __('buyer_voice.panel.resembles', ['question' => $in($item['resembles'])])
+                : __('buyer_voice.panel.asks_answer', ['topic' => Str::lcfirst(BuyerVoiceDecisions::topicLabel($item['topic'])), 'fields' => implode(', ', $item['facts'])]) }}</p>
             <div class="flex flex-wrap gap-2 pt-2">
                 <x-filament::button size="sm" color="gray" wire:click="decide('{{ $item['key'] }}', true)">{{ __('buyer_voice.panel.show') }}</x-filament::button>
                 <x-filament::button size="sm" color="gray" wire:click="decide('{{ $item['key'] }}', false)">{{ __('buyer_voice.panel.hide') }}</x-filament::button>
@@ -68,7 +75,7 @@
                                 <x-filament::icon :icon="$isOpen ? 'heroicon-m-chevron-up' : 'heroicon-m-chevron-down'" class="h-4 w-4 shrink-0 text-gray-400" />
                             </button>
                             <x-filament::icon-button icon="heroicon-m-pencil-square" color="gray" size="sm" :label="__('buyer_voice.panel.change')" wire:click="edit('{{ $item['key'] }}')" />
-                            <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="sm" :label="__($item['is_own'] ? 'buyer_voice.panel.delete' : 'buyer_voice.panel.hide')" wire:click="decide('{{ $item['key'] }}', false)" />
+                            <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="sm" :label="__('buyer_voice.panel.hide')" wire:click="decide('{{ $item['key'] }}', false)" />
                         </div>
                         @if ($isOpen)
                             <div class="pb-3 pl-7 pr-2">
@@ -79,11 +86,11 @@
                                     <p class="pt-1 {{ $muted }}">
                                         {{ match (true) {
                                             $item['is_own'] => __('buyer_voice.panel.by_staff'),
-                                            $item['is_edited'] => __('buyer_voice.panel.answer_edited'),
+                                            in_array($language, $item['written'], true) => __('buyer_voice.panel.answer_edited'),
                                             default => __('buyer_voice.panel.answer_follows', ['field' => implode(', ', $item['facts'])]),
                                         } }}
-                                        @if ($item['is_edited'] && $item['automatic'] !== [])
-                                            <button type="button" class="{{ $link }}" wire:click="followFact('{{ $item['key'] }}')">{{ __('buyer_voice.panel.back_text') }}</button>
+                                        @if (in_array($language, $item['written'], true) && isset($item['automatic'][$language]))
+                                            <button type="button" class="{{ $link }}" wire:click="followFact('{{ $item['key'] }}', '{{ $language }}')">{{ __('buyer_voice.panel.back_text') }}</button>
                                         @elseif (! $item['is_edited'])
                                             <button type="button" class="{{ $link }}" wire:click="reportError('{{ $item['key'] }}')" title="{{ __('buyer_voice.panel.error_hint') }}">{{ __('buyer_voice.panel.error') }}</button>
                                         @endif
@@ -115,7 +122,7 @@
                     <li class="flex flex-col gap-2 py-3" wire:key="missing-{{ $item['key'] }}">
                         <div class="flex items-start justify-between gap-3">
                             <span class="font-medium">{{ $in($item['question']) }}</span>
-                            <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="sm" :label="__($item['is_own'] ? 'buyer_voice.panel.delete' : 'buyer_voice.panel.do_not_ask')" wire:click="decide('{{ $item['key'] }}', false)" />
+                            <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="sm" :label="__('buyer_voice.panel.hide')" wire:click="decide('{{ $item['key'] }}', false)" />
                         </div>
                         @foreach ($codes as $code)
                             @php $asked[] = $code; @endphp
@@ -142,6 +149,9 @@
                     <li class="flex flex-wrap items-center gap-x-3" wire:key="hidden-{{ $item['key'] }}">
                         <span>{{ $in($item['question']) }}</span>
                         <button type="button" class="{{ $link }}" wire:click="{{ $item['is_decided'] ? 'forget' : 'decide' }}('{{ $item['key'] }}'{{ $item['is_decided'] ? '' : ', true' }})">{{ __('buyer_voice.panel.back') }}</button>
+                        @if ($item['is_own'])
+                            <button type="button" class="font-medium text-danger-600 hover:underline dark:text-danger-400" wire:click="delete('{{ $item['key'] }}')" wire:confirm="{{ __('buyer_voice.panel.delete_confirm') }}">{{ __('buyer_voice.panel.delete') }}</button>
+                        @endif
                     </li>
                 @endforeach
             </ul>
