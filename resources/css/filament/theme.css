@@ -1105,21 +1105,22 @@ button.bp-category-tree-header-cell {
 .bp-brand-found-none { font-size: 0.875rem; color: var(--gray-500); text-decoration: underline; cursor: pointer; }
 .dark .bp-brand-found-logo { border-color: var(--gray-700); }
 
-/* Brands: the list and the review of found data side by side. A narrow screen shows the review over the list. */
-.bp-brand-workspace { container: brand-workspace / inline-size; }
+/* The whole cell of a clickable row answers a click, not only the height of its text. */
+.fi-ta-row.fi-clickable > .fi-ta-cell:has(> button.fi-ta-col) { height: 1px; }
+.fi-ta-row.fi-clickable > .fi-ta-cell > button.fi-ta-col { height: 100%; align-items: center; cursor: pointer; }
+
+/* Brands: the list and the review of found data side by side. A narrow window shows the review over the list. */
 .bp-brand-workspace > .fi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .bp-brand-workspace > .fi-grid > * { grid-column: auto; min-width: 0; }
 .bp-brand-review section { display: flex; flex-direction: column; background: white; }
-@container brand-workspace (min-width: 62rem) {
+@media (min-width: 88rem) {
     .bp-brand-workspace > .fi-grid:has(.bp-brand-review:not(.is-empty)) { grid-template-columns: minmax(0, 1.65fr) minmax(23rem, 1fr); }
-    .bp-brand-review section { border: 1px solid var(--gray-200); border-radius: 0.875rem; }
+    /* Stays in view while the list is scrolled, so a click on the last row is answered beside it. */
+    .bp-brand-workspace > .fi-grid > :has(.bp-brand-review) { position: sticky; top: 5rem; }
+    .bp-brand-review section { max-height: calc(100dvh - 6rem); border: 1px solid var(--gray-200); border-radius: 0.875rem; }
+    .bp-brand-review-body { overflow-y: auto; }
 }
-@container brand-workspace (max-width: 61.99rem) {
-    .bp-brand-review:not(.is-opened) { display: none; }
-}
-/* A container query makes its element the frame of fixed children, so the overlay follows the window by itself. */
-@media (max-width: 79.99rem) {
-    .bp-brand-workspace { container-type: normal; }
+@media (max-width: 87.99rem) {
     .bp-brand-review:not(.is-opened) { display: none; }
     .bp-brand-review.is-opened:not(.is-empty) { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(100%, 28rem); overflow-y: auto; background: white; box-shadow: 0 0 2rem rgb(0 0 0 / 0.25); }
     .bp-brand-review section { min-height: 100%; }
@@ -1131,9 +1132,10 @@ button.bp-category-tree-header-cell {
 .bp-brand-review-body { display: grid; gap: 1.25rem; padding: 1.25rem; flex: 1; align-content: start; }
 .bp-brand-review-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
 .bp-brand-review-name h2 { font-size: 1.5rem; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
-.bp-brand-review a, .bp-brand-site-link, .bp-brand-agreed-list a { color: var(--primary-700); }
-.bp-brand-review a:hover, .bp-brand-site-link:hover, .bp-brand-agreed-list a:hover { text-decoration: underline; }
+.bp-brand-review a:not(.fi-btn), .bp-brand-site-link, .bp-brand-agreed-list a { color: var(--primary-700); }
+.bp-brand-review a:not(.fi-btn):hover, .bp-brand-site-link:hover, .bp-brand-agreed-list a:hover { text-decoration: underline; }
 .bp-brand-review-name > span, .bp-brand-review legend a { font-size: 0.875rem; }
+.bp-brand-review-name > .fi-btn { flex-basis: 100%; min-height: 2.75rem; }
 .bp-brand-review fieldset { display: grid; gap: 0.5rem; min-width: 0; }
 .bp-brand-review legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; width: 100%; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 600; }
 .bp-brand-review legend em { padding: 0.125rem 0.5rem; border-radius: 0.375rem; background: var(--info-50); color: var(--info-700); font-size: 0.8125rem; font-style: normal; font-weight: 500; }

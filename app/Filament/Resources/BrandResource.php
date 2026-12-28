@@ -496,7 +496,7 @@ class BrandResource extends Resource
                     ->schema(fn (): array => self::quickViewSchema())
                     ->extraModalFooterActions(fn (Brand $record): array => [
                         Action::make('open_full_page_footer')
-                            ->label('Відкрити повну картку')
+                            ->label(__('brand_card.whole_card'))
                             ->icon('heroicon-m-arrow-top-right-on-square')
                             ->color('gray')
                             ->url(self::getUrl('edit', ['record' => $record]))

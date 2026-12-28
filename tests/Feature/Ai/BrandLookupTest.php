@@ -5,6 +5,7 @@ namespace Tests\Feature\Ai;
 use App\Enums\AiFailure;
 use App\Enums\BrandLookupState;
 use App\Enums\BrandSourceState;
+use App\Filament\Resources\BrandResource;
 use App\Filament\Resources\BrandResource\Livewire\BrandReview;
 use App\Filament\Resources\BrandResource\Pages\EditBrand;
 use App\Filament\Resources\BrandResource\Pages\ListBrands;
@@ -454,6 +455,9 @@ final class BrandLookupTest extends AiTestCase
             ->filterTable('data_state', [BrandLookupState::Doubtful->value])->assertCanNotSeeTableRecords([$this->brand])
             ->filterTable('data_state', [BrandLookupState::Certain->value])->assertCanSeeTableRecords([$this->brand])
             ->callTableAction('review', $this->brand)->assertDispatched('brand-review-open');
+        // Like in every list: the row opens the panel, and the panel has the button to the full card.
+        Livewire::actingAs($this->actor)->test(BrandReview::class)->call('open', (string) $this->brand->id)
+            ->assertSeeHtml('href="'.BrandResource::getUrl('edit', ['record' => $this->brand]).'"')->assertSee(__('brand_card.whole_card'));
 
         $site = BrandSource::query()->where('host', 'nordotools.com')->sole();
         Livewire::actingAs($this->actor)->test(EditBrand::class, ['record' => $this->brand->id])->call('refuseFoundCountry')->call('refuseFoundSite', $site->id);

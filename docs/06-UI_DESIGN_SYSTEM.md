@@ -1047,6 +1047,10 @@ Required action-zone rules:
 - clicking action button performs that action;
 - none of these child actions may accidentally trigger row navigation.
 
+An image is an action zone of its own only where the list shows it too small to judge and a person needs to look at
+it (product photos). A brand logo is part of the neutral row: the panel it opens already shows the logo large. The
+panel of every list has the same button to the full card, `Відкрити повну картку`; a name in a row is not a link to it.
+
 ## Context Drawer and Deep Link Rules
 
 Context drawer is the preferred pattern for quick review and focused editing without losing table context.
