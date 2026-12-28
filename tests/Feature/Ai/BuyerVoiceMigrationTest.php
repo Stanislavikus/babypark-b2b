@@ -15,6 +15,14 @@ use Tests\TestCase;
 /** Questions that were paid for before the rules of a shop existed. */
 final class BuyerVoiceMigrationTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        // A change of tables ends the transaction in MySQL, so the rows would stay for the next test.
+        Artisan::call('migrate:fresh');
+
+        parent::tearDown();
+    }
+
     #[Test]
     public function collected_questions_stay_and_only_their_answers_are_made_again(): void
     {
