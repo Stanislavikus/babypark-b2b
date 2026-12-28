@@ -9,6 +9,7 @@ use App\Enums\AttributeScope;
 use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
+use App\Enums\BuyerVoiceStatus;
 use App\Enums\FieldObjectType;
 use App\Enums\LocalizedValueOrigin;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
@@ -26,9 +27,12 @@ use App\Models\User;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
+use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
+use App\Services\Ai\BuyerVoice\ProductQuestions;
+use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
 use App\Services\Ai\BuyerVoice\VoiceModel;
@@ -62,6 +66,8 @@ final class BuyerVoiceTest extends AiTestCase
 
     /** A valid barcode registered in Germany. */
     private const GERMAN = '4006381333931';
+
+    private const NO_TEXT = ['uk' => '', 'en' => '', 'de' => ''];
 
     private const DRILL = ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7];
 
@@ -312,14 +318,15 @@ final class BuyerVoiceTest extends AiTestCase
         $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
         $this->assertSame([11, 2, false], [$insight->reviews, $insight->shops, $insight->doubt !== null], 'A review about something else is not counted.');
         $this->assertSame([[0, 1, 2], [3]], array_column($insight->themes, 'reviews'), 'Numbers of reviews that do not exist are dropped, a theme without reviews too.');
-        $this->assertTrue($insight->isFitForBuyers());
-        $this->assertSame(['Потужний'], array_column(array_column($insight->repeatedThemes(), 'texts'), 'uk'));
+        $summary = $this->summary();
+        $this->assertTrue($summary->isReady());
+        $this->assertSame(['Потужний'], array_column(array_column($summary->having(BuyerVoiceStatus::Shown), 'texts'), 'uk'));
 
         $questions = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
         $this->assertFalse($questions->is_waiting);
         $this->assertNull($questions->failure);
-        $this->assertSame([], $questions->answered(), 'An answer without a real characteristic is not kept.');
-        $this->assertSame(['', 'Час роботи', ''], array_column($questions->unanswered(), 'missing'));
+        $this->assertSame([], $this->questions($product)->having(BuyerVoiceStatus::Shown), 'An answer without a real characteristic is not kept.');
+        $this->assertSame(['', 'Час роботи', ''], array_column($this->questions($product)->having(BuyerVoiceStatus::Missing), 'missing'));
     }
 
     #[Test]
@@ -347,19 +354,20 @@ final class BuyerVoiceTest extends AiTestCase
         ]]);
         $this->work([$product]);
 
-        $questions = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
-        $answers = array_column($questions->answered(), 'answer');
+        $questions = $this->questions($product);
+        $answers = array_column($questions->having(BuyerVoiceStatus::Shown), 'answer');
         $this->assertSame(['Матеріал: Сталь 3,50 мм.', 'Wi-Fi: ні.', 'Довжина, см: 20,5. Швидкостей: 2.'], array_column($answers, 'uk'));
         $this->assertSame(['en Wi-Fi: no.', 'en Довжина, см: 20.5. en Швидкостей: 2.'], array_column($answers, 'en'), 'A text without a translation is not passed off as translated.');
         $this->assertSame(
             [__('buyer_voice.no_unit', ['field' => 'Вага']), __('buyer_voice.no_unit', ['field' => 'Швидкостей'])],
-            array_column($questions->unanswered(), 'missing'),
+            array_column($questions->having(BuyerVoiceStatus::Missing), 'missing'),
             'A measure without a unit is not an answer.',
         );
 
         $this->fill($product, 'material', 'Сталь');
+        $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
         $this->work([$product]);
-        $this->assertSame(4, $this->modelCalls(), 'A changed characteristic makes new answers, the reviews are not analysed again.');
+        $this->assertSame(3, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
     }
 
     #[Test]
@@ -399,7 +407,8 @@ final class BuyerVoiceTest extends AiTestCase
 
         $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
         $this->assertTrue($insight->themes[0]['is_safety'], 'The check is enough, also when the first reading saw nothing.');
-        $this->assertFalse($insight->isFitForBuyers());
+        $this->assertSame('asks', $this->summary()->obstacle());
+        $this->assertTrue($this->summary()->needsPerson());
     }
 
     #[Test]
@@ -609,11 +618,9 @@ final class BuyerVoiceTest extends AiTestCase
 
         $this->runJobs();
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->assertSee('Потужний &lt;b&gt;', false)
-            ->assertSee('Слабка батарея')
-            ->assertSee(__('buyer_voice.safety_theme'))
-            ->assertSee('Крутний момент')
-            ->assertSee(__('buyer_voice.repeated', ['count' => 3, 'all' => 12]))
+            ->assertSee('Покупці найчастіше відзначають потужний &lt;b&gt;.', false)
+            ->assertSee(__('buyer_voice.card.new'))
+            ->assertSee(__('buyer_voice.card.missing', ['field' => 'Крутний момент']))
             ->assertSee(__('buyer_voice.not_published'));
     }
 
@@ -631,13 +638,15 @@ final class BuyerVoiceTest extends AiTestCase
             ['items' => [$question, ['is_safety' => true] + $question]],
         );
         $this->work([$product]);
-        $this->assertSame([], $product->fresh()->buyer_summary_translations, 'Nobody has asked for the texts.');
-
         $user = $this->staff([WorkspacePermissions::MANAGE_PRODUCTS]);
         $this->work([$product], $user);
+        $this->assertSame([], $product->fresh()->buyer_summary_translations, 'In a trial nothing goes into a card by itself.');
+
+        $this->acceptTexts($product, $user);
         $product->refresh();
         $this->assertSame(
-            '<h3>Покупцям подобається</h3><ul><li><p>Потужний &lt;b&gt;</p></li></ul><h3>На що скаржаться</h3><ul><li><p>Важкий</p></li></ul>'
+            '<p>Покупці найчастіше відзначають потужний &lt;b&gt;. Серед недоліків згадують важкий.</p>'
+            .'<h3>Покупцям подобається</h3><ul><li><p>Потужний &lt;b&gt; (згадок: 3)</p></li></ul><h3>На що скаржаться</h3><ul><li><p>Важкий (згадок: 3)</p></li></ul>'
             .'<p><em>Огляд створено ШІ за 12 відгуками з інших магазинів, справжність яких ми не перевіряли.</em></p>',
             $product->buyer_summary_translations['uk'],
         );
@@ -649,7 +658,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->actingAs($user);
         $action = [['name' => 'buyer_texts', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]];
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->assertSee(__('buyer_voice.texts.by_ai'))
+            ->assertSee(__('buyer_voice.card.same'))
             ->mountAction($action)
             ->fillForm(['buyer_summary.uk' => '<p>Мій текст</p>'])
             ->callMountedAction()
@@ -663,8 +672,7 @@ final class BuyerVoiceTest extends AiTestCase
 
         // A text that a person has emptied stays empty.
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->mountAction($action)->fillForm(['faq.uk' => ''])->callMountedAction()->assertHasNoFormErrors()
-            ->assertSee(__('buyer_voice.texts.emptied'));
+            ->mountAction($action)->fillForm(['faq.uk' => ''])->callMountedAction()->assertHasNoFormErrors();
         $this->work([$product], $user);
         $this->assertArrayNotHasKey('uk', $product->fresh()->faq_translations);
 
@@ -730,6 +738,23 @@ final class BuyerVoiceTest extends AiTestCase
         }
     }
 
+    private function summary(): ReviewSummary
+    {
+        return app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486');
+    }
+
+    private function questions(Product $product): ProductQuestions
+    {
+        return app(BuyerVoiceReader::class)->question($this->workspace, $product->id);
+    }
+
+    private function acceptTexts(Product $product, User $user): void
+    {
+        foreach (BuyerVoiceTexts::FIELDS as $field) {
+            app(BuyerVoiceTexts::class)->accept($this->workspace, $product->id, $field, $user);
+        }
+    }
+
     private function lookup(): BuyerVoiceLookup
     {
         return BuyerVoiceLookup::withoutWorkspaceScope()->sole();
@@ -787,7 +812,7 @@ final class BuyerVoiceTest extends AiTestCase
     /** @return array<string, mixed> */
     private static function item(string $question, array $facts, string $missing = ''): array
     {
-        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'is_safety' => false];
+        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
     }
 
     /**
@@ -812,7 +837,9 @@ final class BuyerVoiceTest extends AiTestCase
             'items' => array_map(static fn (array $theme, int $place): array => [
                 'number' => $place + 1,
                 'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
+                'short' => ['uk' => mb_strtolower($theme['statement']), 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
                 'is_safety' => $isSafety,
+                'topic' => $isSafety ? 'body' : '',
             ], $analysis['themes'], array_keys($analysis['themes'])),
         ];
         Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $answers, $seconds) {

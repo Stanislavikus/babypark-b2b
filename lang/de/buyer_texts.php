@@ -5,4 +5,9 @@ return [
     'likes' => 'Das gefällt Käufern',
     'complaints' => 'Das bemängeln Käufer',
     'note' => 'Diese Übersicht wurde von einer KI aus :count Bewertungen anderer Shops erstellt. Ob sie echt sind, haben wir nicht geprüft.',
+    'short_likes' => 'Käufer loben am häufigsten :items.',
+    'short_complaints' => 'Als Nachteile nennen sie :items.',
+    'short_only_complaints' => 'Käufer nennen diese Nachteile: :items.',
+    'and' => 'und',
+    'mentions' => '(Erwähnungen: :count)',
 ];

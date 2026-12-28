@@ -2,9 +2,9 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
+use App\Enums\BuyerVoiceStatus;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
-use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
 use App\Models\ProductLocalizedValueProvenance;
@@ -12,12 +12,12 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\ProductLocalizedValueWriter;
+use Closure;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Lang;
 
 /**
- * The two fields of a product for buyers: what others say about the model, and questions with answers. The analysis fills
- * them, the platform writes the markup. A text a person has written, corrected or emptied is never touched.
+ * The two fields of a product for buyers: what others say about the model, and questions with answers. The platform puts
+ * them together from the analysis and the characteristics and writes the markup. A text a person has written, corrected or emptied is never touched.
  */
 final class BuyerVoiceTexts
 {
@@ -27,35 +27,131 @@ final class BuyerVoiceTexts
     public function __construct(
         private readonly ContentLocaleResolver $locales,
         private readonly ProductLocalizedValueWriter $writer,
+        private readonly BuyerVoiceReader $reader,
     ) {}
 
     /**
-     * Brings the fields in line with the analysis. A text of an earlier analysis that is not fit any more is taken away.
+     * Brings the fields of one product in line with the reviews, the characteristics, the rules and the decisions of today.
      *
-     * @param  User  $actor  who asked for the reviews and so for the texts
+     * With the automation everything ready is written. Without it only a text a person has accepted before follows the card: an
+     * answer gets the new value of its characteristic, and what may not be shown any more is taken away.
+     *
      * @return int number of changed texts
      */
-    public function fill(Workspace $workspace, int $productId, BuyerVoiceInsight $insight, BuyerVoiceQuestions $questions, User $actor): int
+    public function fill(Workspace $workspace, int $productId): int
     {
-        return DB::transaction(function () use ($workspace, $productId, $insight, $questions, $actor): int {
+        return $this->write($workspace, $productId, static fn (LocalizedProductField $field): string => BuyerVoiceTrial::isAutomatic($workspace, self::processOf($field)) ? 'all' : 'accepted');
+    }
+
+    /**
+     * A person puts the prepared text into the card. The summary belongs to the model, so every product of it gets the same one.
+     *
+     * @param  bool  $replaces  also a text the person has written or emptied before
+     * @return int number of changed texts
+     */
+    public function accept(Workspace $workspace, int $productId, LocalizedProductField $field, User $actor, bool $replaces = false): int
+    {
+        $work = $this->work($workspace, $productId);
+        if ($work === null) {
+            return 0;
+        }
+        $products = $field === LocalizedProductField::Faq || $work->model_key === null ? [$productId] : BuyerVoiceQuestions::withoutWorkspaceScope()
+            ->where('workspace_id', $workspace->id)->where('model_key', $work->model_key)->pluck('product_id')->map(intval(...))->all();
+
+        return array_sum(array_map(fn (int $id): int => $this->write($workspace, $id, static fn (LocalizedProductField $other): ?string => $other === $field ? 'all' : null, $actor, $replaces && $id === $productId), $products));
+    }
+
+    /**
+     * Products whose characteristics or rules have changed.
+     *
+     * @return int number of products looked through
+     */
+    public function refresh(Workspace $workspace, int $limit): int
+    {
+        $products = BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_stale', true)
+            ->orderBy('updated_at')->limit($limit)->pluck('product_id');
+        foreach ($products as $productId) {
+            // Taken before reading: a change made in the meantime marks the product again.
+            BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->update(['is_stale' => false]);
+            $this->fill($workspace, (int) $productId);
+        }
+
+        return $products->count();
+    }
+
+    public static function processOf(LocalizedProductField $field): string
+    {
+        return $field === LocalizedProductField::Faq ? QuestionSettings::PROCESS : ReviewSettings::PROCESS;
+    }
+
+    /** @param Closure(LocalizedProductField): (string|null) $scope  `all` that is ready, only what was `accepted`, or null to leave the field alone */
+    private function write(Workspace $workspace, int $productId, Closure $scope, ?User $actor = null, bool $replaces = false): int
+    {
+        return DB::transaction(function () use ($workspace, $productId, $scope, $actor, $replaces): int {
             $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productId)->lockForUpdate()->first();
             // Read after the lock: a person may have emptied a text while the analysis was running.
-            $questions->refresh();
+            $work = $product === null ? null : $this->work($workspace, $productId);
+            if ($work === null) {
+                return 0;
+            }
+            // Whoever has put the text into the card stands behind its later renewals.
+            $work->started_by ??= $actor?->id;
+            $origins = $this->origins($product);
             $changed = 0;
-            foreach ($product === null ? [] : $this->locales->enabled($workspace) as $locale) {
-                foreach (self::FIELDS as $field) {
-                    $text = $field === LocalizedProductField::Faq ? self::faq($questions, $locale) : self::summary($insight, $locale);
+            foreach (self::FIELDS as $field) {
+                $scopeOfField = $scope($field);
+                $texts = $scopeOfField === null ? null : $this->texts($workspace, $work, $field, $scopeOfField === 'all');
+                foreach ($texts ?? [] as $locale => $text) {
                     $now = $product->{$field->translationsColumn()}[$locale] ?? '';
-                    if ($text === $now || in_array($field->value.'.'.$locale, $questions->emptied ?? [], true) || ($now !== '' && $this->origins($product)[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted)) {
+                    $key = $field->value.'.'.$locale;
+                    $isOfPerson = in_array($key, $work->emptied ?? [], true) || ($now !== '' && $origins[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted);
+                    if ($text === $now || ($now === '' && $scopeOfField !== 'all') || ($isOfPerson && ! ($replaces && $text !== ''))) {
                         continue;
                     }
-                    $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $actor->id);
+                    $author = $actor ?? $work->starter;
+                    if ($author === null && $text !== '') {
+                        continue;
+                    }
+                    $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $author?->id);
+                    $work->emptied = array_values(array_diff($work->emptied ?? [], [$key])) ?: null;
                     $changed++;
                 }
             }
 
+            $work->save();
+
             return $changed;
         });
+    }
+
+    /** @return array<string, string>|null text by language, null when the field has to stay as it is */
+    private function texts(Workspace $workspace, BuyerVoiceQuestions $work, LocalizedProductField $field, bool $isAll): ?array
+    {
+        $locales = $this->locales->enabled($workspace);
+        if ($field === LocalizedProductField::Faq) {
+            $questions = $this->reader->question($workspace, (int) $work->product_id);
+            if ($questions === null) {
+                return null;
+            }
+            if ($isAll) {
+                $accepted = array_column($questions->having(BuyerVoiceStatus::Shown), 'key');
+                $work->update(['edits' => [...$work->edits ?? [], 'accepted' => $accepted]]);
+            }
+
+            return array_combine($locales, array_map(static fn (string $locale): string => $questions->html($locale, $isAll ? null : $work->edits['accepted'] ?? []), $locales));
+        }
+        $summary = $work->model_key === null ? null : $this->reader->summary($workspace, $work->model_key);
+        // Without a decision about what a person has changed before, the text of the last time stays.
+        if ($summary === null || $summary->lost !== [] || (! $isAll && $summary->isReady())) {
+            return null;
+        }
+
+        return array_combine($locales, array_map($summary->html(...), $locales));
+    }
+
+    private function work(Workspace $workspace, int $productId): ?BuyerVoiceQuestions
+    {
+        return BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->first();
     }
 
     /**
@@ -100,34 +196,6 @@ final class BuyerVoiceTexts
         }
 
         return $origins;
-    }
-
-    /** Only what buyers may see without a person: repeated and not about health or safety. */
-    private static function summary(BuyerVoiceInsight $insight, string $locale): string
-    {
-        // Headings in another language would spoil the page, so a language without them gets no text.
-        if (! $insight->isFitForBuyers() || ! Lang::hasForLocale('buyer_texts.note', $locale)) {
-            return '';
-        }
-        $html = '';
-        foreach (['likes' => true, 'complaints' => false] as $heading => $isLike) {
-            $themes = array_filter($insight->repeatedThemes(), static fn (array $theme): bool => $theme['is_like'] === $isLike && filled($theme['texts'][$locale] ?? null));
-            if ($themes !== []) {
-                $html .= '<h3>'.e(__('buyer_texts.'.$heading, [], $locale)).'</h3><ul>'
-                    .implode('', array_map(static fn (array $theme): string => '<li><p>'.e($theme['texts'][$locale]).'</p></li>', $themes)).'</ul>';
-            }
-        }
-
-        return $html === '' ? '' : $html.'<p><em>'.e(__('buyer_texts.note', ['count' => $insight->reviews], $locale)).'</em></p>';
-    }
-
-    /** An answer about safety is written into the field by a person. */
-    private static function faq(BuyerVoiceQuestions $questions, string $locale): string
-    {
-        $items = array_filter($questions->answered(), static fn (array $item): bool => ! $item['is_safety']
-            && filled($item['question'][$locale] ?? null) && filled($item['answer'][$locale] ?? null));
-
-        return implode('', array_map(static fn (array $item): string => '<h3>'.e($item['question'][$locale]).'</h3><p>'.e($item['answer'][$locale]).'</p>', $items));
     }
 
     /** An editor without words still sends its empty paragraph. */

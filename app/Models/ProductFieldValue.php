@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Services\Ai\BuyerVoice\BuyerVoiceFactObserver;
 use App\Support\Workspace\BelongsToWorkspace;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+#[ObservedBy(BuyerVoiceFactObserver::class)]
 class ProductFieldValue extends Model
 {
     use BelongsToWorkspace;

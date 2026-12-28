@@ -1,0 +1,179 @@
+<?php
+
+namespace App\Services\Ai\BuyerVoice;
+
+use App\Enums\BuyerVoiceStatus;
+use App\Models\BuyerVoiceDecision;
+use App\Models\BuyerVoiceQuestions;
+use App\Models\User;
+use App\Models\Workspace;
+use Closure;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * What people decide about statements and questions. One decision about a topic holds for every product now and later; a
+ * decision about one statement holds for its model, about one question for its product.
+ */
+final class BuyerVoiceDecisions
+{
+    /** The subject of a decision in words. */
+    public static function topicLabel(string $subject): string
+    {
+        [$kind, $name] = explode(':', $subject, 2) + [1 => ''];
+
+        return $kind === 'topic' ? __('buyer_voice.topic.'.$name) : __('buyer_voice.topic.word', ['word' => $name]);
+    }
+
+    /** Never show anything about this topic, or ask again. */
+    public function hideTopic(Workspace $workspace, string $process, string $subject, bool $isHidden, User $actor): void
+    {
+        $isHidden
+            ? $this->save($workspace, $process, '', $subject, ['is_shown' => false], $actor)
+            : BuyerVoiceDecision::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('process', $process)->where('model_key', '')->where('subject', $subject)->delete();
+        $this->makeStale($workspace);
+    }
+
+    /**
+     * @param  array<string, mixed>  $statement  of a `ReviewSummary`
+     * @param  array{texts: array<string, string>, short: array<string, string>}|null  $texts  words of the person, null keeps those saved before
+     */
+    public function decideStatement(Workspace $workspace, string $modelKey, array $statement, bool $isShown, User $actor, ?array $texts = null): void
+    {
+        $this->save($workspace, ReviewSettings::PROCESS, $modelKey, $statement['key'], [
+            'is_shown' => $isShown,
+            'quotes' => $statement['quotes'],
+            ...($texts === null ? [] : ['texts' => $texts]),
+        ], $actor);
+        $this->makeStale($workspace, $modelKey);
+    }
+
+    /** Back to the rules of the shop. */
+    public function forgetStatement(Workspace $workspace, string $modelKey, string $key): void
+    {
+        BuyerVoiceDecision::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('process', ReviewSettings::PROCESS)
+            ->where('model_key', $modelKey)->where('subject', $key)->delete();
+        $this->makeStale($workspace, $modelKey);
+    }
+
+    /** The person has seen the new analysis: decisions about statements that are gone are not needed any more. */
+    public function forgetLost(ReviewSummary $summary): void
+    {
+        foreach ($summary->lost as $decision) {
+            $decision->delete();
+        }
+    }
+
+    /**
+     * Changes one question of one product.
+     *
+     * @param  array{is_hidden?: bool, is_shown?: bool, question?: array<string, string>, answer?: array<string, string>}  $change
+     */
+    public function changeQuestion(BuyerVoiceQuestions $work, string $key, array $change): void
+    {
+        $this->change($work, static function (array $edits) use ($key, $change): array {
+            foreach ($edits['own'] ?? [] as $place => $own) {
+                if ($own['key'] === $key) {
+                    if ($change['is_hidden'] ?? false) {
+                        unset($edits['own'][$place]);
+                        $edits['own'] = array_values($edits['own']);
+                    } else {
+                        $edits['own'][$place] = [...$own, ...array_intersect_key($change, ['question' => true, 'answer' => true])];
+                    }
+
+                    return $edits;
+                }
+            }
+            $edits['items'][$key] = [...$edits['items'][$key] ?? [], ...$change];
+
+            return $edits;
+        });
+    }
+
+    /**
+     * @param  array<string, string>  $question
+     * @param  array<string, string>  $answer  empty: the next analysis looks for a characteristic that answers it
+     */
+    public function addQuestion(Workspace $workspace, int $productId, array $question, array $answer): void
+    {
+        $work = BuyerVoiceQuestions::withoutWorkspaceScope()->createOrFirst(['workspace_id' => $workspace->id, 'product_id' => $productId]);
+        $this->change($work, static function (array $edits) use ($question, $answer): array {
+            $edits['own'][] = ['key' => 'own:'.Str::lower(Str::random(12)), 'question' => $question, 'answer' => $answer, 'is_asked' => false];
+
+            return $edits;
+        });
+    }
+
+    /** @param list<string> $keys  all questions in the wanted order */
+    public function orderQuestions(BuyerVoiceQuestions $work, array $keys): void
+    {
+        $this->change($work, static fn (array $edits): array => [...$edits, 'order' => $keys]);
+    }
+
+    /**
+     * What a person has found in one prepared result.
+     *
+     * @param  list<string>  $errors  keys of wrong statements or answers
+     * @param  list<string>  $safety  keys of those about safety that nobody has marked
+     */
+    public function check(ReviewSummary|ProductQuestions $result, array $errors, array $safety): void
+    {
+        $keys = self::prepared($result);
+        $this->saveCheck($result, ['total' => count($keys), 'errors' => array_values(array_intersect($keys, $errors)), 'safety' => array_values(array_intersect($keys, $safety))]);
+    }
+
+    /** A mistake found later, in the card: it counts at once, so the automation can stop. */
+    public function reportError(ReviewSummary|ProductQuestions $result, string $key): void
+    {
+        $known = ($result instanceof ReviewSummary ? $result->insight : $result->work)->checked;
+        $keys = self::prepared($result);
+        $this->saveCheck($result, [
+            'total' => max($known['total'] ?? 0, count($keys)),
+            'errors' => array_values(array_unique([...$known['errors'] ?? [], $key])),
+            'safety' => $known['safety'] ?? [],
+        ]);
+    }
+
+    /** @return list<string> what the platform has written itself and wants to show or to ask about */
+    public static function prepared(ReviewSummary|ProductQuestions $result): array
+    {
+        $items = array_filter(
+            [...$result->having(BuyerVoiceStatus::Shown), ...$result->having(BuyerVoiceStatus::Asks)],
+            static fn (array $item): bool => ! $item['is_edited'],
+        );
+
+        return array_values(array_column($items, 'key'));
+    }
+
+    /** Texts of these products are looked through again in a few minutes. */
+    public function makeStale(Workspace $workspace, ?string $modelKey = null): void
+    {
+        BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->when($modelKey !== null, static fn ($query) => $query->where('model_key', $modelKey))->update(['is_stale' => true]);
+    }
+
+    /** @param array{total: int, errors: list<string>, safety: list<string>} $check */
+    private function saveCheck(ReviewSummary|ProductQuestions $result, array $check): void
+    {
+        ($result instanceof ReviewSummary ? $result->insight : $result->work)->update(['checked' => $check]);
+    }
+
+    /** @param array<string, mixed> $values */
+    private function save(Workspace $workspace, string $process, string $modelKey, string $subject, array $values, User $actor): void
+    {
+        BuyerVoiceDecision::withoutWorkspaceScope()->updateOrCreate(
+            ['workspace_id' => $workspace->id, 'process' => $process, 'model_key' => $modelKey, 'subject' => mb_substr($subject, 0, 120)],
+            [...$values, 'decided_by_user_id' => $actor->id],
+        );
+    }
+
+    /** @param Closure(array<string, mixed>): array<string, mixed> $change */
+    private function change(BuyerVoiceQuestions $work, Closure $change): void
+    {
+        DB::transaction(static function () use ($work, $change): void {
+            $row = BuyerVoiceQuestions::withoutWorkspaceScope()->whereKey($work->getKey())->lockForUpdate()->firstOrFail();
+            $row->update(['edits' => $change($row->edits ?? []), 'is_stale' => true]);
+            $work->refresh();
+        });
+    }
+}

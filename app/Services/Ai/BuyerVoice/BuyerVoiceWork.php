@@ -47,11 +47,14 @@ final class BuyerVoiceWork
      * Takes products into work. Those already in work are left out.
      *
      * @param  list<int>  $productIds
-     * @param  User|null  $actor  a person whose request also fills the texts for buyers in the card; without one they stay as they are
+     * @param  User|null  $actor  who has asked: the texts are written in the name of this person, without one they stay as they are
      * @return int how many were taken
      */
     public function start(Workspace $workspace, array $productIds, ?User $actor = null): int
     {
+        if (! ReviewSettings::inForce($workspace)->outside) {
+            return 0;
+        }
         $taken = [];
         foreach (Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productIds)->limit(self::MAX_PRODUCTS)->pluck('id') as $id) {
             $row = BuyerVoiceQuestions::withoutWorkspaceScope()->createOrFirst(['workspace_id' => $workspace->id, 'product_id' => $id], ['is_waiting' => true, 'started_by' => $actor?->id]);
@@ -78,6 +81,12 @@ final class BuyerVoiceWork
      */
     public function advance(Workspace $workspace, array $productIds): array
     {
+        if (! ReviewSettings::inForce($workspace)->outside) {
+            // Switched off while the products were waiting: nothing more is paid for.
+            array_walk($productIds, fn (int $id) => $this->finish($workspace, $id));
+
+            return ['waiting' => [], 'has_more' => false];
+        }
         ['models' => $models, 'products' => $keys] = $this->collector->models($workspace, count($productIds), $productIds);
         foreach (array_diff($productIds, array_keys($keys)) as $unknown) {
             $this->finish($workspace, $unknown);
@@ -134,10 +143,8 @@ final class BuyerVoiceWork
                 }
                 $questions = $this->row($workspace, $id);
                 $this->analyst->answer($workspace, $products[(string) $id], $insight, $questions);
-                if ($questions->starter !== null) {
-                    $this->texts->fill($workspace, $id, $insight, $questions, $questions->starter);
-                }
                 $this->finish($workspace, $id, $key);
+                $this->texts->fill($workspace, $id);
             } catch (AiCallFailed $failure) {
                 $this->finish($workspace, $id, $key, $failure->reason);
             }
@@ -160,7 +167,7 @@ final class BuyerVoiceWork
 
     private function finish(Workspace $workspace, int $productId, ?string $modelKey = null, ?AiFailure $failure = null): void
     {
-        $this->row($workspace, $productId)->update(['is_waiting' => false, 'model_key' => $modelKey, 'failure' => $failure]);
+        $this->row($workspace, $productId)->update(['is_waiting' => false, 'failure' => $failure] + ($modelKey === null ? [] : ['model_key' => $modelKey]));
     }
 
     private function row(Workspace $workspace, int $productId): BuyerVoiceQuestions

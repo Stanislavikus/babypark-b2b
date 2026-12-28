@@ -1,0 +1,429 @@
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\BuyerVoiceDoubt;
+use App\Enums\BuyerVoiceMode;
+use App\Enums\BuyerVoiceStatus;
+use App\Enums\BuyerVoiceTopic;
+use App\Enums\FieldObjectType;
+use App\Enums\LocalizedProductField;
+use App\Filament\Pages\Ai\ManageQuestions;
+use App\Filament\Pages\Ai\ManageReviews;
+use App\Filament\Resources\ProductResource\Pages\EditProduct;
+use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Livewire\BuyerVoice\BuyerFaqPanel;
+use App\Livewire\BuyerVoice\BuyerSummaryPanel;
+use App\Models\AiProcessVersion;
+use App\Models\Brand;
+use App\Models\BuyerVoiceDecision;
+use App\Models\BuyerVoiceInsight;
+use App\Models\BuyerVoiceQuestions;
+use App\Models\FieldBinding;
+use App\Models\Product;
+use App\Models\User;
+use App\Services\Ai\BuyerVoice\BuyerVoiceAnalyst;
+use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
+use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
+use App\Services\Ai\BuyerVoice\BuyerVoiceTrial;
+use App\Services\Ai\BuyerVoice\QuestionSettings;
+use App\Services\Ai\BuyerVoice\ReviewSettings;
+use App\Services\Ai\BuyerVoice\ReviewSummary;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Fields\CreateFieldData;
+use App\Services\Fields\FieldDefinitionMutationService;
+use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Support\Fields\FieldAssignmentLevel;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\FieldDefinitionSeeder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\Lang;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+
+/** Rules, decisions and the automation on collected data of a shop of tools. No request leaves the platform here. */
+final class BuyerVoiceScreensTest extends AiTestCase
+{
+    private User $seller;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->workspace->update(['content_primary_locale' => 'uk', 'content_locales' => ['uk', 'en']]);
+        $this->seller = $this->staff([WorkspacePermissions::MANAGE_PRODUCTS, WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS]);
+        app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
+            AttributeScope::WorkspaceCustom, 'c_weight', ['uk' => 'Вага, кг', 'en' => 'Weight, kg'], AttributeDataType::Decimal, FieldAssignmentLevel::Product, 'characteristics', null, true,
+        ));
+    }
+
+    #[Test]
+    public function the_shop_decides_what_is_enough_and_never_less_than_the_platform(): void
+    {
+        $this->collected([self::theme('Потужний', 5), self::theme('Легкий', 3), self::theme('Гучний', 3, isLike: false), self::theme('Гарний', 2)]);
+
+        $this->assertSame(['Потужний', 'Легкий', 'Гучний'], $this->shown([]));
+        $this->assertSame(['Потужний'], $this->shown(['min_repeats' => 4]));
+        $this->assertSame(['Потужний', 'Легкий', 'Гучний'], $this->shown(['min_repeats' => 1]), 'One voice is not an opinion of buyers.');
+        $this->assertSame(['Потужний', 'Гучний'], $this->shown(['skip_words' => ['легка']]), 'A word is found in any form.');
+        $this->assertSame('few_reviews', $this->summary(['min_reviews' => 30])->obstacle());
+        $this->assertSame('one_shop', $this->summary(['min_shops' => 9])->obstacle());
+        $this->assertSame('outside_off', $this->summary(['outside' => false])->obstacle());
+        $this->assertSame('only_praise', $this->summary(['min_repeats' => 4])->obstacle(), 'A named fault is not hidden behind praise.');
+    }
+
+    #[Test]
+    public function the_look_of_the_summary_follows_the_settings(): void
+    {
+        $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+
+        $html = $this->summary([])->html('uk');
+        $this->assertStringStartsWith('<p>Покупці найчастіше відзначають потужний. Серед недоліків згадують гучний.</p><h3>', $html);
+        $this->assertStringContainsString('Потужний (згадок: 5)', $html);
+        $this->assertStringContainsString('ШІ', $html);
+        $turned = $this->summary(['blocks' => ['list', 'short'], 'show_counts' => false])->html('uk');
+        $this->assertStringStartsWith('<h3>', $turned);
+        $this->assertStringNotContainsString('згадок', $turned);
+        $this->assertStringNotContainsString('<h3>', $this->summary(['blocks' => ['short']])->html('uk'));
+    }
+
+    #[Test]
+    public function a_danger_waits_for_a_person_whatever_the_settings_and_one_decision_is_enough_for_its_topic(): void
+    {
+        $this->collected([self::theme('Потужний', 5), self::theme('Іскрить', 3, isLike: false, topic: BuyerVoiceTopic::Electricity)]);
+        $this->collected([self::theme('Міцний', 4), self::theme('Бʼє струмом', 6, isLike: false, topic: BuyerVoiceTopic::Electricity)], 'DTW 190');
+        foreach ([[], ['min_repeats' => 50], ['skip_words' => ['іскрить']]] as $settings) {
+            $this->assertCount(1, $this->summary($settings)->having(BuyerVoiceStatus::Asks), 'Neither a higher number nor a word hides a danger.');
+        }
+
+        Livewire::actingAs($this->seller)->withQueryParams(['tab' => 'test'])->test(ManageReviews::class)
+            ->assertSee(__('buyer_voice.topic.electricity'))
+            ->call('hideTopic', 'topic:electricity', true)
+            ->assertNotified(__('buyer_voice.trial.notifications.decided'));
+
+        $this->assertSame(1, BuyerVoiceDecision::withoutWorkspaceScope()->count());
+        foreach (['makita|dhp 486', 'makita|dtw 190'] as $model) {
+            $this->assertCount(1, $this->summary([], $model)->having(BuyerVoiceStatus::Hidden));
+            $this->assertSame('only_praise', $this->summary([], $model)->obstacle());
+        }
+        Livewire::actingAs($this->seller)->withQueryParams(['tab' => 'test'])->test(ManageReviews::class)->call('hideTopic', 'topic:child', true)->assertStatus(404);
+        $other = $this->otherWorkspace();
+        $this->assertSame([], app(BuyerVoiceReader::class)->decisions($other)->all());
+        $this->assertSame([], app(BuyerVoiceReader::class)->summaries($other, ReviewSettings::from([])));
+    }
+
+    #[Test]
+    public function a_decision_survives_a_new_analysis_and_is_never_lost_in_silence(): void
+    {
+        $product = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $key = $this->summary([])->having(BuyerVoiceStatus::Shown)[1]['key'];
+        $panel = Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $product->id])
+            ->call('edit', $key)->set('text', 'Трохи шумить')->set('short', 'шум')->call('save')->assertHasNoErrors();
+        $this->assertSame(['Потужний', 'Трохи шумить'], $this->shown([]));
+        $this->assertSame([], $product->fresh()->buyer_summary_translations, 'Nobody has accepted the text yet.');
+        $panel->call('accept');
+        $this->assertStringContainsString('Трохи шумить', $product->fresh()->buyer_summary_translations['uk']);
+
+        // Other words, the same reviews.
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $insight->update(['themes' => [self::theme('Потужний', 5), ['texts' => ['uk' => 'Шумний', 'en' => 'Noisy']] + self::theme('Гучний', 4, isLike: false)]]);
+        $this->assertSame(['Потужний', 'Трохи шумить'], $this->shown([]));
+
+        $insight->update(['themes' => [self::theme('Потужний', 5), self::theme('Важкий', 4, isLike: false)]]);
+        $this->assertTrue($this->summary([])->needsPerson());
+        $text = $product->fresh()->buyer_summary_translations;
+        app(BuyerVoiceTexts::class)->fill($this->workspace, $product->id);
+        $this->assertSame($text, $product->fresh()->buyer_summary_translations, 'The text a person has corrected stays until the person looks.');
+        Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $product->id])
+            ->assertSee(__('buyer_voice.panel.lost'))->assertSee('Трохи шумить')
+            ->call('forgetLost')->assertDontSee(__('buyer_voice.panel.lost'));
+        $this->assertFalse($this->summary([])->needsPerson());
+    }
+
+    #[Test]
+    public function an_answer_follows_its_characteristic_without_ai(): void
+    {
+        $product = $this->collected([], items: [self::item('Скільки важить дриль?', ['c_weight'], ['uk' => 'Дриль важить {c_weight} кг.', 'en' => 'The drill weighs {c_weight} kg.'])]);
+        $this->fill($product, 'c_weight', '1.5');
+        $this->assertSame(['uk' => 'Дриль важить 1,5 кг.', 'en' => 'The drill weighs 1.5 kg.'], $this->answers($product));
+        app(BuyerVoiceTexts::class)->accept($this->workspace, $product->id, LocalizedProductField::Faq, $this->seller);
+        $this->artisan('buyer-voice:refresh')->assertSuccessful();
+
+        $this->fill($product, 'c_weight', '2.1');
+        $this->assertTrue(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->is_stale);
+        $this->artisan('buyer-voice:refresh')->assertSuccessful();
+        $this->assertSame('<h3>Скільки важить дриль?</h3><p>Дриль важить 2,1 кг.</p>', $product->fresh()->faq_translations['uk']);
+        $this->assertFalse(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->is_stale);
+
+        $this->fill($product, 'c_weight', null);
+        $this->artisan('buyer-voice:refresh')->assertSuccessful();
+        $this->assertSame([], $product->fresh()->faq_translations, 'Without the characteristic there is no answer.');
+        $this->assertSame('Вага, кг: 2,1.', $this->answers($product, ['full_sentence' => false], '2.1')['uk']);
+    }
+
+    #[Test]
+    public function the_staff_adds_corrects_orders_and_hides_questions(): void
+    {
+        $product = $this->collected([], items: [self::item('Скільки важить?', ['c_weight']), self::item('Чи не гріється корпус?', ['material'], topic: BuyerVoiceTopic::Heat), self::item('Яка ціна?', [])]);
+        $this->fill($product, 'c_weight', '1.5');
+        $this->fill($product, 'material', 'Сталь');
+
+        $panel = Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $product->id])
+            ->assertSee(__('buyer_voice.topic.heat'))
+            ->call('edit', BuyerFaqPanel::ADDED)->set('question', 'Чи є кейс?')->set('answer', 'Так, у комплекті.')->call('save')->assertHasNoErrors()
+            ->call('accept');
+        $this->assertSame('<h3>Скільки важить?</h3><p>Вага, кг: 1,5.</p><h3>Чи є кейс?</h3><p>Так, у комплекті.</p>', $product->fresh()->faq_translations['uk'], 'Heat waits for a person, a price is not a question about the product.');
+
+        $own = BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->edits['own'][0]['key'];
+        $panel->call('move', $own, -1);
+        $this->assertStringStartsWith('<h3>Чи є кейс?</h3>', $product->fresh()->faq_translations['uk']);
+        $panel->call('decide', 'fields:material', true);
+        $this->assertStringContainsString('Матеріал: Сталь.', $product->fresh()->faq_translations['uk']);
+        $panel->call('decide', $own, false);
+        $this->assertStringNotContainsString('кейс', $product->fresh()->faq_translations['uk']);
+        $panel->call('edit', 'fields:c_weight')->set('answer', 'Півтора кілограма.')->call('save');
+        $this->fill($product, 'c_weight', '3');
+        $this->artisan('buyer-voice:refresh');
+        $this->assertStringContainsString('Півтора кілограма.', $product->fresh()->faq_translations['uk'], 'An answer corrected by a person stays.');
+    }
+
+    #[Test]
+    public function only_a_person_who_may_change_products_of_the_shop_opens_a_panel(): void
+    {
+        $product = $this->collected([self::theme('Потужний', 5)]);
+        Livewire::actingAs($this->manager)->test(BuyerSummaryPanel::class, ['productId' => $product->id])->assertForbidden();
+        Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $product->id])->call('hideTopic', 'topic:heat')->assertNotFound();
+        $foreign = Product::withoutWorkspaceScope()->create(['workspace_id' => $this->otherWorkspace()->id, 'sku' => 'F-1', 'name' => 'Foreign']);
+        $this->expectException(ModelNotFoundException::class);
+        Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $foreign->id]);
+    }
+
+    #[Test]
+    public function the_automation_starts_only_inside_the_limits_and_stops_by_itself(): void
+    {
+        $products = [];
+        for ($number = 1; $number <= 10; $number++) {
+            $products[] = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)], 'M '.$number);
+        }
+        $page = fn () => Livewire::actingAs($this->seller)->withQueryParams(['tab' => 'test'])->test(ManageReviews::class);
+        $page()->assertActionDisabled('startAutomation');
+        // A forged form cannot switch it on either.
+        $page()->set('data.mode', 'auto')->callAction('saveDraft');
+        $this->assertNotSame('auto', ProcessVersions::of(ReviewSettings::class)->settings($this->workspace)['mode']);
+        AiProcessVersion::query()->delete();
+
+        for ($number = 1; $number <= 10; $number++) {
+            $page()->callAction('checkNext')->assertHasNoActionErrors();
+        }
+        $page()->assertActionHidden('checkNext')->assertActionEnabled('startAutomation')->callAction('startAutomation');
+        $this->assertSame(BuyerVoiceMode::Auto, ReviewSettings::inForce($this->workspace)->mode);
+        $this->assertTrue(BuyerVoiceTrial::isAutomatic($this->workspace, ReviewSettings::PROCESS));
+        $this->assertFalse(BuyerVoiceTrial::isAutomatic($this->workspace, QuestionSettings::PROCESS), 'The two processes are switched on apart.');
+
+        BuyerVoiceQuestions::withoutWorkspaceScope()->update(['started_by' => $this->seller->id]);
+        $this->artisan('buyer-voice:refresh')->assertSuccessful();
+        $this->assertStringContainsString('Потужний', $products[3]->fresh()->buyer_summary_translations['uk']);
+
+        // One mistake in twenty statements is five percent.
+        $key = $this->summary([], 'makita|m 1')->having(BuyerVoiceStatus::Shown)[0]['key'];
+        Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $products[0]->id])->call('reportError', $key);
+        $this->assertFalse(BuyerVoiceTrial::isAutomatic($this->workspace, ReviewSettings::PROCESS));
+        $page()->assertSee(__('buyer_voice.trial.state.stopped'));
+        $this->assertStringContainsString('Потужний', $products[3]->fresh()->buyer_summary_translations['uk'], 'Texts that are in cards stay.');
+    }
+
+    #[Test]
+    public function a_missed_danger_is_enough_to_refuse_the_automation(): void
+    {
+        for ($number = 1; $number <= 10; $number++) {
+            $this->collected([self::theme('Потужний', 5)], 'M '.$number);
+        }
+        BuyerVoiceInsight::withoutWorkspaceScope()->get()->each->update(['checked' => ['total' => 100, 'errors' => [], 'safety' => []]]);
+        BuyerVoiceInsight::withoutWorkspaceScope()->first()->update(['checked' => ['total' => 100, 'errors' => [], 'safety' => ['x']]]);
+
+        Livewire::actingAs($this->seller)->withQueryParams(['tab' => 'test'])->test(ManageReviews::class)->assertActionDisabled('startAutomation');
+    }
+
+    #[Test]
+    public function the_settings_screen_shows_what_a_change_takes_away_before_it_is_published(): void
+    {
+        $this->collected([self::theme('Потужний', 5), self::theme('Легкий', 3), self::theme('Гучний', 5, isLike: false)]);
+        $page = Livewire::actingAs($this->seller)->test(ManageReviews::class)->assertSee('Легкий')->set('data.min_repeats', 4);
+
+        $page->assertSee(__('ai.reviews.why.few', ['count' => 3, 'least' => 4]))->set('tab', 'test')->assertSee(__('ai.reviews.compare.title'));
+        $this->assertSame(['Потужний', 'Легкий', 'Гучний'], array_column(array_column(app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486')->having(BuyerVoiceStatus::Shown), 'texts'), 'uk'), 'A draft changes nothing in force.');
+        $page->set('data.min_repeats', 2)->callAction('saveDraft')->assertHasFormErrors(['min_repeats']);
+    }
+
+    #[Test]
+    #[DataProvider('pages')]
+    public function every_tab_opens_with_and_without_collected_data(string $page): void
+    {
+        foreach ([false, true] as $hasData) {
+            if ($hasData) {
+                $this->collected([self::theme('Потужний', 5), self::theme('Іскрить', 3, isLike: false, topic: BuyerVoiceTopic::Electricity)], items: [self::item('Скільки важить?', ['c_weight']), self::item('Який момент?', [], missing: 'Момент')]);
+            }
+            foreach (['settings', 'test', 'versions'] as $tab) {
+                foreach (['workspace', 'platform'] as $level) {
+                    Livewire::actingAs($this->owner)->withQueryParams(['tab' => $tab, 'level' => $level])->test($page)
+                        ->assertSuccessful()->assertDontSee('buyer_voice.')->assertDontSee('ai.reviews.')->assertDontSee('ai.questions.');
+                }
+            }
+        }
+    }
+
+    /** @return array<string, array{class-string}> */
+    public static function pages(): array
+    {
+        return ['reviews' => [ManageReviews::class], 'questions' => [ManageQuestions::class]];
+    }
+
+    #[Test]
+    public function one_missing_characteristic_is_filled_for_all_products_at_once(): void
+    {
+        $products = array_map(fn (int $number): Product => $this->collected([], 'M '.$number, [self::item('Скільки важить?', ['c_weight'], ['uk' => 'Важить {c_weight} кг.', 'en' => 'It weighs {c_weight} kg.'])]), [1, 2, 3]);
+        app(BuyerVoiceTexts::class)->accept($this->workspace, $products[0]->id, LocalizedProductField::Faq, $this->seller);
+
+        Livewire::actingAs($this->seller)->withQueryParams(['tab' => 'test'])->test(ManageQuestions::class)
+            ->assertSee(__('ai.questions.fill.title'))->assertSee('Вага, кг')
+            ->callAction('fillFact', ['values' => [$products[0]->id => '1.5', $products[1]->id => '2']], ['code' => 'c_weight'])
+            ->assertHasNoActionErrors()
+            ->assertNotified(__('ai.questions.fill.saved', ['count' => 2]));
+        $this->assertSame('Важить 1,5 кг.', $this->answers($products[0])['uk']);
+
+        Livewire::actingAs($this->seller)->test(BuyerFaqPanel::class, ['productId' => $products[2]->id])
+            ->set('values.c_weight', 'багато')->call('fillFact', 'c_weight')->assertHasErrors('values.c_weight')
+            ->set('values.c_weight', '3,5')->call('fillFact', 'c_weight')->assertHasNoErrors();
+        $this->assertSame('Важить 3,5 кг.', $this->answers($products[2])['uk']);
+    }
+
+    #[Test]
+    public function the_window_before_the_start_names_the_price_and_sends_nothing(): void
+    {
+        Queue::fake();
+        $this->budget('10');
+        $this->aiModel();
+        $product = $this->collected([self::theme('Потужний', 5)]);
+        $new = $this->product('DTW 190');
+        Livewire::actingAs($this->seller)->test(ListProducts::class)
+            ->mountTableBulkAction('buyer_voice', [$product, $new])
+            ->assertMountedActionModalSee([__('buyer_voice.launch.models'), __('buyer_voice.launch.cost_hint')]);
+        Queue::assertNothingPushed();
+
+        Livewire::actingAs($this->seller)->test(EditProduct::class, ['record' => $product->id])
+            ->mountAction([['name' => 'buyer_summary_panel', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]])
+            ->assertMountedActionModalSee('Потужний');
+    }
+
+    #[Test]
+    public function every_text_of_these_screens_is_translated(): void
+    {
+        $keys = [];
+        foreach ([...glob(app_path('Filament/Pages/Ai/*.php')), ...glob(app_path('Livewire/BuyerVoice/*.php')), ...glob(app_path('Services/Ai/BuyerVoice/*.php')), app_path('Filament/Resources/ProductResource/Support/BuyerVoiceActions.php'),
+            ...glob(resource_path('views/filament/pages/ai/{*,*/*}.php'), GLOB_BRACE), ...glob(resource_path('views/livewire/buyer-voice/*.php')), ...glob(resource_path('views/filament/products/buyer-voice*.php'))] as $file) {
+            preg_match_all("/__\\('((?:ai\\.(?:reviews|questions)|buyer_voice)\\.[a-z_.]+[a-z_])'/", (string) file_get_contents($file), $found);
+            $keys = [...$keys, ...$found[1]];
+        }
+        foreach (['ai.reviews' => [ReviewSettings::GROUPS, ['own_reviews', 'faults_beside', 'signature', 'keeps_person']], 'ai.questions' => [QuestionSettings::GROUPS, ['from_staff', 'from_chat', 'no_impressions', 'only_facts', 'follows_facts', 'keeps_person']]] as $texts => [$groups, $fixed]) {
+            foreach ([...array_merge(...array_values($groups)), ...$fixed] as $field) {
+                $keys = [...$keys, $texts.'.fields.'.$field, $texts.'.hints.'.$field];
+            }
+            $keys = [...$keys, ...array_map(static fn (string $group): string => $texts.'.groups.'.$group, array_keys($groups))];
+        }
+        foreach ([[BuyerVoiceStatus::class, 'status'], [BuyerVoiceMode::class, 'mode'], [BuyerVoiceTopic::class, 'topic']] as [$enum, $group]) {
+            $keys = [...$keys, ...array_map(static fn (\BackedEnum $case): string => "buyer_voice.{$group}.{$case->value}", $enum::cases())];
+        }
+        foreach (['outside_off', 'outdated', 'few_reviews', 'one_shop', 'no_repeats', 'asks', 'only_praise', ...array_column(BuyerVoiceDoubt::cases(), 'value')] as $obstacle) {
+            $keys[] = 'buyer_voice.obstacle.'.$obstacle;
+        }
+        foreach (['same', 'new', 'other', 'person', 'none'] as $state) {
+            $keys = [...$keys, 'buyer_voice.card.'.$state, 'buyer_voice.panel.state.'.$state];
+        }
+        foreach (['uk', 'ru', 'en'] as $locale) {
+            foreach (array_unique($keys) as $key) {
+                $this->assertTrue(Lang::hasForLocale($key, $locale), "{$locale}: {$key}");
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function summary(array $settings, string $model = 'makita|dhp 486'): ReviewSummary
+    {
+        return app(BuyerVoiceReader::class)->summary($this->workspace, $model, ReviewSettings::from($settings));
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     * @return list<string>
+     */
+    private function shown(array $settings): array
+    {
+        return array_column(array_column($this->summary($settings)->having(BuyerVoiceStatus::Shown), 'texts'), 'uk');
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     * @return array<string, string>
+     */
+    private function answers(Product $product, array $settings = [], ?string $weight = null): array
+    {
+        if ($weight !== null) {
+            $this->fill($product, 'c_weight', $weight);
+        }
+
+        return app(BuyerVoiceReader::class)->question($this->workspace, $product->id, QuestionSettings::from($settings))->having(BuyerVoiceStatus::Shown)[0]['answer'];
+    }
+
+    private function product(string $model): Product
+    {
+        $brand = Brand::query()->firstOrCreate(['workspace_id' => $this->workspace->id, 'name' => 'Makita']);
+
+        return Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => 'T-'.$model, 'name' => 'Дриль Makita '.$model]);
+    }
+
+    /**
+     * A product with an analysis, as the analyst leaves it.
+     *
+     * @param  list<array<string, mixed>>  $themes
+     * @param  list<array<string, mixed>>  $items
+     */
+    private function collected(array $themes, string $model = 'DHP 486', array $items = []): Product
+    {
+        $product = $this->product($model);
+        $key = 'makita|'.mb_strtolower($model);
+        BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'model_key' => $key, 'version' => BuyerVoiceAnalyst::VERSION, 'themes' => $themes, 'reviews' => 20, 'shops' => 4]);
+        BuyerVoiceQuestions::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'model_key' => $key, 'items' => $items]);
+
+        return $product;
+    }
+
+    /** @return array<string, mixed> */
+    private static function theme(string $text, int $count, bool $isLike = true, ?BuyerVoiceTopic $topic = null): array
+    {
+        return [
+            'is_like' => $isLike, 'texts' => ['uk' => $text, 'en' => 'en '.$text], 'short' => ['uk' => mb_strtolower($text), 'en' => 'en '.$text], 'question' => '',
+            'is_safety' => $topic !== null, 'topic' => $topic?->value, 'reviews' => range(0, $count - 1),
+            'quotes' => array_map(static fn (int $number): string => $text.' '.$number, range(1, $count)),
+        ];
+    }
+
+    /**
+     * @param  list<string>  $codes
+     * @param  array<string, string>  $sentence
+     * @return array<string, mixed>
+     */
+    private static function item(string $question, array $codes, array $sentence = [], string $missing = '', ?BuyerVoiceTopic $topic = null): array
+    {
+        return ['question' => ['uk' => $question, 'en' => 'en '.$question], 'codes' => $codes, 'sentence' => $sentence, 'negative' => [], 'is_measure' => false, 'missing' => $missing, 'is_safety' => $topic !== null, 'topic' => $topic?->value];
+    }
+
+    private function fill(Product $product, string $code, mixed $value): void
+    {
+        $binding = FieldBinding::query()->where('object_type', FieldObjectType::Product)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+        $value === null ? app(GovernedDynamicFieldValueWriter::class)->clear($this->workspace->id, FieldObjectType::Product, $product->id, $binding->id) : app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::Product, $product->id, $binding->id, $value);
+    }
+}
