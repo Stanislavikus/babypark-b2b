@@ -61,7 +61,7 @@ return [
     'next' => 'Next brand',
     'close_review' => 'Close review',
     'products' => 'Products: :count',
-    'whole_card' => 'Open card',
+    'whole_card' => 'Open full card',
     'agreed' => 'Models agree',
     'disagreed' => 'Models named different sites',
     'sites_differ' => 'Different sites by category',

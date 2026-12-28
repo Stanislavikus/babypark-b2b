@@ -2,6 +2,8 @@
 @use('App\Filament\Resources\BrandResource\Support\BrandLookupUi')
 <div @class(['bp-brand-review', 'is-empty' => $brand === null, 'is-opened' => $isOpened]) x-on:keydown.escape.window="if ($el.classList.contains('is-opened') && ! document.querySelector('.fi-modal-open')) $wire.close()">
     @if ($brand !== null)
+        {{-- Marks the row whose brand is open here. --}}
+        <style>.bp-brand-row[wire\:key$="{{ $brand->id }}"] > td { background: color-mix(in oklab, var(--primary-500) 10%, transparent); }</style>
         <section aria-label="{{ __('brand_card.review') }}" wire:key="review-{{ $brand->id }}">
             <header class="bp-brand-review-top">
                 <span>{{ __('brand_card.position', ['at' => $position, 'total' => $total]) }}</span>
@@ -14,9 +16,9 @@
                 <div class="bp-brand-review-name">
                     <h2>{{ $brand->name }}</h2>
                     <span>
-                        @if ($brand->products_count > 0)<a href="{{ BrandLookupUi::productsUrl($brand) }}">{{ __('brand_card.products', ['count' => $brand->products_count]) }}</a> · @endif
-                        <a href="{{ BrandResource::getUrl('edit', ['record' => $brand]) }}">{{ __('brand_card.whole_card') }}</a>
+                        @if ($brand->products_count > 0)<a href="{{ BrandLookupUi::productsUrl($brand) }}">{{ __('brand_card.products', ['count' => $brand->products_count]) }}</a>@endif
                     </span>
+                    <x-filament::button tag="a" color="gray" size="sm" icon="heroicon-m-arrow-top-right-on-square" :href="BrandResource::getUrl('edit', ['record' => $brand])" target="_blank">{{ __('brand_card.whole_card') }}</x-filament::button>
                 </div>
 
                 @if ($countryCode !== null)
