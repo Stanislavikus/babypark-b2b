@@ -48,13 +48,11 @@
                     @foreach ($topics as $subject => $topic)
                         <tr class="{{ $row }}" wire:key="topic-{{ md5($subject) }}">
                             <td class="{{ $cell }} font-medium">{{ $topic['label'] }}</td>
-                            <td class="{{ $cell }}">{{ $topic['is_hidden'] ? __('buyer_voice.topics.everywhere') : __($texts.'.topic_count', ['count' => $topic['count']]) }}</td>
+                            <td class="{{ $cell }}">{{ __($texts.'.topic_count', ['count' => $topic['count']]) }}</td>
                             <td class="{{ $cell }}">{{ __($topic['is_hidden'] ? 'buyer_voice.topics.hidden' : 'buyer_voice.topics.waits') }}</td>
                             <td class="{{ $cell }}">
                                 <div class="flex flex-wrap justify-end gap-2">
-                                    <x-filament::button color="gray" size="sm" wire:click="hideTopic({{ \Illuminate\Support\Js::from($subject) }}, {{ $topic['is_hidden'] ? 'false' : 'true' }})">
-                                        {{ __($topic['is_hidden'] ? 'buyer_voice.topics.ask_again' : 'buyer_voice.topics.never') }}
-                                    </x-filament::button>
+                                    {{ ($this->hideTopicAction)(['subject' => $subject]) }}
                                     @unless ($topic['is_hidden'])
                                         <x-filament::button color="gray" size="sm" wire:click="show('asks')">{{ __('buyer_voice.topics.look') }}</x-filament::button>
                                     @endunless

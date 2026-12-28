@@ -90,7 +90,7 @@
                                 </td>
                                 <td class="{{ $cell }}">
                                     <div class="flex flex-wrap gap-1">
-                                        @foreach ($item['questions']->having(BuyerVoiceStatus::Asks) as $question)
+                                        @foreach ([...$item['questions']->having(BuyerVoiceStatus::Asks), ...$item['questions']->having(BuyerVoiceStatus::Outdated)] as $question)
                                             <x-filament::badge color="warning">{{ $this->in($question['question'], $locale) }}</x-filament::badge>
                                         @endforeach
                                     </div>

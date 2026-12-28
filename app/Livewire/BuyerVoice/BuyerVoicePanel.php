@@ -6,7 +6,6 @@ use App\Enums\LocalizedProductField;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTrial;
@@ -16,9 +15,10 @@ use App\Support\Workspace\WorkspacePermissions;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
-/** The common part of the two panels of the card: language, rights and putting the prepared text into the card. */
+/** The common part of the two blocks of the card: language, rights and putting the prepared text into the card. */
 abstract class BuyerVoicePanel extends Component
 {
     #[Locked]
@@ -31,6 +31,10 @@ abstract class BuyerVoicePanel extends Component
 
     /** Key of the one being changed. */
     public string $editing = '';
+
+    /** The work has started or a characteristic has changed elsewhere on the page. */
+    #[On('buyer-voice-changed')]
+    public function look(): void {}
 
     abstract protected static function field(): LocalizedProductField;
 
@@ -66,18 +70,6 @@ abstract class BuyerVoicePanel extends Component
         app(BuyerVoiceTexts::class)->accept(self::workspace(), $this->product()->id, static::field(), $this->user(), replaces: true);
         $this->changed(__('buyer_voice.panel.accepted'));
     }
-
-    /** A decision about a topic holds for every product now and later. */
-    public function hideTopic(string $subject): void
-    {
-        $this->product();
-        abort_unless(in_array($subject, $this->topics(), true), 404);
-        app(BuyerVoiceDecisions::class)->hideTopic(self::workspace(), BuyerVoiceTexts::processOf(static::field()), $subject, true, $this->user());
-        $this->follow(__('buyer_voice.trial.notifications.decided'));
-    }
-
-    /** @return list<string> subjects of decisions this product may ask about */
-    abstract protected function topics(): array;
 
     /** A text that is in the card already follows the decision at once; without one nothing is written. */
     protected function follow(string $message): void

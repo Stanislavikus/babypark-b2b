@@ -14,6 +14,8 @@ use App\Enums\FieldObjectType;
 use App\Enums\LocalizedValueOrigin;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
+use App\Livewire\BuyerVoice\BuyerFaqPanel;
+use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\AiConnection;
 use App\Models\AiUsageEntry;
 use App\Models\Brand;
@@ -27,6 +29,7 @@ use App\Models\User;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
+use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
@@ -70,6 +73,9 @@ final class BuyerVoiceTest extends AiTestCase
     private const NO_TEXT = ['uk' => '', 'en' => '', 'de' => ''];
 
     private const DRILL = ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7];
+
+    /** @var array<string, mixed> what the model answers about the questions */
+    private array $answers = [];
 
     protected function setUp(): void
     {
@@ -431,6 +437,35 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function a_decision_stays_with_its_question_when_a_new_analysis_asks_in_another_order_and_words(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $this->fill($product, 'material', 'Сталь');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Міцний', 'З чого корпус?')]];
+        // Two questions, one characteristic.
+        $this->fakeWork($analysis, ['items' => [self::item('З чого корпус?', ['material']), self::item('Чи не іржавіє корпус?', ['material']), self::item('Чи є ремінь?', [], 'Ремінь')]]);
+        $this->work([$product]);
+        [$body, $rust, $belt] = array_column($this->questions($product)->items, 'key');
+        $decisions = app(BuyerVoiceDecisions::class);
+        $decisions->changeQuestion($this->questions($product)->work, $rust, ['is_hidden' => true]);
+        $decisions->changeQuestion($this->questions($product)->work, $belt, ['answer' => ['uk' => 'Так.']]);
+
+        // Other words of the hidden question come first, the question about the belt is not asked any more.
+        $this->answers = ['items' => [['same_as' => 2] + self::item('Корпус ржавіє?', ['material']), self::item('З чого корпус?', ['material']), self::item('Чи витримає падіння?', ['material'])]];
+        BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->update(['facts_hash' => null]);
+        $this->work([$product]);
+
+        $items = array_column($this->questions($product)->items, null, 'key');
+        $this->assertCount(4, $items);
+        $this->assertSame([BuyerVoiceStatus::Hidden, 'Корпус ржавіє?'], [$items[$rust]['status'], $items[$rust]['question']['uk']]);
+        $this->assertSame(BuyerVoiceStatus::Shown, $items[$body]['status']);
+        $this->assertSame('Так.', $items[$belt]['answer']['uk'], 'An answer of a person does not disappear with the question of the model.');
+        $this->assertSame(BuyerVoiceStatus::Shown, array_last($this->questions($product)->having(BuyerVoiceStatus::Shown))['status']);
+    }
+
+    #[Test]
     public function a_long_list_is_compared_in_portions(): void
     {
         $product = $this->drill('T-1');
@@ -612,16 +647,14 @@ final class BuyerVoiceTest extends AiTestCase
         $this->actingAs($this->staff([WorkspacePermissions::MANAGE_PRODUCTS]));
 
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->assertSee(__('buyer_voice.empty.not_asked'))
             ->callAction([['name' => 'buyer_voice', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]]);
         $this->assertSame(1, BuyerVoiceQuestions::withoutWorkspaceScope()->count());
 
         $this->runJobs();
-        Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->assertSee('Покупці найчастіше відзначають потужний &lt;b&gt;.', false)
-            ->assertSee(__('buyer_voice.card.new'))
-            ->assertSee(__('buyer_voice.card.missing', ['field' => 'Крутний момент']))
-            ->assertSee(__('buyer_voice.not_published'));
+        Livewire::test(BuyerSummaryPanel::class, ['productId' => $product->id])
+            ->assertSee('Покупці найчастіше відзначають: потужний &lt;b&gt;.', false)
+            ->assertSee(__('buyer_voice.card.new'));
+        Livewire::test(BuyerFaqPanel::class, ['productId' => $product->id])->assertSee('Який момент?')->assertSee('Крутний момент');
     }
 
     #[Test]
@@ -645,7 +678,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->acceptTexts($product, $user);
         $product->refresh();
         $this->assertSame(
-            '<p>Покупці найчастіше відзначають потужний &lt;b&gt;. Серед недоліків згадують важкий.</p>'
+            '<p>Покупці найчастіше відзначають: потужний &lt;b&gt;. Серед недоліків: важкий.</p>'
             .'<h3>Покупцям подобається</h3><ul><li><p>Потужний &lt;b&gt; (згадок: 3)</p></li></ul><h3>На що скаржаться</h3><ul><li><p>Важкий (згадок: 3)</p></li></ul>'
             .'<p><em>Огляд створено ШІ за 12 відгуками з інших магазинів, справжність яких ми не перевіряли.</em></p>',
             $product->buyer_summary_translations['uk'],
@@ -658,12 +691,11 @@ final class BuyerVoiceTest extends AiTestCase
         $this->actingAs($user);
         $action = [['name' => 'buyer_texts', 'context' => ['schemaComponent' => 'form.product_buyer_voice_actions']]];
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->assertSee(__('buyer_voice.card.same'))
             ->mountAction($action)
             ->fillForm(['buyer_summary.uk' => '<p>Мій текст</p>'])
             ->callMountedAction()
-            ->assertHasNoFormErrors()
-            ->assertSee('Мій текст');
+            ->assertHasNoFormErrors();
+        Livewire::test(BuyerSummaryPanel::class, ['productId' => $product->id])->assertSee('Мій текст')->assertSee(__('buyer_voice.card.person'));
         $origins = app(BuyerVoiceTexts::class)->origins($product);
         $this->assertSame(
             [LocalizedValueOrigin::Manual, LocalizedValueOrigin::AiAccepted, LocalizedValueOrigin::AiAccepted],
@@ -672,9 +704,10 @@ final class BuyerVoiceTest extends AiTestCase
 
         // A text that a person has emptied stays empty.
         Livewire::test(EditProduct::class, ['record' => $product->id])
-            ->mountAction($action)->fillForm(['faq.uk' => ''])->callMountedAction()->assertHasNoFormErrors();
+            ->mountAction($action)->fillForm(['buyer_summary.de' => ''])->callMountedAction()->assertHasNoFormErrors();
         $this->work([$product], $user);
-        $this->assertArrayNotHasKey('uk', $product->fresh()->faq_translations);
+        $this->acceptTexts($product, $user);
+        $this->assertArrayNotHasKey('de', $product->fresh()->buyer_summary_translations);
 
         // The reviews are not fit any more.
         BuyerVoiceInsight::withoutWorkspaceScope()->sole()->update(['doubt' => BuyerVoiceDoubt::OneShop]);
@@ -812,7 +845,7 @@ final class BuyerVoiceTest extends AiTestCase
     /** @return array<string, mixed> */
     private static function item(string $question, array $facts, string $missing = ''): array
     {
-        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
+        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'same_as' => 0, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
     }
 
     /**
@@ -842,13 +875,14 @@ final class BuyerVoiceTest extends AiTestCase
                 'topic' => $isSafety ? 'body' : '',
             ], $analysis['themes'], array_keys($analysis['themes'])),
         ];
-        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $answers, $seconds) {
+        $this->answers = $answers;
+        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds) {
             $this->travel($seconds)->seconds();
 
             return Http::response($this->anthropicAnswer(json_encode(match (true) {
                 str_contains($request->body(), 'You read reviews') => $analysis,
                 str_contains($request->body(), 'You check statements') => $checked,
-                default => $answers,
+                default => $this->answers,
             }, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
         }]);
         $this->fakeServices([self::DRILL], $reviews ?? self::reviews(12));

@@ -14,7 +14,7 @@ use App\Services\Ai\BuyerVoice\ProductQuestions;
 use App\Services\Fields\Exceptions\FieldValueWriterException;
 use Illuminate\Contracts\View\View;
 
-/** «Питання та відповіді»: which characteristic is missing and its input, the ready answers, questions of the staff. */
+/** «Питання та відповіді»: a plain list of questions to read, change, hide and move; what waits for data stands below it. */
 final class BuyerFaqPanel extends BuyerVoicePanel
 {
     /** The key of a question that does not exist yet. */
@@ -52,6 +52,7 @@ final class BuyerFaqPanel extends BuyerVoicePanel
     public function edit(string $key): void
     {
         $item = $key === self::ADDED ? null : $this->item($key);
+        $this->open = $key;
         $this->question = $item['question'][$this->language] ?? '';
         $this->answer = $item['answer'][$this->language] ?? '';
         $this->editing = $key;
@@ -79,7 +80,38 @@ final class BuyerFaqPanel extends BuyerVoicePanel
             'question' => $question === [$this->language => $item['question'][$this->language] ?? ''] ? null : [...$item['is_own'] ? $item['question'] : $this->saved($item['key'], 'question'), ...$question],
             'answer' => $answer === [$this->language => $item['answer'][$this->language] ?? ''] ? null : [...$item['is_own'] ? $item['answer'] : $this->saved($item['key'], 'answer'), ...$answer],
         ]);
+        if (isset($change['answer'])) {
+            // The answer is true for these values; with other ones a person looks at it again.
+            $change['values'] = $item['values'];
+        }
         $change === [] ? $this->stop() : $this->change($item['key'], $change);
+    }
+
+    /** The characteristic has changed, the words of the person are still right. */
+    public function keepAnswer(string $key): void
+    {
+        $this->change($key, ['values' => $this->item($key)['values']]);
+    }
+
+    /** Back to the answer that follows its characteristic. */
+    public function followFact(string $key): void
+    {
+        $this->change($key, ['answer' => [], 'values' => []]);
+    }
+
+    /** @param list<string> $keys  the shown questions in their new order */
+    public function reorder(array $keys): void
+    {
+        $this->product();
+        $all = array_column($this->questions()->items, 'key');
+        $keys = array_values(array_unique(array_intersect($keys, $all)));
+        // The moved ones share the places they had, the others stay where they are.
+        $places = array_keys(array_intersect($all, $keys));
+        foreach ($places as $number => $place) {
+            $all[$place] = $keys[$number];
+        }
+        app(BuyerVoiceDecisions::class)->orderQuestions($this->questions()->work, $all);
+        $this->follow(__('buyer_voice.panel.saved'));
     }
 
     /** @param int $by  -1 is higher, 1 is lower */
@@ -137,11 +169,6 @@ final class BuyerFaqPanel extends BuyerVoicePanel
             'field' => self::field(),
             'inputs' => array_map(static fn (ProductTypeFieldPlacement $placement): FieldDefinition => $placement->fieldBinding->fieldDefinition, $this->placements($codes)),
         ]);
-    }
-
-    protected function topics(): array
-    {
-        return array_filter(array_column($this->questions()->items, 'topic'));
     }
 
     /** @param array<string, mixed> $change */

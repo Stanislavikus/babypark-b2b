@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Lang;
 final readonly class ReviewSummary
 {
     /**
-     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, is_safety: bool, topic: string|null, is_edited: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
+     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, is_safety: bool, topic: string|null, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
      * @param  list<BuyerVoiceDecision>  $lost  decisions about statements a new analysis no longer has
      */
     private function __construct(
@@ -54,6 +54,7 @@ final readonly class ReviewSummary
                 'is_safety' => $theme['is_safety'],
                 'topic' => $topic,
                 'is_edited' => $decision?->texts !== null,
+                'is_decided' => $decision !== null,
                 'status' => match (true) {
                     $decision !== null => $decision->is_shown ? BuyerVoiceStatus::Shown : BuyerVoiceStatus::Hidden,
                     // Neither a higher number nor a word of the shop hides a danger from the person who decides.

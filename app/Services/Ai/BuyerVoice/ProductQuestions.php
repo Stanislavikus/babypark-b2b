@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
  */
 final readonly class ProductQuestions
 {
-    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, status: BuyerVoiceStatus}> $items */
+    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, values: array<string, string>, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
     private function __construct(public BuyerVoiceQuestions $work, public QuestionSettings $settings, public array $items) {}
 
     /**
@@ -28,11 +28,7 @@ final readonly class ProductQuestions
         $hidden = $decisions->where('process', QuestionSettings::PROCESS)->where('model_key', '')->where('is_shown', false)->pluck('subject')->all();
         $items = [];
         foreach ($settings->fromReviews ? $work->items ?? [] : [] as $item) {
-            $key = self::keyOf($item);
-            // Two questions about one characteristic are told apart by their order.
-            while (isset($items[$key])) {
-                $key .= '#';
-            }
+            $key = $item['id'];
             // In the order of the codes, which is the order of the sentence.
             $chosen = array_filter(array_replace(array_fill_keys($item['codes'], null), array_intersect_key($facts, array_flip($item['codes']))));
             $isKnown = $item['codes'] !== [] && count($chosen) === count($item['codes']);
@@ -41,6 +37,11 @@ final readonly class ProductQuestions
             $lacksUnit = $isKnown && $empty === [] && ($item['is_measure'] || array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit']));
             $answer = ! $isKnown || $empty !== [] || $lacksUnit ? [] : self::answer($item, $chosen, $settings->fullSentence, $languages);
             $change = $edits['items'][$key] ?? [];
+            $isWritten = array_filter($change['answer'] ?? []) !== [];
+            $automatic = $answer;
+            $values = self::valuesOf($item['codes'], $facts);
+            // Written for other values: buyers would read something that is not true any more.
+            $isOutdated = $isWritten && isset($change['values']) && $change['values'] != $values;
             $question = array_filter($change['question'] ?? []) + $item['question'];
             $answer = array_filter($change['answer'] ?? []) + $answer;
             $topic = self::topicOf($item, $settings, $question);
@@ -48,6 +49,8 @@ final readonly class ProductQuestions
                 'key' => $key,
                 'question' => $question,
                 'answer' => $answer,
+                'automatic' => $isWritten ? $automatic : [],
+                'values' => $values,
                 'facts' => $labels,
                 'codes' => $item['codes'],
                 'missing' => match (true) {
@@ -61,14 +64,16 @@ final readonly class ProductQuestions
                 'is_safety' => $item['is_safety'],
                 'topic' => $topic,
                 'is_own' => false,
-                'is_edited' => array_filter($change['answer'] ?? []) !== [],
+                'is_edited' => $isWritten,
+                'is_decided' => ($change['is_hidden'] ?? false) || ($change['is_shown'] ?? false),
                 'status' => match (true) {
-                    $change['is_hidden'] ?? false, $topic !== null && in_array($topic, $hidden, true) => BuyerVoiceStatus::Hidden,
+                    $change['is_hidden'] ?? false, $topic !== null && ! ($change['is_shown'] ?? false) && in_array($topic, $hidden, true) => BuyerVoiceStatus::Hidden,
                     ReviewSettings::wordIn($settings->skipWords, $question) !== null => BuyerVoiceStatus::Skipped,
                     // The buyer sees and chooses it on the page.
                     array_any($chosen, static fn (array $fact): bool => $fact['is_choice']) => BuyerVoiceStatus::Skipped,
                     $answer === [] => BuyerVoiceStatus::Missing,
-                    $topic !== null && ! ($change['is_shown'] ?? false) && array_filter($change['answer'] ?? []) === [] => BuyerVoiceStatus::Asks,
+                    $isOutdated => BuyerVoiceStatus::Outdated,
+                    $topic !== null && ! ($change['is_shown'] ?? false) && ! $isWritten => BuyerVoiceStatus::Asks,
                     default => BuyerVoiceStatus::Shown,
                 },
             ];
@@ -82,6 +87,8 @@ final readonly class ProductQuestions
                 'key' => $own['key'],
                 'question' => $own['question'],
                 'answer' => $own['answer'],
+                'automatic' => [],
+                'values' => [],
                 'facts' => [],
                 'codes' => [],
                 'missing' => $own['answer'] === [] ? __('buyer_voice.own_waits') : '',
@@ -90,6 +97,7 @@ final readonly class ProductQuestions
                 'topic' => null,
                 'is_own' => true,
                 'is_edited' => true,
+                'is_decided' => true,
                 'status' => $own['answer'] === [] ? BuyerVoiceStatus::Missing : BuyerVoiceStatus::Shown,
             ];
         }
@@ -99,19 +107,16 @@ final readonly class ProductQuestions
         return new self($work, $settings, array_values($items));
     }
 
-    /** The same characteristics mean the same question, in whatever words a new analysis asks it. */
-    public static function keyOf(array $item): string
+    /**
+     * The values an answer stands on.
+     *
+     * @param  list<string>  $codes
+     * @param  array<string, array<string, mixed>>  $facts
+     * @return array<string, string>
+     */
+    private static function valuesOf(array $codes, array $facts): array
     {
-        if ($item['codes'] !== []) {
-            $codes = $item['codes'];
-            sort($codes);
-
-            return 'fields:'.implode('+', $codes);
-        }
-        $question = $item['question'];
-        ksort($question);
-
-        return 'question:'.substr(hash('sha256', (string) reset($question)), 0, 24);
+        return array_combine($codes, array_map(static fn (string $code): string => $facts[$code]['value'] ?? '', $codes));
     }
 
     /** @return list<array<string, mixed>> */
@@ -122,7 +127,7 @@ final readonly class ProductQuestions
 
     public function needsPerson(): bool
     {
-        return $this->having(BuyerVoiceStatus::Asks) !== [];
+        return $this->having(BuyerVoiceStatus::Asks) !== [] || $this->having(BuyerVoiceStatus::Outdated) !== [];
     }
 
     public function isReady(): bool

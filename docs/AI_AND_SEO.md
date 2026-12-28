@@ -241,17 +241,31 @@ put together, so a change is tried on everything collected at no cost and withou
 - A danger mentioned three times always waits for a person: neither a higher number nor an excluded word hides it. Without a
   decision it is not shown, and the rest goes on.
 - When buyers have named a fault three times and none is shown, there is no summary at all.
-- **Decisions** (`BuyerVoiceDecisions`): "never show" holds for a topic in all products; other decisions hold for a statement of a
-  model or a question of a product. After a new analysis a decision finds its statement by the words or by a common quotation; one that finds none is
+- **Decisions** (`BuyerVoiceDecisions`): "never show" holds for a topic in all products and is set only on the settings screen, with
+  the number of products it touches; such complaints are still counted there. Other decisions hold for a statement of a model or a
+  question of a product. After a new analysis a decision finds its statement by the words or by a common quotation; one that finds none is
   shown to a person, and the text of the card stays until then.
 
 **Three modes** (`BuyerVoiceMode`, `BuyerVoiceTrial`), apart for each process.
 
-- *Trial* (the start) and *by hand*: nothing goes into a card by itself; a person accepts a text in the panel of the card.
+- *Trial* (the start) and *by hand*: nothing goes into a card by itself; a person accepts a text in the card.
 - *Automatic* can be switched on only inside the limits: 100 prepared results checked by a person (a smaller shop all it has, at
   least 10), 95 percent without a person, at most 2 percent of errors, no missed danger. The form cannot go round the limits.
+- No mark is chosen in advance. A check belongs to the text that was seen: when other rules show something nobody has marked, that
+  result counts as unchecked again.
 - A mistake reported later in a card counts at once. When the errors leave the limits, the automation stops by itself; texts that are in cards stay.
 - The check is made in the main language of the shop.
+
+**Card of a product** (`BuyerSummaryPanel`, `BuyerFaqPanel`), both on the page itself, without a window.
+
+- The summary as a buyer reads it, then praise and complaints as chips with a cross, like the words of the settings. A chip opens the
+  words of the reviews and its editing. The label is written in the nominative, so it reads well in the chip and in the sentence.
+- Questions with their answers in a list: change, hide, drag. An own question needs no collected reviews. Below are the ones without
+  an answer, with the field of the missing characteristic, and the hidden ones, which come back with one press.
+- **A question keeps its number** when a new analysis puts it in other words or in another order (`same_as`), so what a person has
+  hidden or written stays with it. A question a person has touched stays also when the analysis no longer asks it.
+- **An answer of a person remembers the values it was written for.** When a characteristic changes, the answer leaves the text for
+  buyers and waits (`BuyerVoiceStatus::Outdated`): take the new automatic one or confirm the own one.
 
 **Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
 ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a

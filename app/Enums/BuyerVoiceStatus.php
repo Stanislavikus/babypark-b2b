@@ -22,6 +22,9 @@ enum BuyerVoiceStatus: string
     /** A person does not want to show it. */
     case Hidden = 'hidden';
 
+    /** An answer written by a person for a value the characteristic no longer has. */
+    case Outdated = 'outdated';
+
     public function label(): string
     {
         return __('buyer_voice.status.'.$this->value);
@@ -32,7 +35,7 @@ enum BuyerVoiceStatus: string
         return match ($this) {
             self::Shown => 'success',
             self::Missing => 'danger',
-            self::Asks => 'warning',
+            self::Asks, self::Outdated => 'warning',
             default => 'gray',
         };
     }

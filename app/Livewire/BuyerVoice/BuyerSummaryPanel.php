@@ -7,7 +7,7 @@ use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use Illuminate\Contracts\View\View;
 
-/** «Що кажуть покупці»: what needs a decision, the short summary, every statement with its proof, the sources. */
+/** «Що кажуть покупці»: the summary as a buyer reads it and its statements as chips to change, take away and bring back. */
 final class BuyerSummaryPanel extends BuyerVoicePanel
 {
     public string $text = '';
@@ -79,11 +79,6 @@ final class BuyerSummaryPanel extends BuyerVoicePanel
     public function render(): View
     {
         return view('livewire.buyer-voice.summary-panel', ['report' => $this->report(), 'field' => self::field()]);
-    }
-
-    protected function topics(): array
-    {
-        return array_filter(array_column($this->summary()->statements, 'topic'));
     }
 
     private function summary(): ReviewSummary

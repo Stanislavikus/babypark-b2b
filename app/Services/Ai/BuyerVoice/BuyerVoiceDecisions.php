@@ -67,7 +67,7 @@ final class BuyerVoiceDecisions
     /**
      * Changes one question of one product.
      *
-     * @param  array{is_hidden?: bool, is_shown?: bool, question?: array<string, string>, answer?: array<string, string>}  $change
+     * @param  array{is_hidden?: bool, is_shown?: bool, question?: array<string, string>, answer?: array<string, string>, values?: array<string, string>}  $change
      */
     public function changeQuestion(BuyerVoiceQuestions $work, string $key, array $change): void
     {
@@ -118,23 +118,42 @@ final class BuyerVoiceDecisions
      */
     public function check(ReviewSummary|ProductQuestions $result, array $errors, array $safety): void
     {
-        $keys = self::prepared($result);
-        $this->saveCheck($result, ['total' => count($keys), 'errors' => array_values(array_intersect($keys, $errors)), 'safety' => array_values(array_intersect($keys, $safety))]);
+        $known = self::checkOf($result);
+        $marks = static fn (array $keys): array => array_values(array_intersect_key(self::prepared($result), array_flip($keys)));
+        $this->saveCheck($result, [
+            'seen' => array_values(array_unique([...$known['seen'], ...array_values(self::prepared($result))])),
+            'errors' => array_values(array_unique([...$known['errors'], ...$marks($errors)])),
+            'safety' => array_values(array_unique([...$known['safety'], ...$marks($safety)])),
+        ]);
     }
 
     /** A mistake found later, in the card: it counts at once, so the automation can stop. */
     public function reportError(ReviewSummary|ProductQuestions $result, string $key): void
     {
-        $known = ($result instanceof ReviewSummary ? $result->insight : $result->work)->checked;
-        $keys = self::prepared($result);
-        $this->saveCheck($result, [
-            'total' => max($known['total'] ?? 0, count($keys)),
-            'errors' => array_values(array_unique([...$known['errors'] ?? [], $key])),
-            'safety' => $known['safety'] ?? [],
-        ]);
+        $known = self::checkOf($result);
+        $mark = self::prepared($result)[$key] ?? null;
+        if ($mark !== null) {
+            $this->saveCheck($result, [
+                ...$known,
+                'seen' => array_values(array_unique([...$known['seen'], $mark])),
+                'errors' => array_values(array_unique([...$known['errors'], $mark])),
+            ]);
+        }
     }
 
-    /** @return list<string> what the platform has written itself and wants to show or to ask about */
+    /** @return array<string, string> what nobody has looked at in this wording, by key */
+    public static function unseen(ReviewSummary|ProductQuestions $result): array
+    {
+        return array_diff(self::prepared($result), self::checkOf($result)['seen']);
+    }
+
+    /** @return array{seen: list<string>, errors: list<string>, safety: list<string>} */
+    private static function checkOf(ReviewSummary|ProductQuestions $result): array
+    {
+        return (($result instanceof ReviewSummary ? $result->insight : $result->work)->checked ?? []) + ['seen' => [], 'errors' => [], 'safety' => []];
+    }
+
+    /** @return array<string, string> marks of what the platform has written itself and wants to show or to ask about, by key */
     public static function prepared(ReviewSummary|ProductQuestions $result): array
     {
         $items = array_filter(
@@ -142,7 +161,11 @@ final class BuyerVoiceDecisions
             static fn (array $item): bool => ! $item['is_edited'],
         );
 
-        return array_values(array_column($items, 'key'));
+        // A new value of a characteristic needs no new check, another question or characteristic does.
+        return array_column(array_map(static fn (array $item): array => [
+            'key' => $item['key'],
+            'mark' => substr(hash('sha256', json_encode($result instanceof ReviewSummary ? $item['key'] : [$item['key'], $item['codes'], $item['is_safety'], $result->settings->fullSentence], JSON_THROW_ON_ERROR)), 0, 16),
+        ], $items), 'mark', 'key');
     }
 
     /** Texts of these products are looked through again in a few minutes. */
@@ -152,7 +175,7 @@ final class BuyerVoiceDecisions
             ->when($modelKey !== null, static fn ($query) => $query->where('model_key', $modelKey))->update(['is_stale' => true]);
     }
 
-    /** @param array{total: int, errors: list<string>, safety: list<string>} $check */
+    /** @param array{seen: list<string>, errors: list<string>, safety: list<string>} $check */
     private function saveCheck(ReviewSummary|ProductQuestions $result, array $check): void
     {
         ($result instanceof ReviewSummary ? $result->insight : $result->work)->update(['checked' => $check]);

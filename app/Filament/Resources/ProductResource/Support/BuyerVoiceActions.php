@@ -3,8 +3,6 @@
 namespace App\Filament\Resources\ProductResource\Support;
 
 use App\Enums\LocalizedProductField;
-use App\Livewire\BuyerVoice\BuyerFaqPanel;
-use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
 use App\Models\User;
@@ -28,6 +26,7 @@ use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\View;
 use Filament\Support\Enums\Width;
 use Illuminate\Support\Collection;
+use Livewire\Component;
 
 /** Reviews of buyers for one product and for the chosen ones. Both start the same work. */
 final class BuyerVoiceActions
@@ -39,32 +38,16 @@ final class BuyerVoiceActions
         return self::launch(
             Action::make('buyer_voice')
                 ->label(__($work === null ? 'buyer_voice.actions.find' : 'buyer_voice.actions.again'))
-                ->color($work === null ? 'primary' : 'gray')
+                ->color('gray')
                 ->disabled((bool) $work?->is_waiting),
             static fn (): array => [(int) $product->getKey()],
-        )->action(static fn (array $data) => self::start([(int) $product->getKey()], $data));
+        )->action(static function (array $data, Component $livewire) use ($product): void {
+            self::start([(int) $product->getKey()], $data);
+            $livewire->dispatch('buyer-voice-changed');
+        });
     }
 
-    /** The panel of one text: what waits for a decision, what is ready and why. */
-    public static function panel(Product $product, LocalizedProductField $field): Action
-    {
-        $isFaq = $field === LocalizedProductField::Faq;
-
-        return Action::make($isFaq ? 'buyer_faq_panel' : 'buyer_summary_panel')
-            ->label(__('buyer_voice.texts.'.$field->value))
-            // Opened from its row in the card.
-            ->extraAttributes(['class' => 'hidden'])
-            ->visible(self::isAllowed(...))
-            ->slideOver()
-            ->modalWidth(Width::TwoExtraLarge)
-            ->modalHeading(__('buyer_voice.texts.'.$field->value))
-            ->modalDescription($product->name)
-            ->modalContent(static fn () => view('filament.products.buyer-voice-panel', ['component' => $isFaq ? BuyerFaqPanel::class : BuyerSummaryPanel::class, 'productId' => (int) $product->getKey()]))
-            ->modalSubmitAction(false)
-            ->modalCancelActionLabel(__('buyer_voice.panel.close'));
-    }
-
-    /** The two texts for buyers in every language of the shop. */
+    /** The whole summary in the words of a person, in every language of the shop. Questions are changed one by one in their list. */
     public static function texts(Product $product): Action
     {
         return Action::make('buyer_texts')
@@ -77,10 +60,8 @@ final class BuyerVoiceActions
             ->modalWidth(Width::FiveExtraLarge)
             ->modalSubmitActionLabel(__('buyer_voice.texts.save'))
             ->fillForm(static function () use ($product): array {
-                $texts = [];
-                foreach (BuyerVoiceTexts::FIELDS as $field) {
-                    $texts[$field->value] = $product->fresh()->{$field->translationsColumn()};
-                }
+                $field = LocalizedProductField::BuyerSummary;
+                $texts = [$field->value => $product->fresh()->{$field->translationsColumn()}];
 
                 // What the person saw: an analysis may write a text while the window is open.
                 return [...$texts, 'before' => json_encode($texts, JSON_THROW_ON_ERROR)];
@@ -88,18 +69,19 @@ final class BuyerVoiceActions
             ->schema(static fn (): array => [
                 Hidden::make('before'),
                 Tabs::make('languages')->tabs(array_map(
-                    static fn (string $locale): Tab => Tab::make(mb_strtoupper($locale))->schema(array_map(
-                        static fn (LocalizedProductField $field): RichEditor => RichEditor::make($field->value.'.'.$locale)
-                            ->label(__('buyer_voice.texts.'.$field->value))
+                    static fn (string $locale): Tab => Tab::make(mb_strtoupper($locale))->schema([
+                        RichEditor::make(LocalizedProductField::BuyerSummary->value.'.'.$locale)
+                            ->hiddenLabel()
                             ->toolbarButtons([['bold', 'italic', 'h3', 'bulletList', 'orderedList', 'link', 'undo', 'redo']]),
-                        BuyerVoiceTexts::FIELDS,
-                    )),
+                    ]),
                     app(ContentLocaleResolver::class)->enabled((string) $product->workspace_id),
                 )),
             ])
-            ->action(static function (array $data) use ($product): void {
+            ->action(static function (array $data, Component $livewire) use ($product): void {
                 abort_unless(self::isAllowed(), 403);
-                app(BuyerVoiceTexts::class)->edit($product, json_decode((string) $data['before'], true) ?: [], $data, auth()->user());
+                $summary = LocalizedProductField::BuyerSummary->value;
+                app(BuyerVoiceTexts::class)->edit($product, json_decode((string) $data['before'], true) ?: [], [$summary => $data[$summary] ?? []], auth()->user());
+                $livewire->dispatch('buyer-voice-changed');
 
                 Notification::make()->title(__('buyer_voice.texts.saved'))->success()->send();
             });

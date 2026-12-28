@@ -4,6 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * Decisions of people about what buyers may see, the check of the trial, and the changes of a person in the questions of
@@ -31,7 +32,7 @@ return new class extends Migration
             $table->unique(['workspace_id', 'process', 'model_key', 'subject'], 'buyvoicedec_ws_subject_unique');
         });
         Schema::table('buyer_voice_insights', function (Blueprint $table): void {
-            // What a person has found while checking: {total, errors, safety}. Null: not checked.
+            // What a person has found while checking: {seen, errors, safety}. Null: not checked.
             $table->json('checked')->nullable()->after('themes');
         });
         Schema::table('buyer_voice_questions', function (Blueprint $table): void {
@@ -42,9 +43,22 @@ return new class extends Migration
             $table->boolean('is_stale')->default(false)->after('is_waiting');
             $table->index(['workspace_id', 'is_stale'], 'buyvoiceq_ws_stale_idx');
         });
-        // Answers of the trial keep names of characteristics instead of their codes, so they cannot follow the card.
-        // The reviews stay: only the short second step is asked again.
-        DB::table('buyer_voice_questions')->update(['items' => null, 'facts_hash' => null]);
+        // Questions of the trial stay. Their answers keep names of characteristics instead of codes, so the next start asks for
+        // them again; until then such a question waits for its characteristic.
+        DB::table('buyer_voice_questions')->whereNotNull('items')->orderBy('id')->each(static function (object $row): void {
+            $items = array_map(static fn (array $item): array => [
+                'id' => 'question:'.Str::lower(Str::random(12)),
+                'question' => $item['question'],
+                'codes' => [],
+                'sentence' => [],
+                'negative' => [],
+                'is_measure' => false,
+                'missing' => ($item['missing'] ?? '') !== '' ? $item['missing'] : implode(', ', $item['facts'] ?? []),
+                'is_safety' => (bool) ($item['is_safety'] ?? false),
+                'topic' => ($item['is_safety'] ?? false) ? 'other' : null,
+            ], json_decode($row->items, true, flags: JSON_THROW_ON_ERROR) ?? []);
+            DB::table('buyer_voice_questions')->where('id', $row->id)->update(['items' => json_encode($items, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'facts_hash' => null]);
+        });
     }
 
     public function down(): void

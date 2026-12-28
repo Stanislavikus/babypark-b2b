@@ -7,6 +7,7 @@ use App\Enums\BuyerVoiceStatus;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Workspace;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Whether texts may go into cards without a person. A person checks what the platform has prepared; the automation may be
@@ -23,13 +24,15 @@ final readonly class BuyerVoiceTrial
     /** Percent of results that need no decision of a person. */
     public const WITHOUT_PERSON = 95;
 
+    private const KEPT_MINUTES = 10;
+
     /** Percent of wrong statements or answers. */
     public const ERRORS = 2;
 
     /**
      * @param  int  $ready  results with something to show
      * @param  int  $asks  of them wait for a decision of a person
-     * @param  int  $checked  results a person has checked
+     * @param  int  $checked  results a person has checked just as the rules show them now
      * @param  int  $items  statements or answers in them
      * @param  int  $errors  of them wrong
      * @param  int  $dangers  of them about safety and not marked so
@@ -56,6 +59,7 @@ final readonly class BuyerVoiceTrial
             $settings->mode,
             $ready,
             array_map(static fn (ReviewSummary $summary): ?array => $summary->insight->checked, $current),
+            $current,
         );
     }
 
@@ -67,6 +71,7 @@ final readonly class BuyerVoiceTrial
             array_filter($questions, static fn (ProductQuestions $product): bool => $product->needsPerson()
                 || array_any($product->having(BuyerVoiceStatus::Shown), static fn (array $item): bool => ! $item['is_edited'])),
             array_map(static fn (ProductQuestions $product): ?array => $product->work->checked, $questions),
+            $questions,
         );
     }
 
@@ -78,11 +83,20 @@ final readonly class BuyerVoiceTrial
         if ($mode !== BuyerVoiceMode::Auto) {
             return false;
         }
+        $reader = app(BuyerVoiceReader::class);
+        // The whole shop is counted again only after a check or a change of the rules.
+        $settings = $isReviews ? ReviewSettings::inForce($workspace) : QuestionSettings::inForce($workspace);
         $checks = $isReviews
             ? BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('version', BuyerVoiceAnalyst::VERSION)->whereNotNull('checked')->pluck('checked')
             : BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('checked')->pluck('checked');
 
-        return self::count($mode, [], $checks->all())->isWithinLimits();
+        return Cache::remember(
+            'buyer-voice-automatic:'.md5(serialize([$workspace->id, $settings, $checks->all()])),
+            now()->addMinutes(self::KEPT_MINUTES),
+            static fn (): bool => ($isReviews
+                ? self::ofReviews($settings, $reader->summaries($workspace, $settings))
+                : self::ofQuestions($settings, $reader->questions($workspace, $settings)))->isWithinLimits(),
+        );
     }
 
     public function needed(): int
@@ -118,21 +132,24 @@ final readonly class BuyerVoiceTrial
 
     /**
      * @param  array<string|int, ReviewSummary|ProductQuestions>  $ready
-     * @param  array<string|int, array{total: int, errors: list<string>, safety: list<string>}|null>  $checks
+     * @param  array<string|int, array{seen: list<string>, errors: list<string>, safety: list<string>}|null>  $checks
+     * @param  array<string|int, ReviewSummary|ProductQuestions>  $results  everything the checks belong to
      */
-    private static function count(BuyerVoiceMode $mode, array $ready, array $checks): self
+    private static function count(BuyerVoiceMode $mode, array $ready, array $checks, array $results): self
     {
         $checks = array_filter($checks);
+        // Other rules may show something nobody has looked at: such a result has to be checked again, the rest stays checked.
+        $valid = array_filter($checks, static fn (string|int $key): bool => BuyerVoiceDecisions::unseen($results[$key]) === [], ARRAY_FILTER_USE_KEY);
 
         return new self(
             mode: $mode,
             ready: count($ready),
             asks: count(array_filter($ready, static fn (ReviewSummary|ProductQuestions $result): bool => $result->needsPerson())),
-            checked: count($checks),
-            items: array_sum(array_column($checks, 'total')),
+            checked: count($valid),
+            items: array_sum(array_map(static fn (array $check): int => count($check['seen']), $checks)),
             errors: array_sum(array_map(static fn (array $check): int => count(array_unique([...$check['errors'], ...$check['safety']])), $checks)),
             dangers: array_sum(array_map(static fn (array $check): int => count($check['safety']), $checks)),
-            unchecked: array_values(array_keys(array_diff_key($ready, $checks))),
+            unchecked: array_values(array_keys(array_diff_key($ready, $valid))),
         );
     }
 }

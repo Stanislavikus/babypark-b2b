@@ -96,13 +96,23 @@ abstract class BuyerVoicePage extends ProcessFormPage
         $this->page = 1;
     }
 
-    /** One decision for every product now and later. */
-    public function hideTopic(string $subject, bool $isHidden): void
+    /** One decision for every product now and later. The platform goes on counting the topic, so it never gets out of sight. */
+    public function hideTopicAction(): Action
     {
-        abort_unless(array_key_exists($subject, $this->topics()), 404);
-        app(BuyerVoiceDecisions::class)->hideTopic(self::workspace(), static::settingsClass()::process(), $subject, $isHidden, $this->user());
-        $this->read = [];
-        $this->notifyText('decided');
+        return Action::make('hideTopic')
+            ->label(fn (array $arguments): string => __(($this->topics()[$arguments['subject'] ?? '']['is_hidden'] ?? false) ? 'buyer_voice.topics.ask_again' : 'buyer_voice.topics.never'))
+            ->color('gray')
+            ->size('sm')
+            ->requiresConfirmation()
+            ->modalHeading(fn (array $arguments): string => $this->topics()[$arguments['subject'] ?? '']['label'] ?? '')
+            ->modalDescription(fn (array $arguments): string => __(($this->topics()[$arguments['subject'] ?? '']['is_hidden'] ?? false) ? 'buyer_voice.topics.ask_again_about' : 'buyer_voice.topics.never_about', ['count' => $this->topics()[$arguments['subject'] ?? '']['count'] ?? 0]))
+            ->action(function (array $arguments): void {
+                $subject = (string) ($arguments['subject'] ?? '');
+                abort_unless(array_key_exists($subject, $this->topics()), 404);
+                app(BuyerVoiceDecisions::class)->hideTopic(self::workspace(), static::settingsClass()::process(), $subject, ! $this->topics()[$subject]['is_hidden'], $this->user());
+                $this->read = [];
+                $this->notifyText('decided');
+            });
     }
 
     public function startAutomationAction(): Action
@@ -156,15 +166,18 @@ abstract class BuyerVoicePage extends ProcessFormPage
                             'error' => __('buyer_voice.trial.verdict.error'),
                             'safety' => $item['topic'] === null ? __('buyer_voice.trial.verdict.safety') : null,
                         ]))
-                        ->default('ok')
+                        ->validationMessages(['required' => __('buyer_voice.trial.choose')])
                         ->inline()
                         ->required();
-                }, [...$next['subject']->having(BuyerVoiceStatus::Shown), ...$next['subject']->having(BuyerVoiceStatus::Asks)]);
+                }, array_values(array_filter(
+                    [...$next['subject']->having(BuyerVoiceStatus::Shown), ...$next['subject']->having(BuyerVoiceStatus::Asks)],
+                    static fn (array $item): bool => array_key_exists($item['key'], BuyerVoiceDecisions::unseen($next['subject'])),
+                )));
             })
             ->action(function (array $data): void {
                 $next = $this->nextToCheck();
                 abort_if($next === null, 404);
-                $keys = BuyerVoiceDecisions::prepared($next['subject']);
+                $keys = array_keys(BuyerVoiceDecisions::unseen($next['subject']));
                 $verdict = static fn (string $wanted): array => array_values(array_filter($keys, static fn (string $key): bool => ($data['verdict'][self::path($key)] ?? null) === $wanted));
                 app(BuyerVoiceDecisions::class)->check($next['subject'], $verdict('error'), $verdict('safety'));
                 $this->read = [];
@@ -243,13 +256,14 @@ abstract class BuyerVoicePage extends ProcessFormPage
     {
         return $this->once('topics', function (): array {
             $topics = [];
-            foreach ($this->results('active') as $result) {
-                foreach (array_unique(array_column($result->having(BuyerVoiceStatus::Asks), 'topic')) as $subject) {
-                    $topics[$subject] = ['label' => BuyerVoiceDecisions::topicLabel($subject), 'count' => ($topics[$subject]['count'] ?? 0) + 1, 'is_hidden' => false];
-                }
-            }
             foreach (app(BuyerVoiceReader::class)->decisions(self::workspace())->where('process', static::settingsClass()::process())->where('model_key', '') as $decision) {
                 $topics[$decision->subject] = ['label' => BuyerVoiceDecisions::topicLabel($decision->subject), 'count' => 0, 'is_hidden' => true];
+            }
+            foreach ($this->results('active') as $result) {
+                foreach (array_unique(array_filter(array_column([...$result->having(BuyerVoiceStatus::Asks), ...$result->having(BuyerVoiceStatus::Hidden)], 'topic'))) as $subject) {
+                    $topics[$subject] ??= ['label' => BuyerVoiceDecisions::topicLabel($subject), 'count' => 0, 'is_hidden' => false];
+                    $topics[$subject]['count']++;
+                }
             }
             uasort($topics, static fn (array $a, array $b): int => $b['count'] <=> $a['count']);
 

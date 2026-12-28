@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\ProductResource\Pages;
 
-use App\Enums\LocalizedProductField;
 use App\Enums\ProductLifecycleStatus;
 use App\Exceptions\Catalog\MasterProductLifecycleMutationException;
 use App\Filament\Resources\ProductResource;
@@ -84,7 +83,7 @@ class EditProduct extends EditRecord
         $this->captureProductListContext();
     }
 
-    /** A decision in a panel changes the rows of the card under it. */
+    /** A value filled in the questions is shown among the characteristics too. */
     #[On('buyer-voice-changed')]
     public function showBuyerVoice(): void {}
 
@@ -125,8 +124,6 @@ class EditProduct extends EditRecord
             'optional_groups' => $this->optionalGroupsAction(),
             'buyer_voice' => BuyerVoiceActions::one($this->record),
             'buyer_texts' => BuyerVoiceActions::texts($this->record),
-            'buyer_summary_panel' => BuyerVoiceActions::panel($this->record, LocalizedProductField::BuyerSummary),
-            'buyer_faq_panel' => BuyerVoiceActions::panel($this->record, LocalizedProductField::Faq),
             default => null,
         };
     }
