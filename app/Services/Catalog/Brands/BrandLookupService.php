@@ -175,11 +175,13 @@ final class BrandLookupService
         $best = $found[0] ?? null;
         $isTrusted = $best !== null && ($brand->website_url !== null || (self::isLikely($best, $name) && ! $lookup->hasRefused('website_url', $best['url'])));
         $countries = array_values(array_filter(array_column($answers, 'country')));
+        $isSameCountry = count($countries) === self::MODELS && count(array_unique($countries)) === 1;
         $lookup->update([
             'state' => BrandLookupState::Settled, 'failure' => null, 'found_at' => now(),
-            'country_code' => $countries[0] ?? null,
+            // Without a site of these goods one model alone may speak of a namesake.
+            'country_code' => $isTrusted || $isSameCountry ? $countries[0] ?? null : null,
             'website_url' => $brand->website_url === null && $isTrusted ? $best['url'] : null,
-            'is_certain' => $isAgreed && $isTrusted && $best['check']->fits === true && count($countries) === self::MODELS && count(array_unique($countries)) === 1,
+            'is_certain' => $isAgreed && $isTrusted && $best['check']->fits === true && $isSameCountry,
             'logos' => $isTrusted ? $this->logos($best['site']) : [],
         ]);
         if ($isTrusted) {
