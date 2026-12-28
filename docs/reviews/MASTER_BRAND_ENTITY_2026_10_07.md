@@ -260,6 +260,7 @@ Approved by the owner on 2026-12-27 (ADR-110). It adds to «Brand v1 fields»; i
 - **Search.** `BrandLookupService` asks up to two models of different providers through the AI gateway, giving the name and a few products, and
   opens the sites through the protected transport. «Certain» means: both named one site (after redirects) and one country, and the
   opened site names the brand in its domain or title. A brand whose country and site are filled is searched for logos without a paid request.
+  When no site fits the products, the country is proposed only if both models name it: one model alone may speak of a namesake.
 - **Decisions of people.** Found data waits in `brand_lookups` and changes no brand. Filled fields are not proposed.
   A proposal is written only by its own button; saving other fields of the card does not accept or refuse it.
 - **Logo.** Only pictures the site presents as its logo are offered, at most three, and always chosen by a person. The file enters
@@ -270,7 +271,7 @@ Approved by the owner on 2026-12-27 (ADR-110). It adds to «Brand v1 fields»; i
 
 ### Sites by category
 
-Proposed on 2026-12-27 (ADR-111).
+Approved by the owner on 2026-12-27 (ADR-111).
 
 - **Whose categories.** Only `Category` of the platform. Categories of a store or a supplier are not used here.
 - **Which address serves a product.** `BrandSiteRules`: the address of its category, then that of the nearest category above, then

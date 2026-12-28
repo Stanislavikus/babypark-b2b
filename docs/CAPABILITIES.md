@@ -32,7 +32,6 @@ The test fails when an unfinished capability or decision is missing here, and wh
 | ADR-048, ADR-049, ADR-059 | The order of settings and the choice of operations are approved | The owner accepts the mock-ups | Building these settings |
 | ADR-099 | Completeness of data and for SEO stand side by side in the table of a channel | The owner decides on the number of reviews and its source | Reviews inside a percent of completeness |
 | AI-006, ADR-100, ADR-101 | Staff finds reviews of a model from its card, sees likes, complaints, missing data and answers from characteristics | Two optional texts per language and their transfer through the mapping, switched on per channel | Showing the summary or the answers to buyers |
-| ADR-111 | Sites of a brand for categories, the review of found data beside the list and three brand fields for channels are built | The owner confirms the screens; then the search for all brands | Paid search for brands, sending the brand fields to a store |
 | ADR-016, ADR-019 | Units of numbers and the archive of originals are not built | Approved, no date set | Another solution for the same need |
 
 ## Catalogue

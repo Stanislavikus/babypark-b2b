@@ -414,6 +414,18 @@ final class BrandLookupTest extends AiTestCase
     }
 
     #[Test]
+    public function a_country_named_by_one_model_is_not_proposed_when_no_site_fits_the_products(): void
+    {
+        $this->checks['https://nordotools.com'] = ['no', 'Медичні послуги'];
+        $this->lookUp(self::answer('nordotools.com', 'SE'), self::answer('nordotools.com', ''));
+        $this->assertNull($this->found()->country_code);
+        $this->assertNull($this->found()->website_url);
+
+        $this->lookUp(self::answer('nordotools.com', 'SE'), self::answer('nordotools.com', 'SE'));
+        $this->assertSame('SE', $this->found()->country_code);
+    }
+
+    #[Test]
     public function a_decision_is_taken_back_unless_somebody_has_worked_on_the_brand_since(): void
     {
         $this->lookUp(self::answer('nordotools.com', 'SE'), self::answer('nordotools.com', 'SE'));
