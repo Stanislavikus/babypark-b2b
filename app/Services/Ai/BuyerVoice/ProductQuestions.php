@@ -39,7 +39,9 @@ final readonly class ProductQuestions
             $labels = array_column($chosen, 'label');
             $source = BuyerVoiceSource::tryFrom($item['source'] ?? '') ?? BuyerVoiceSource::Fact;
             $said = $source === BuyerVoiceSource::Experience ? self::said($item['statements'] ?? [], $reviews) : [];
-            $lacksUnit = $isKnown && $empty === [] && ($item['is_measure'] || array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit']));
+            // The name of the characteristic is read by code: a model sometimes overlooks the unit in it.
+            $lacksUnit = $isKnown && $empty === [] && (array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit'])
+                || ($item['is_measure'] && ! array_all($chosen, static fn (array $fact): bool => $fact['unit'] !== '')));
             $answer = match (true) {
                 $source === BuyerVoiceSource::Experience => self::experience($said, $reviews, $languages),
                 ! $isKnown, $empty !== [], $lacksUnit => [],
@@ -296,7 +298,11 @@ final readonly class ProductQuestions
             }
             $first = reset($facts);
             $sentence = $first['is_yes_no'] && ! $first['is_yes'] ? $item['negative'][$language] ?? '' : $item['sentence'][$language] ?? '';
-            if ($asSentence && $sentence !== '') {
+            // The unit stands in the name of the characteristic only, and the sentence has left it out.
+            $hasUnits = array_all($facts, static fn (array $fact, string $code): bool => $fact['unit'] === '' || ! is_numeric($fact['value'])
+                // A whole word of the language may have another ending: «ab 6 Monaten».
+                || preg_match('/\{'.preg_quote($code, '/').'\}\s*(?:'.$fact['unit'].')(?:(?!\p{L})|(?<=\p{L}{4})\p{L}{1,2}(?!\p{L}))/iu', $sentence) === 1);
+            if ($asSentence && $sentence !== '' && $hasUnits) {
                 $answer[$language] = strtr($sentence, array_combine(array_map(static fn (string $code): string => '{'.$code.'}', array_keys($values)), $values));
             } elseif (array_all($facts, static fn (array $fact): bool => isset($fact['labels'][$language]))) {
                 $answer[$language] = implode('. ', array_map(static fn (array $fact): string => $fact['labels'][$language].': '.$fact['texts'][$language], $facts)).'.';
