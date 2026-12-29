@@ -923,6 +923,36 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function reviews_are_collected_without_ai_and_analysed_later_without_paying_for_them_again(): void
+    {
+        $products = [$this->drill('T-1', 'blue'), $this->drill('T-2', 'green')];
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', '')]], ['items' => []]);
+        Queue::fake();
+        $ids = array_column($products, 'id');
+        $this->assertSame(2, app(BuyerVoiceWork::class)->start($this->workspace, $ids, onlyCollects: true), 'No AI model is allowed here, and none is needed.');
+        for ($run = 0; $run < 6 && Queue::pushed(PrepareBuyerVoiceJob::class)->isNotEmpty(); $run++) {
+            $job = Queue::pushed(PrepareBuyerVoiceJob::class)->sole();
+            Queue::fake();
+            $job->handle(app(BuyerVoiceWork::class));
+        }
+
+        $this->assertSame(0, $this->modelCalls());
+        $this->assertSame([0, 0], [BuyerVoiceInsight::withoutWorkspaceScope()->count(), BuyerVoiceQuestions::withoutWorkspaceScope()->where('is_waiting', true)->orWhereNotNull('failure')->count()]);
+        $this->assertCount(1, $this->collector()->lookups($this->workspace), 'Two colours of one model are paid for once.');
+        $this->assertSame('not_analysed', BuyerVoiceReport::of($this->workspace, $products[1]->id)->emptyReason());
+        $spent = AiUsageEntry::withoutWorkspaceScope()->count();
+
+        $this->aiModel();
+        $this->work($products);
+        $this->assertNotNull(BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes);
+        $this->assertSame($spent + $this->modelCalls(), AiUsageEntry::withoutWorkspaceScope()->count(), 'Only the model is paid now.');
+
+        BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 0]);
+        app(BuyerVoiceWork::class)->start($this->workspace, $ids, onlyCollects: true);
+        $this->assertSame(1, BuyerVoiceInsight::withoutWorkspaceScope()->count(), 'Collecting never throws an analysis away.');
+    }
+
+    #[Test]
     public function a_failure_is_shown_and_can_be_repeated_by_a_person(): void
     {
         $product = $this->drill('T-1');

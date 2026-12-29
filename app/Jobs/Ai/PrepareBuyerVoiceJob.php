@@ -24,9 +24,13 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     /** A paid request is never repeated by the queue itself. */
     public int $tries = 1;
 
+    /** Has a default, so a job put into the queue by the previous version of the code still runs. */
+    private bool $onlyCollects = false;
+
     /** @param list<int> $productIds */
-    public function __construct(private readonly string $workspaceId, private readonly array $productIds, private readonly int $run = 1)
+    public function __construct(private readonly string $workspaceId, private readonly array $productIds, private readonly int $run = 1, bool $onlyCollects = false)
     {
+        $this->onlyCollects = $onlyCollects;
         // The queue with a long time limit: a model may think for two minutes.
         $this->onConnection('database_connectors')->onQueue('connectors');
     }
@@ -34,15 +38,15 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     public function handle(BuyerVoiceWork $work): void
     {
         $workspace = Workspace::query()->find($this->workspaceId);
-        ['waiting' => $waiting, 'has_more' => $hasMore] = $workspace === null ? ['waiting' => [], 'has_more' => false] : $work->advance($workspace, $this->productIds);
+        ['waiting' => $waiting, 'has_more' => $hasMore] = $workspace === null ? ['waiting' => [], 'has_more' => false] : $work->advance($workspace, $this->productIds, $this->onlyCollects);
 
         if ($hasMore) {
             // To the end of the queue: work of other people that came in the meantime goes first.
-            self::dispatch($this->workspaceId, $waiting, $this->run);
+            self::dispatch($this->workspaceId, $waiting, $this->run, $this->onlyCollects);
         } elseif ($waiting !== [] && $this->run >= self::MAX_RUNS) {
             $work->giveUp($workspace, $waiting, AiFailure::Overloaded);
         } elseif ($waiting !== []) {
-            self::dispatch($this->workspaceId, $waiting, $this->run + 1)->delay(min(300, 20 * $this->run));
+            self::dispatch($this->workspaceId, $waiting, $this->run + 1, $this->onlyCollects)->delay(min(300, 20 * $this->run));
         }
     }
 

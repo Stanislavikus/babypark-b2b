@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Ai;
 
+use App\Enums\AiFailure;
 use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceMode;
+use App\Enums\BuyerVoiceSearch;
+use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceStatus;
 use App\Enums\BuyerVoiceTopic;
 use App\Enums\FieldObjectType;
@@ -15,12 +18,14 @@ use App\Filament\Pages\Ai\ManageReviews;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Livewire\BuyerVoice\BuyerFaqPanel;
 use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\AiProcessVersion;
 use App\Models\Brand;
 use App\Models\BuyerVoiceDecision;
 use App\Models\BuyerVoiceInsight;
+use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\FieldBinding;
 use App\Models\Product;
@@ -482,6 +487,35 @@ final class BuyerVoiceScreensTest extends AiTestCase
         Livewire::actingAs($this->seller)->test(EditProduct::class, ['record' => $product->id])
             ->assertSeeLivewire(BuyerSummaryPanel::class)->assertSeeLivewire(BuyerFaqPanel::class);
         Livewire::actingAs($this->seller)->test(CreateProduct::class)->assertSee(__('buyer_voice.after_saving'));
+    }
+
+    #[Test]
+    public function a_list_is_collected_analysed_and_accepted_in_separate_steps(): void
+    {
+        Queue::fake();
+        $this->budget('10');
+        $analysed = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $new = $this->product('DTW 190');
+        $collected = $this->product('DGA 504');
+        BuyerVoiceLookup::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dga 504', 'brand' => 'Makita', 'model' => 'DGA 504', 'country' => 'UA', 'search_by' => BuyerVoiceSearch::Name, 'state' => BuyerVoiceState::Done, 'found_id' => '504', 'found_title' => 'Makita DGA 504']);
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $collected->id, 'model_key' => 'makita|dga 504']);
+        $refused = $this->product('HR 2470');
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $refused->id, 'model_key' => 'makita|hr 2470', 'failure' => AiFailure::PlatformLimitExceeded]);
+
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class);
+        foreach (['none' => [$new, $refused], 'collected' => [$collected], 'analysed' => [$analysed]] as $state => $products) {
+            $list->filterTable('buyer_voice', $state)->assertCanSeeTableRecords($products)->assertCountTableRecords(count($products));
+        }
+        $list->filterTable('buyer_voice', null)->filterTable('availability', 'in_stock')->assertCountTableRecords(0);
+        $list->filterTable('availability', null)
+            ->callTableBulkAction('buyer_voice', [$new], ['what' => 'collect'])->assertHasNoTableBulkActionErrors();
+        $this->assertCount(1, Queue::pushed(PrepareBuyerVoiceJob::class));
+        $list->filterTable('buyer_voice', 'waiting')->assertCanSeeTableRecords([$new])->assertCountTableRecords(1)->filterTable('buyer_voice', null);
+
+        $this->assertSame('', (string) ($analysed->fresh()->buyer_summary_translations['uk'] ?? ''));
+        $list->callTableBulkAction('buyer_voice_accept', [$analysed, $new]);
+        $this->assertStringContainsString('отужний', $analysed->fresh()->buyer_summary_translations['uk']);
+        $this->assertEmpty($new->fresh()->buyer_summary_translations);
     }
 
     #[Test]

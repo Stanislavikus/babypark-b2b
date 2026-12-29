@@ -60,6 +60,7 @@ trait ConfiguresProductListTables
                 self::makeCategoryBulkAction()->color('gray'),
                 BulkActionGroup::make([
                     BuyerVoiceActions::bulk(),
+                    BuyerVoiceActions::accept(),
                     self::makeChannelBulkAction(adding: false),
                     ...self::tagBulkActions(),
                 ]),
@@ -429,6 +430,10 @@ trait ConfiguresProductListTables
                 ->multiple()
                 ->preload(),
 
+            self::availabilityFilter(),
+
+            BuyerVoiceActions::filter(),
+
             ...self::missingFieldTernaryFilters(),
 
             SelectFilter::make('status')
@@ -548,27 +553,7 @@ trait ConfiguresProductListTables
                     };
                 }),
 
-            SelectFilter::make('availability')
-                ->label('Наявність')
-                ->placeholder('Всі')
-                ->options([
-                    'in_stock' => AdminAvailabilityPresenter::BUCKET_IN_STOCK,
-                    'expected' => AdminAvailabilityPresenter::BUCKET_EXPECTED,
-                    'out_of_stock' => AdminAvailabilityPresenter::BUCKET_OUT_OF_STOCK,
-                ])
-                ->query(function (Builder $query, array $data): Builder {
-                    $netQty = AdminAvailabilityPresenter::netQtySql();
-                    $expectedDate = AdminAvailabilityPresenter::earliestExpectedDateSql();
-
-                    return match ($data['value'] ?? null) {
-                        'in_stock' => $query->whereRaw("{$netQty} > 0"),
-                        'expected' => $query->whereRaw("{$netQty} <= 0")
-                            ->whereRaw("{$expectedDate} IS NOT NULL"),
-                        'out_of_stock' => $query->whereRaw("{$netQty} <= 0")
-                            ->whereRaw("{$expectedDate} IS NULL"),
-                        default => $query,
-                    };
-                }),
+            self::availabilityFilter(),
 
             SelectFilter::make('tags')
                 ->label('Теги')
@@ -588,6 +573,31 @@ trait ConfiguresProductListTables
                     ->toArray())
                 ->multiple(),
         ];
+    }
+
+    private static function availabilityFilter(): SelectFilter
+    {
+        return SelectFilter::make('availability')
+            ->label('Наявність')
+            ->placeholder('Всі')
+            ->options([
+                'in_stock' => AdminAvailabilityPresenter::BUCKET_IN_STOCK,
+                'expected' => AdminAvailabilityPresenter::BUCKET_EXPECTED,
+                'out_of_stock' => AdminAvailabilityPresenter::BUCKET_OUT_OF_STOCK,
+            ])
+            ->query(function (Builder $query, array $data): Builder {
+                $netQty = AdminAvailabilityPresenter::netQtySql();
+                $expectedDate = AdminAvailabilityPresenter::earliestExpectedDateSql();
+
+                return match ($data['value'] ?? null) {
+                    'in_stock' => $query->whereRaw("{$netQty} > 0"),
+                    'expected' => $query->whereRaw("{$netQty} <= 0")
+                        ->whereRaw("{$expectedDate} IS NOT NULL"),
+                    'out_of_stock' => $query->whereRaw("{$netQty} <= 0")
+                        ->whereRaw("{$expectedDate} IS NULL"),
+                    default => $query,
+                };
+            });
     }
 
     /**

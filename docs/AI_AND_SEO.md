@@ -339,9 +339,31 @@ Rules for what comes next:
 - There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
 
+### Launch of reviews and questions
+
+Decision of the owner of 2026-12-29 (ADR-115). The work has three steps, each started on its own from the list of products:
+
+| Step | Pays for | Where |
+|---|---|---|
+| Collect reviews | search and reviews, no AI model | the window "Prepare information for buyers", or `buyer-voice:collect --only-collect` |
+| Analyse the collected ones | the AI model only | the same window |
+| Put ready texts into cards | nothing | "Put the ready texts for buyers into the cards"; a text of a person stays, nothing goes to a shop |
+
+The list of products is narrowed by stock, category, brand and the state of the reviews (not collected, in work, collected, analysed, not
+found). Colours of one model lead to one paid search. The filter looks at products: a colour never started itself is still shown as not
+collected, and the window counts its model as already paid for.
+
+Left before buyers see the texts in Magento, in this order:
+
+1. The two fields exist in the product card but not in the directory of fields of an installed platform, so they cannot be mapped yet.
+2. Two text attributes with a value for each store view in Magento, in the needed sets, and their place on the page of a product.
+3. The mapping by the existing screen (CH-006) and texts for store views (ADR-107); a switch for each field and channel, off by default.
+4. An order that takes our own text away when it is not valid any more (ADR-106).
+5. A certification on a test product, then the permission of the owner.
+
 ### Next stage of reviews and questions
 
-Approved by the owner on 2026-12-29 (ADR-113), not built. In this order:
+Approved by the owner on 2026-12-29 (ADR-113), not built. The launch above goes first (ADR-115). Then in this order:
 
 1. **Rules for categories.** One set of rules for one or several categories, over the rules of the shop, by the same mechanism of versions.
 2. **Which products start by themselves:** new ones, existing ones, in stock, without a filled block.

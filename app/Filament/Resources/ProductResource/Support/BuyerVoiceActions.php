@@ -2,7 +2,10 @@
 
 namespace App\Filament\Resources\ProductResource\Support;
 
+use App\Enums\BuyerVoiceState;
 use App\Enums\LocalizedProductField;
+use App\Models\BuyerVoiceInsight;
+use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
 use App\Models\User;
@@ -25,6 +28,8 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\View;
 use Filament\Support\Enums\Width;
+use Filament\Tables\Filters\SelectFilter;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Livewire\Component;
 
@@ -99,6 +104,64 @@ final class BuyerVoiceActions
             ->action(static fn (Collection $records, array $data) => self::start($chosen($records), $data));
     }
 
+    /** The third step on its own: ready texts of many products go into their cards. Nothing is paid and nothing leaves the platform. */
+    public static function accept(): BulkAction
+    {
+        return BulkAction::make('buyer_voice_accept')
+            ->label(__('buyer_voice.accept_many.title'))
+            ->icon('heroicon-o-check')
+            ->visible(self::isAllowed(...))
+            ->requiresConfirmation()
+            ->modalDescription(__('buyer_voice.accept_many.about'))
+            ->modalSubmitActionLabel(__('buyer_voice.accept_many.submit'))
+            ->deselectRecordsAfterCompletion()
+            ->action(static function (Collection $records): void {
+                abort_unless(self::isAllowed(), 403);
+                $workspace = app(WorkspaceContext::class)->current();
+                $changed = 0;
+                foreach ($records->modelKeys() as $id) {
+                    foreach (BuyerVoiceTexts::FIELDS as $field) {
+                        $changed += app(BuyerVoiceTexts::class)->accept($workspace, (int) $id, $field, auth()->user());
+                    }
+                }
+
+                Notification::make()->title(__('buyer_voice.accept_many.done', ['count' => $changed]))->success()->send();
+            });
+    }
+
+    /** How far the products of the list have come. */
+    public static function filter(): SelectFilter
+    {
+        return SelectFilter::make('buyer_voice')
+            ->label(__('buyer_voice.filter.label'))
+            ->options(array_map(__(...), [
+                'none' => 'buyer_voice.filter.none',
+                'waiting' => 'buyer_voice.filter.waiting',
+                'collected' => 'buyer_voice.filter.collected',
+                'analysed' => 'buyer_voice.filter.analysed',
+                'nothing' => 'buyer_voice.filter.nothing',
+            ]))
+            ->query(static function (Builder $query, array $data): Builder {
+                $workspace = app(WorkspaceContext::class)->id();
+                $work = BuyerVoiceQuestions::withoutWorkspaceScope()->select('product_id')->where('workspace_id', $workspace);
+                $found = BuyerVoiceLookup::withoutWorkspaceScope()->select('model_key')->where('workspace_id', $workspace)->where('state', BuyerVoiceState::Done);
+                $analysed = BuyerVoiceInsight::withoutWorkspaceScope()->select('model_key')->where('workspace_id', $workspace)->whereNotNull('themes');
+                $finished = (clone $work)->where('is_waiting', false);
+
+                return match ($data['value'] ?? null) {
+                    // What was refused, for example by a limit, still has to be collected.
+                    'none' => $query->whereNotIn('products.id', $work->where(static fn (Builder $query) => $query->where('is_waiting', true)
+                        ->orWhereIn('model_key', $found)
+                        ->orWhere(static fn (Builder $query) => $query->whereNotNull('model_key')->whereNull('failure')))),
+                    'waiting' => $query->whereIn('products.id', $work->where('is_waiting', true)),
+                    'collected' => $query->whereIn('products.id', $finished->whereIn('model_key', $found)->whereNotIn('model_key', $analysed)),
+                    'analysed' => $query->whereIn('products.id', $finished->whereIn('model_key', $analysed)),
+                    'nothing' => $query->whereIn('products.id', $finished->whereNull('failure')->whereNotNull('model_key')->whereNotIn('model_key', $found)),
+                    default => $query,
+                };
+            });
+    }
+
     /**
      * The window before the start: what is new, what is paid for already and the most it may cost.
      *
@@ -125,21 +188,27 @@ final class BuyerVoiceActions
                 return [
                     View::make('filament.products.buyer-voice-plan')->viewData(['plan' => $plan]),
                     Radio::make('what')->hiddenLabel()->required()
-                        ->options([
-                            'collected' => __('buyer_voice.launch.only_collected', ['count' => $plan->collected]),
+                        ->options(array_filter([
+                            'collect' => __('buyer_voice.launch.only_collect', ['count' => $plan->models - $plan->collected]),
+                            'collected' => $plan->collected === 0 ? null : __('buyer_voice.launch.only_collected', ['count' => $plan->collected]),
                             'all' => __('buyer_voice.launch.all', ['count' => $plan->models]),
-                        ])
+                        ]))
                         ->descriptions(array_map(
                             static fn (?string $cost): string => match (true) {
                                 $cost === null => __('buyer_voice.no_ai_model'),
                                 (float) $cost === 0.0 => __('buyer_voice.launch.free'),
                                 default => __('buyer_voice.launch.at_most', ['cost' => BuyerVoicePlan::dollars($cost)]),
                             },
-                            ['collected' => $plan->costOfCollected, 'all' => $plan->cost],
+                            ['collect' => $plan->costOfCollecting, 'collected' => $plan->costOfCollected, 'all' => $plan->cost],
                         ))
-                        // With nothing new the two are the same; with nothing collected only the paid one is left.
-                        ->default('collected')
-                        ->visible($plan->collected > 0 && $plan->collected < $plan->models),
+                        // For one product a person wants its texts, for a list the cheapest step goes first.
+                        ->default(match (true) {
+                            $plan->collected > 0 => 'collected',
+                            $plan->products === 1 => 'all',
+                            default => 'collect',
+                        })
+                        // With nothing new only the analysis is left.
+                        ->visible($plan->collected < $plan->models),
                 ];
             });
     }
@@ -158,7 +227,7 @@ final class BuyerVoiceActions
         $taken = 0;
         // One job takes a limited number of products, so a long list goes in portions.
         foreach (array_chunk($productIds, BuyerVoiceWork::MAX_PRODUCTS) as $portion) {
-            $taken += app(BuyerVoiceWork::class)->start($workspace, $portion, auth()->user());
+            $taken += app(BuyerVoiceWork::class)->start($workspace, $portion, auth()->user(), onlyCollects: ($data['what'] ?? 'all') === 'collect');
         }
 
         Notification::make()->title(__('buyer_voice.started', ['count' => $taken]))->success()->send();

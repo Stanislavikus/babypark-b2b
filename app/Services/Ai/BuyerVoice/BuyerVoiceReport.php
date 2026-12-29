@@ -71,6 +71,7 @@ final readonly class BuyerVoiceReport
             $this->work === null => 'not_asked',
             $this->work->failure !== null => null,
             $this->work->model_key === null => 'no_model',
+            $this->foundTitle !== null => 'not_analysed',
             default => 'not_found',
         };
     }

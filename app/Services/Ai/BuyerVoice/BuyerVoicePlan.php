@@ -16,6 +16,7 @@ final readonly class BuyerVoicePlan
      * @param  int  $models  different ones
      * @param  int  $collected  of them with reviews already paid for
      * @param  list<int>  $collectedProducts
+     * @param  string  $costOfCollecting  the search and the reviews of new models, without any AI model
      * @param  string|null  $costOfCollected  null when no AI model may be used
      */
     private function __construct(
@@ -24,6 +25,7 @@ final readonly class BuyerVoicePlan
         public int $models,
         public int $collected,
         public array $collectedProducts,
+        public string $costOfCollecting,
         public ?string $costOfCollected,
         public ?string $cost,
     ) {}
@@ -49,6 +51,7 @@ final readonly class BuyerVoicePlan
             6,
         );
         $new = count($models) - count($collected);
+        $collecting = BuyerVoiceCollector::estimate($new);
 
         return new self(
             products: count($products) + count($unknown),
@@ -56,9 +59,10 @@ final readonly class BuyerVoicePlan
             models: count($models),
             collected: count($collected),
             collectedProducts: $collectedProducts,
+            costOfCollecting: $collecting,
             costOfCollected: $ofCollected,
             cost: $ofCollected === null ? null : array_reduce([
-                BuyerVoiceCollector::estimate($new),
+                $collecting,
                 bcmul($analysis, (string) $new, 6),
                 bcmul($answers, (string) (count($products) - count($collectedProducts)), 6),
             ], static fn (string $sum, string $part): string => bcadd($sum, $part, 6), $ofCollected),

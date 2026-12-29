@@ -17,6 +17,7 @@ final class CollectBuyerVoice extends Command
     protected $signature = 'buyer-voice:collect
         {--sku=* : products to take, the newest when empty}
         {--limit=20 : how many products, at most 50}
+        {--only-collect : save the reviews and ask no AI model, the analysis is started later}
         {--confirm : send paid requests}';
 
     protected $description = 'Find and analyse reviews of products of the shop';
@@ -48,7 +49,7 @@ final class CollectBuyerVoice extends Command
 
             return self::SUCCESS;
         }
-        $this->info('Taken into work: '.$work->start($workspace, $ids).'. Run the command without --confirm to see the result.');
+        $this->info('Taken into work: '.$work->start($workspace, $ids, onlyCollects: (bool) $this->option('only-collect')).'. Run the command without --confirm to see the result.');
 
         return self::SUCCESS;
     }
