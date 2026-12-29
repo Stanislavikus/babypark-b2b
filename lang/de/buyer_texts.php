@@ -13,4 +13,6 @@ return [
     'mentions' => '(Erwähnungen: :count)',
     'disputed' => '(die Meinungen gehen auseinander)',
     'disputed_counts' => '(die Meinungen gehen auseinander: :count dafür, :against dagegen)',
+    'disputed_mixed' => '(die Meinungen gehen auseinander: :count dafür, :against dagegen, :mixed teils)',
+    'short_disputed' => 'Die Meinungen der Käufer gehen auseinander: :items.',
 ];

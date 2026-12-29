@@ -2417,6 +2417,7 @@
     "buyer_voice.panel.back_text": "Вернуть автоматический текст",
     "buyer_voice.panel.few": "упоминаний: :count, мало",
     "buyer_voice.panel.against": "против: :count",
+    "buyer_voice.panel.mixed": "частично: :count",
     "buyer_voice.panel.all": "Показать все (:count)",
     "buyer_voice.panel.move": "Переместить",
     "buyer_voice.panel.no_questions": "Вопросов ещё нет. Добавьте свой или соберите их из отзывов.",

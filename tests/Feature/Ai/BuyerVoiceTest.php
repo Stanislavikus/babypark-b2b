@@ -37,6 +37,7 @@ use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
 use App\Services\Ai\BuyerVoice\ContentScript;
 use App\Services\Ai\BuyerVoice\ProductQuestions;
+use App\Services\Ai\BuyerVoice\ReviewSettings;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
@@ -447,11 +448,55 @@ final class BuyerVoiceTest extends AiTestCase
         $insight->update(['themes' => array_map(static fn (array $theme): array => ['against' => $theme['is_like'] ? ['Сів за годину', 'Слабка'] : []] + $theme, $insight->themes)]);
         $this->assertSame('За відгуками з інших магазинів: батарея тримає весь день (думки розділилися: 4 за, 2 проти); батарея швидко сідає на морозі (згадок: 3).',
             $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
-        $this->assertStringNotContainsString('відзначають', $this->summary()->short('uk'), 'What buyers disagree about is no praise in one word.');
 
         $insight->update(['doubt' => BuyerVoiceDoubt::OneShop]);
         $missing = $this->questions($product)->having(BuyerVoiceStatus::Missing);
         $this->assertSame(__('buyer_voice.needs_other_reviews'), $this->questions($product)->reason($missing[0]), 'Four voices are not too few: they are not believed.');
+    }
+
+    /** @param array{int, int, int} $praise  for, against and both ways */
+    #[Test]
+    #[DataProvider('disagreements')]
+    public function praise_and_complaints_are_disputed_by_the_same_rule(array $praise, string $short): void
+    {
+        [$for, $against, $mixed] = $praise;
+        $voices = static fn (int $count, string $words): array => $count === 0 ? [] : array_map(static fn (int $number): string => $words.' '.$number, range(1, $count));
+        $statement = static fn (bool $isLike, string $text, int $for, int $against): array => [
+            'is_like' => $isLike, 'texts' => ['uk' => $text], 'short' => ['uk' => mb_strtolower($text)], 'about' => ['uk' => 'рівень шуму'], 'question' => '', 'is_safety' => false, 'topic' => null,
+            'reviews' => array_keys($voices($for, 'за')), 'quotes' => $voices($for, 'за'), 'against' => $voices($against, 'проти'), 'mixed' => $voices($mixed, 'і так, і так'),
+        ];
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486', 'themes' => [$statement(true, 'Працює тихо', $for, $against), $statement(false, 'Сильно шумить', $against, $for)]]);
+
+        $this->assertSame($short, ReviewSummary::of($insight, ReviewSettings::inForce($this->workspace), collect())->short('uk'));
+    }
+
+    /** @return array<string, array{array{int, int, int}, string}> */
+    public static function disagreements(): array
+    {
+        return [
+            'few complain' => [[15, 4, 0], 'Покупці найчастіше відзначають: працює тихо.'],
+            'few praise' => [[4, 15, 0], 'Покупці згадують такі недоліки: сильно шумить.'],
+            'more praise' => [[12, 4, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'more complain' => [[4, 12, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'many say both' => [[9, 0, 3], 'Думки покупців розділилися: рівень шуму.'],
+        ];
+    }
+
+    #[Test]
+    public function a_review_that_says_both_ways_is_taken_for_neither_side(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Зображення чітке', '')]];
+        $analysis['themes'][0]['evidence'][] = ['review' => 3, 'quote' => 'Review 3', 'is_opposite' => true];
+        $analysis['themes'][0]['evidence'][] = ['review' => 4, 'quote' => 'Review 4', 'is_opposite' => true];
+        $this->fakeWork($analysis, ['items' => []]);
+        $this->work([$product]);
+
+        $statement = $this->summary()->statements[0];
+        $this->assertSame([2, 1, 1], [$statement['count'], count($statement['against']), count($statement['mixed'])]);
+        $this->assertSame(BuyerVoiceStatus::Shown, $statement['status'], 'Three buyers speak of it.');
+        $this->assertSame(' (думки розділилися: 2 за, 1 проти, 1 частково)', $this->summary()->mentions($statement, 'uk'));
     }
 
     #[Test]
@@ -1142,6 +1187,7 @@ final class BuyerVoiceTest extends AiTestCase
                 'number' => $place + 1,
                 'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
                 'short' => ['uk' => mb_strtolower($theme['statement']), 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
+                'about' => ['uk' => 'якість', 'en' => 'quality', 'de' => 'Qualität'],
                 'is_safety' => $isSafety,
                 'topic' => $isSafety ? 'body' : '',
             ], $analysis['themes'], array_keys($analysis['themes'])),

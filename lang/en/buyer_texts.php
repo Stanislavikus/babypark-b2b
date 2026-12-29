@@ -13,4 +13,6 @@ return [
     'mentions' => '(mentions: :count)',
     'disputed' => '(opinions differ)',
     'disputed_counts' => '(opinions differ: :count for, :against against)',
+    'disputed_mixed' => '(opinions differ: :count for, :against against, :mixed partly)',
+    'short_disputed' => 'Buyers disagree about: :items.',
 ];

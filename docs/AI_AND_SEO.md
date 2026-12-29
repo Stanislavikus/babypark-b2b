@@ -253,9 +253,14 @@ same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inne
 - **Experience** follows the rules of the reviews: enough reviews and shops, no doubt, enough mentions. Praise and complaints about the
   same thing stand together; when a repeated complaint is hidden, there is no answer. It is put together without AI and changes with the
   rules and decisions about the reviews.
-- **Voices against.** Each review is asked for every statement it confirms and for every one it contradicts, with its own words. One
-  voice against three or fewer for it means that buyers disagree: the text says so with both numbers, and such praise is not named in
-  the short summary. Without it «the picture is clear» would stand alone although others wrote the reverse.
+- **Voices against.** Each review is asked for every statement it confirms and for every one it contradicts, with its own words.
+  Praise and complaints follow one rule. While neither side has more than three times the voices of the other, buyers disagree: the
+  list gives both numbers and the short summary only names the quality («Buyers disagree about: noise level»). With more, the short
+  summary keeps the majority, and the few stay in the list with both numbers.
+- **Both ways in one review.** «Clear by day, hardly visible at night» makes two statements with their conditions. When a statement
+  names no condition, such a review is counted as «partly» and for neither side.
+- **The threshold** (three times) is a constant for now. It moves to the rules of a shop and its categories with the next stage
+  (ADR-113), by the mechanism of settings that exists (AI-002).
 
 **Rules of a shop** (`ReviewSettings`, `QuestionSettings`; screens `ManageReviews`, `ManageQuestions`). They are read when a text is
 put together, so a change is tried on everything collected at no cost and without AI (`ReviewSummary`, `ProductQuestions`).

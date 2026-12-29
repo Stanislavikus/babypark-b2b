@@ -87,7 +87,7 @@ final readonly class ProductQuestions
                 'wording' => self::wordingOf($item),
                 'values' => $values,
                 'source' => $source,
-                'mentions' => max([0, ...array_column($said, 'count')]),
+                'mentions' => max([0, ...array_column($said, 'voices')]),
                 // The number of mentions is not what stands in the way.
                 'is_doubted' => $said !== [] && ! $reviews->isTrusted(),
                 'facts' => $labels,
@@ -241,7 +241,7 @@ final readonly class ProductQuestions
     {
         $shown = array_filter($said, static fn (array $statement): bool => $statement['status'] === BuyerVoiceStatus::Shown);
         if ($shown === [] || ! $reviews->isTrusted() || array_any($said, static fn (array $statement): bool => ! $statement['is_like']
-            && $statement['status'] !== BuyerVoiceStatus::Shown && $statement['count'] >= ReviewSettings::LEAST['min_repeats'])) {
+            && $statement['status'] !== BuyerVoiceStatus::Shown && $statement['voices'] >= ReviewSettings::LEAST['min_repeats'])) {
             return [];
         }
         $answer = [];

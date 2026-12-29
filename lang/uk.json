@@ -2601,6 +2601,7 @@
     "buyer_voice.panel.back_text": "Повернути автоматичний текст",
     "buyer_voice.panel.few": "згадок: :count, замало",
     "buyer_voice.panel.against": "проти: :count",
+    "buyer_voice.panel.mixed": "частково: :count",
     "buyer_voice.panel.all": "Показати всі (:count)",
     "buyer_voice.panel.move": "Перемістити",
     "buyer_voice.panel.no_questions": "Питань ще немає. Додайте своє або зберіть їх із відгуків.",

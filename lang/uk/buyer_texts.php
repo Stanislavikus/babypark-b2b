@@ -13,4 +13,6 @@ return [
     'mentions' => '(згадок: :count)',
     'disputed' => '(думки розділилися)',
     'disputed_counts' => '(думки розділилися: :count за, :against проти)',
+    'disputed_mixed' => '(думки розділилися: :count за, :against проти, :mixed частково)',
+    'short_disputed' => 'Думки покупців розділилися: :items.',
 ];

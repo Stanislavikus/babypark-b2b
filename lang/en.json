@@ -2436,6 +2436,7 @@
     "buyer_voice.panel.back_text": "Back to the automatic text",
     "buyer_voice.panel.few": "mentions: :count, too few",
     "buyer_voice.panel.against": "against: :count",
+    "buyer_voice.panel.mixed": "partly: :count",
     "buyer_voice.panel.all": "Show all (:count)",
     "buyer_voice.panel.move": "Move",
     "buyer_voice.panel.no_questions": "No questions yet. Add your own or collect them from reviews.",
