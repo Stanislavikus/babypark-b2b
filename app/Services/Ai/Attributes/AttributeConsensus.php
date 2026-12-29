@@ -9,8 +9,9 @@ use Throwable;
 /**
  * Decides by code what the observations of a model are worth. Only proven observations count: the page was really read,
  * the quote is in its text, and for a number the quote carries that number. A value is confirmed when the site of the
- * manufacturer states it, or at least two different sites do, and no other value is supported as well. Pages, languages
- * and subdomains of one site count once. What is not proven is kept with the reason and proves nothing.
+ * manufacturer states it, or at least two different sites do, and no other value is supported as well. A number is
+ * confirmed only when no other number is proven at all, also against the manufacturer (ADR-123). Pages, languages and
+ * subdomains of one site count once. What is not proven is kept with the reason and proves nothing.
  */
 final class AttributeConsensus
 {
@@ -27,9 +28,6 @@ final class AttributeConsensus
 
     /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
     public const string CHOSEN_AND_TWO = 'chosen_and_two';
-
-    /** The rule in force, and no other value may have half as many sites behind it (ADR-122, compared, not in force). */
-    public const string CLEARLY_MORE = 'clearly_more';
 
     public const string VERIFIED = 'verified';
 
@@ -87,9 +85,8 @@ final class AttributeConsensus
 
             $policies = [];
             foreach ([self::PRIMARY_OR_TWO, self::TWO, self::THREE] as $policy) {
-                $policies[$policy] = self::judge($candidates, $policy);
+                $policies[$policy] = self::judge($field, $candidates, $policy);
             }
-            $policies[self::CLEARLY_MORE] = $this->clearlyMore($field, $candidates);
 
             $findings[$field->code] = new AttributeFinding(
                 $field->code,
@@ -146,6 +143,7 @@ final class AttributeConsensus
         $against = $this->against($field, $candidates, $own);
 
         return match (true) {
+            $own['sites'] !== [] && self::numbersDiffer($field, $candidates) => EvidenceLevel::Disputed,
             $own['maker'] && $against < 2 => EvidenceLevel::Manufacturer,
             ! $own['maker'] && count($own['sites']) >= 2 => EvidenceLevel::TwoSites,
             $against > 0 => EvidenceLevel::Disputed,
@@ -158,26 +156,6 @@ final class AttributeConsensus
     public function isDisputed(AttributeField $field, array $candidates, string $value): bool
     {
         return $this->against($field, $candidates, array_column($candidates, null, 'value')[$value]) > 0;
-    }
-
-    /**
-     * What the rule in force confirms, unless the shops that state it are at most twice as many as those that state one
-     * other value. The word of the manufacturer stays under the rule in force.
-     *
-     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
-     * @return array{status: string, value: ?string}
-     */
-    public function clearlyMore(AttributeField $field, array $candidates): array
-    {
-        $verdict = self::judge($candidates, self::PRIMARY_OR_TWO);
-        if ($verdict['status'] !== AttributeFinding::CONFIRMED) {
-            return $verdict;
-        }
-        $own = array_find($candidates, static fn (array $candidate): bool => (string) $candidate['value'] === (string) $verdict['value']);
-
-        return $own['maker'] || count($own['sites']) > 2 * $this->against($field, $candidates, $own)
-            ? $verdict
-            : ['status' => AttributeFinding::CONFLICT, 'value' => null];
     }
 
     /**
@@ -201,7 +179,7 @@ final class AttributeConsensus
      * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
      * @return array{status: string, value: ?string}
      */
-    private static function judge(array $candidates, string $policy): array
+    private static function judge(AttributeField $field, array $candidates, string $policy): array
     {
         $stated = array_values(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []));
         $enough = array_values(array_filter($stated, static fn (array $candidate): bool => match ($policy) {
@@ -212,10 +190,23 @@ final class AttributeConsensus
 
         return match (true) {
             $stated === [] => ['status' => AttributeFinding::MISSING, 'value' => null],
+            self::numbersDiffer($field, $candidates) => ['status' => AttributeFinding::CONFLICT, 'value' => null],
             count($enough) === 1 => ['status' => AttributeFinding::CONFIRMED, 'value' => $enough[0]['value']],
             count($stated) === 1 => ['status' => AttributeFinding::SINGLE, 'value' => $stated[0]['value']],
             default => ['status' => AttributeFinding::CONFLICT, 'value' => null],
         };
+    }
+
+    /**
+     * Different proven numbers: none of them is taken, however close they are and whoever states them. A field has no
+     * tolerance of its own yet, so it is zero.
+     *
+     * @param  list<array{sites: list<string>}>  $candidates
+     */
+    private static function numbersDiffer(AttributeField $field, array $candidates): bool
+    {
+        return $field->isNumber() && $field->options === []
+            && count(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== [])) > 1;
     }
 
     /**

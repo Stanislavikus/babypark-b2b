@@ -403,7 +403,8 @@ final class AttributeResearchTest extends AiTestCase
         [$mice, $chairs] = array_map(fn (string $name): int => Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => $name])->id, ['Миші', 'Крісла']);
         $weight = fn (?int $category): AttributeFinding => app(AttributeResearch::class)->run(
             $this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi', '5099206027299', brandId: (string) $brand->id, categoryId: $category),
-            [new AttributeField('weight', 'Вага, г', 'decimal')], $model, $model,
+            // A list: for numbers a shop with another one is a dispute also against the manufacturer.
+            [new AttributeField('weight', 'Вага', 'select', options: ['80' => '80 g', '75.2' => '75.2 g'])], $model, $model,
         )->findings['weight'];
         $source = BrandSource::query()->create([
             'workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'host' => 'maker.example', 'path' => '', 'reason' => BrandSourceReason::Person,

@@ -453,14 +453,14 @@ nothing into products.
 7. **The second model reads all pages of the product together**, best one of another provider. In the trial 25 of 550 values came
    only from it.
 8. **Code checks every statement**: the words stand on the page, a number is in the words (also in another unit), the value
-   belongs to the list. Rounding, or an option with fewer details, is no contradiction.
+   belongs to the list. An option with fewer details is no contradiction; another number is, also a rounded one (ADR-123).
 9. **The second model decides** where one site speaks, sites disagree or the value is zero. It sees every offered value with its
    places and the confirmed site of the brand, adds nothing, and may answer "none".
 
 **Levels of proof**, shown for every value: the manufacturer; two sites or more; one site that nobody disputes; disputed; only the
 extract of a search result, when the page did not open; none. A level is no permission to write. The status of a value
-follows ADR-116, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
-undisputed (ADR-120), clearly more sites (ADR-122), and the choice of the second model with two sites or the manufacturer.
+follows ADR-116 and ADR-123, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
+undisputed (ADR-120), and the choice of the second model with two sites or the manufacturer.
 
 **Money.** Searches and models are paid through `AiGateway` with its limits. Pages, answers and searches are kept 30 days per
 shop, so a repeated run is not paid and does not change a value while its evidence is the same. When the limit is reached, what
@@ -494,21 +494,22 @@ service ran out of paid searches after 33 of the planned 100 products.
   the article takes away 35 of the 479 values. The sites of brands were given by hand, without the registry of brand sites.
 - A new product costs 3.8 cents.
 
-**Two ways to fewer errors, compared on the same evidence** (239 of its 241 pages were opened again, no paid request):
+**Three ways to fewer errors, compared on the same evidence** (239 of its 241 pages were opened again, no paid request):
 
 | Rule | Taken | Right | Wrong | Wrong on the 14 earlier products, two runs |
 |---|---|---|---|---|
 | In force, ADR-116 | 479 | 152 | 9 | 3 and 1 |
 | Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
-| **More than twice as many sites as any other value, ADR-122** | 452 | 149 | 6 | 2 and 0 |
+| More than twice as many sites as any other value, ADR-122, not taken over | 452 | 149 | 6 | 2 and 0 |
+| **Different numbers are not taken, ADR-123, now in force** | 419 | 132 | 3 | not measured |
 | No site disputes the value | 411 | 136 | 4 | 1 and 0 |
 
 - Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
   their own. So a detector of copies is **not built**. The literature finds copying by shared false values, not by shared words
   ([Dong and others](https://lunadong.com/publication/dependence_vldb.pdf)); that needs many checked products per shop.
-- The large errors had one thing in common: a third site stated another value and two sites outvoted it. ADR-122 leaves such a
-  value to a person. It is a **proposal**: three errors fewer for three right values fewer, on few checked cases. The
-  threshold was chosen on the new products; the 14 earlier ones were not used to choose it, but they are few and known.
+- The large errors had one thing in common: a third site stated another value and two sites outvoted it. Under ADR-123 such a
+  number is not taken. 60 numbers that ADR-116 confirmed stay empty, 6 of them stated by the manufacturer. The 3 errors left are
+  widths that differ from the reference by at most 1.5 cm, and nobody states another number for them. The products are few.
 - The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
   their rank or date, Oracle by a confidence level per source and attribute; the barcode lookup of Odoo takes one paid catalogue.
 
@@ -526,9 +527,16 @@ another model: every page is checked for the same model and version, and a page 
 model says so and its address is confirmed for the brand (ADR-110); otherwise two sites are needed. One shop against the manufacturer does not
 change the value; two shops against it make a dispute that more sources decide. Five is a starting number, the trial shows whether three
 are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
-confirms nothing beforehand, and a value a person corrected is never changed.
+confirms nothing beforehand, and a value a person corrected is never changed. For numbers ADR-123 is stricter.
 
 Not built: writing into products, switched off for every field until a separate decision.
+
+### Different numbers are not taken [Approved, 2026-12-29]
+
+Owner decision of 2026-12-29 (ADR-123). When proven numbers for one characteristic differ, none of them is taken: not the one
+of most sites and not the one of the manufacturer. The field stays empty and a person sees every number with its sources. The
+tolerance is a property of the characteristic, zero by default; a characteristic about safety may have no automatic tolerance.
+The tolerance is zero everywhere until fields have this property. Lists and yes/no stay under ADR-116. A number that is not proven on its page disputes nothing.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
