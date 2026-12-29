@@ -66,7 +66,7 @@
                         @foreach ($items as $item)
                             <li wire:key="chip-{{ $item['key'] }}" class="flex max-w-full items-center gap-1 rounded-lg border bg-white py-1 pl-2.5 pr-1 dark:bg-gray-800 {{ $open === $item['key'] ? 'border-primary-500' : 'border-gray-300 dark:border-gray-600' }}">
                                 <button type="button" class="py-1 text-left font-medium" wire:click="toggle('{{ $item['key'] }}')" aria-expanded="{{ $open === $item['key'] ? 'true' : 'false' }}" title="{{ __('buyer_voice.panel.edit') }}">
-                                    {{ $chip($item) }} <span class="font-normal text-gray-500 dark:text-gray-400">{{ $item['count'] }}</span>
+                                    {{ $chip($item) }} <span class="font-normal text-gray-500 dark:text-gray-400">{{ $item['count'] }}{{ $item['is_disputed'] ? ', '.__('buyer_voice.panel.against', ['count' => count($item['against'])]) : '' }}</span>
                                 </button>
                                 <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="xs" :label="__('buyer_voice.panel.hide').': '.$chip($item)" wire:click="decide('{{ $item['key'] }}', false)" />
                             </li>
@@ -97,6 +97,9 @@
                                 <ul class="{{ $muted }}">
                                     @foreach (array_slice(array_unique($item['quotes']), 0, 5) as $quote)
                                         <li>«{{ $quote }}»</li>
+                                    @endforeach
+                                    @foreach (array_slice(array_unique($item['against']), 0, 5) as $quote)
+                                        <li>{{ __('buyer_voice.panel.against', ['count' => '']) }}«{{ $quote }}»</li>
                                     @endforeach
                                 </ul>
                                 <div class="flex flex-wrap gap-4">

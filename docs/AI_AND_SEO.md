@@ -253,6 +253,9 @@ same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inne
 - **Experience** follows the rules of the reviews: enough reviews and shops, no doubt, enough mentions. Praise and complaints about the
   same thing stand together; when a repeated complaint is hidden, there is no answer. It is put together without AI and changes with the
   rules and decisions about the reviews.
+- **Voices against.** Each review is asked for every statement it confirms and for every one it contradicts, with its own words. One
+  voice against three or fewer for it means that buyers disagree: the text says so with both numbers, and such praise is not named in
+  the short summary. Without it «the picture is clear» would stand alone although others wrote the reverse.
 
 **Rules of a shop** (`ReviewSettings`, `QuestionSettings`; screens `ManageReviews`, `ManageQuestions`). They are read when a text is
 put together, so a change is tried on everything collected at no cost and without AI (`ReviewSummary`, `ProductQuestions`).

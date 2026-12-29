@@ -11,4 +11,6 @@ return [
     'experience' => 'По отзывам из других магазинов: :items.',
     'and' => 'и',
     'mentions' => '(упоминаний: :count)',
+    'disputed' => '(мнения разделились)',
+    'disputed_counts' => '(мнения разделились: :count за, :against против)',
 ];

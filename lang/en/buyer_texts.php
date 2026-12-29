@@ -11,4 +11,6 @@ return [
     'experience' => 'According to reviews from other shops: :items.',
     'and' => 'and',
     'mentions' => '(mentions: :count)',
+    'disputed' => '(opinions differ)',
+    'disputed_counts' => '(opinions differ: :count for, :against against)',
 ];

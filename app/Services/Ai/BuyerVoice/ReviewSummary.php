@@ -14,8 +14,11 @@ use Illuminate\Support\Facades\Lang;
  */
 final readonly class ReviewSummary
 {
+    /** One voice against so many for a statement means that buyers disagree. */
+    private const DISPUTED_PART = 3;
+
     /**
-     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, is_safety: bool, topic: string|null, wording: string, written: array<string, array<string, string>>, decision: string|null, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
+     * @param  list<array{key: string, is_like: bool, texts: array<string, string>, short: array<string, string>, count: int, quotes: list<string>, against: list<string>, is_disputed: bool, is_safety: bool, topic: string|null, wording: string, written: array<string, array<string, string>>, decision: string|null, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}>  $statements  the most repeated first
      * @param  list<BuyerVoiceDecision>  $lost  decisions about statements a new analysis no longer has
      */
     private function __construct(
@@ -51,6 +54,8 @@ final readonly class ReviewSummary
                 'short' => array_filter($decision->texts['short'] ?? []) + ($theme['short'] ?? []),
                 'count' => $count,
                 'quotes' => $theme['quotes'] ?? [],
+                'against' => $against = $theme['against'] ?? [],
+                'is_disputed' => count($against) * self::DISPUTED_PART >= $count,
                 'is_safety' => $theme['is_safety'],
                 'topic' => $topic,
                 'wording' => self::wordingOf($theme),
@@ -150,9 +155,7 @@ final readonly class ReviewSummary
                 continue;
             }
             foreach (['likes' => true, 'complaints' => false] as $heading => $isLike) {
-                $items = array_map(fn (array $statement): string => '<li><p>'.e($statement['texts'][$locale].($this->settings->showCounts
-                    ? ' '.__('buyer_texts.mentions', ['count' => $statement['count']], $locale)
-                    : '')).'</p></li>', $this->shown($isLike, 'texts', $locale));
+                $items = array_map(fn (array $statement): string => '<li><p>'.e($statement['texts'][$locale].$this->mentions($statement, $locale)).'</p></li>', $this->shown($isLike, 'texts', $locale));
                 $html .= $items === [] ? '' : '<h3>'.e(__('buyer_texts.'.$heading, [], $locale)).'</h3><ul>'.implode('', $items).'</ul>';
             }
         }
@@ -160,7 +163,23 @@ final readonly class ReviewSummary
         return $html === '' ? '' : $html.'<p><em>'.e(__('buyer_texts.note', ['count' => $this->insight->reviews], $locale)).'</em></p>';
     }
 
-    /** One or two sentences made of the statements that are shown and of nothing else. */
+    /**
+     * How many buyers say it, with the space before it. That others say the reverse is told whatever the shop has chosen.
+     *
+     * @param  array<string, mixed>  $statement
+     */
+    public function mentions(array $statement, string $locale): string
+    {
+        $counts = ['count' => $statement['count'], 'against' => count($statement['against'])];
+
+        return match (true) {
+            $statement['is_disputed'] => ' '.__($this->settings->showCounts ? 'buyer_texts.disputed_counts' : 'buyer_texts.disputed', $counts, $locale),
+            $this->settings->showCounts => ' '.__('buyer_texts.mentions', $counts, $locale),
+            default => '',
+        };
+    }
+
+    /** One or two sentences made of the statements that are shown and of nothing else. Praise others disagree with stays in the list. */
     public function short(string $locale): string
     {
         if (! Lang::hasForLocale('buyer_texts.short_likes', $locale)) {
@@ -172,7 +191,7 @@ final readonly class ReviewSummary
 
             return $words === [] ? (string) $last : implode(', ', $words).' '.__('buyer_texts.and', [], $locale).' '.$last;
         };
-        $likes = $this->shown(true, 'short', $locale);
+        $likes = array_values(array_filter($this->shown(true, 'short', $locale), static fn (array $statement): bool => ! $statement['is_disputed']));
         $complaints = $this->shown(false, 'short', $locale);
         if ($likes !== [] && $complaints === [] && $this->shown(false, 'texts', $locale) !== []) {
             // The faults have no short words in this language: half of the truth is not a summary.

@@ -11,4 +11,6 @@ return [
     'experience' => 'Laut Bewertungen aus anderen Shops: :items.',
     'and' => 'und',
     'mentions' => '(Erwähnungen: :count)',
+    'disputed' => '(die Meinungen gehen auseinander)',
+    'disputed_counts' => '(die Meinungen gehen auseinander: :count dafür, :against dagegen)',
 ];
