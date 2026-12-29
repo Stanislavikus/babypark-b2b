@@ -12,8 +12,10 @@ use App\Models\ProductTypeFieldPlacement;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameField;
+use App\Services\Ai\Names\NameParser;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Localization\ContentLocaleResolver;
 
 /** Characteristics of products as an answer uses them: the filled ones and those the type of the product still waits for. */
@@ -26,15 +28,17 @@ final class ProductFacts
 
     /**
      * @param  list<int>  $productIds
-     * @return array<int, array<string, array{label: string, labels: array<string, string>, value: string, texts: array<string, string>, is_yes: bool|null, is_yes_no: bool, lacks_unit: bool, is_choice: bool, placement: string|null}>> by product and code
+     * @return array<int, array<string, array{label: string, labels: array<string, string>, value: string, texts: array<string, string>, is_yes: bool|null, is_yes_no: bool, lacks_unit: bool, unit: string, is_choice: bool, placement: string|null}>> by product and code
      */
     public function of(Workspace $workspace, array $productIds): array
     {
         $fields = $this->catalog->fields($workspace, withYesNo: true);
         $empty = $this->placements($workspace, $productIds, $fields);
+        // The units a shop knows, with its own ones: «net» or «max» in brackets is none.
+        $units = array_keys(NameParser::units(ProcessVersions::of(NameSettings::class)->settings($workspace)['units']));
         $facts = [];
         foreach ($this->catalog->products($workspace, max(1, count($productIds)), $productIds, array_keys($fields)) as $product) {
-            $facts[(int) $product->key] = $this->ofProduct($workspace, $product, $fields, $empty[(int) $product->key] ?? []);
+            $facts[(int) $product->key] = $this->ofProduct($workspace, $product, $fields, $empty[(int) $product->key] ?? [], $units);
         }
 
         return $facts;
@@ -42,10 +46,11 @@ final class ProductFacts
 
     /**
      * @param  array<string, FieldDefinition>  $fields
+     * @param  list<string>  $units  patterns of their spellings
      * @param  array<string, string>  $placements  code => placement of a field this product may have
      * @return array<string, array<string, mixed>>
      */
-    private function ofProduct(Workspace $workspace, NameProduct $product, array $fields, array $placements): array
+    private function ofProduct(Workspace $workspace, NameProduct $product, array $fields, array $placements, array $units): array
     {
         $main = $this->locales->primary($workspace);
         $facts = [];
@@ -62,6 +67,7 @@ final class ProductFacts
                 'is_yes_no' => $isYesNo,
                 // Things are counted in whole numbers, so a fraction is always a measure.
                 'lacks_unit' => $field !== null && is_numeric($field->text) && str_contains($field->text, '.') && ! self::namesUnit($label),
+                'unit' => array_find($units, static fn (string $spellings): bool => preg_match('/(?:,\s*|\()(?:'.$spellings.')\.?\)?$/iu', $label) === 1) ?? '',
                 'is_choice' => false,
                 'placement' => $placements[$code] ?? null,
             ];
@@ -76,6 +82,7 @@ final class ProductFacts
                     'is_yes' => null,
                     'is_yes_no' => false,
                     'lacks_unit' => false,
+                    'unit' => '',
                     'is_choice' => true,
                     'placement' => null,
                 ];

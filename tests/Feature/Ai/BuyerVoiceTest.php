@@ -387,6 +387,34 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function a_unit_in_the_name_of_a_characteristic_is_enough_for_an_answer(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        foreach (['c_weight' => 'Вага, кг', 'c_length' => 'Довжина, см', 'c_net' => 'Швидкість (макс)', 'c_age' => 'Вік, міс'] as $code => $label) {
+            app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
+                AttributeScope::WorkspaceCustom, $code, ['uk' => $label, 'en' => 'en '.$label], AttributeDataType::Decimal, FieldAssignmentLevel::Product, 'characteristics', null, true,
+            ));
+            $this->fill($product, $code, '7');
+        }
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Легкий', 'Скільки важить?')]], ['items' => [
+            // The model says that there is no unit, although the name of the characteristic has it.
+            ['is_measure' => true, 'sentence' => ['uk' => 'Дриль важить {c_weight} кг.', 'en' => 'The drill weighs {c_weight} kg.']] + self::item('Скільки важить?', ['c_weight']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Довжина дриля {c_length}.', 'en' => 'The drill is {c_length} long.']] + self::item('Яка довжина?', ['c_length']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Не швидше {c_net}.', 'en' => 'Up to {c_net}.']] + self::item('Яка найбільша швидкість?', ['c_net']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Від {c_age} місяців.', 'en' => 'From {c_age} months.']] + self::item('З якого віку?', ['c_age']),
+        ]]);
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $answers = array_column($questions->having(BuyerVoiceStatus::Shown), 'answer');
+        $this->assertSame(['Дриль важить 7 кг.', 'Довжина, см: 7.', 'Від 7 місяців.'], array_column($answers, 'uk'), 'A sentence without the unit gives way to the name of the characteristic, which has it.');
+        $this->assertSame(['The drill weighs 7 kg.', 'en Довжина, см: 7.', 'From 7 months.'], array_column($answers, 'en'), '«Long» after a number is no unit.');
+        $this->assertSame([__('buyer_voice.no_unit', ['field' => 'Швидкість (макс)'])], array_column($questions->having(BuyerVoiceStatus::Missing), 'missing'), 'Not every word in brackets is a unit.');
+    }
+
+    #[Test]
     public function a_characteristic_about_the_same_thing_is_not_an_answer(): void
     {
         $product = $this->drill('T-1');
