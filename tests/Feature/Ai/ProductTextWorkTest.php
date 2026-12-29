@@ -14,6 +14,7 @@ use App\Filament\Pages\Ai\ManageTexts;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Filament\Resources\ProductResource\Pages\ReviewProductTexts;
+use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Jobs\Ai\WriteProductTextsJob;
 use App\Models\AiProcessVersion;
 use App\Models\Brand;
@@ -160,7 +161,7 @@ final class ProductTextWorkTest extends AiTestCase
                 $this->set(['description' => 'on'], ['brands' => [$this->brand->id]], 'Бренд'),
             ],
         ]);
-        $this->assertSame(['description' => [true, 'brand'], 'meta_title' => [true, 'category'], 'meta_description' => [false, 'shop']], $rule());
+        $this->assertSame(['description' => [true, 'brand'], 'meta_title' => [true, 'category'], 'meta_description' => [false, 'shop'], 'buyer_summary' => [false, 'shop'], 'faq' => [false, 'shop']], $rule());
         // The rules of a channel count only when a text is written for it.
         $this->assertSame([true, 'channel'], $rule($channel)['meta_description']);
 
@@ -333,6 +334,30 @@ final class ProductTextWorkTest extends AiTestCase
             ->assertHasNoFormErrors();
         Queue::assertPushedOn('connectors', WriteProductTextsJob::class);
         $this->assertSame(['meta_title', 'buyer_voice'], ProductTextRun::query()->sole()->choice['rules']);
+    }
+
+    #[Test]
+    public function texts_for_buyers_follow_the_same_rules_except_those_of_a_channel(): void
+    {
+        $channel = (string) $this->channel()->id;
+        $this->publish(['sets' => [$this->set(['faq' => 'off', 'meta_title' => 'off'], ['channels' => [$channel]])]]);
+        $rules = fn (?string $id = null): array => app(TextRules::class)->for($this->workspace, [$this->product->fresh()], $id)[$this->product->id];
+        $this->assertFalse($rules($channel)['meta_title']->isOn);
+        $this->assertTrue($rules($channel)['faq']->isOn, 'The text is the same for every channel.');
+
+        ProductContentSetting::query()->create(['product_id' => $this->product->id, 'rules' => ['buyer_summary' => 'off', 'faq' => 'off']]);
+        $this->assertFalse($rules()['faq']->isOn);
+
+        // Nothing is wanted from the reviews of this product, so nothing is collected and paid for.
+        Queue::fake();
+        $this->actingAs($this->editor);
+        $start = fn (bool $byRules) => Livewire::test(ListProducts::class)->selectTableRecords([$this->product->id])
+            ->callAction([['name' => 'write_texts', 'context' => ['table' => true, 'bulk' => true]]], ['rules' => ['buyer_voice'], 'languages' => ['uk'], 'by_rules' => $byRules])
+            ->assertHasNoFormErrors();
+        $start(true);
+        Queue::assertNothingPushed();
+        $start(false);
+        Queue::assertPushed(PrepareBuyerVoiceJob::class);
     }
 
     #[Test]

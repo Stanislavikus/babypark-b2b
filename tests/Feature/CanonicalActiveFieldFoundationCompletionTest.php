@@ -45,6 +45,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         'height_mm' => [AttributeDataType::Number, 'products.height_mm', 'logistics', false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
         'meta_title' => [AttributeDataType::Text, 'products.meta_title', 'seo', false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
         'meta_description' => [AttributeDataType::LongText, 'products.meta_description', 'seo', false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
+        'buyer_summary' => [AttributeDataType::LongText, 'products.buyer_summary', 'descriptions', false, ['en' => 'What Buyers Say', 'uk' => 'Що кажуть покупці', 'ru' => 'Что говорят покупатели']],
+        'faq' => [AttributeDataType::LongText, 'products.faq', 'descriptions', false, ['en' => 'Questions And Answers', 'uk' => 'Питання та відповіді', 'ru' => 'Вопросы и ответы']],
     ];
 
     protected function setUp(): void
@@ -108,7 +110,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
 
     public function test_deployment_seed_upgrades_existing_installation_and_preserves_existing_settings(): void
     {
-        $codes = [...array_keys($this->columnFields), 'pattern', 'style', 'warranty'];
+        $codes = [...array_keys($this->columnFields), 'pattern', 'style', 'warranty',
+            'brand_country', 'brand_website', 'brand_product_website'];
         $ids = FieldDefinition::withoutWorkspaceScope()->whereIn('code', $codes)->pluck('id');
         $bindingIdsToRemove = FieldBinding::withoutWorkspaceScope()->whereIn('field_definition_id', $ids)->pluck('id');
         DB::table('product_type_field_placements')->whereIn('field_binding_id', $bindingIdsToRemove)->delete();
@@ -130,8 +133,8 @@ class CanonicalActiveFieldFoundationCompletionTest extends TestCase
         $bindingCount = FieldBinding::withoutWorkspaceScope()->count();
 
         $this->artisan('db:seed', ['--class' => CanonicalActiveFieldSeeder::class, '--force' => true])->assertSuccessful();
-        $this->assertSame($definitionCount + 16, FieldDefinition::withoutWorkspaceScope()->count());
-        $this->assertSame($bindingCount + 18, FieldBinding::withoutWorkspaceScope()->count());
+        $this->assertSame($definitionCount + 21, FieldDefinition::withoutWorkspaceScope()->count());
+        $this->assertSame($bindingCount + 23, FieldBinding::withoutWorkspaceScope()->count());
         $this->assertCanonicalMetadata();
 
         $pattern = $this->binding('pattern', FieldObjectType::Product);

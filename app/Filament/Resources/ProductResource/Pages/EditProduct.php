@@ -68,6 +68,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\On;
 
 class EditProduct extends EditRecord
 {
@@ -84,6 +85,10 @@ class EditProduct extends EditRecord
 
         $this->captureProductListContext();
     }
+
+    /** A value filled in the questions is shown among the characteristics too. */
+    #[On('buyer-voice-changed')]
+    public function showBuyerVoice(): void {}
 
     protected function getSavedNotificationTitle(): ?string
     {
@@ -122,6 +127,7 @@ class EditProduct extends EditRecord
             'optional_groups' => $this->optionalGroupsAction(),
             'buyer_voice' => BuyerVoiceActions::one($this->record),
             'write_texts' => ProductTextActions::one($this->record),
+            'buyer_texts' => BuyerVoiceActions::texts($this->record),
             default => null,
         };
     }

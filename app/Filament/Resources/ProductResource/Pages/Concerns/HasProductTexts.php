@@ -94,14 +94,14 @@ trait HasProductTexts
             ->modalHeading(__('ai.texts.actions.rules_of_product'))
             ->modalDescription(__('ai.texts.product_rules_hint'))
             ->fillForm(fn (): array => [
-                ...array_fill_keys(ContentRule::textValues(), TextSettings::INHERIT),
+                ...array_fill_keys(ContentRule::switchableValues(), TextSettings::INHERIT),
                 ...TextSettings::rules((array) ProductContentSetting::query()->where('product_id', $this->record->getKey())->first()?->rules),
             ])
             ->schema(fn (): array => array_map(
                 static fn (ContentRule $rule): ToggleButtons => ToggleButtons::make($rule->value)->label($rule->label())->grouped()->options([
                     TextSettings::INHERIT => __('ai.texts.set_state.inherit'), TextSettings::ON => __('ai.texts.set_state.on'), TextSettings::OFF => __('ai.texts.set_state.off'),
                 ]),
-                ContentRule::texts(),
+                ContentRule::switchable(),
             ))
             ->action(function (array $data): void {
                 $this->textUser();

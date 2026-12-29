@@ -258,6 +258,25 @@ final class ProductWorkspaceFieldEditor
         return $counts;
     }
 
+    /** Fills one empty characteristic of the whole product. A value somebody has written in the meantime stays. */
+    public function fillEmpty(Product $product, ProductTypeFieldPlacement $placement, mixed $value): bool
+    {
+        $definition = $placement->fieldBinding->fieldDefinition;
+        if ($this->isEmptyValue($definition, $value) || ! $this->placementIsEditable((string) $product->workspace_id, $placement)) {
+            return false;
+        }
+
+        return $this->writer->setIfCurrentValue(
+            workspaceId: (string) $product->workspace_id,
+            targetType: FieldObjectType::Product,
+            targetId: (int) $product->id,
+            fieldBindingId: (string) $placement->field_binding_id,
+            expectedCurrentValue: null,
+            value: $value,
+            locale: $definition->is_localizable ? $this->contentLocales->primary((string) $product->workspace_id) : null,
+        )->status !== FieldValueWriteResult::NoOp;
+    }
+
     /**
      * @return array{
      *   product_type: ProductType,
@@ -414,7 +433,8 @@ final class ProductWorkspaceFieldEditor
         return (bool) data_get($binding->visibility_settings, 'admin', false);
     }
 
-    private function fieldComponent(ProductTypeFieldPlacement $placement, string $statePath): mixed
+    /** The one input of a characteristic, wherever a person fills it. */
+    public function fieldComponent(ProductTypeFieldPlacement $placement, string $statePath): mixed
     {
         /** @var FieldDefinition $definition */
         $definition = $placement->fieldBinding->fieldDefinition;

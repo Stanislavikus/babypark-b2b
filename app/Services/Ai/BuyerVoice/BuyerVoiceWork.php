@@ -9,6 +9,7 @@ use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
+use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\Names\NameCatalog;
@@ -37,6 +38,7 @@ final class BuyerVoiceWork
     public function __construct(
         private readonly BuyerVoiceCollector $collector,
         private readonly BuyerVoiceAnalyst $analyst,
+        private readonly BuyerVoiceTexts $texts,
         private readonly NameCatalog $catalog,
         private readonly ContentLocaleResolver $locales,
     ) {}
@@ -45,16 +47,20 @@ final class BuyerVoiceWork
      * Takes products into work. Those already in work are left out.
      *
      * @param  list<int>  $productIds
+     * @param  User|null  $actor  who has asked: the texts are written in the name of this person, without one they stay as they are
      * @return int how many were taken
      */
-    public function start(Workspace $workspace, array $productIds): int
+    public function start(Workspace $workspace, array $productIds, ?User $actor = null): int
     {
+        if (! ReviewSettings::inForce($workspace)->outside) {
+            return 0;
+        }
         $taken = [];
         foreach (Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productIds)->limit(self::MAX_PRODUCTS)->pluck('id') as $id) {
-            $row = BuyerVoiceQuestions::withoutWorkspaceScope()->createOrFirst(['workspace_id' => $workspace->id, 'product_id' => $id], ['is_waiting' => true]);
+            $row = BuyerVoiceQuestions::withoutWorkspaceScope()->createOrFirst(['workspace_id' => $workspace->id, 'product_id' => $id], ['is_waiting' => true, 'started_by' => $actor?->id]);
             $isTaken = $row->wasRecentlyCreated || BuyerVoiceQuestions::withoutWorkspaceScope()->whereKey($row->id)
                 ->where(static fn (Builder $query) => $query->where('is_waiting', false)->orWhere('updated_at', '<', now()->subMinutes(self::LOST_MINUTES)))
-                ->update(['is_waiting' => true, 'failure' => null]) === 1;
+                ->update(['is_waiting' => true, 'failure' => null, 'started_by' => $actor?->id]) === 1;
             if ($isTaken) {
                 $taken[] = (int) $id;
             }
@@ -75,6 +81,12 @@ final class BuyerVoiceWork
      */
     public function advance(Workspace $workspace, array $productIds): array
     {
+        if (! ReviewSettings::inForce($workspace)->outside) {
+            // Switched off while the products were waiting: nothing more is paid for.
+            array_walk($productIds, fn (int $id) => $this->finish($workspace, $id));
+
+            return ['waiting' => [], 'has_more' => false];
+        }
         ['models' => $models, 'products' => $keys] = $this->collector->models($workspace, count($productIds), $productIds);
         foreach (array_diff($productIds, array_keys($keys)) as $unknown) {
             $this->finish($workspace, $unknown);
@@ -129,8 +141,10 @@ final class BuyerVoiceWork
 
                     continue;
                 }
-                $this->analyst->answer($workspace, $products[(string) $id], $insight, $this->row($workspace, $id));
+                $questions = $this->row($workspace, $id);
+                $this->analyst->answer($workspace, $products[(string) $id], $insight, $questions);
                 $this->finish($workspace, $id, $key);
+                $this->texts->fill($workspace, $id);
             } catch (AiCallFailed $failure) {
                 $this->finish($workspace, $id, $key, $failure->reason);
             }
@@ -153,7 +167,7 @@ final class BuyerVoiceWork
 
     private function finish(Workspace $workspace, int $productId, ?string $modelKey = null, ?AiFailure $failure = null): void
     {
-        $this->row($workspace, $productId)->update(['is_waiting' => false, 'model_key' => $modelKey, 'failure' => $failure]);
+        $this->row($workspace, $productId)->update(['is_waiting' => false, 'failure' => $failure] + ($modelKey === null ? [] : ['model_key' => $modelKey]));
     }
 
     private function row(Workspace $workspace, int $productId): BuyerVoiceQuestions

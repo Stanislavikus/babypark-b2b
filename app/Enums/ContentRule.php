@@ -8,6 +8,9 @@ namespace App\Enums;
  */
 enum ContentRule: string
 {
+    /** Prepared from reviews and characteristics by BuyerVoiceTexts. */
+    private const array OF_BUYERS = [self::BuyerSummary, self::Faq];
+
     case Description = 'description';
     case MetaTitle = 'meta_title';
     case MetaDescription = 'meta_description';
@@ -20,10 +23,22 @@ enum ContentRule: string
 
     public function isReady(): bool
     {
-        return $this === self::BuyerVoice || $this->field() !== null;
+        return $this === self::BuyerVoice || in_array($this, self::switchable(), true);
     }
 
-    /** The text this rule writes. Null when it collects something else or is not ready. */
+    /** A person starts it from the list or the card. What buyers say and the questions come from one work: collecting reviews. */
+    public function isLaunched(): bool
+    {
+        return ! in_array($this, self::OF_BUYERS, true);
+    }
+
+    /** The same text goes to every channel, so the rules of a channel do not count. */
+    public function isSharedByChannels(): bool
+    {
+        return in_array($this, self::OF_BUYERS, true);
+    }
+
+    /** The text ProductTextWriter writes by this rule. Null when something else prepares it or it is not ready. */
     public function field(): ?LocalizedProductField
     {
         return match ($this) {
@@ -44,7 +59,19 @@ enum ContentRule: string
         return __('ai.texts.rule_hints.'.$this->value);
     }
 
-    /** @return list<self> rules that write a text; only they are switched on and off in the settings */
+    /** @return list<self> switched on and off in the settings, in a set and for one product */
+    public static function switchable(): array
+    {
+        return [...self::texts(), ...self::OF_BUYERS];
+    }
+
+    /** @return list<string> */
+    public static function switchableValues(): array
+    {
+        return array_column(self::switchable(), 'value');
+    }
+
+    /** @return list<self> written by ProductTextWriter: they are reviewed in one list and may differ by channel */
     public static function texts(): array
     {
         return array_values(array_filter(self::cases(), static fn (self $rule): bool => $rule->field() !== null));

@@ -12,6 +12,7 @@ use App\Exceptions\Catalog\InvalidTagBulkSelectionException;
 use App\Exceptions\Pricing\MasterOfferMutationException;
 use App\Filament\Concerns\HasProductLightbox;
 use App\Filament\Pages\Sync\ManageAdobeProductsChannel;
+use App\Filament\Resources\BrandResource\Support\BrandLookupUi;
 use App\Filament\Resources\ProductResource\Concerns\ConfiguresProductListTables;
 use App\Filament\Resources\ProductResource\Pages;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
@@ -27,13 +28,14 @@ use App\Filament\Support\FieldCharacterCounter;
 use App\Filament\Support\MediaSourceArea;
 use App\Filament\Support\MediaUrlSourceAction;
 use App\Filament\Support\OriginalImageAssetPicker;
+use App\Livewire\BuyerVoice\BuyerFaqPanel;
+use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\VariantMedia;
 use App\Models\Workspace;
-use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\Texts\ProductTextReport;
 use App\Services\Availability\MasterInventoryMutationService;
 use App\Services\Availability\MasterInventoryReadService;
@@ -80,6 +82,7 @@ use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Actions as SchemaActions;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Livewire as LivewireBlock;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -320,6 +323,7 @@ class ProductResource extends Resource
                                                 'image/gif',
                                                 'image/webp',
                                                 'image/avif',
+                                                'image/svg+xml',
                                             ])
                                             ->live()
                                             ->afterStateUpdated(function (Component $livewire, Set $set, mixed $state): void {
@@ -586,15 +590,20 @@ class ProductResource extends Resource
                     Section::make(__('buyer_voice.title'))
                         ->description(__('buyer_voice.description'))
                         ->schema([
-                            Placeholder::make('workspace_buyer_voice')
+                            Placeholder::make('buyer_voice_after_saving')
                                 ->hiddenLabel()
-                                ->content(fn (Product $record): HtmlString => new HtmlString(view('filament.products.buyer-voice', [
-                                    'report' => BuyerVoiceReport::of(app(WorkspaceContext::class)->current(), (int) $record->getKey()),
-                                ])->render())),
-                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['buyer_voice']))
-                                ->key('product_buyer_voice_actions')->columnSpanFull(),
+                                ->content(__('buyer_voice.after_saving'))
+                                ->visible(fn (?Product $record): bool => $record === null),
+                            LivewireBlock::make(BuyerSummaryPanel::class, fn (Product $record): array => ['productId' => (int) $record->getKey()])
+                                ->key('buyer_summary_panel')
+                                ->visible(fn (?Product $record): bool => $record !== null),
+                            LivewireBlock::make(BuyerFaqPanel::class, fn (Product $record): array => ['productId' => (int) $record->getKey()])
+                                ->key('buyer_faq_panel')
+                                ->visible(fn (?Product $record): bool => $record !== null),
+                            SchemaActions::make(fn ($livewire): array => self::productPageActions($livewire, ['buyer_voice', 'buyer_texts']))
+                                ->key('product_buyer_voice_actions')->columnSpanFull()
+                                ->visible(fn (?Product $record): bool => $record !== null),
                         ])
-                        ->visible(fn (?Product $record): bool => $record !== null)
                         ->collapsible(),
 
                     Section::make('SEO та пошук')
@@ -704,7 +713,9 @@ class ProductResource extends Resource
                                         (string) $data['name'],
                                     )->getKey();
                                 })
-                                ->disabled(fn (?Product $record): bool => self::brandAssignmentIsReadOnly($record)),
+                                ->disabled(fn (?Product $record): bool => self::brandAssignmentIsReadOnly($record))
+                                ->live()
+                                ->helperText(static fn (Get $get): ?HtmlString => BrandLookupUi::siteForProduct($get('brand_id'), $get('category_id'))),
                             Placeholder::make('workspace_product_type')
                                 ->label('Сімейство товару')
                                 ->content(fn (?Product $record): string => $record

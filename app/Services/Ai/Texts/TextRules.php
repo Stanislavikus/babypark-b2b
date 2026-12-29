@@ -14,7 +14,7 @@ use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Sync\ProductChannelSelectionService;
 
 /**
- * Answers which texts to write for a product. Every rule is inherited on its own and the level nearest to the product wins:
+ * Answers what to prepare for a product, whichever process does it. Every rule is inherited on its own and the level nearest to the product wins:
  * product, brand, category (its parents after it), channel, shop, platform (ADR-049).
  */
 final class TextRules
@@ -50,11 +50,11 @@ final class TextRules
                 ...$this->sets('category', $settings['sets'], 'categories', $this->withParents($product->category_id, $parents)),
                 ...$this->sets('channel', $settings['sets'], 'channels', array_filter([$channelId])),
             ];
-            foreach (ContentRule::textValues() as $rule) {
+            foreach (ContentRule::switchableValues() as $rule) {
                 $isOn = in_array($rule, $settings['rules'], true);
                 $result[$product->id][$rule] = new TextRule($isOn, $isOn === in_array($rule, $platform, true) ? 'platform' : 'shop');
                 foreach ($levels as [$level, $set, $rules]) {
-                    if (isset($rules[$rule])) {
+                    if (isset($rules[$rule]) && ! ($level === 'channel' && ContentRule::from($rule)->isSharedByChannels())) {
                         $result[$product->id][$rule] = new TextRule($rules[$rule] === TextSettings::ON, $level, $set);
                         break;
                     }

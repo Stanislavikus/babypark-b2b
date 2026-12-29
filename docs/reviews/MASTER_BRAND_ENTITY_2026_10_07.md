@@ -245,3 +245,43 @@ Google Merchant Center gives the same rule: send a brand only when it is known, 
 - The decision belongs to the name it was made for. If the source renames that record, the value is
   shown as undecided again.
 - Products that already have a Brand are not changed. The platform has no word list: the merchant decides.
+
+## Amendment 2026-12-27 — country, official site, trusted addresses and their search
+
+Approved by the owner on 2026-12-27 (ADR-110). It adds to «Brand v1 fields»; identity, ownership and assignment stay as they are.
+
+- **Fields.** `country_code` (ISO 3166-1, where the brand comes from, not where goods are made) and `website_url` (the address for buyers).
+- **Trusted addresses.** `brand_sources` keeps the addresses of the manufacturer: a host, optionally one section of it, the language,
+  why it was proposed, the state and who decided. `BrandSourceRegistry::confirms()` is the only answer to «is this page from the
+  manufacturer»: the same host or its subdomain, a section by whole parts of the path, the most exact address decides. Only
+  `confirmed` counts. `rejected` is kept, so the address is not proposed again. Shops and distributors carry the name of a brand
+  too, so the name in an address is no proof.
+- **Accepting the site** decides only this address. Sites it links to stay proposals until a person decides (ADR-111).
+- **Search.** `BrandLookupService` asks up to two models of different providers through the AI gateway, giving the name and a few products, and
+  opens the sites through the protected transport. «Certain» means: both named one site (after redirects) and one country, and the
+  opened site names the brand in its domain or title. A brand whose country and site are filled is searched for logos without a paid request.
+  When no site fits the products, the country is proposed only if both models name it: one model alone may speak of a namesake.
+- **Decisions of people.** Found data waits in `brand_lookups` and changes no brand. Filled fields are not proposed.
+  A proposal is written only by its own button; saving other fields of the card does not accept or refuse it.
+- **Logo.** Only pictures the site presents as its logo are offered, at most three, and always chosen by a person. The file enters
+  the media library only when it is chosen.
+- **SVG** is accepted wherever an original image is. It is turned into a PNG up to 1000 px by `rsvg-convert` and the SVG
+  is not stored; files with entities are refused. This replaces the rule «SVG not admitted» of `MASTER_ASSETS_V1_CORE_2026_10_08.md`.
+  A server without `rsvg-convert` refuses SVG with the earlier message.
+
+### Sites by category
+
+Approved by the owner on 2026-12-27 (ADR-111).
+
+- **Whose categories.** Only `Category` of the platform. Categories of a store or a supplier are not used here.
+- **Which address serves a product.** `BrandSiteRules`: the address of its category, then that of the nearest category above, then
+  the common one. `BrandSourceRegistry::confirms()` and `sites()` take the category of the product.
+- **Two separate choices.** `takes_facts`: characteristics may be taken from the address. `for_buyers`: the address is the site of
+  products of these categories. The common site for buyers is `brands.website_url`. One category has at most one address for buyers.
+- **Check against the products.** The text of the opened page is compared with names of products of the brand in that category. The
+  result is shown beside the proposal; without a match the brand does not enter the mass acceptance.
+- **Mass acceptance** covers brands where both models agree and the site fits the products. It has an undo for 60 minutes, which leaves
+  out brands changed since.
+- **Channels.** The fields `brand_country`, `brand_website` and `brand_product_website` are read-only product fields calculated from
+  the brand. They are mapped like any other field; nothing is sent until a merchant maps them. A country is sent through the
+  mapping of values. In Magento the site of a product fits a text attribute of the product, whatever module shows it.

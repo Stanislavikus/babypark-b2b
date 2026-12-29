@@ -525,7 +525,7 @@ class ProductLocalizedValueWriterTest extends TestCase
         $this->assertSameMap(['uk' => 'SEO title'], $this->storedTranslations($product, 'meta_title'));
         $this->assertSameMap(['uk' => 'SEO description'], $this->storedTranslations($product, 'meta_description'));
 
-        foreach (LocalizedProductField::values() as $field) {
+        foreach (['name', 'description', 'meta_title', 'meta_description'] as $field) {
             $row = $this->provenanceRow($product, $field, 'uk');
             $this->assertSame(LocalizedValueOrigin::Manual, $row->origin, $field);
             $this->assertSame($workspace->id, $row->workspace_id);

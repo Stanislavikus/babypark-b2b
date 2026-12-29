@@ -9,6 +9,7 @@ use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Services\Catalog\Brands\BrandFieldPath;
 use Illuminate\Database\Seeder;
 use RuntimeException;
 
@@ -507,6 +508,7 @@ class FieldDefinitionSeeder extends Seeder
                 'validation_rules' => null,
             ],
             ...$this->canonicalProductColumnAttributes($visibility),
+            ...$this->brandDataAttributes($visibility),
         ];
     }
 
@@ -530,6 +532,8 @@ class FieldDefinitionSeeder extends Seeder
             ['height_mm', AttributeDataType::Number, 'products.height_mm', 'logistics', 300, false, ['en' => 'Height', 'uk' => 'Висота', 'ru' => 'Высота']],
             ['meta_title', AttributeDataType::Text, 'products.meta_title', 'seo', 310, false, ['en' => 'Meta Title', 'uk' => 'Meta заголовок', 'ru' => 'Meta заголовок']],
             ['meta_description', AttributeDataType::LongText, 'products.meta_description', 'seo', 320, false, ['en' => 'Meta Description', 'uk' => 'Meta опис', 'ru' => 'Meta описание']],
+            ['buyer_summary', AttributeDataType::LongText, 'products.buyer_summary', 'descriptions', 330, false, ['en' => 'What Buyers Say', 'uk' => 'Що кажуть покупці', 'ru' => 'Что говорят покупатели']],
+            ['faq', AttributeDataType::LongText, 'products.faq', 'descriptions', 340, false, ['en' => 'Questions And Answers', 'uk' => 'Питання та відповіді', 'ru' => 'Вопросы и ответы']],
         ];
 
         return array_map(fn (array $field): array => [
@@ -550,6 +554,42 @@ class FieldDefinitionSeeder extends Seeder
             'sort_order' => $field[4],
             'visibility_settings' => $visibility(true, $field[5]),
             'localized_labels' => $field[6],
+            'validation_rules' => null,
+        ], $fields);
+    }
+
+    /**
+     * Data of the brand that a channel may receive with a product. It is edited in the brand, so the product card does not show it.
+     *
+     * @param  \Closure(bool, bool): array<string, mixed>  $visibility
+     * @return array<int, array<string, mixed>>
+     */
+    protected function brandDataAttributes(\Closure $visibility): array
+    {
+        $fields = [
+            ['brand_country', AttributeDataType::Text, BrandFieldPath::COUNTRY, 330, ['en' => 'Brand: Country', 'uk' => 'Бренд: країна', 'ru' => 'Бренд: страна']],
+            ['brand_website', AttributeDataType::Url, BrandFieldPath::WEBSITE, 340, ['en' => 'Brand: Common Website', 'uk' => 'Бренд: спільний сайт', 'ru' => 'Бренд: общий сайт']],
+            ['brand_product_website', AttributeDataType::Url, BrandFieldPath::PRODUCT_WEBSITE, 350, ['en' => 'Brand: Website for This Product', 'uk' => 'Бренд: сайт для цього товару', 'ru' => 'Бренд: сайт для этого товара']],
+        ];
+
+        return array_map(static fn (array $field): array => [
+            'code' => $field[0],
+            'workspace_id' => null,
+            'scope' => AttributeScope::System,
+            'value_level' => 'product',
+            'data_type' => $field[1],
+            'storage_type' => AttributeStorageType::Relation,
+            'storage_path' => $field[2],
+            'attribute_group' => 'basic_information',
+            'is_localizable' => false,
+            'is_multi_value' => false,
+            'is_required' => false,
+            'is_filterable' => false,
+            'is_sortable' => false,
+            'status' => AttributeStatus::Active,
+            'sort_order' => $field[3],
+            'visibility_settings' => $visibility(false, false),
+            'localized_labels' => $field[4],
             'validation_rules' => null,
         ], $fields);
     }

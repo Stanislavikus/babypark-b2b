@@ -6,21 +6,27 @@ use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
 use App\Exceptions\Pricing\PriceListConfigurationException;
 use App\Exceptions\Pricing\PriceNotAvailableException;
+use App\Models\Category;
 use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductVariant;
 use App\Models\VariantFieldValue;
+use App\Services\Catalog\Brands\BrandFieldPath;
+use App\Services\Catalog\Brands\BrandSiteRules;
 use App\Services\Catalog\ProductMediaReadService;
 use App\Services\Localization\ChannelTexts;
 use App\Services\Pricing\PriceResolver;
 use App\Services\Pricing\Resolution\PriceResolutionStatus;
 use App\Services\Pricing\ResolvedPrice;
+use App\Support\Catalog\Countries;
 use App\Support\Workspace\WorkspaceScope;
 use Illuminate\Support\Collection;
 
 class ProductExecutionAggregateBuilder
 {
+    private ?BrandSiteRules $brandSites = null;
+
     public function __construct(
         private readonly PriceResolver $priceResolver,
         private readonly ProductMediaReadService $mediaReadService,
@@ -94,6 +100,10 @@ class ProductExecutionAggregateBuilder
                 ->whereIn('field_binding_id', $bindingIds)
                 ->get()
                 ->groupBy('variant_id');
+
+        $this->brandSites = $bindings->contains(static fn (FieldBinding $binding): bool => $binding->storage_path === BrandFieldPath::PRODUCT_WEBSITE)
+            ? BrandSiteRules::load($workspaceId, $products->pluck('brand_id')->filter()->map(strval(...))->values()->all())
+            : null;
 
         return $products
             ->map(function (Product $product) use ($bindings, $productFieldValues, $variantFieldValues): ProductExecutionAggregate {
@@ -299,7 +309,12 @@ class ProductExecutionAggregateBuilder
             isRequired: (bool) $binding->is_required,
             isMultiValue: (bool) $definition->is_multi_value,
             value: $value,
-            optionKey: $value !== null && $this->isBrandRelation($binding) ? (string) $product->brand_id : null,
+            optionKey: match (true) {
+                $value === null => null,
+                $this->isBrandRelation($binding) => (string) $product->brand_id,
+                $binding->storage_path === BrandFieldPath::COUNTRY => (string) $product->brand?->country_code,
+                default => null,
+            },
         );
     }
 
@@ -340,16 +355,18 @@ class ProductExecutionAggregateBuilder
         Product $product,
         ?ProductVariant $variant,
     ): mixed {
-        if ($this->isBrandRelation($binding)) {
-            if ($product->brand_id === null || $product->brand === null) {
+        if ($this->isBrandRelation($binding) || BrandFieldPath::isBrandData($binding)) {
+            $brand = $product->brand;
+            if ($brand === null || (string) $brand->workspace_id !== (string) $product->workspace_id) {
                 return null;
             }
 
-            if ((string) $product->brand->workspace_id !== (string) $product->workspace_id) {
-                return null;
-            }
-
-            return $product->brand->name;
+            return match ($binding->storage_path) {
+                BrandFieldPath::COUNTRY => Countries::name($brand->country_code, Category::primaryContentLocale()),
+                BrandFieldPath::WEBSITE => $brand->website_url,
+                BrandFieldPath::PRODUCT_WEBSITE => $this->brandSites?->forBuyers($brand, $product->category_id === null ? null : (int) $product->category_id)['url'] ?? null,
+                default => $brand->name,
+            };
         }
 
         return $this->resolveColumnValue($binding, $product, $variant);

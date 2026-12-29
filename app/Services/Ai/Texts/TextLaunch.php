@@ -23,7 +23,7 @@ final readonly class TextLaunch
     /** @param array<string, mixed> $data form or stored data */
     public static function from(array $data): self
     {
-        $ready = array_column(array_filter(ContentRule::cases(), static fn (ContentRule $rule): bool => $rule->isReady()), 'value');
+        $ready = array_column(array_filter(ContentRule::cases(), static fn (ContentRule $rule): bool => $rule->isReady() && $rule->isLaunched()), 'value');
 
         return new self(
             rules: array_values(array_intersect($ready, (array) ($data['rules'] ?? []))),

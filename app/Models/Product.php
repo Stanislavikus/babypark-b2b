@@ -51,6 +51,8 @@ class Product extends Model
         'rozetka_category_id',
         'meta_title',
         'meta_description',
+        'buyer_summary',
+        'faq',
         'url',
         'is_active',
         'lifecycle_status',
@@ -126,6 +128,8 @@ class Product extends Model
             'description_translations' => LocalizedTextMap::class,
             'meta_title_translations' => LocalizedTextMap::class,
             'meta_description_translations' => LocalizedTextMap::class,
+            'buyer_summary_translations' => LocalizedTextMap::class,
+            'faq_translations' => LocalizedTextMap::class,
         ];
     }
 

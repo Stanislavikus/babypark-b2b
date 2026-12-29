@@ -6,6 +6,7 @@ use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
+use App\Services\Catalog\Brands\BrandFieldPath;
 use App\Support\CanonicalRegistry\CanonicalRegistryReader;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -111,6 +112,8 @@ final class ProductImportWorkbench
         return FieldBinding::query()
             ->whereIn('object_type', ['product', 'product_variant'])
             ->where('status', 'active')
+            // Read from the brand, so a file about products cannot fill them.
+            ->where(static fn ($query) => $query->whereNull('storage_path')->orWhereNotIn('storage_path', BrandFieldPath::DATA))
             ->with('fieldDefinition')
             ->whereHas('fieldDefinition', fn ($query) => $query
                 ->where('code', '!=', 'internal_product_id')

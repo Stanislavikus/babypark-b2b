@@ -8,7 +8,6 @@ use App\Filament\Resources\ProductResource;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
 use App\Services\Ai\Texts\TextWork;
@@ -22,6 +21,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Width;
 use Illuminate\Support\Collection;
@@ -77,7 +77,8 @@ final class ProductTextActions
             : array_keys(array_filter($rules->for(self::workspace(), [$product])[$product->id], static fn ($rule): bool => $rule->isOn));
 
         return [
-            'rules' => $on,
+            // Reviews are paid for separately, so a person chooses them.
+            'rules' => array_values(array_intersect(ContentRule::textValues(), $on)),
             'languages' => array_values(array_intersect($locales = array_keys(self::languages()), $settings['languages'] ?: $locales)),
             'channel' => null,
             'with_filled' => false,
@@ -93,12 +94,13 @@ final class ProductTextActions
     private static function schema(array $ids, bool $many): array
     {
         $channels = app(TextRules::class)->channelsWithOwnTexts(self::workspace());
+        $listed = array_values(array_filter(ContentRule::cases(), static fn (ContentRule $rule): bool => $rule->isLaunched()));
 
         return [
             CheckboxList::make('rules')
                 ->label(__('ai.texts.launch.rules'))
-                ->options(self::rules(ContentRule::cases()))
-                ->descriptions(self::hints(ContentRule::cases()))
+                ->options(self::rules($listed))
+                ->descriptions(self::hints($listed))
                 ->disableOptionWhen(static fn (string $value): bool => ! ContentRule::from($value)->isReady())
                 ->required()
                 ->live(),
@@ -129,7 +131,12 @@ final class ProductTextActions
                 ->content(static fn (Get $get): HtmlString => self::plan($ids, TextLaunch::from([
                     'rules' => $get('rules'), 'languages' => $get('languages'), 'channel' => $get('channel'),
                     'with_filled' => $get('with_filled'), 'by_rules' => $many && $get('by_rules'),
-                ]))),
+                ])))
+                ->visible(static fn (Get $get): bool => array_intersect((array) $get('rules'), ContentRule::textValues()) !== []),
+            Section::make(ContentRule::BuyerVoice->label())
+                ->description(BuyerVoiceActions::about(...))
+                ->visible(static fn (Get $get): bool => in_array(ContentRule::BuyerVoice->value, (array) $get('rules'), true))
+                ->schema(static fn (Get $get): array => BuyerVoiceActions::choice(self::forBuyers($ids, $many && $get('by_rules')))),
         ];
     }
 
@@ -184,9 +191,6 @@ final class ProductTextActions
                 ]),
             }];
         }
-        if ($launch->has(ContentRule::BuyerVoice)) {
-            $lines[] = ContentRule::BuyerVoice->label().'. '.BuyerVoiceActions::description(min(count($ids), BuyerVoiceWork::MAX_PRODUCTS));
-        }
 
         return new HtmlString('<div class="space-y-1 text-sm">'.implode('', array_map(static fn (string $line): string => '<p>'.e($line).'</p>', $lines)).'</div>');
     }
@@ -203,7 +207,7 @@ final class ProductTextActions
         $work = app(TextWork::class);
 
         if ($launch->has(ContentRule::BuyerVoice)) {
-            BuyerVoiceActions::start($ids);
+            BuyerVoiceActions::start(self::forBuyers($ids, $launch->byRules), $data);
         }
         if (array_intersect($launch->rules, ContentRule::textValues()) === []) {
             return;
@@ -219,6 +223,22 @@ final class ProductTextActions
             ->body(__('ai.texts.started_hint'))
             ->actions([Action::make('review')->label(__('ai.texts.actions.review'))->url(ProductResource::getUrl('texts'))])
             ->send();
+    }
+
+    /**
+     * Products whose rules want at least one of the texts made from reviews.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private static function forBuyers(array $ids, bool $byRules): array
+    {
+        if (! $byRules) {
+            return $ids;
+        }
+        $rules = app(TextRules::class)->for(self::workspace(), Product::query()->whereKey($ids)->get(['id', 'brand_id', 'category_id']));
+
+        return array_values(array_filter($ids, static fn (int $id): bool => ($rules[$id][ContentRule::BuyerSummary->value]->isOn ?? false) || ($rules[$id][ContentRule::Faq->value]->isOn ?? false)));
     }
 
     private static function settingsLink(): string

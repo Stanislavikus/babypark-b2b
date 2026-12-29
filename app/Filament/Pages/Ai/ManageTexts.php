@@ -19,6 +19,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Validation\ValidationException;
@@ -63,7 +64,7 @@ class ManageTexts extends ProcessPage
             array_keys($this->channels()),
         );
         foreach ($settings['sets'] as &$set) {
-            $set['rules'] = [...array_fill_keys(ContentRule::textValues(), TextSettings::INHERIT), ...$set['rules']];
+            $set['rules'] = [...array_fill_keys(ContentRule::switchableValues(), TextSettings::INHERIT), ...$set['rules']];
         }
         $this->form->fill($settings);
     }
@@ -96,10 +97,10 @@ class ManageTexts extends ProcessPage
                         ->hiddenLabel()
                         ->options(ProductTextActions::rules($listed = array_values(array_filter(
                             ContentRule::cases(),
-                            static fn (ContentRule $rule): bool => $rule->field() !== null || ! $rule->isReady(),
+                            static fn (ContentRule $rule): bool => $rule !== ContentRule::BuyerVoice,
                         ))))
                         ->descriptions(ProductTextActions::hints($listed))
-                        ->disableOptionWhen(static fn (string $value): bool => ContentRule::from($value)->field() === null)
+                        ->disableOptionWhen(static fn (string $value): bool => ! ContentRule::from($value)->isReady())
                         ->live(),
                     CheckboxList::make('languages')
                         ->label(__('ai.texts.fields.languages'))
@@ -145,7 +146,9 @@ class ManageTexts extends ProcessPage
                                 ->colors([TextSettings::INHERIT => 'gray', TextSettings::ON => 'success', TextSettings::OFF => 'warning'])
                                 ->default(TextSettings::INHERIT)
                                 ->grouped()
-                                ->live(), ContentRule::texts()),
+                                // A set of channels alone has nothing to say about texts that are the same everywhere.
+                                ->visible(static fn (Get $get): bool => ! $rule->isSharedByChannels() || blank($get('channels')) || filled($get('brands')) || filled($get('categories')))
+                                ->live(), ContentRule::switchable()),
                             ...array_map(fn (string $target): Select => Select::make($target)
                                 ->label(__('ai.texts.fields.'.$target))
                                 ->multiple()

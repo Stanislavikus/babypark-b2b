@@ -11,6 +11,7 @@ use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Media\Exceptions\MediaIngestException;
 use App\Support\Media\OriginalImageIngestResult;
 use App\Support\Media\PreparedOriginalImage;
+use App\Support\Media\TemporaryImageFile;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
@@ -27,6 +28,7 @@ final class OriginalImageIngestService
 
     public function __construct(
         private readonly WorkspaceAuthorization $authorization,
+        private readonly SvgRasterizer $svg,
     ) {}
 
     public function prepare(UploadedFile $file): PreparedOriginalImage
@@ -47,16 +49,12 @@ final class OriginalImageIngestService
             throw MediaIngestException::fileTooLarge();
         }
 
-        $reportedMime = strtolower((string) $file->getMimeType());
-        $clientName = strtolower($file->getClientOriginalName());
-        $prefix = file_get_contents($path, false, null, 0, 2048);
-
-        if (
-            $reportedMime === 'image/svg+xml'
-            || str_ends_with($clientName, '.svg')
-            || (is_string($prefix) && str_contains(strtolower($prefix), '<svg'))
-        ) {
-            throw MediaIngestException::svgUnsupported();
+        // A drawing is recognised by its content; the name and the type reported by a browser prove nothing.
+        if (SvgRasterizer::isSvg((string) file_get_contents($path, false, null, 0, 4096))) {
+            return $this->prepare(new TemporaryImageFile(
+                $this->svg->png((string) file_get_contents($path)),
+                pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME).'.png',
+            ));
         }
 
         $info = @getimagesize($path);

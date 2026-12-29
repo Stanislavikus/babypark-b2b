@@ -31,12 +31,12 @@ final class TextSettings implements ProcessSettings
     public static function defaults(): array
     {
         return [
-            'rules' => ContentRule::textValues(),
+            'rules' => ContentRule::switchableValues(),
             // None means every language of the shop, so a language added later is not forgotten.
             'languages' => [],
             'sets' => [
                 ['id' => 'economy', 'name' => '', 'rules' => ['description' => self::OFF], 'brands' => [], 'categories' => [], 'channels' => []],
-                ['id' => 'full', 'name' => '', 'rules' => array_fill_keys(ContentRule::textValues(), self::ON), 'brands' => [], 'categories' => [], 'channels' => []],
+                ['id' => 'full', 'name' => '', 'rules' => array_fill_keys(ContentRule::switchableValues(), self::ON), 'brands' => [], 'categories' => [], 'channels' => []],
             ],
             'channels' => [],
         ];
@@ -77,7 +77,7 @@ final class TextSettings implements ProcessSettings
         ksort($channels);
 
         return [
-            'rules' => array_values(array_intersect(ContentRule::textValues(), $strings($input['rules'] ?? []))),
+            'rules' => array_values(array_intersect(ContentRule::switchableValues(), $strings($input['rules'] ?? []))),
             'languages' => array_values(array_intersect((array) config('content_locales.locales', []), $strings($input['languages'] ?? []))),
             'sets' => $sets,
             'channels' => array_values($channels),
@@ -93,7 +93,7 @@ final class TextSettings implements ProcessSettings
     public static function rules(array $rules): array
     {
         $clean = [];
-        foreach (ContentRule::textValues() as $rule) {
+        foreach (ContentRule::switchableValues() as $rule) {
             if (in_array($rules[$rule] ?? null, [self::ON, self::OFF], true)) {
                 $clean[$rule] = $rules[$rule];
             }

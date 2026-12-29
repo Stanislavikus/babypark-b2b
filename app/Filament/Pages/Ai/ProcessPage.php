@@ -53,6 +53,9 @@ abstract class ProcessPage extends Page
     /** @return array<string, array{active: string, edited: string}> settings that differ from the version in force */
     abstract protected function changes(): array;
 
+    /** Other rules are in force now. */
+    protected function activated(): void {}
+
     public static function canAccess(): bool
     {
         return ManageAi::canAccess();
@@ -100,6 +103,7 @@ abstract class ProcessPage extends Page
                 ->action(function (): void {
                     $draft = $this->saveInput();
                     $this->versions()->activate($this->user(), $this->levelWorkspace(), $draft->id);
+                    $this->activated();
                     $this->fillFromVersion();
                     $this->notify('published');
                 }),
@@ -149,6 +153,7 @@ abstract class ProcessPage extends Page
             ->requiresConfirmation()
             ->action(function (array $arguments): void {
                 $this->versions()->activate($this->user(), $this->levelWorkspace(), (string) $arguments['version']);
+                $this->activated();
                 $this->fillFromVersion();
                 $this->notify('published');
             });

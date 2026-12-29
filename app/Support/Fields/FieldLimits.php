@@ -19,6 +19,10 @@ final class FieldLimits
 
     public const CODE_META_DESCRIPTION = 'meta_description';
 
+    public const CODE_BUYER_SUMMARY = 'buyer_summary';
+
+    public const CODE_FAQ = 'faq';
+
     public const CODE_MERCHANT_TYPE = 'merchant_type';
 
     public const CODE_PACKAGE_TYPE = 'package_type';
@@ -35,6 +39,8 @@ final class FieldLimits
         self::CODE_DESCRIPTION => ['soft' => null, 'hard' => null],
         self::CODE_META_TITLE => ['soft' => 60, 'hard' => 70],
         self::CODE_META_DESCRIPTION => ['soft' => 160, 'hard' => 255],
+        self::CODE_BUYER_SUMMARY => ['soft' => null, 'hard' => null],
+        self::CODE_FAQ => ['soft' => null, 'hard' => null],
         self::CODE_MERCHANT_TYPE => ['soft' => null, 'hard' => 255],
         self::CODE_PACKAGE_TYPE => ['soft' => null, 'hard' => 255],
         self::CODE_LIBRARY_TEXT => ['soft' => null, 'hard' => 255],
