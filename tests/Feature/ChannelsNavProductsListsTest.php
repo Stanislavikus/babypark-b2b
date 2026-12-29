@@ -108,7 +108,9 @@ class ChannelsNavProductsListsTest extends TestCase
 
         $this->assertContains('product_type_id', $filters);
         $this->assertContains('sync_channel', $filters);
-        $this->assertNotContains('availability', $filters);
+        // Products for the reviews of buyers are chosen by stock (ADR-115); the columns of trade stay in the B2B list.
+        $this->assertContains('availability', $filters);
+        $this->assertContains('buyer_voice', $filters);
 
         $component->assertSee(__('products.navigation.all_products'));
     }
