@@ -40,6 +40,7 @@ final class BuyerVoiceWork
         private readonly BuyerVoiceCollector $collector,
         private readonly BuyerVoiceAnalyst $analyst,
         private readonly BuyerVoiceTexts $texts,
+        private readonly SavedReviews $saved,
         private readonly NameCatalog $catalog,
         private readonly ContentLocaleResolver $locales,
     ) {}
@@ -67,6 +68,8 @@ final class BuyerVoiceWork
             }
         }
         if ($taken !== []) {
+            // Reviews paid for earlier may have found their model since: then they are not bought again.
+            $this->saved->settle($workspace, onlyAside: true);
             $models = array_keys($this->collector->models($workspace, count($taken), $taken)['models']);
             if ($step->searches()) {
                 $this->forgetSearches($workspace, $models);

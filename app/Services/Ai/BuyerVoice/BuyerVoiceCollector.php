@@ -93,6 +93,12 @@ final class BuyerVoiceCollector
         return $this->matches[$workspace->id] ??= new TitleMatch(ProcessVersions::of(NameSettings::class)->settings($workspace));
     }
 
+    /** The title is surely about this model, by the rule of a purchase. */
+    public function isProven(Workspace $workspace, VoiceModel $model, string $title, bool $needsType = false): bool
+    {
+        return $this->match($workspace)->of($model, $title, $needsType) === true;
+    }
+
     /** Goods of another type with the same brand and model, such as a stroller and its carrycot: a title has to say which one it is. */
     private function sharesModel(Workspace $workspace, VoiceModel $model): bool
     {

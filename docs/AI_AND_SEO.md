@@ -364,8 +364,13 @@ explains the word for all products at once.
 
 **One model or two.** Cards share reviews only when their brand, model, type of goods and all unexplained words of the name are the same.
 A short field «Air-Z» does not join «Air-Z» and «Air-Z Plus», in any order of the cards; colours of the dictionary or of the card stay
-together. Reviews paid for earlier stay with their product; where different goods had shared them, nobody takes them over. A new word in
-the dictionary may change the model of a card: the next start then shows its price again.
+together. A new word in the dictionary may change the model of a card: the next start then shows its price again.
+
+**Reviews paid for before this rule** go to the one model that the title they were bought by proves, whatever key they had. All others are
+set aside with their analysis, decisions and the questions made from them: they do not count as collected, no analysis, summary or card
+uses them, and nothing of them is deleted. Own questions of a person stay in the card. They come back by themselves when a word added to
+the dictionary proves the title, or when a person confirms whose they are (`buyer-voice:aside` lists them and takes the confirmation).
+Nothing is paid for either way.
 
 Known limit: when our card is an accessory whose name does not say «for», nobody in the shop or in the answer sells the model itself under
 its type, and a title names the bare model, the platform cannot see the difference.
