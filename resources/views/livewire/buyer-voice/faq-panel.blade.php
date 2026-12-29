@@ -1,3 +1,4 @@
+@use('App\Enums\BuyerVoiceSource')
 @use('App\Enums\BuyerVoiceStatus')
 @use('App\Services\Ai\BuyerVoice\BuyerVoiceDecisions')
 @use('Illuminate\Support\Str')
@@ -87,6 +88,7 @@
                                         {{ match (true) {
                                             $item['is_own'] => __('buyer_voice.panel.by_staff'),
                                             in_array($language, $item['written'], true) => __('buyer_voice.panel.answer_edited'),
+                                            $item['source'] === BuyerVoiceSource::Experience => __('buyer_voice.panel.answer_said'),
                                             default => __('buyer_voice.panel.answer_follows', ['field' => implode(', ', $item['facts'])]),
                                         } }}
                                         @if (in_array($language, $item['written'], true) && isset($item['automatic'][$language]))
@@ -132,7 +134,7 @@
                             @include('livewire.buyer-voice.question-form')
                         @elseif ($codes === [])
                             <p class="{{ $muted }}">
-                                {{ $item['is_own'] ? $item['missing'] : __('buyer_voice.panel.no_field', ['field' => $item['missing'] ?: '…']) }}
+                                {{ $questions->reason($item) }}
                                 <button type="button" class="{{ $link }}" wire:click="edit('{{ $item['key'] }}')">{{ __('buyer_voice.panel.write_answer') }}</button>
                             </p>
                         @endif

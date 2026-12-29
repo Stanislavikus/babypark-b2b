@@ -34,6 +34,7 @@ use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
+use App\Services\Ai\BuyerVoice\ContentScript;
 use App\Services\Ai\BuyerVoice\ProductQuestions;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
@@ -77,6 +78,9 @@ final class BuyerVoiceTest extends AiTestCase
 
     /** @var array<string, mixed> what the model answers about the questions */
     private array $answers = [];
+
+    /** @var array<int, array<string, mixed>> what the second look says about a question in another way, by its place */
+    private array $checks = [];
 
     /** What a person does while the model is thinking about the questions. */
     private ?Closure $meanwhile = null;
@@ -377,7 +381,122 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fill($product, 'material', 'Сталь');
         $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
         $this->work([$product]);
-        $this->assertSame(3, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
+        $this->assertSame(4, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
+    }
+
+    #[Test]
+    public function a_characteristic_about_the_same_thing_is_not_an_answer(): void
+    {
+        $product = $this->drill('T-1');
+        (new FieldDefinitionSeeder)->run();
+        $this->fill($product, 'material', 'Сталь');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Міцний', 'Чи міцний корпус?'), self::theme(true, [2], 'Для металу', 'Чи свердлить метал?'), self::theme(true, [3], 'Сталь', 'З чого корпус?')]], ['items' => [
+            self::item('Чи міцний корпус?', ['material']),
+            ['numbers' => [2]] + self::item('Чи свердлить метал?', ['material']),
+            ['numbers' => [3]] + self::item('З чого корпус?', ['material']),
+            ['numbers' => [3]] + self::item('Чи не іржавіє корпус?', ['material']),
+        ]]);
+        // The second look disagrees with the first one, and has nothing to say about the last question.
+        $this->checks = [
+            ['source' => 'experience', 'settles' => false, 'missing' => ''],
+            ['source' => 'maker', 'settles' => false, 'missing' => 'Призначення'],
+            [],
+            ['number' => 99],
+        ];
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $this->assertSame(['З чого корпус?'], array_map(static fn (array $item): string => $item['question']['uk'], $questions->having(BuyerVoiceStatus::Shown)));
+        $this->app->setLocale('uk');
+        $this->assertSame(
+            ['Про це замало згадок у відгуках: 0.', 'Потрібне підтвердження виробника: Призначення.', 'Напишіть відповідь самі: характеристики для неї немає.'],
+            array_map($questions->reason(...), $questions->having(BuyerVoiceStatus::Missing)),
+        );
+    }
+
+    #[Test]
+    public function what_only_a_user_knows_is_answered_by_reviews_under_their_rules(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [
+            self::theme(true, [1, 2, 3, 4], 'Батарея тримає весь день', 'Чи надовго вистачає батареї?'),
+            self::theme(false, [5, 6, 7], 'Батарея швидко сідає на морозі', 'Чи надовго вистачає батареї?'),
+            self::theme(true, [8], 'Тихий', 'Чи гучно працює?'),
+        ]];
+        $this->fakeWork($analysis, ['items' => [
+            ['numbers' => [1, 2], 'source' => 'experience'] + self::item('Чи надовго вистачає батареї?', []),
+            ['numbers' => [3], 'source' => 'experience'] + self::item('Чи гучно працює?', []),
+            ['numbers' => [1], 'source' => 'experience', 'is_safety' => true, 'topic' => 'heat'] + self::item('Чи безпечна батарея?', []),
+        ]]);
+        $this->checks = array_fill(0, 3, ['settles' => true]);
+        $this->work([$product]);
+
+        $shown = $this->questions($product)->having(BuyerVoiceStatus::Shown);
+        $this->assertSame(['Чи надовго вистачає батареї?'], array_map(static fn (array $item): string => $item['question']['uk'], $shown), 'One voice is not an answer, and buyers do not vouch for safety.');
+        $this->assertSame('За відгуками з інших магазинів: батарея тримає весь день (згадок: 4); батарея швидко сідає на морозі (згадок: 3).', $shown[0]['answer']['uk']);
+
+        $complaint = array_find($this->summary()->statements, static fn (array $statement): bool => ! $statement['is_like']);
+        app(BuyerVoiceDecisions::class)->decideStatement($this->workspace, 'makita|dhp 486', $complaint, false, $this->owner);
+        $this->assertSame([], $this->questions($product)->having(BuyerVoiceStatus::Shown), 'Praise alone would hide the fault.');
+    }
+
+    #[Test]
+    public function a_value_left_in_another_language_is_not_an_answer(): void
+    {
+        $product = $this->drill('T-1');
+        (new FieldDefinitionSeeder)->run();
+        $this->fill($product, 'material', 'Stainless');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Міцний', 'З чого корпус?')]], ['items' => [self::item('З чого корпус?', ['material'])]]);
+        $this->checks = [['names' => []]];
+        $this->work([$product]);
+        $this->assertStringContainsString(__('buyer_voice.no_translation', ['field' => 'Матеріал']), $this->questions($product)->having(BuyerVoiceStatus::Missing)[0]['missing']);
+
+        $this->fill($product, 'material', 'Сталь');
+        $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk'], 'Nobody has to be asked again.');
+
+        // A name is recognised together with its value.
+        $work = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $work->update(['items' => [['names' => ['material' => 'Alcantara']] + $work->items[0]]]);
+        $this->fill($product, 'material', 'Alcantara');
+        $this->assertCount(1, $this->questions($product)->having(BuyerVoiceStatus::Shown));
+        $this->fill($product, 'material', 'Leather');
+        $this->assertCount(0, $this->questions($product)->having(BuyerVoiceStatus::Shown));
+    }
+
+    #[Test]
+    public function letters_tell_a_foreign_value_from_a_mark(): void
+    {
+        foreach (['Сталь', 'ABS', 'IP65', 'USB-C', '2000 mAh', '16 GB', 'Сталь Inox', '12'] as $fits) {
+            $this->assertTrue(ContentScript::fits($fits, 'uk'), $fits);
+        }
+        foreach (['Air-Filled', 'Yes', 'EVA/Plastic', 'Rear Wheel Foot'] as $foreign) {
+            $this->assertFalse(ContentScript::fits($foreign, 'uk'), $foreign);
+            $this->assertTrue(ContentScript::fits($foreign, 'en'), $foreign);
+        }
+        $this->assertFalse(ContentScript::fits('Сталь', 'de'));
+    }
+
+    #[Test]
+    public function reviews_on_the_site_of_the_maker_are_not_independent(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $sites = ['makita.example', 'www.shop.makita.example', 'makita-tools.example', 'market.example'];
+        $reviews = array_map(static fn (int $number): array => ['review_text' => 'Review '.$number, 'provided_by' => $sites[$number % 4]], range(1, 12));
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [2, 3, 6, 4, 5], 'Потужний', '')]], ['items' => []], $reviews);
+        $this->work([$product]);
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $this->assertSame([6, 2, [1, 2, 5]], [$insight->reviews, $insight->shops, $insight->themes[0]['reviews']], 'A shop with a similar name is another shop.');
+
+        // All of them from the maker: nothing is left to ask a model about.
+        $insight->delete();
+        BuyerVoiceRecord::withoutWorkspaceScope()->update(['source_name' => 'makita.example']);
+        $calls = $this->modelCalls();
+        $this->work([$product]);
+        $this->assertSame([0, 'few_reviews', $calls], [BuyerVoiceInsight::withoutWorkspaceScope()->sole()->reviews, $this->summary()->obstacle(), $this->modelCalls()]);
     }
 
     #[Test]
@@ -599,7 +718,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->work([$product]);
 
         $this->assertSame([0, 1, 29], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews'], 'A long list is compared in portions.');
-        $this->assertSame(3, $this->modelCalls(), 'One reading and two portions.');
+        $this->assertSame(5, $this->modelCalls(), 'One reading and four portions.');
     }
 
     #[Test]
@@ -677,13 +796,13 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
 
         $this->work($products);
-        $this->assertSame(4, $this->modelCalls(), 'One analysis of the model with its check and answers for each product.');
+        $this->assertSame(6, $this->modelCalls(), 'One analysis of the model with its check, and answers with their check for each product.');
 
         $this->work($products);
-        $this->assertSame(4, $this->modelCalls());
+        $this->assertSame(6, $this->modelCalls());
         $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
         $this->work([$products[0]]);
-        $this->assertSame(7, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
+        $this->assertSame(10, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
         $this->assertSame(['makita|dhp 486', 'makita|dhp 486'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
     }
 
@@ -741,7 +860,7 @@ final class BuyerVoiceTest extends AiTestCase
             $this->assertCount($ids === [] ? 0 : 1, $next, 'Steps of our own do not use up the runs left for the search service.');
         }
 
-        $this->assertSame([2, 1, 1], $calls, 'The model, then each product.');
+        $this->assertSame([2, 2, 2], $calls, 'The model, then each product.');
         $this->assertSame(0, BuyerVoiceQuestions::withoutWorkspaceScope()->whereNotNull('failure')->count());
     }
 
@@ -969,7 +1088,7 @@ final class BuyerVoiceTest extends AiTestCase
     /** @return array<string, mixed> */
     private static function item(string $question, array $facts, string $missing = ''): array
     {
-        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'same_as' => 0, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
+        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'source' => 'fact', 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'same_as' => 0, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
     }
 
     /**
@@ -1002,13 +1121,16 @@ final class BuyerVoiceTest extends AiTestCase
         $this->answers = $answers;
         Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds) {
             $this->travel($seconds)->seconds();
-            if (! str_contains($request->body(), 'You read reviews') && ! str_contains($request->body(), 'You check statements')) {
+            if (str_contains($request->body(), 'You prepare questions')) {
                 $this->meanwhile?->__invoke();
             }
 
             return Http::response($this->anthropicAnswer(json_encode(match (true) {
                 str_contains($request->body(), 'You read reviews') => $analysis,
                 str_contains($request->body(), 'You check statements') => $checked,
+                str_contains($request->body(), 'You check which source') => ['items' => array_map(fn (array $item, int $place): array => ($this->checks[$place] ?? []) + [
+                    'number' => $place + 1, 'source' => $item['source'], 'settles' => $item['facts'] !== [], 'missing' => $item['missing'], 'names' => $item['facts'],
+                ], $this->answers['items'], array_keys($this->answers['items']))],
                 default => $this->answers,
             }, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
         }]);
