@@ -8,6 +8,7 @@ return [
     'short_likes' => 'Покупатели чаще всего отмечают: :items.',
     'short_complaints' => 'Среди недостатков: :items.',
     'short_only_complaints' => 'Покупатели упоминают такие недостатки: :items.',
+    'experience' => 'По отзывам из других магазинов: :items.',
     'and' => 'и',
     'mentions' => '(упоминаний: :count)',
 ];

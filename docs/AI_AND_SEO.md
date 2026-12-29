@@ -210,20 +210,23 @@ goes into two fields of the product.
 
 - **Different reviews.** One text left in several shops counts once: spaces, line breaks, marks and letter case do not matter,
   long texts are the same from 85 percent of common words (`ReviewText`). A review is read whole, up to 3000 characters.
-- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Reviews about another product, delivery
+- **Reading**, one request per model: at most 12 statements, one quality and one cause each, never two joined together; a breakdown is always a statement of its own. Reviews about another product, delivery
   or a shop, and about used or refurbished items, are not counted.
 - **Counting**, a second request that goes review by review and compares each with every statement. A model asked for all reviews of
   a statement at once named other ones every time (since 2026-12-27). A review counts only with its own words; the code drops words
-  that do not stand in it. Reviews go in portions of 25; one that is missing in the answer is asked about again, and a result with a gap
+  that do not stand in it. Reviews go in portions of 12 (25 until 2026-12-29: over a longer list the model thought until its limit ended); one that is missing in the answer is asked about again, and a result with a gap
   is refused. The same request writes the texts of all languages from one statement, as opinions of buyers and not as
   properties of the product. The words stay under each statement on the card, so a person can check it at a glance.
-- **Answers**, one request per product: the model only chooses characteristics that answer a question, also ones that are still
+- **Independent reviews.** What stands on the site of the maker (`MakerSites`: a confirmed address of the brand, or a host named
+  exactly like the brand) is not counted and not sent to the model: the maker decides which reviews are seen there.
+- **Answers**, one request per product and a second one that checks them: the model only chooses characteristics that answer a question, also ones that are still
   empty, and writes a sentence with an empty place for the value. The platform puts the value in (`ProductQuestions`). A sentence
   with a number of the model or without a place for a value is thrown away; then the answer is the name of the characteristic with
   its value. A measure without a unit, an option without a translation and a choice between variants are not answers. The model is
   asked again only when the questions or the set of characteristics change, not when a value does.
 - **Limits of this.** A value of the card is taken as it is: where it came from is not stored for characteristics, so an error of a
-  supplier shows in the answer as well as in the table of characteristics. Fields kept in the product itself (net weight and sizes
+  supplier shows in the answer as well as in the table of characteristics. A value in the letters of another language is no answer
+  until it is translated (`ContentScript`); two languages with the same letters are not told apart. Fields kept in the product itself (net weight and sizes
   of the package) are not used. Units belong to ADR-016.
 - A result knows the version of its instructions. An older one is not fit for buyers and is made again when a person asks.
 - The model is the shop's own one, else the cheapest one switched on with a price.
@@ -231,6 +234,25 @@ goes into two fields of the product.
   rating; 20 percent or more are about used goods; the title found names a generation, version or year that our model does not.
 - A mark of health or safety gets one of seven topics (`BuyerVoiceTopic`). It goes from a statement to its question and is never
   taken off by a later request.
+
+#### Who can answer a question
+
+Proposed on 2026-12-29 (ADR-114) after the trial on 11 models. There a characteristic often stood for an answer because it was about the
+same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inner tube.
+
+| Source (`BuyerVoiceSource`) | Example | Answer |
+|---|---|---|
+| `fact` | How much does it weigh? | The value of the characteristic |
+| `maker` | Does it fold with one hand? | A characteristic that says exactly this. Without one the staff sees what the maker has to confirm |
+| `experience` | Is the connection stable? | Statements of reviews with the number of mentions, introduced as reviews from other shops |
+
+- **Danger is a mark and not a fourth source.** «From what age» is a statement of the maker and a matter of safety at once. Such a
+  question always waits for a person and is never answered by experience.
+- **The second look** goes through every pair of a question and what is to answer it, also the name of a missing characteristic. The
+  characteristic stays only when its value alone settles the question. What this look has not confirmed is no answer.
+- **Experience** follows the rules of the reviews: enough reviews and shops, no doubt, enough mentions. Praise and complaints about the
+  same thing stand together; when a repeated complaint is hidden, there is no answer. It is put together without AI and changes with the
+  rules and decisions about the reviews.
 
 **Rules of a shop** (`ReviewSettings`, `QuestionSettings`; screens `ManageReviews`, `ManageQuestions`). They are read when a text is
 put together, so a change is tried on everything collected at no cost and without AI (`ReviewSummary`, `ProductQuestions`).

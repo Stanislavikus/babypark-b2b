@@ -67,8 +67,10 @@ final class BuyerVoiceReader
             ->when($productIds !== null, static fn ($query) => $query->whereIn('product_id', $productIds))->orderBy('product_id')->get();
         foreach ($works->chunk(self::PORTION) as $portion) {
             $facts = $this->facts->of($workspace, $portion->pluck('product_id')->map(intval(...))->values()->all());
+            // Some questions are answered by the experience of buyers, seen through the rules of the reviews.
+            $summaries = $this->summaries($workspace, ReviewSettings::inForce($workspace), $portion->pluck('model_key')->filter()->unique()->values()->all());
             foreach ($portion as $work) {
-                $result[(int) $work->product_id] = ProductQuestions::of($work, $settings, $facts[(int) $work->product_id] ?? [], $decisions, $languages);
+                $result[(int) $work->product_id] = ProductQuestions::of($work, $settings, $facts[(int) $work->product_id] ?? [], $decisions, $languages, $summaries[$work->model_key] ?? null);
             }
         }
 

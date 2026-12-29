@@ -8,6 +8,7 @@ return [
     'short_likes' => 'Käufer loben am häufigsten: :items.',
     'short_complaints' => 'Als Nachteile nennen sie: :items.',
     'short_only_complaints' => 'Käufer nennen diese Nachteile: :items.',
+    'experience' => 'Laut Bewertungen aus anderen Shops: :items.',
     'and' => 'und',
     'mentions' => '(Erwähnungen: :count)',
 ];

@@ -121,13 +121,17 @@ final readonly class ReviewSummary
         return $this->obstacle() === null;
     }
 
+    /** Enough different reviews, and no doubt about them. */
+    public function isTrusted(): bool
+    {
+        return $this->insight->isCurrent() && $this->insight->doubt === null && $this->settings->outside
+            && $this->insight->reviews >= $this->settings->minReviews && $this->insight->shops >= $this->settings->minShops;
+    }
+
     /** Only a person can go on: a danger without a decision, or a decision that no longer fits. */
     public function needsPerson(): bool
     {
-        $canBeShown = $this->insight->isCurrent() && $this->insight->doubt === null && $this->settings->outside
-            && $this->insight->reviews >= $this->settings->minReviews && $this->insight->shops >= $this->settings->minShops;
-
-        return $canBeShown && ($this->having(BuyerVoiceStatus::Asks) !== [] || $this->lost !== []);
+        return $this->isTrusted() && ($this->having(BuyerVoiceStatus::Asks) !== [] || $this->lost !== []);
     }
 
     /** The text of the field, empty when there is nothing to show or the language has no headings. */
