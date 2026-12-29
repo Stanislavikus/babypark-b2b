@@ -318,6 +318,16 @@ Approved by the owner on 2026-12-29 (ADR-113), not built. In this order:
 7. **Signals to the staff** about a complaint that repeats.
 8. **Transfer to a shop**, switched on for each field and channel apart, with an order to take our own text away.
 
+Building starts only after the owner has seen the results of the repeated analysis of the 11 collected models.
+
+To be researched for this stage, asked for by the owner on 2026-12-29, the solution is not decided:
+
+- **Fields kept in the product itself:** its net weight and sizes and those of the package as a source of answers. An answer never
+  mixes the weight or size of the product with those of the package.
+- **How far a characteristic can be trusted:** now a mistake of a supplier shows in the answer as well. The check belongs to the
+  characteristics themselves (CAT-005, ADR-108), so that the card, the channel and the answer use one result.
+- **The number of statements** read from the reviews of a model, now at most eight, as a setting of the shop.
+
 ## Filling of characteristics and filters [Approved, 2026-12-26]
 
 Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
