@@ -14,6 +14,8 @@ enum LocalizedProductField: string
     case Description = 'description';
     case MetaTitle = 'meta_title';
     case MetaDescription = 'meta_description';
+    case BuyerSummary = 'buyer_summary';
+    case Faq = 'faq';
 
     /** Scalar column = primary-locale projection (never a value source for export). */
     public function projectionColumn(): string
@@ -34,6 +36,8 @@ enum LocalizedProductField: string
             self::Description => FieldLimits::CODE_DESCRIPTION,
             self::MetaTitle => FieldLimits::CODE_META_TITLE,
             self::MetaDescription => FieldLimits::CODE_META_DESCRIPTION,
+            self::BuyerSummary => FieldLimits::CODE_BUYER_SUMMARY,
+            self::Faq => FieldLimits::CODE_FAQ,
         };
     }
 

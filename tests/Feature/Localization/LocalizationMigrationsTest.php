@@ -3,6 +3,7 @@
 namespace Tests\Feature\Localization;
 
 use App\Models\Workspace;
+use App\Services\Localization\ProductTranslationsBackfill;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -53,6 +54,20 @@ final class LocalizationMigrationsTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ], $attributes));
+    }
+
+    #[Test]
+    public function the_backfill_works_before_the_columns_of_later_fields_exist(): void
+    {
+        $id = $this->rawProduct((string) DB::table('workspaces')->value('id'), ['name' => 'Коляска', 'name_translations' => null]);
+        $later = $this->migration('migrations/2026_12_27_190000_add_buyer_texts_to_products.php');
+        $later->down();
+
+        app(ProductTranslationsBackfill::class)->run();
+        $this->assertSame(['uk' => 'Коляска'], json_decode((string) DB::table('products')->where('id', $id)->value('name_translations'), true));
+
+        $later->up();
+        $this->assertTrue(Schema::hasColumns('products', ['buyer_summary', 'faq_translations']));
     }
 
     #[Test]

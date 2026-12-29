@@ -187,8 +187,9 @@ A name is composed from product fields by a rule. No AI and no request is involv
 
 ## Reviews and questions of buyers
 
-Owner decisions of 2026-12-25 (ADR-100, ADR-101). Works from the card of a product («Що кажуть покупці»), from the list of
-products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only staff sees the result.
+Owner decisions of 2026-12-25 and 2026-12-28 (ADR-100, ADR-101, ADR-112). Works from the card of a product («Що кажуть покупці»), from the list of
+products and by `php artisan buyer-voice:collect`. Only staff sees the analysis; what may be shown to buyers
+goes into two fields of the product.
 
 **Search** (`BuyerVoiceCollector`)
 
@@ -202,41 +203,98 @@ products (up to 50 at a time) and by `php artisan buyer-voice:collect`. Only sta
   hint only, `VoiceMarket`), else none. There is no rule for a brand or a shop.
 - **The right model.** By name the title must hold the brand and the whole model as separate words; by barcode the brand is
   enough. A title of a part for the model is refused. When nothing matches, the state is "not found", never the nearest product.
-- **20 reviews** are bought, by the number of the product (`gid`), once for a workspace.
+- **Up to 50 reviews** are bought (20 until 2026-12-27: in stock data they missed shops and complaints), by the number of the product (`gid`), once for a workspace.
 - **Nothing is made up or hidden.** Complaints are kept, a missing rating stays empty, the shop is saved, names of reviewers are not.
 
 **Analysis** (`BuyerVoiceAnalyst`)
 
 - **Different reviews.** One text left in several shops counts once: spaces, line breaks, marks and letter case do not matter,
   long texts are the same from 85 percent of common words (`ReviewText`). A review is read whole, up to 3000 characters.
-- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Every review that supports a statement
-  is given with its own words. The code drops words that do not stand in that review. Reviews about another product, delivery or a
-  shop, and about used or refurbished items, are not counted.
-- **Check**, a second request that sees only the statements and these words: it takes away reviews that say something else or less
-  and writes the texts of all languages from one statement, as opinions of buyers and not as properties of the product.
-  The words stay under each statement on the card, so a person can check it at a glance.
-- **Answers**, one request per product: the model only chooses characteristics that answer a question. The platform writes the
-  answer itself: name, value and nothing else, in the languages the shop has filled. So a wrong number, unit or a lost «not»
-  cannot appear. A measure without a unit, an option without a translation and a choice between variants are not answers. What
-  stays unanswered is shown as data the card lacks. The same card and the same reviews are not paid for twice.
+- **Reading**, one request per model: at most 8 statements, one quality and one cause each. Reviews about another product, delivery
+  or a shop, and about used or refurbished items, are not counted.
+- **Counting**, a second request that goes review by review and compares each with every statement. A model asked for all reviews of
+  a statement at once named other ones every time (since 2026-12-27). A review counts only with its own words; the code drops words
+  that do not stand in it. Reviews go in portions of 25; one that is missing in the answer is asked about again, and a result with a gap
+  is refused. The same request writes the texts of all languages from one statement, as opinions of buyers and not as
+  properties of the product. The words stay under each statement on the card, so a person can check it at a glance.
+- **Answers**, one request per product: the model only chooses characteristics that answer a question, also ones that are still
+  empty, and writes a sentence with an empty place for the value. The platform puts the value in (`ProductQuestions`). A sentence
+  with a number of the model or without a place for a value is thrown away; then the answer is the name of the characteristic with
+  its value. A measure without a unit, an option without a translation and a choice between variants are not answers. The model is
+  asked again only when the questions or the set of characteristics change, not when a value does.
 - **Limits of this.** A value of the card is taken as it is: where it came from is not stored for characteristics, so an error of a
   supplier shows in the answer as well as in the table of characteristics. Fields kept in the product itself (net weight and sizes
   of the package) are not used. Units belong to ADR-016.
 - A result knows the version of its instructions. An older one is not fit for buyers and is made again when a person asks.
 - The model is the shop's own one, else the cheapest one switched on with a price.
-- **Fit for buyers** (`BuyerVoiceInsight`): at least 10 different reviews from at least 2 shops, every statement repeated in at
-  least 3. For staff only (`BuyerVoiceDoubt`): 80 percent or more come from one shop and have the highest rating; 20 percent or more
-  are about used goods; the title found names a generation, version or year that our model does not. A statement about health or
-  safety never counts as fit by itself: a person confirms it.
+- **Never fit for buyers** (`BuyerVoiceDoubt`), whatever the settings: 80 percent or more come from one shop and have the highest
+  rating; 20 percent or more are about used goods; the title found names a generation, version or year that our model does not.
+- A mark of health or safety gets one of seven topics (`BuyerVoiceTopic`). It goes from a statement to its question and is never
+  taken off by a later request.
+
+**Rules of a shop** (`ReviewSettings`, `QuestionSettings`; screens `ManageReviews`, `ManageQuestions`). They are read when a text is
+put together, so a change is tried on everything collected at no cost and without AI (`ReviewSummary`, `ProductQuestions`).
+
+- Reviews: at least 10 different ones from 2 shops, 3 mentions of a statement. A shop may set more, never less. Excluded words, words
+  to ask a person about, the parts of the text and their order, the number of mentions.
+- Questions: excluded words, words to ask about, a full sentence or name and value.
+- A danger mentioned three times always waits for a person: neither a higher number nor an excluded word hides it. Without a
+  decision it is not shown, and the rest goes on.
+- When buyers have named a fault three times and none is shown, there is no summary at all.
+- **Decisions** (`BuyerVoiceDecisions`): "never show" holds for a topic in all products and is set only on the settings screen, with
+  the number of products it touches; such complaints are still counted there. Other decisions hold for a statement of a model or a
+  question of a product. After a new analysis a decision finds its statement by the words or by a common quotation; one that finds none is
+  shown to a person, and the text of the card stays until then.
+
+**Three modes** (`BuyerVoiceMode`, `BuyerVoiceTrial`), apart for each process.
+
+- *Trial* (the start) and *by hand*: nothing goes into a card by itself; a person accepts a text in the card.
+- *Automatic* can be switched on only inside the limits: 100 prepared results checked by a person (a smaller shop all it has, at
+  least 10), 95 percent without a person, at most 2 percent of errors, no missed danger. The form cannot go round the limits.
+- No mark is chosen in advance. A check belongs to the text that was seen: when other rules show something nobody has marked, that
+  result counts as unchecked again, also when the question or its answer is worded in another way. The automation stops when more
+  than half of the checked results have changed since.
+- A mistake reported later in a card counts at once. When the errors leave the limits, the automation stops by itself; texts that are in cards stay.
+- The check is made in the main language of the shop.
+
+**Card of a product** (`BuyerSummaryPanel`, `BuyerFaqPanel`), both on the page itself, without a window.
+
+- The summary as a buyer reads it, then praise and complaints as chips with a cross, like the words of the settings. A chip opens the
+  words of the reviews and its editing. The label is written in the nominative, so it reads well in the chip and in the sentence.
+- Questions with their answers in a list: change, hide, drag. An own question needs no collected reviews. Below are the ones without
+  an answer, with the field of the missing characteristic, and the hidden ones, which come back with one press.
+- **A question keeps its number** when a new analysis puts it in other words or in another order (`same_as`), so what a person has
+  hidden or written stays with it. A question a person has touched stays also when the analysis no longer asks it. The model is not
+  believed when the characteristics differ, so an answer never moves to another question. A new question that names a hidden one, or
+  stands on its characteristic, waits for a person: a hidden question does not come back to buyers in words nobody has recognised.
+- The cross hides any question; an own one can be deleted for good from the hidden ones. An own question without an answer stays in
+  the list until the analysis has really taken it up, in the words of the person. When it is hidden, deleted, answered or reworded
+  while the model works, the last word belongs to the person and the answer of the model is dropped.
+- Every language is written, confirmed and given back on its own, in answers and in statements.
+- **An answer of a person remembers the values it was written for.** When a characteristic changes, the answer leaves the text for
+  buyers and waits (`BuyerVoiceStatus::Outdated`): take the new automatic one or confirm the own one.
 
 **Work** (`BuyerVoiceWork`, `PrepareBuyerVoiceJob`): the service prepares an answer for minutes, so the job comes back until it is
 ready, about three hours at most. One run makes one slow step (the analysis of one model or the answers for one product, about a
 minute) and goes to the end of the queue, because checks and transfers of products use the same one. A request without an answer is repeated only when a person asks again. "Not found" may be asked
 again after 30 days.
 
+**Fields of the product** (`BuyerVoiceTexts`, since 2026-12-27): `buyer_summary` ("What buyers say") and `faq` ("Questions and
+answers"), two optional texts in every language of the shop, kept like the description (CAT-006).
+
+- The summary is composed of the statements that are shown and nothing else: a short sentence of their short words, lists with
+  mentions, and the note that AI made it from N reviews nobody checked. The platform writes the markup.
+- A text is stored as accepted by the person who took it or started the automation (`ai_accepted`).
+- **Follows the card.** A changed characteristic, rule or decision marks the product; `buyer-voice:refresh` puts its texts together
+  again every five minutes without AI. Without the automation only questions a person has accepted are renewed.
+- A text written or corrected by a person is never overwritten, one emptied by a person is not filled again. A text by AI is taken away when
+  the reviews are not fit any more.
+- Nothing is sent by itself: the fields reach a channel only when a person maps them (CH-006).
+
 Rules for what comes next:
 
-- Showing to buyers is a setting of each channel, off by default. The text goes through the existing mapping of fields; a missing
+- Showing to buyers is a switch per field and channel, off by default. When the last answer or statement is gone, an explicit order
+  takes away only a text that is still ours; a text changed in the channel stays and the difference is shown (ADR-106). The text goes through the existing mapping of fields; a missing
   field never stops a product. Label: "Made by AI from N reviews of other shops whose authenticity we did not check".
 - An answer about safety is confirmed by a person.
 - Single outside reviews are never published, also not reworded, and never enter the shop's rating, `AggregateRating` markup or
