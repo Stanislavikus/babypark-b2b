@@ -784,12 +784,14 @@ transactional and idempotent; existing binding IDs and administrator-editable se
 are preserved. A metadata conflict fails deployment without partial field registration.
 
 Data of the Brand is available to a channel as three System Product bindings with relation storage: `brand_country`,
-`brand_website` and `brand_product_website` (ADR-111, `proposed`). They are calculated from the Brand and the category of the
+`brand_website` and `brand_product_website` (ADR-111). They are calculated from the Brand and the category of the
 product, are edited only in the Brand, and are not offered for import. `brand_country` is where the brand comes from and is not
 `country_of_origin`.
 
 The remaining explicit gates are unchanged: `unit` requires a Product-vs-Variant owner
 decision; `meta_title` and `meta_description` were registered on 2026-12-25 (DEC-014);
+`buyer_summary` and `faq` were registered on 2026-12-27 as optional texts of the platform
+(ADR-100, ADR-101) and stand outside the CSV registry, because no provider has such a concept;
 `product_highlights` requires an approved localized multi-value textual contract; and
 `age_group` / `gender` remain blocked by GAP-022. Product bindings for `depth_mm`,
 `width_mm`, and `height_mm` do not settle the open Variant-binding review.
