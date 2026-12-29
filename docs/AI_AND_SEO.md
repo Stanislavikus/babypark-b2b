@@ -302,6 +302,32 @@ Rules for what comes next:
 - There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
 
+### Next stage of reviews and questions
+
+Approved by the owner on 2026-12-29 (ADR-113), not built. In this order:
+
+1. **Rules for categories.** One set of rules for one or several categories, over the rules of the shop, by the same mechanism of versions.
+2. **Which products start by themselves:** new ones, existing ones, in stock, without a filled block.
+3. **What buyers miss most.** A question without an answer shows how many reviews and how many shops raise its topic; the frequent ones
+   stand first, the rare ones are folded. Questions of the staff and of safety are never folded away. The number is called mentions in
+   reviews: it is neither a number of questions asked nor demand in search.
+4. **Check of the finished text** by code, without AI: rude words, links, personal data.
+5. **Before other rules are published:** a list of the products that gain or lose a summary.
+6. **Renewal** when there are new reviews. First it is measured what can be noticed without a paid request, because at most 50 reviews of
+   a model are bought.
+7. **Signals to the staff** about a complaint that repeats.
+8. **Transfer to a shop**, switched on for each field and channel apart, with an order to take our own text away.
+
+Building starts only after the owner has seen the results of the repeated analysis of the 11 collected models.
+
+To be researched for this stage, asked for by the owner on 2026-12-29, the solution is not decided:
+
+- **Fields kept in the product itself:** its net weight and sizes and those of the package as a source of answers. An answer never
+  mixes the weight or size of the product with those of the package.
+- **How far a characteristic can be trusted:** now a mistake of a supplier shows in the answer as well. The check belongs to the
+  characteristics themselves (CAT-005, ADR-108), so that the card, the channel and the answer use one result.
+- **The number of statements** read from the reviews of a model, now at most eight, as a setting of the shop.
+
 ## Filling of characteristics and filters [Approved, 2026-12-26]
 
 Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
