@@ -11,11 +11,13 @@ use App\Models\AttributeGroup;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
+use App\Models\ProductFieldValue;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
 use App\Models\ProductVariantAxis;
 use App\Models\User;
+use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Services\ProductStructure\ProductStructureMutationService;
 use App\Services\Workspace\WorkspaceAuthorization;
@@ -100,6 +102,37 @@ final class FieldDefinitionMutationService
                 'code' => 'Поле з таким кодом уже створюють. Спробуйте інший код.',
             ]);
         }
+    }
+
+    /**
+     * Numbers that are stored are not converted. When there are some, another unit needs the word of a person that they are
+     * already in it: 12 kg must not become 12 g.
+     */
+    public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false): FieldDefinition
+    {
+        return DB::transaction(function () use ($actor, $workspace, $definition, $unit, $tolerancePercent, $isSafety, $isUnitConfirmed): FieldDefinition {
+            $definition = FieldDefinition::withoutWorkspaceScope()->whereKey($definition->id)->lockForUpdate()->firstOrFail();
+            if (! $this->governance->canEdit($actor, $workspace, $definition)) {
+                throw new AuthorizationException('This action is unauthorized.');
+            }
+            $before = $definition->measureUnit();
+            $definition->fill(['unit' => $unit, 'tolerance_percent' => $tolerancePercent, 'is_safety' => $isSafety]);
+            if ($before !== null && $definition->measureUnit() !== $before && ! $isUnitConfirmed && $this->filledCount($definition) > 0) {
+                throw ValidationException::withMessages(['unit_confirmed' => __('field_measure.confirm_required')]);
+            }
+            $definition->save();
+
+            return $definition;
+        });
+    }
+
+    /** How many products and variants have a number in this field. */
+    public function filledCount(FieldDefinition $definition): int
+    {
+        $bindings = FieldBinding::withoutWorkspaceScope()->where('field_definition_id', $definition->id)->pluck('id');
+
+        return ProductFieldValue::withoutWorkspaceScope()->whereIn('field_binding_id', $bindings)->whereNotNull('value_num')->count()
+            + VariantFieldValue::withoutWorkspaceScope()->whereIn('field_binding_id', $bindings)->whereNotNull('value_num')->count();
     }
 
     public function archive(User $actor, Workspace $workspace, FieldDefinition $definition): void

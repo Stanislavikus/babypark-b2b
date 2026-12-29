@@ -6,6 +6,7 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
+use App\Enums\MeasureOrigin;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\Exceptions\FieldDefinitionReferencedByFieldMappingException;
@@ -45,7 +46,7 @@ class FieldDefinition extends Model
             }
             if (! $definition->isNumeric()) {
                 $definition->unit = null;
-            } elseif (filled($definition->unit) && ! MeasureUnits::has($definition->unit)) {
+            } elseif (filled($definition->unit) && $definition->unit !== MeasureUnits::NONE && ! MeasureUnits::has($definition->unit)) {
                 throw new InvalidArgumentException("Unknown unit of measure [{$definition->unit}].");
             }
             $definition->tolerance_percent = $definition->automaticTolerancePercent();
@@ -136,13 +137,37 @@ class FieldDefinition extends Model
     /** The unit a person has chosen, else the one of the platform's own column, else the one the label names. */
     public function measureUnit(): ?string
     {
-        if (! $this->isNumeric()) {
+        if (! $this->isNumeric() || $this->unit === MeasureUnits::NONE) {
             return null;
         }
 
-        return $this->unit
-            ?? ($this->scope === AttributeScope::System ? MeasureUnits::OF_COLUMNS[$this->code] ?? null : null)
-            ?? MeasureUnits::fromLabels($this->localized_labels ?? []);
+        return $this->unit ?? $this->automaticUnit();
+    }
+
+    /** The unit without a person: the one of the platform's own column, else the one the label names. */
+    public function automaticUnit(): ?string
+    {
+        return $this->platformUnit() ?? MeasureUnits::fromLabels($this->localized_labels ?? [], $this->code);
+    }
+
+    /** Null when the field is not a number. */
+    public function measureOrigin(): ?MeasureOrigin
+    {
+        return match (true) {
+            ! $this->isNumeric() => null,
+            $this->unit === MeasureUnits::NONE => MeasureOrigin::NotNeeded,
+            $this->unit !== null => MeasureOrigin::Chosen,
+            $this->platformUnit() !== null => MeasureOrigin::Platform,
+            $this->automaticUnit() !== null => MeasureOrigin::Label,
+            // Nobody can change a field of the system, so nobody is asked.
+            $this->scope === AttributeScope::System || MeasureUnits::isCountless($this->localized_labels ?? []) => MeasureOrigin::NotNeeded,
+            default => MeasureOrigin::Missing,
+        };
+    }
+
+    private function platformUnit(): ?string
+    {
+        return $this->scope === AttributeScope::System ? MeasureUnits::OF_COLUMNS[$this->code] ?? null : null;
     }
 
     /** By how many percent two proven numbers may differ and still be one value. Never for data about safety. */

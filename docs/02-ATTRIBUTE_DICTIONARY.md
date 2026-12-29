@@ -277,8 +277,10 @@ the definition):
 ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decimal has three properties:
 
 - **`unit`**: an id of `App\Support\Fields\MeasureUnits`, the only table of units. Empty means the unit the label names at its end
-  («Вага, кг»), when it names exactly one; the platform's own columns (`width_mm`, `net_weight`) have a fixed one. A unit chosen by a
-  person wins. Values are stored as before, as a bare number in the unit of the field; choosing another unit converts nothing.
+  («Вага, кг»), when it names exactly one, then the one in the code of the field (`c_width_cm`); the platform's own columns (`width_mm`,
+  `net_weight`) have a fixed one. A unit chosen by a person wins; `none` means that a person has decided that there is no unit. Values are
+  stored as before, as a bare number in the unit of the field. Choosing another unit converts nothing, so when numbers are already stored a
+  person confirms that they are in the new unit.
 - **`tolerance_percent`**: by how much two proven numbers may differ and still be one value. 0 unless a person sets it.
 - **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
   the model enforces this, not only the form.
@@ -287,8 +289,21 @@ Read them with `measureUnit()` and `automaticTolerancePercent()`, never from the
 `validation_rules`: a number with any validation rule is refused by the writer of values, and a refresh of the structure of a channel
 rewrites the rules of a field.
 
-The table holds what ICU of PHP does not give: which units measure the same thing, the factors, and the words of suppliers. Names in every
-language come from ICU. Units of different measures are never converted, nor months to days.
+Only a person's doubt is asked about: a field whose label says nothing about its unit and is no count («Кількість коліс»). The screen is
+«Поля товару», tabs «Числові», «Без одиниці» and «Безпека»: the list, and beside it the unit, where it comes from, an example of two
+sources and, under «Розширені налаштування», the tolerance and safety. «Матриця полів» is a read-only register and has no units.
+
+**Data, not code.** Factors and names in every language are those of Unicode CLDR, which ICU carries inside PHP (`MeasureConversion` reads
+them; nothing is downloaded, PHP needs the full data of ICU). `resources/data/measure_units.php` adds what CLDR does not have: which units a
+shop compares, how suppliers write them, and the words by which a label tells what is measured. A new spelling is one word there.
+
+**Doubt gives no unit, never a wrong one.**
+
+- Case is kept: «MHz» is not «mHz», «mA» is not «MA». Another case is accepted only where it carries no meaning («KG», «mhz»). «Mb» is written
+  for megabits and for megabytes, so it names nothing.
+- A word with two meanings is settled by the rest of the label: «Вес, г.» is grams, «Возраст, г.» years, «Час роботи, год» hours. «Параметр, г.»
+  and «Гарантія, год» name nothing.
+- Units of different measures are never converted, nor months to days.
 
 ### Attribute Code Specifications
 

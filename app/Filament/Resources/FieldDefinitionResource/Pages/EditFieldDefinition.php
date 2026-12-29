@@ -24,6 +24,12 @@ class EditFieldDefinition extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('measure')
+                ->label(__('field_measure.title'))
+                ->icon('heroicon-o-scale')
+                ->color('gray')
+                ->visible(fn (): bool => $this->getRecord()->isNumeric())
+                ->url(fn (): string => FieldDefinitionResource::getUrl('index', ['field' => $this->getRecord()->getKey()])),
             Action::make('archive')
                 ->label('Архівувати')
                 ->color('warning')
@@ -145,7 +151,6 @@ class EditFieldDefinition extends EditRecord
 
         $record->update(collect($data)->only([
             'status',
-            ...FieldDefinitionResource::MEASURE_FIELDS,
         ])->all());
 
         return $record->refresh();

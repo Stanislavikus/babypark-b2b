@@ -6,7 +6,6 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\UserRole;
 use App\Filament\Resources\FieldDefinitionResource\Pages\CreateFieldDefinition;
-use App\Filament\Resources\FieldDefinitionResource\Pages\EditFieldDefinition;
 use App\Models\FieldDefinition;
 use App\Models\User;
 use App\Models\Workspace;
@@ -134,7 +133,7 @@ class CreateFieldDefinitionPageTest extends TestCase
     }
 
     #[Test]
-    public function a_number_gets_its_unit_and_tolerance_and_safety_takes_the_tolerance_away(): void
+    public function a_number_gets_its_unit_and_tolerance_while_it_is_created(): void
     {
         Livewire::test(CreateFieldDefinition::class)
             ->fillForm($this->validFormOverrides(['data_type' => 'text']))
@@ -148,20 +147,6 @@ class CreateFieldDefinitionPageTest extends TestCase
 
         $field = FieldDefinition::query()->where('code', 'c_livewire_default')->sole();
         $this->assertSame(['kg', 2.5, false], [$field->unit, $field->tolerance_percent, $field->is_safety]);
-
-        Livewire::test(EditFieldDefinition::class, ['record' => $field->getRouteKey()])
-            ->assertSchemaStateSet(['unit' => 'kg', 'tolerance_percent' => 2.5])
-            ->fillForm(['unit' => 'g', 'is_safety' => true])
-            ->assertFormFieldDisabled('tolerance_percent')
-            ->call('save')
-            ->assertHasNoFormErrors();
-        $field->refresh();
-        $this->assertSame(['g', 0.0, true], [$field->unit, $field->tolerance_percent, $field->is_safety]);
-
-        Livewire::test(EditFieldDefinition::class, ['record' => $field->getRouteKey()])
-            ->fillForm(['is_safety' => false, 'tolerance_percent' => 101])
-            ->call('save')
-            ->assertHasFormErrors(['tolerance_percent']);
     }
 
     /**

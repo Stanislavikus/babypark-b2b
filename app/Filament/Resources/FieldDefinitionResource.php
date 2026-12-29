@@ -6,6 +6,7 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
+use App\Enums\MeasureOrigin;
 use App\Filament\Resources\FieldDefinitionResource\Pages\CreateFieldDefinition;
 use App\Filament\Resources\FieldDefinitionResource\Pages\EditFieldDefinition;
 use App\Filament\Resources\FieldDefinitionResource\Pages\ListFieldDefinitions;
@@ -28,10 +29,12 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 
 class FieldDefinitionResource extends Resource
@@ -62,6 +65,12 @@ class FieldDefinitionResource extends Resource
             ]));
     }
 
+    /** @return Collection<int, FieldDefinition> fields of products whose value is a number */
+    public static function numericFields(): Collection
+    {
+        return static::getEloquentQuery()->whereIn('data_type', AttributeDataType::measurable())->orderBy('code')->get();
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema
@@ -81,11 +90,6 @@ class FieldDefinitionResource extends Resource
                     ->columns(2)
                     ->visible(fn (?FieldDefinition $record): bool => $record !== null),
 
-                Section::make('Одиниця і допуск')
-                    ->schema(static::measureComponents())
-                    ->columns(2)
-                    ->visible(fn (?FieldDefinition $record): bool => $record?->isNumeric() ?? false),
-
                 static::bindingSection('Товар', FieldObjectType::Product),
                 static::bindingSection('Варіант', FieldObjectType::ProductVariant),
             ]);
@@ -103,32 +107,35 @@ class FieldDefinitionResource extends Resource
 
         return [
             Select::make('unit')
-                ->label('Одиниця виміру')
-                ->options(MeasureUnits::options(app()->getLocale()))
+                ->label(__('field_measure.unit'))
+                ->options([MeasureUnits::NONE => __('field_measure.without'), ...MeasureUnits::options(app()->getLocale())])
                 ->searchable()
                 ->native(false)
                 ->placeholder(function (Get $get, ?FieldDefinition $record): string {
-                    $unit = MeasureUnits::fromLabels($record->localized_labels ?? $get('localized_labels') ?? []);
+                    $labels = $record->localized_labels ?? $get('localized_labels') ?? [];
+                    $unit = $record === null ? MeasureUnits::fromLabels($labels) : $record->automaticUnit();
+                    $isCountless = $unit === null && ($record?->scope === AttributeScope::System || MeasureUnits::isCountless($labels));
 
-                    return $unit === null ? 'Без одиниці' : 'З назви поля: '.MeasureUnits::symbol($unit, app()->getLocale());
+                    return $unit === null && ! $isCountless
+                        ? __('field_measure.not_found')
+                        : __('field_measure.automatic', ['unit' => $unit === null ? mb_strtolower(__('field_measure.without')) : MeasureUnits::symbol($unit, app()->getLocale())]);
                 })
-                ->helperText('Уже заповнені значення не перераховуються.')
                 ->visible($isNumeric),
 
             TextInput::make('tolerance_percent')
-                ->label('Допуск між джерелами, %')
+                ->label(__('field_measure.tolerance_field'))
                 ->numeric()
                 ->minValue(0)
                 ->maxValue(100)
                 ->default(0)
                 ->required()
                 ->disabled(fn (Get $get): bool => (bool) $get('is_safety'))
-                ->helperText('0: якщо джерела називають різні числа, поле лишається порожнім.')
+                ->helperText(__('field_measure.tolerance_help'))
                 ->visible($isNumeric),
 
             Toggle::make('is_safety')
-                ->label('Стосується безпеки')
-                ->helperText('Допуск завжди 0. Наприклад: максимальна вага дитини, напруга.')
+                ->label(__('field_measure.is_safety'))
+                ->helperText(__('field_measure.safety_help'))
                 ->live()
                 ->afterStateUpdated(fn (bool $state, Set $set) => $state ? $set('tolerance_percent', 0) : null)
                 ->visible($isNumeric),
@@ -168,9 +175,15 @@ class FieldDefinitionResource extends Resource
 
     public static function table(Table $table): Table
     {
+        $isMeasuring = static fn (HasTable $livewire): bool => $livewire instanceof ListFieldDefinitions && $livewire->isMeasuring();
+
         return $table
+            ->recordUrl(fn (FieldDefinition $record, HasTable $livewire): ?string => ! $isMeasuring($livewire) && self::canEditRecord($record) ? self::getUrl('edit', ['record' => $record]) : null)
+            ->recordAction(fn (HasTable $livewire): ?string => $isMeasuring($livewire) ? 'openMeasure' : null)
+            ->recordClasses(fn (HasTable $livewire): ?string => $isMeasuring($livewire) ? 'bp-measure-row' : null)
             ->columns([
                 TextColumn::make('localized_label')
+                    ->description(fn (FieldDefinition $record, HasTable $livewire): ?string => $isMeasuring($livewire) ? $record->code : null)
                     ->label('Назва поля')
                     ->state(fn (FieldDefinition $record): string => $record->localizedLabel())
                     ->searchable(query: function ($query, string $search) {
@@ -192,20 +205,41 @@ class FieldDefinitionResource extends Resource
                 TextColumn::make('data_type')
                     ->label('Тип')
                     ->badge()
+                    ->hidden($isMeasuring)
                     ->formatStateUsing(fn ($state) => $state?->label() ?? (string) $state)
                     ->sortable(),
 
                 TextColumn::make('measure_unit')
                     ->label('Одиниця')
+                    ->badge()
+                    ->color('info')
                     ->state(fn (FieldDefinition $record): ?string => ($unit = $record->measureUnit()) === null ? null : MeasureUnits::symbol($unit, app()->getLocale()))
                     ->placeholder('—'),
 
+                TextColumn::make('measure_origin')
+                    ->label(__('field_measure.origin'))
+                    ->badge()
+                    ->state(fn (FieldDefinition $record): ?MeasureOrigin => $record->measureOrigin())
+                    ->visible($isMeasuring),
+
+                TextColumn::make('tolerance_percent')
+                    ->label(__('field_measure.tolerance'))
+                    ->state(fn (FieldDefinition $record): string => ($percent = $record->automaticTolerancePercent()) === 0.0
+                        ? __('field_measure.exact')
+                        : __('field_measure.up_to', ['percent' => str_replace('.', ',', (string) $percent)]))
+                    ->icon(fn (FieldDefinition $record): ?string => $record->is_safety ? 'heroicon-m-shield-check' : null)
+                    ->iconColor('danger')
+                    ->tooltip(fn (FieldDefinition $record): ?string => $record->is_safety ? __('field_measure.is_safety') : null)
+                    ->visible($isMeasuring),
+
                 TextColumn::make('computed_value_level')
+                    ->hidden($isMeasuring)
                     ->label('Product / Variant / Both')
                     ->state(fn (FieldDefinition $record): string => $record->computedValueLevelLabel()),
 
                 TextColumn::make('field_group')
                     ->label('Група')
+                    ->hidden($isMeasuring)
                     ->state(function (FieldDefinition $record): string {
                         $group = $record->fieldBindings
                             ->first(fn (FieldBinding $b) => in_array($b->object_type, [FieldObjectType::Product, FieldObjectType::ProductVariant], true))
@@ -216,6 +250,7 @@ class FieldDefinitionResource extends Resource
 
                 TextColumn::make('scope')
                     ->label('Походження поля')
+                    ->hidden($isMeasuring)
                     ->badge()
                     ->formatStateUsing(fn ($state) => $state?->label() ?? (string) $state)
                     ->sortable(),
@@ -223,14 +258,17 @@ class FieldDefinitionResource extends Resource
                 IconColumn::make('visibility_settings.admin')
                     ->label('Показувати в адмінці')
                     ->boolean()
+                    ->hidden($isMeasuring)
                     ->state(fn (FieldDefinition $record): bool => (bool) ($record->fieldBindings->first()?->visibility_settings['admin'] ?? false)),
 
                 IconColumn::make('visibility_settings.b2b')
                     ->label('Показувати в B2B')
                     ->boolean()
+                    ->hidden($isMeasuring)
                     ->state(fn (FieldDefinition $record): bool => (bool) ($record->fieldBindings->first()?->visibility_settings['b2b'] ?? false)),
 
                 TextColumn::make('status')
+                    ->hidden($isMeasuring)
                     ->label('Статус')
                     ->badge()
                     ->color(fn ($state) => $state === AttributeStatus::Active ? 'success' : 'gray')
@@ -238,6 +276,7 @@ class FieldDefinitionResource extends Resource
                     ->sortable(),
             ])
             ->defaultSort('code')
+            ->defaultPaginationPageOption(25)
             ->filters([
                 SelectFilter::make('scope')
                     ->label('Походження поля')
@@ -249,7 +288,7 @@ class FieldDefinitionResource extends Resource
             ])
             ->recordActions([
                 EditAction::make()
-                    ->visible(fn (FieldDefinition $record): bool => self::canEditRecord($record)),
+                    ->visible(fn (FieldDefinition $record, HasTable $livewire): bool => ! $isMeasuring($livewire) && self::canEditRecord($record)),
             ])
             ->toolbarActions([]);
     }
