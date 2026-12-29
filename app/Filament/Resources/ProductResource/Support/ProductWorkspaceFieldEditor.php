@@ -22,6 +22,7 @@ use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\ProductStructure\ProductOptionalGroupStateResolver;
 use App\Support\Fields\FieldLimits;
+use App\Support\Fields\MeasureUnits;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -481,6 +482,9 @@ final class ProductWorkspaceFieldEditor
         };
 
         $component->label($label);
+        if ($component instanceof TextInput && ($unit = $definition->measureUnit()) !== null) {
+            $component->suffix(MeasureUnits::symbol($unit, app()->getLocale()));
+        }
 
         if (filled($helper) && ! in_array($definition->data_type, [AttributeDataType::Text, AttributeDataType::LongText], true)) {
             $component->helperText($helper);

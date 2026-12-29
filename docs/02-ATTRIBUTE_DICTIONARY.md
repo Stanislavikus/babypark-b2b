@@ -272,6 +272,24 @@ the definition):
   Smart Import Layer" in `03-DOMAIN_MODEL.md`), scoped per `field_binding_id`,
   not as an array column on the definition record itself.
 
+### Unit and tolerance of a number
+
+ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decimal has three properties:
+
+- **`unit`**: an id of `App\Support\Fields\MeasureUnits`, the only table of units. Empty means the unit the label names at its end
+  («Вага, кг»), when it names exactly one; the platform's own columns (`width_mm`, `net_weight`) have a fixed one. A unit chosen by a
+  person wins. Values are stored as before, as a bare number in the unit of the field; choosing another unit converts nothing.
+- **`tolerance_percent`**: by how much two proven numbers may differ and still be one value. 0 unless a person sets it.
+- **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
+  the model enforces this, not only the form.
+
+Read them with `measureUnit()` and `automaticTolerancePercent()`, never from the columns. They are columns and not keys of
+`validation_rules`: a number with any validation rule is refused by the writer of values, and a refresh of the structure of a channel
+rewrites the rules of a field.
+
+The table holds what ICU of PHP does not give: which units measure the same thing, the factors, and the words of suppliers. Names in every
+language come from ICU. Units of different measures are never converted, nor months to days.
+
 ### Attribute Code Specifications
 
 

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
@@ -13,12 +14,17 @@ use App\Models\FieldDefinition;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\Fields\FieldDefinitionGovernance;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -30,6 +36,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class FieldDefinitionResource extends Resource
 {
+    public const MEASURE_FIELDS = ['unit', 'tolerance_percent', 'is_safety'];
+
     protected static ?string $model = FieldDefinition::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-adjustments-horizontal';
@@ -73,9 +81,58 @@ class FieldDefinitionResource extends Resource
                     ->columns(2)
                     ->visible(fn (?FieldDefinition $record): bool => $record !== null),
 
+                Section::make('Одиниця і допуск')
+                    ->schema(static::measureComponents())
+                    ->columns(2)
+                    ->visible(fn (?FieldDefinition $record): bool => $record?->isNumeric() ?? false),
+
                 static::bindingSection('Товар', FieldObjectType::Product),
                 static::bindingSection('Варіант', FieldObjectType::ProductVariant),
             ]);
+    }
+
+    /** @return list<Component> what belongs to a number: its unit and how far two sources may differ */
+    public static function measureComponents(): array
+    {
+        // The type is a field of the form only while a field is being created.
+        $isNumeric = static function (Get $get, ?FieldDefinition $record): bool {
+            $type = $record->data_type ?? $get('data_type');
+
+            return in_array($type instanceof AttributeDataType ? $type : AttributeDataType::tryFrom((string) $type), AttributeDataType::measurable(), true);
+        };
+
+        return [
+            Select::make('unit')
+                ->label('Одиниця виміру')
+                ->options(MeasureUnits::options(app()->getLocale()))
+                ->searchable()
+                ->native(false)
+                ->placeholder(function (Get $get, ?FieldDefinition $record): string {
+                    $unit = MeasureUnits::fromLabels($record->localized_labels ?? $get('localized_labels') ?? []);
+
+                    return $unit === null ? 'Без одиниці' : 'З назви поля: '.MeasureUnits::symbol($unit, app()->getLocale());
+                })
+                ->helperText('Уже заповнені значення не перераховуються.')
+                ->visible($isNumeric),
+
+            TextInput::make('tolerance_percent')
+                ->label('Допуск між джерелами, %')
+                ->numeric()
+                ->minValue(0)
+                ->maxValue(100)
+                ->default(0)
+                ->required()
+                ->disabled(fn (Get $get): bool => (bool) $get('is_safety'))
+                ->helperText('0: якщо джерела називають різні числа, поле лишається порожнім.')
+                ->visible($isNumeric),
+
+            Toggle::make('is_safety')
+                ->label('Стосується безпеки')
+                ->helperText('Допуск завжди 0. Наприклад: максимальна вага дитини, напруга.')
+                ->live()
+                ->afterStateUpdated(fn (bool $state, Set $set) => $state ? $set('tolerance_percent', 0) : null)
+                ->visible($isNumeric),
+        ];
     }
 
     private static function bindingSection(string $label, FieldObjectType $objectType): Section
@@ -137,6 +194,11 @@ class FieldDefinitionResource extends Resource
                     ->badge()
                     ->formatStateUsing(fn ($state) => $state?->label() ?? (string) $state)
                     ->sortable(),
+
+                TextColumn::make('measure_unit')
+                    ->label('Одиниця')
+                    ->state(fn (FieldDefinition $record): ?string => ($unit = $record->measureUnit()) === null ? null : MeasureUnits::symbol($unit, app()->getLocale()))
+                    ->placeholder('—'),
 
                 TextColumn::make('computed_value_level')
                     ->label('Product / Variant / Both')

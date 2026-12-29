@@ -145,6 +145,7 @@ class EditFieldDefinition extends EditRecord
 
         $record->update(collect($data)->only([
             'status',
+            ...FieldDefinitionResource::MEASURE_FIELDS,
         ])->all());
 
         return $record->refresh();

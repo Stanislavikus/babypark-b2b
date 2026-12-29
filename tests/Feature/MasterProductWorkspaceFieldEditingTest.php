@@ -113,6 +113,26 @@ class MasterProductWorkspaceFieldEditingTest extends TestCase
     }
 
     #[Test]
+    public function a_number_shows_its_unit_and_is_saved_as_a_bare_number(): void
+    {
+        [$product, , $productBinding] = $this->fixture();
+        $weight = $this->dynamicBinding('workspace_weight', 'Вага', FieldObjectType::Product, AttributeDataType::Decimal);
+        $weight->fieldDefinition->update(['unit' => 'kg', 'tolerance_percent' => 2]);
+        $groupPlacement = ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $product->product_type_id)->where('field_binding_id', $productBinding->id)->sole()->groupPlacement;
+        $this->place($product->product_type_id, $groupPlacement, $weight, 120, false);
+
+        Livewire::actingAs($this->editor)
+            ->test(EditProduct::class, ['record' => $product->getRouteKey()])
+            ->mountAction(TestAction::make('edit_product_fields')->schemaComponent('product_characteristics_actions'))
+            ->assertMountedActionModalSee('кг')
+            ->setActionData(['values' => ['product' => [$weight->id => '12.5']]])
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $this->assertDatabaseHas('product_field_values', ['product_id' => $product->id, 'field_binding_id' => $weight->id, 'value_num' => 12.5]);
+    }
+
+    #[Test]
     public function variant_fields_are_edited_in_one_sibling_variant_surface(): void
     {
         [$product, $firstVariant, , $variantBinding] = $this->fixture();

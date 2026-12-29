@@ -7,12 +7,14 @@ use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\Exceptions\FieldDefinitionReferencedByFieldMappingException;
 use App\Support\Workspace\BelongsToWorkspaceOrGlobal;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use InvalidArgumentException;
 
 class FieldDefinition extends Model
 {
@@ -27,6 +29,9 @@ class FieldDefinition extends Model
         'localized_labels',
         'description',
         'validation_rules',
+        'unit',
+        'tolerance_percent',
+        'is_safety',
         'is_localizable',
         'is_multi_value',
         'status',
@@ -34,6 +39,18 @@ class FieldDefinition extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (FieldDefinition $definition): void {
+            if (! $definition->isDirty(['data_type', 'unit', 'tolerance_percent', 'is_safety'])) {
+                return;
+            }
+            if (! $definition->isNumeric()) {
+                $definition->unit = null;
+            } elseif (filled($definition->unit) && ! MeasureUnits::has($definition->unit)) {
+                throw new InvalidArgumentException("Unknown unit of measure [{$definition->unit}].");
+            }
+            $definition->tolerance_percent = $definition->automaticTolerancePercent();
+        });
+
         static::updating(function (FieldDefinition $definition): void {
             if (! $definition->isDirty(['workspace_id', 'data_type', 'validation_rules', 'is_localizable', 'is_multi_value', 'status'])) {
                 return;
@@ -81,6 +98,8 @@ class FieldDefinition extends Model
             'status' => AttributeStatus::class,
             'localized_labels' => 'array',
             'validation_rules' => 'array',
+            'tolerance_percent' => 'float',
+            'is_safety' => 'boolean',
             'is_localizable' => 'boolean',
             'is_multi_value' => 'boolean',
         ];
@@ -107,6 +126,29 @@ class FieldDefinition extends Model
         $labels = $this->localized_labels ?? [];
 
         return $labels[$locale] ?? $labels['uk'] ?? $this->code;
+    }
+
+    public function isNumeric(): bool
+    {
+        return in_array($this->data_type, AttributeDataType::measurable(), true);
+    }
+
+    /** The unit a person has chosen, else the one of the platform's own column, else the one the label names. */
+    public function measureUnit(): ?string
+    {
+        if (! $this->isNumeric()) {
+            return null;
+        }
+
+        return $this->unit
+            ?? ($this->scope === AttributeScope::System ? MeasureUnits::OF_COLUMNS[$this->code] ?? null : null)
+            ?? MeasureUnits::fromLabels($this->localized_labels ?? []);
+    }
+
+    /** By how many percent two proven numbers may differ and still be one value. Never for data about safety. */
+    public function automaticTolerancePercent(): float
+    {
+        return $this->is_safety || ! $this->isNumeric() ? 0.0 : min(100.0, max(0.0, (float) $this->tolerance_percent));
     }
 
     public function visibilityRestricted(): bool
