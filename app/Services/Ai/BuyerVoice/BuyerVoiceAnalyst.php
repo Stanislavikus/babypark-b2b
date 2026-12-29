@@ -63,6 +63,9 @@ final class BuyerVoiceAnalyst
     /** So many reviews of one shop and of the highest rating, in percent, look like bought ones. */
     private const DOUBTFUL_PERCENT = 80;
 
+    /** While it is true, no request leaves this service, whatever has changed in the data. */
+    private bool $isFree = false;
+
     public function __construct(
         private readonly AiGateway $gateway,
         private readonly ProductFacts $facts,
@@ -71,6 +74,30 @@ final class BuyerVoiceAnalyst
         private readonly MakerSites $makerSites,
         private readonly NameCatalog $catalog,
     ) {}
+
+    /**
+     * Finishes a product from what is saved. The ban stands at the only door to the gateway and not at a check before it: a
+     * question changed after any check is left for a new confirmation of its price.
+     *
+     * @return bool false when something would have to be paid for: nothing is changed then
+     */
+    public function answerForFree(Workspace $workspace, NameProduct $product, string $modelKey, BuyerVoiceQuestions $questions): bool
+    {
+        $insight = $this->current($workspace, [$modelKey])[$modelKey] ?? null;
+        if ($insight === null) {
+            return false;
+        }
+        $this->isFree = true;
+        try {
+            $this->answer($workspace, $product, $insight, $questions);
+
+            return true;
+        } catch (PaidRequestRefused) {
+            return false;
+        } finally {
+            $this->isFree = false;
+        }
+    }
 
     /**
      * Analyses the reviews of a model once.
@@ -725,6 +752,9 @@ final class BuyerVoiceAnalyst
      */
     private function ask(Workspace $workspace, string $instructions, string $prompt, Closure $schema, ?int $productId = null, array $words = [], bool $isRepeated = true): array
     {
+        if ($this->isFree) {
+            throw new PaidRequestRefused;
+        }
         $call = new AiCall(
             model: AiModelChoice::for($workspace) ?? throw new AiCallFailed(AiFailure::ModelDisabled),
             workspaceId: (string) $workspace->id,

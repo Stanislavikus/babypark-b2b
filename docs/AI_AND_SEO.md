@@ -353,13 +353,25 @@ The list of products is narrowed by stock, category, brand and the state of the 
 found). Colours of one model lead to one paid search. The filter looks at products: a colour never started itself is still shown as not
 collected, and the window counts its model as already paid for.
 
-**Which goods reviews are taken from.** First a title has to prove that it is about our model, then the number of reviews is compared. What
-stands right after the model decides: a word of versions («Plus», «Pro», «Mini», a generation, a year) names another model; a colour, a
-quantity, a type of goods, or a word that other models of the same answer carry too says nothing about the model; anything else is not
-certain. The same check follows a search by barcode. Without a proven model no reviews are ordered, and the card names the similar goods
-that were found. The rule holds for any trade: colours, types and units come from the dictionaries of the shop (AI-002).
+**Which goods reviews are taken from.** First a title has to prove that it is about our model, then the number of reviews is compared.
+There is no list of versions. The title and our own name are taken apart by the one parser of names (AI-003). Explained are only the brand,
+the model, the type of goods and the colours of the dictionaries of the shop, our article numbers and barcodes, and «one piece». Every
+other word has to stand on both sides, wherever it stands and in any alphabet: «Plus», «Adventure», «Rain Cover», a year, a size or a
+foreign article number stop the order in the same way. The same check follows a search by barcode. A title that names no type is accepted
+only while neither our shop nor the same answer uses the model for other goods. Without proof no reviews are ordered, and the card names
+the similar goods that were found. Fewer reviews are the accepted price of this rule. A type or a colour added to the dictionary of names
+explains the word for all products at once.
 
-**The price before a start** is counted by the same rule as the work, so what is shown as free asks no model. A start that would cost more
+**One model or two.** Cards share reviews only when their brand, model, type of goods and all unexplained words of the name are the same.
+A short field «Air-Z» does not join «Air-Z» and «Air-Z Plus», in any order of the cards; colours of the dictionary or of the card stay
+together. Reviews paid for earlier stay with their product; where different goods had shared them, nobody takes them over. A new word in
+the dictionary may change the model of a card: the next start then shows its price again.
+
+Known limit: when our card is an accessory whose name does not say «for», nobody in the shop or in the answer sells the model itself under
+its type, and a title names the bare model, the platform cannot see the difference.
+
+**The price before a start** is counted by the same rule as the work, so what is shown as free asks no model. In a free
+start the ban stands at the only door to the model: a question changed while the work runs is left for a new confirmation. A start that would cost more
 than the person has seen, or a changed list of models, is asked again. "Only analyse" never searches, "only collect" never asks a model.
 
 **Putting texts into many cards** shows how many cards change and names those of other colours that were not chosen: the summary belongs to

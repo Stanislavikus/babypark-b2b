@@ -3,6 +3,9 @@
 namespace Tests\Feature\Ai;
 
 use App\Enums\BuyerVoiceStatus;
+use App\Models\Brand;
+use App\Models\BuyerVoiceInsight;
+use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
@@ -48,6 +51,37 @@ final class BuyerVoiceMigrationTest extends TestCase
         $this->assertSame(['Вага', 'Температура корпусу'], array_column($items, 'missing'));
         $this->assertSame([BuyerVoiceStatus::Missing, BuyerVoiceStatus::Missing], array_column($items, 'status'));
         $this->assertCount(2, array_unique(array_column($items, 'key')));
+    }
+
+    #[Test]
+    public function paid_reviews_stay_with_their_product_and_are_not_shared_by_different_goods(): void
+    {
+        Artisan::call('migrate:fresh');
+        $workspace = Workspace::query()->where('is_default', true)->sole();
+        $brand = Brand::withoutWorkspaceScope()->create(['workspace_id' => $workspace->id, 'name' => 'Makita']);
+        $ask = static function (string $name, string $key) use ($workspace, $brand): int {
+            $product = Product::withoutWorkspaceScope()->create(['workspace_id' => $workspace->id, 'brand_id' => $brand->id, 'name' => $name]);
+            BuyerVoiceQuestions::withoutWorkspaceScope()->create(['workspace_id' => $workspace->id, 'product_id' => $product->id, 'model_key' => $key]);
+
+            return $product->id;
+        };
+        $key = static fn (int $product): ?string => BuyerVoiceQuestions::withoutWorkspaceScope()->where('product_id', $product)->value('model_key');
+        $alone = $ask('Дриль Makita DHP 486', 'makita|dhp 486');
+        $drill = $ask('Дриль Makita HR 2470', 'makita|hr 2470');
+        $cover = $ask('Чохол Makita HR 2470', 'makita|hr 2470');
+        $plain = $ask('Makita DGA 504', 'makita|dga 504');
+        foreach (['makita|dhp 486', 'makita|hr 2470', 'makita|dga 504'] as $model) {
+            BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $workspace->id, 'model_key' => $model, 'themes' => []]);
+        }
+
+        $migration = require database_path('migrations/2026_12_29_210000_tell_models_of_reviews_apart.php');
+        $migration->up();
+        $migration->up();
+
+        $analysed = static fn (int $product): bool => BuyerVoiceInsight::withoutWorkspaceScope()->where('model_key', $key($product))->exists();
+        $this->assertSame([true, true, false, false], [$analysed($alone), $analysed($plain), $analysed($drill), $analysed($cover)]);
+        $this->assertNotSame($key($drill), $key($cover));
+        $this->assertSame('makita|dga 504', $key($plain));
     }
 
     #[Test]

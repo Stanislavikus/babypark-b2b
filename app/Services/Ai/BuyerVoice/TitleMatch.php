@@ -3,157 +3,126 @@
 namespace App\Services\Ai\BuyerVoice;
 
 use App\Services\Ai\Names\NameParser;
+use App\Services\Ai\Names\NameProduct;
 
 /**
- * Whether a title of a shop is about our model or about its neighbour: «Air-Z» is not «Air-Z Plus», in any trade.
+ * Whether a title of a shop is about our model, in any trade. There is no list of versions: «Plus», «Adventure» and «Rain Cover»
+ * are the same thing here, a word nobody has explained.
  *
- * It looks at what stands right after the model. A colour, a quantity, a type of goods or a word that other models of the same
- * answer carry too says nothing about the model. A word of versions names another one. Everything else is not certain, and what
- * is not certain is never paid for.
+ * A title and our own name are taken apart by the one parser of names. Only a brand, a model, a type of goods, a colour of the
+ * dictionaries of the shop, our own article numbers and «one piece» are explained. All other words have to be the same on both
+ * sides, wherever they stand. Only the kind of goods in front of our own brand, «Дриль Makita …», may be left out by a title, as
+ * long as nothing says that the model is used for other goods too. What is not proven is never paid for.
  */
 final class TitleMatch
 {
-    /** Words that makers of any goods put after a model to name another one. They win over every other explanation. */
-    private const VERSIONS = [
-        'plus', 'pro', 'max', 'mini', 'lite', 'light', 'ultra', 'air', 'neo', 'evo', 'sport', 'slim', 'compact', 'prime', 'premium', 'deluxe', 'lux', 'luxe',
-        'classic', 'comfort', 'elite', 'advance', 'advanced', 'basic', 'essential', 'duo', 'trio', 'twin', 'gt', 'rs', 'se', 'fe', 'xl', 'xxl', 'xs',
-        'ii', 'iii', 'iv', 'vi', 'vii', 'viii', '+', 'плюс', 'про', 'макс', 'міні', 'мини', 'лайт', 'ультра', 'спорт', 'люкс', 'преміум', 'премиум', 'класік', 'классик',
-    ];
+    /** Units of a single piece: «1 шт», «1 ks». They say how much is sold and not what. */
+    private const PIECE = 'шт|штука|кс|pcs|pc|piece|szt|stk|stück|ks|db';
 
-    /** After a number: «1 кс», «3 in 1», «2 pack». Units of measure come from the dictionary of the shop. */
-    private const COUNTED = 'шт|штук|штуки|кс|pcs|pc|pieces|pack|szt|stk|stück|ks|db|x|х|in|w|в|en';
+    /** A shorter number of ours may as well be a word or a number of another model. */
+    private const CODE_LETTERS = 5;
 
-    /** @var array<string, true> */
-    private readonly array $plain;
-
-    private readonly string $units;
+    private readonly NameParser $parser;
 
     /** @param array<string, mixed> $settings settings of names: their colours, types and units */
     public function __construct(array $settings)
     {
-        $plain = [];
-        foreach ([...$settings['colors'], ...$settings['types']] as $row) {
-            foreach (preg_split('~[\s/,-]+~u', mb_strtolower(implode(' ', [...array_values($row['words']), ...(array) $row['also']])), flags: PREG_SPLIT_NO_EMPTY) as $word) {
-                $plain[$word] = true;
-            }
+        $this->parser = new NameParser($settings);
+    }
+
+    /** Our product as a model. Words of its name that nothing explains belong to the model: a short field does not make «Plus» plain. */
+    public function model(NameProduct $product, ?string $brand, ?string $model, ?string $barcode): ?VoiceModel
+    {
+        $name = $product->original() ?? $product->name;
+        // An unknown word is a colour when the card says so: «колір Elvie».
+        $short = VoiceModel::of($brand, $model, $barcode, $name, $product->codes, [...$product->colors, ...self::namedColors($product->name)]);
+        if ($short === null) {
+            return null;
         }
-        $this->plain = $plain;
-        $this->units = implode('|', [self::COUNTED, ...array_keys(NameParser::units($settings['units']))]);
+        $own = $this->read($short, $name);
+
+        return $short->with($own['words'], $own['type'], $own['kind']);
     }
 
     /**
-     * @param  list<string>  $others  titles of the same answer
-     * @return bool|null true: this very model; false: another one; null: not certain
+     * @param  bool  $needsType  other goods of the shop have the same model, so a title without a type may be about them
+     * @return bool|null true: this very model; false: surely another one; null: not proven
      */
-    public function of(VoiceModel $model, string $title, array $others = []): ?bool
+    public function of(VoiceModel $model, string $title, bool $needsType = false): ?bool
     {
-        if (! $model->isOfBrand($title)) {
+        if (! $model->isOfBrand($title) || VoiceModel::namesAnotherVersion($title, $model->model.' '.$model->name)) {
             return false;
         }
-        $after = $model->after($title);
-        if ($after === null) {
+        if (! $model->isNamedIn($title)) {
             // A barcode has led here, but the shop does not name the model, or names a shorter one.
             return null;
         }
-        $own = $model->after((string) $model->name) ?? [];
-        $ownVersion = $this->version($own);
-        if (VoiceModel::namesAnotherVersion($title, $model->model.' '.$model->name) || $this->stands($model, $title)) {
+        $own = $this->read($model, (string) $model->name);
+        $found = $this->read($model, $title);
+        $said = [...$found['kind'], ...$found['words']];
+        $isNamed = $own['type'] === null ? array_diff($own['kind'], $said) === [] : $found['type'] === $own['type'];
+        $isSameKind = $isNamed || ($found['type'] === null && ! $needsType && ! $model->isAccessory);
+
+        return $isSameKind && ($found['type'] === null || $found['type'] === $own['type'])
+            && array_diff($said, $own['words'], $own['kind']) === [] && array_diff($own['words'], $said) === [] ? true : null;
+    }
+
+    /** The title uses our model for goods of another type: «Дощовик Anex Air-Z» when ours is the stroller. */
+    public function isOfOtherGoods(VoiceModel $model, string $title): bool
+    {
+        if (! $model->isNamedIn($title)) {
             return false;
         }
-        $version = $this->version($after);
-        if ($version !== $ownVersion) {
-            // Our own name may say more than its model: then the title has to say it too.
-            return $version === null ? null : false;
-        }
+        $type = $this->read($model, $title)['type'];
 
-        return $version !== null || $this->isPlain($after, self::words($own), $model, $others) ? true : null;
-    }
-
-    /** @param list<array{word: string, is_apart: bool}> $after the version named right after the model, behind colours and quantities */
-    private function version(array $after): ?string
-    {
-        foreach ($this->withoutQuantities($after) as $place => $token) {
-            $word = mb_strtolower($token['word']);
-            if (in_array($word, self::VERSIONS, true) && ! ($word === '+' && $token['is_apart'])) {
-                return $word === '+' || $word === 'плюс' ? 'plus' : $word;
-            }
-            // «Air-Z коляска Plus»: one plain word may stand between them.
-            if ($place > 0 && ! isset($this->plain[$word])) {
-                break;
-            }
-        }
-
-        return null;
-    }
-
-    /** «Pro Air-Z»: the version may stand before the model as well. */
-    private function stands(VoiceModel $model, string $title): bool
-    {
-        $before = $model->before($title);
-
-        return $before !== null && in_array($before, self::VERSIONS, true)
-            && ! in_array($before, self::words(VoiceModel::tokens($model->brand.' '.$model->name)), true);
+        return $type !== null && $type !== $this->read($model, (string) $model->name)['type'];
     }
 
     /**
-     * @param  list<array{word: string, is_apart: bool}>  $after
-     * @param  list<string>  $own  words of our own name after the model
-     * @param  list<string>  $others
+     * @return array{type: ?string, kind: list<string>, words: list<string>} the type of goods from the dictionary, words of the kind
+     *                                                                       of goods in front of the brand, and every other word nothing explains, in their order
      */
-    private function isPlain(array $after, array $own, VoiceModel $model, array $others): bool
+    private function read(VoiceModel $model, string $text): array
     {
-        foreach ($this->withoutQuantities($after) as $token) {
-            $word = mb_strtolower($token['word']);
-            if (isset($this->plain[$word]) || in_array($word, $own, true)) {
-                continue;
-            }
+        $colors = self::namedColors($text);
+        // The parser keeps quoted text apart and drops a lone sign: here every word counts.
+        $text = (string) preg_replace('/[«»"“”„*]/u', ' ', $text);
+        $front = VoiceModel::wordsOf($model->before($text));
+        $text = (string) preg_replace('/(?<![\p{L}\p{N}.,])1\s*(?:'.self::PIECE.')(?![\p{L}\p{N}])\.?/iu', ' ', $model->without($text));
+        $text = str_replace('+', ' plus ', $text);
+        $codes = array_values(array_filter($model->codes, static fn (string $code): bool => mb_strlen($code) >= self::CODE_LETTERS && preg_match('/\d/', $code) === 1));
+        $facts = $this->parser->parse($text, new NameProduct('', $text, $model->brand, $model->model, codes: $codes));
 
-            return $token['is_apart']
-                // «Overmax X-Shard дрон»: a word in other letters than the model is a word of the shop.
-                || (preg_match('/^\p{L}+$/u', $word) === 1 && self::isCyrillic($word) !== self::isCyrillic($model->model))
-                || array_any($others, static fn (string $other): bool => $model->after($other) === null && in_array($word, self::words(VoiceModel::tokens($other)), true) && preg_match('/\d/', $word) !== 1);
-        }
+        $words = [
+            $facts->type === null ? $facts->firstWord : '',
+            ...array_column($facts->values, 'found'),
+            (string) $facts->model,
+            ...$facts->extra,
+            $facts->color === null ? (string) $facts->originalColor : '',
+            ...array_map(static fn (array $texts): string => (string) reset($texts), $facts->tail),
+        ];
+        $known = VoiceModel::wordsOf(implode(' ', [...$model->colors, ...$colors]));
+        $words = array_values(array_filter(
+            array_unique(VoiceModel::wordsOf(implode(' ', $words))),
+            fn (string $word): bool => ! in_array($word, $known, true) && $this->parser->color($word) === null,
+        ));
+        // A word in the letters of the model may be a part of it even there: «Pro Anex Air-Z».
+        $kind = array_values(array_filter($words, static fn (string $word): bool => in_array($word, $front, true)
+            && preg_match('/^\p{L}+$/u', $word) === 1 && self::isCyrillic($word) !== self::isCyrillic($model->model)));
 
-        return true;
-    }
-
-    /**
-     * «1 кс», «12 kg», «3in1» and long article numbers.
-     *
-     * @param  list<array{word: string, is_apart: bool}>  $tokens
-     * @return list<array{word: string, is_apart: bool}>
-     */
-    private function withoutQuantities(array $tokens): array
-    {
-        $kept = [];
-        for ($place = 0; $place < count($tokens); $place++) {
-            $word = $tokens[$place]['word'];
-            if (preg_match('/^(?:\d+(?:'.$this->units.')\d*|\d{5,})$/iu', $word) === 1) {
-                continue;
-            }
-            if (preg_match('/^\d+$/', $word) === 1 && preg_match('/^(?:'.$this->units.')$/iu', $tokens[$place + 1]['word'] ?? '') === 1) {
-                // «3 in 1» has a number behind it as well.
-                $place += preg_match('/^\d$/', $tokens[$place + 2]['word'] ?? '') === 1 ? 2 : 1;
-
-                continue;
-            }
-            $kept[] = $tokens[$place];
-        }
-
-        return $kept;
-    }
-
-    /**
-     * @param  list<array{word: string, is_apart: bool}>  $tokens
-     * @return list<string>
-     */
-    private static function words(array $tokens): array
-    {
-        return array_map(static fn (array $token): string => mb_strtolower($token['word']), $tokens);
+        return ['type' => $facts->type['id'] ?? null, 'kind' => $kind, 'words' => array_values(array_diff($words, $kind))];
     }
 
     private static function isCyrillic(string $text): bool
     {
         return preg_match('/\p{Cyrillic}/u', $text) === 1;
+    }
+
+    /** @return list<string> */
+    private static function namedColors(string $text): array
+    {
+        preg_match_all('/(?<!\p{L})(?:колір|цвет|colou?r|farbe)\s*:?\s+(\p{L}[\p{L}\'-]*)/iu', $text, $found);
+
+        return $found[1];
     }
 }

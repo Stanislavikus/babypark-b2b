@@ -33,16 +33,17 @@ final class ShoppingAnswer
      * @param  array<string, mixed>  $answer
      * @return array{id: ?string, title: string, reviews: int, is_sure: bool}|null
      */
-    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by, TitleMatch $match): ?array
+    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by, TitleMatch $match, bool $needsType = false): ?array
     {
         $best = null;
         $products = [];
         foreach (self::items($answer) as $item) {
             array_push($products, $item, ...array_filter(is_array($item['items'] ?? null) ? $item['items'] : [], is_array(...)));
         }
-        $titles = array_map(static fn (array $product): string => (string) ($product['title'] ?? ''), $products);
-        foreach ($products as $place => $product) {
-            $title = $titles[$place];
+        // Somebody in this very answer sells other goods under the model: a title without a type may be about them.
+        $needsType = $needsType || array_any($products, static fn (array $product): bool => $match->isOfOtherGoods($model, (string) ($product['title'] ?? '')));
+        foreach ($products as $product) {
+            $title = (string) ($product['title'] ?? '');
             if ($title === '' || ! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($title) : $model->isNamedIn($title))) {
                 continue;
             }
@@ -52,7 +53,7 @@ final class ShoppingAnswer
                 'title' => mb_substr($title, 0, 500),
                 'reviews' => $id === null ? 0 : (int) ($product['reviews_count'] ?? $product['product_rating']['votes_count'] ?? 0),
                 // A lead in reviews never outweighs the model: first it is proven, then the reviews are compared.
-                'is_sure' => $match->of($model, $title, $titles) === true,
+                'is_sure' => $match->of($model, $title, $needsType) === true,
             ];
             $best = $best === null || [$found['is_sure'], $found['reviews']] > [$best['is_sure'], $best['reviews']] ? $found : $best;
         }

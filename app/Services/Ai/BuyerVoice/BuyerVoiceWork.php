@@ -126,8 +126,13 @@ final class BuyerVoiceWork
                 continue;
             }
             $isSearching = $step->searches() && ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
-            if ($isDone && ($step === BuyerVoiceStep::Collect || ($step === BuyerVoiceStep::Free && $this->analyst->unanswered($workspace, [$id => $key]) !== []))) {
+            if ($isDone && ($step === BuyerVoiceStep::Collect || $step === BuyerVoiceStep::Free)) {
+                // What is not ready stays as it is: the next start shows its price.
+                $isAnswered = $step === BuyerVoiceStep::Free && $this->analyst->answerForFree($workspace, $products[(string) $id], $key, $this->row($workspace, $id));
                 $this->finish($workspace, $id, $key);
+                if ($isAnswered) {
+                    $this->texts->fill($workspace, $id);
+                }
 
                 continue;
             }
