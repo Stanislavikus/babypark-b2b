@@ -22,13 +22,13 @@ final class AttributeConsensus
 
     public const string THREE = 'three';
 
-    /** The choice of the second model when nobody disputes it, also from one site (ADR-117, compared, not in force). */
+    /** The choice of the second model when nobody disputes it, also from one site (ADR-120, compared, not in force). */
     public const string UNDISPUTED = 'undisputed';
 
     /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
     public const string CHOSEN_AND_TWO = 'chosen_and_two';
 
-    /** The rule in force, and no other value may have half as many sites behind it (ADR-119, compared, not in force). */
+    /** The rule in force, and no other value may have half as many sites behind it (ADR-122, compared, not in force). */
     public const string CLEARLY_MORE = 'clearly_more';
 
     public const string VERIFIED = 'verified';
