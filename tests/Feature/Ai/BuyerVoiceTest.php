@@ -19,6 +19,7 @@ use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\AiConnection;
 use App\Models\AiUsageEntry;
 use App\Models\Brand;
+use App\Models\BuyerVoiceDecision;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
@@ -36,6 +37,7 @@ use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
 use App\Services\Ai\BuyerVoice\ContentScript;
 use App\Services\Ai\BuyerVoice\ProductQuestions;
+use App\Services\Ai\BuyerVoice\ReviewSettings;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
@@ -381,7 +383,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fill($product, 'material', 'Сталь');
         $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
         $this->work([$product]);
-        $this->assertSame(4, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
+        $this->assertSame(5, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
     }
 
     #[Test]
@@ -440,6 +442,61 @@ final class BuyerVoiceTest extends AiTestCase
         $complaint = array_find($this->summary()->statements, static fn (array $statement): bool => ! $statement['is_like']);
         app(BuyerVoiceDecisions::class)->decideStatement($this->workspace, 'makita|dhp 486', $complaint, false, $this->owner);
         $this->assertSame([], $this->questions($product)->having(BuyerVoiceStatus::Shown), 'Praise alone would hide the fault.');
+
+        BuyerVoiceDecision::withoutWorkspaceScope()->delete();
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $insight->update(['themes' => array_map(static fn (array $theme): array => ['against' => $theme['is_like'] ? ['Сів за годину', 'Слабка'] : []] + $theme, $insight->themes)]);
+        $this->assertSame('За відгуками з інших магазинів: батарея тримає весь день (думки розділилися: 4 за, 2 проти); батарея швидко сідає на морозі (згадок: 3).',
+            $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
+
+        $insight->update(['doubt' => BuyerVoiceDoubt::OneShop]);
+        $missing = $this->questions($product)->having(BuyerVoiceStatus::Missing);
+        $this->assertSame(__('buyer_voice.needs_other_reviews'), $this->questions($product)->reason($missing[0]), 'Four voices are not too few: they are not believed.');
+    }
+
+    /** @param array{int, int, int} $praise  for, against and both ways */
+    #[Test]
+    #[DataProvider('disagreements')]
+    public function praise_and_complaints_are_disputed_by_the_same_rule(array $praise, string $short): void
+    {
+        [$for, $against, $mixed] = $praise;
+        $voices = static fn (int $count, string $words): array => $count === 0 ? [] : array_map(static fn (int $number): string => $words.' '.$number, range(1, $count));
+        $statement = static fn (bool $isLike, string $text, int $for, int $against): array => [
+            'is_like' => $isLike, 'texts' => ['uk' => $text], 'short' => ['uk' => mb_strtolower($text)], 'about' => ['uk' => 'рівень шуму'], 'question' => '', 'is_safety' => false, 'topic' => null,
+            'reviews' => array_keys($voices($for, 'за')), 'quotes' => $voices($for, 'за'), 'against' => $voices($against, 'проти'), 'mixed' => $voices($mixed, 'і так, і так'),
+        ];
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486', 'themes' => [$statement(true, 'Працює тихо', $for, $against), $statement(false, 'Сильно шумить', $against, $for)]]);
+
+        $this->assertSame($short, ReviewSummary::of($insight, ReviewSettings::inForce($this->workspace), collect())->short('uk'));
+    }
+
+    /** @return array<string, array{array{int, int, int}, string}> */
+    public static function disagreements(): array
+    {
+        return [
+            'few complain' => [[15, 4, 0], 'Покупці найчастіше відзначають: працює тихо.'],
+            'few praise' => [[4, 15, 0], 'Покупці згадують такі недоліки: сильно шумить.'],
+            'more praise' => [[12, 4, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'more complain' => [[4, 12, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'many say both' => [[9, 0, 3], 'Думки покупців розділилися: рівень шуму.'],
+        ];
+    }
+
+    #[Test]
+    public function a_review_that_says_both_ways_is_taken_for_neither_side(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Зображення чітке', '')]];
+        $analysis['themes'][0]['evidence'][] = ['review' => 3, 'quote' => 'Review 3', 'is_opposite' => true];
+        $analysis['themes'][0]['evidence'][] = ['review' => 4, 'quote' => 'Review 4', 'is_opposite' => true];
+        $this->fakeWork($analysis, ['items' => []]);
+        $this->work([$product]);
+
+        $statement = $this->summary()->statements[0];
+        $this->assertSame([2, 1, 1], [$statement['count'], count($statement['against']), count($statement['mixed'])]);
+        $this->assertSame(BuyerVoiceStatus::Shown, $statement['status'], 'Three buyers speak of it.');
+        $this->assertSame(' (думки розділилися: 2 за, 1 проти, 1 частково)', $this->summary()->mentions($statement, 'uk'));
     }
 
     #[Test]
@@ -714,11 +771,26 @@ final class BuyerVoiceTest extends AiTestCase
         $product = $this->drill('T-1');
         $this->aiModel();
         $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 30], 'Потужний', '')]];
+        $analysis['themes'][0]['evidence'][] = ['review' => 40, 'quote' => 'Review 40', 'is_opposite' => true];
         $this->fakeWork($analysis, ['items' => []], self::reviews(40));
         $this->work([$product]);
 
-        $this->assertSame([0, 1, 29], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews'], 'A long list is compared in portions.');
-        $this->assertSame(5, $this->modelCalls(), 'One reading and four portions.');
+        $theme = BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0];
+        $this->assertSame([0, 1, 29], $theme['reviews'], 'A long list is compared in portions.');
+        $this->assertSame(['Review 40'], $theme['against'], 'The reverse is kept and is not counted for it.');
+        $this->assertSame(6, $this->modelCalls(), 'One reading and five portions.');
+    }
+
+    #[Test]
+    public function a_portion_too_long_for_the_model_is_asked_again_in_parts(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 8, 12], 'Потужний', '')]], ['items' => []], tooMany: 7);
+        $this->work([$product]);
+
+        $this->assertSame([0, 7, 11], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews']);
+        $this->assertSame(5, $this->modelCalls(), 'One reading, eight reviews without an answer, then three portions of four.');
     }
 
     #[Test]
@@ -732,7 +804,7 @@ final class BuyerVoiceTest extends AiTestCase
         $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
         $this->assertNull($insight->themes);
         $this->assertSame(AiFailure::InvalidOutput, $insight->failure);
-        $this->assertSame(3, $this->modelCalls(), 'The missing review was asked about once more.');
+        $this->assertSame(4, $this->modelCalls(), 'The missing review was asked about once more.');
     }
 
     #[Test]
@@ -796,13 +868,13 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
 
         $this->work($products);
-        $this->assertSame(6, $this->modelCalls(), 'One analysis of the model with its check, and answers with their check for each product.');
+        $this->assertSame(7, $this->modelCalls(), 'One analysis of the model with its check, and answers with their check for each product.');
 
         $this->work($products);
-        $this->assertSame(6, $this->modelCalls());
+        $this->assertSame(7, $this->modelCalls());
         $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
         $this->work([$products[0]]);
-        $this->assertSame(10, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
+        $this->assertSame(12, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
         $this->assertSame(['makita|dhp 486', 'makita|dhp 486'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
     }
 
@@ -819,7 +891,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->work([$product]);
 
         $this->assertSame('doubtful', BuyerVoiceReport::of($this->workspace, $product->id)->obstacle());
-        $this->assertSame(2, $this->modelCalls(), 'Without questions nothing is asked about the product.');
+        $this->assertSame(3, $this->modelCalls(), 'Without questions nothing is asked about the product.');
     }
 
     #[Test]
@@ -860,7 +932,7 @@ final class BuyerVoiceTest extends AiTestCase
             $this->assertCount($ids === [] ? 0 : 1, $next, 'Steps of our own do not use up the runs left for the search service.');
         }
 
-        $this->assertSame([2, 2, 2], $calls, 'The model, then each product.');
+        $this->assertSame([3, 2, 2], $calls, 'The model, then each product.');
         $this->assertSame(0, BuyerVoiceQuestions::withoutWorkspaceScope()->whereNotNull('failure')->count());
     }
 
@@ -1098,13 +1170,14 @@ final class BuyerVoiceTest extends AiTestCase
      * @param  list<int>|null  $confirmed  numbers of reviews the check finds sufficient, null for all
      * @param  list<int>  $skipped  numbers of reviews the check never answers for
      */
-    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0, array $skipped = []): void
+    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0, array $skipped = [], int $tooMany = PHP_INT_MAX): void
     {
         $says = [];
         foreach ($analysis['themes'] as $place => $theme) {
-            foreach ($theme['evidence'] as ['review' => $number, 'quote' => $quote]) {
+            foreach ($theme['evidence'] as $evidence) {
+                ['review' => $number, 'quote' => $quote] = $evidence;
                 if ($confirmed === null || in_array($number, $confirmed, true)) {
-                    $says[$number][] = ['statement' => $place + 1, 'quote' => $quote];
+                    $says[$number][] = ['statement' => $place + 1, 'is_opposite' => $evidence['is_opposite'] ?? false, 'quote' => $quote];
                 }
             }
         }
@@ -1114,15 +1187,20 @@ final class BuyerVoiceTest extends AiTestCase
                 'number' => $place + 1,
                 'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
                 'short' => ['uk' => mb_strtolower($theme['statement']), 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
+                'about' => ['uk' => 'якість', 'en' => 'quality', 'de' => 'Qualität'],
                 'is_safety' => $isSafety,
                 'topic' => $isSafety ? 'body' : '',
             ], $analysis['themes'], array_keys($analysis['themes'])),
         ];
         $this->answers = $answers;
-        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds) {
+        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds, $tooMany) {
             $this->travel($seconds)->seconds();
             if (str_contains($request->body(), 'You prepare questions')) {
                 $this->meanwhile?->__invoke();
+            }
+
+            if (str_contains($request->body(), 'You check statements') && preg_match_all('/Review \d+/', $request->body()) >= $tooMany) {
+                return Http::response(['content' => [], 'stop_reason' => 'max_tokens'] + $this->anthropicAnswer());
             }
 
             return Http::response($this->anthropicAnswer(json_encode(match (true) {

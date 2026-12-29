@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
  */
 final readonly class ProductQuestions
 {
-    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, written: list<string>, outdated: list<string>, shown: list<string>, resembles: array<string, string>|null, wording: string, values: array<string, string>, source: BuyerVoiceSource|null, mentions: int, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
+    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, written: list<string>, outdated: list<string>, shown: list<string>, resembles: array<string, string>|null, wording: string, values: array<string, string>, source: BuyerVoiceSource|null, mentions: int, is_doubted: bool, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
     private function __construct(public BuyerVoiceQuestions $work, public QuestionSettings $settings, public array $items) {}
 
     /**
@@ -87,7 +87,9 @@ final readonly class ProductQuestions
                 'wording' => self::wordingOf($item),
                 'values' => $values,
                 'source' => $source,
-                'mentions' => max([0, ...array_column($said, 'count')]),
+                'mentions' => max([0, ...array_column($said, 'voices')]),
+                // The number of mentions is not what stands in the way.
+                'is_doubted' => $said !== [] && ! $reviews->isTrusted(),
                 'facts' => $labels,
                 'codes' => $item['codes'],
                 'missing' => match (true) {
@@ -126,6 +128,7 @@ final readonly class ProductQuestions
                 'values' => [],
                 'source' => null,
                 'mentions' => 0,
+                'is_doubted' => false,
                 'facts' => [],
                 'codes' => [],
                 'missing' => $isAnswered ? '' : __('buyer_voice.own_waits'),
@@ -209,6 +212,7 @@ final readonly class ProductQuestions
     {
         return match (true) {
             $item['is_own'] => $item['missing'],
+            $item['is_doubted'] => __('buyer_voice.needs_other_reviews'),
             $item['source'] === BuyerVoiceSource::Experience => __('buyer_voice.needs_reviews', ['count' => $item['mentions']]),
             $item['source'] === BuyerVoiceSource::Maker && $item['missing'] !== '' => __('buyer_voice.needs_maker', ['field' => $item['missing']]),
             $item['missing'] === '' => __('buyer_voice.needs_person'),
@@ -237,14 +241,14 @@ final readonly class ProductQuestions
     {
         $shown = array_filter($said, static fn (array $statement): bool => $statement['status'] === BuyerVoiceStatus::Shown);
         if ($shown === [] || ! $reviews->isTrusted() || array_any($said, static fn (array $statement): bool => ! $statement['is_like']
-            && $statement['status'] !== BuyerVoiceStatus::Shown && $statement['count'] >= ReviewSettings::LEAST['min_repeats'])) {
+            && $statement['status'] !== BuyerVoiceStatus::Shown && $statement['voices'] >= ReviewSettings::LEAST['min_repeats'])) {
             return [];
         }
         $answer = [];
         foreach ($languages as $language) {
             if (Lang::hasForLocale('buyer_texts.experience', $language) && array_all($shown, static fn (array $statement): bool => filled($statement['texts'][$language] ?? null))) {
                 $answer[$language] = __('buyer_texts.experience', ['items' => implode('; ', array_map(static fn (array $statement): string => rtrim(self::inside($statement['texts'][$language]), '. ')
-                    .($reviews->settings->showCounts ? ' '.__('buyer_texts.mentions', ['count' => $statement['count']], $language) : ''), $shown))], $language);
+                    .$reviews->mentions($statement, $language), $shown))], $language);
             }
         }
 
