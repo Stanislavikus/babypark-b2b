@@ -2188,7 +2188,7 @@
     "ai.texts.rule_hints.description": "One or two paragraphs and a list of characteristics. Only from the data of the product.",
     "ai.texts.rule_hints.meta_title": "Title in Google, up to 60 characters.",
     "ai.texts.rule_hints.meta_description": "Text under the title in Google, up to 160 characters.",
-    "ai.texts.rule_hints.buyer_voice": "Collects reviews of the model and prepares “What buyers say” and “Questions and answers”. Paid for separately.",
+    "ai.texts.rule_hints.buyer_voice": "Collects reviews of the model and prepares “What buyers say” and “Questions and answers”. Paid for separately. In the automatic mode what is ready goes into the card by itself.",
     "ai.texts.rule_hints.buyer_summary": "A short summary of the reviews for the product page.",
     "ai.texts.rule_hints.faq": "Questions of buyers with answers for the product page.",
     "ai.texts.rule_hints.keywords": "Waits for data about real demand.",
