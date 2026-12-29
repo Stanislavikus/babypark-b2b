@@ -251,7 +251,7 @@ same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inne
 - **The second look** goes through every pair of a question and what is to answer it, also the name of a missing characteristic. The
   characteristic stays only when its value alone settles the question. What this look has not confirmed is no answer.
 - **An empty characteristic** is judged by its name by both looks, so that the staff sees which field to fill. Until ADR-016 is built, a unit is
-  read by code from the name of the characteristic («Weight, kg»), not from the opinion of a model; a sentence that leaves it out gives
+  read by code from the name of the characteristic («Weight, kg») by the units of the names (AI-003), not from the opinion of a model; a sentence that leaves it out gives
   way to the name with the value.
 - **Experience** follows the rules of the reviews: enough reviews and shops, no doubt, enough mentions. Praise and complaints about the
   same thing stand together; when a repeated complaint is hidden, there is no answer. It is put together without AI and changes with the
