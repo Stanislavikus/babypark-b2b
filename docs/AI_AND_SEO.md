@@ -268,7 +268,8 @@ put together, so a change is tried on everything collected at no cost and withou
   believed when the characteristics differ, so an answer never moves to another question. A new question that names a hidden one, or
   stands on its characteristic, waits for a person: a hidden question does not come back to buyers in words nobody has recognised.
 - The cross hides any question; an own one can be deleted for good from the hidden ones. An own question without an answer stays in
-  the list until the analysis has really taken it up, in the words of the person.
+  the list until the analysis has really taken it up, in the words of the person. When it is hidden, deleted, answered or reworded
+  while the model works, the last word belongs to the person and the answer of the model is dropped.
 - Every language is written, confirmed and given back on its own, in answers and in statements.
 - **An answer of a person remembers the values it was written for.** When a characteristic changes, the answer leaves the text for
   buyers and waits (`BuyerVoiceStatus::Outdated`): take the new automatic one or confirm the own one.

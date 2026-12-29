@@ -46,6 +46,7 @@ use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Support\Fields\FieldAssignmentLevel;
 use App\Support\Workspace\WorkspacePermissions;
+use Closure;
 use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
@@ -76,6 +77,9 @@ final class BuyerVoiceTest extends AiTestCase
 
     /** @var array<string, mixed> what the model answers about the questions */
     private array $answers = [];
+
+    /** What a person does while the model is thinking about the questions. */
+    private ?Closure $meanwhile = null;
 
     protected function setUp(): void
     {
@@ -527,6 +531,64 @@ final class BuyerVoiceTest extends AiTestCase
         $this->assertSame([$key], array_column($this->questions($product)->having(BuyerVoiceStatus::Missing), 'key'));
     }
 
+    /**
+     * @param  list<int>  $numbers  the questions the model answers with one item: 1 is of the reviews, 2 of the staff
+     * @param  list<string>  $shown  what buyers read
+     */
+    #[Test]
+    #[DataProvider('lastWords')]
+    public function the_last_word_about_an_own_question_belongs_to_the_person_who_said_it_while_the_model_worked(string $does, array $numbers, array $shown): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        $this->fill($product, 'material', 'Сталь');
+        $this->aiModel();
+        $decisions = app(BuyerVoiceDecisions::class);
+        $decisions->addQuestion($this->workspace, $product->id, ['uk' => 'З чого підніжка?'], []);
+        $own = $this->questions($product)->items[0]['key'];
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Міцний', 'З чого зроблено?')]];
+        $this->fakeWork($analysis, ['items' => [['numbers' => $numbers] + self::item('Який матеріал?', ['material'])]]);
+        $this->meanwhile = function () use ($does, $decisions, $product, $own): void {
+            $work = $this->questions($product)->work;
+            match ($does) {
+                'nothing' => null,
+                'hide' => $decisions->changeQuestion($work, $own, ['is_hidden' => true]),
+                'delete' => $decisions->deleteQuestion($work, $own),
+                'answer' => $decisions->changeQuestion($work, $own, ['answer' => ['uk' => 'З дуба.']]),
+                'reword' => $decisions->changeQuestion($work, $own, ['question' => ['uk' => 'Чи складається підніжка?']]),
+            };
+        };
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $this->assertSame($shown, array_map(static fn (array $item): string => $item['question']['uk'].' '.$item['answer']['uk'], $questions->having(BuyerVoiceStatus::Shown)));
+        $mine = array_find($questions->items, static fn (array $item): bool => $item['key'] === $own);
+        $this->assertSame(match ($does) {
+            'nothing', 'delete' => null,
+            'hide' => ['З чого підніжка?', BuyerVoiceStatus::Hidden],
+            'answer' => ['З чого підніжка?', BuyerVoiceStatus::Shown],
+            'reword' => ['Чи складається підніжка?', BuyerVoiceStatus::Missing],
+        }, $mine === null ? null : [$mine['question']['uk'], $mine['status']]);
+        $asks = $questions->having(BuyerVoiceStatus::Asks);
+        $this->assertSame($does === 'hide' && count($numbers) === 2 ? [['uk' => 'З чого підніжка?']] : [], array_column($asks, 'resembles'), 'Reviews ask it too: a person decides.');
+    }
+
+    /** @return array<string, array{string, list<int>, list<string>}> */
+    public static function lastWords(): array
+    {
+        return [
+            'nothing' => ['nothing', [2], ['З чого підніжка? Матеріал: Сталь.']],
+            'hidden' => ['hide', [2], []],
+            'deleted' => ['delete', [2], []],
+            'answered' => ['answer', [2], ['З чого підніжка? З дуба.']],
+            'reworded' => ['reword', [2], []],
+            'hidden, joined with a question of the reviews' => ['hide', [1, 2], []],
+            'deleted, joined with a question of the reviews' => ['delete', [1, 2], []],
+            'answered, joined with a question of the reviews' => ['answer', [1, 2], ['З чого підніжка? З дуба.']],
+            'reworded, joined with a question of the reviews' => ['reword', [1, 2], ['Який матеріал? Матеріал: Сталь.']],
+        ];
+    }
+
     #[Test]
     public function a_long_list_is_compared_in_portions(): void
     {
@@ -940,6 +1002,9 @@ final class BuyerVoiceTest extends AiTestCase
         $this->answers = $answers;
         Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds) {
             $this->travel($seconds)->seconds();
+            if (! str_contains($request->body(), 'You read reviews') && ! str_contains($request->body(), 'You check statements')) {
+                $this->meanwhile?->__invoke();
+            }
 
             return Http::response($this->anthropicAnswer(json_encode(match (true) {
                 str_contains($request->body(), 'You read reviews') => $analysis,

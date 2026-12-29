@@ -176,10 +176,14 @@ final class BuyerVoiceAnalyst
             (int) $product->key,
         );
 
+        $sent = array_column($asked, null, 'key');
         // People go on changing the questions while the model is thinking: their last changes are read here and kept.
-        DB::transaction(function () use ($questions, $data, $known, $themes, $places, $facts, $languages, $first, $hash): void {
+        DB::transaction(function () use ($questions, $data, $sent, $known, $themes, $places, $facts, $languages, $first, $hash): void {
             $edits = BuyerVoiceQuestions::withoutWorkspaceScope()->whereKey($questions->getKey())->lockForUpdate()->firstOrFail()->edits ?? [];
             $own = array_column($edits['own'] ?? [], null, 'key');
+            // Hidden, deleted, answered or put in other words since the model was asked: its answer is not for them any more.
+            $changed = array_filter($sent, static fn (array $asked, string $key): bool => ! isset($own[$key]) || ($own[$key]['is_hidden'] ?? false)
+                || $own[$key]['answer'] !== [] || $own[$key]['question'] != $asked['question'], ARRAY_FILTER_USE_BOTH);
             $items = $taken = $askedAs = [];
             foreach ((array) ($data['items'] ?? []) as $item) {
                 $question = self::complete($item['question'] ?? null, $languages);
@@ -201,6 +205,15 @@ final class BuyerVoiceAnalyst
                 $ofStaff = array_values(array_intersect_key($places, $sources));
                 $named = (int) ($item['same_as'] ?? 0) - 1;
                 $same = self::sameAs($question[$first], $codes, array_column(array_intersect_key($own, array_flip($ofStaff)), 'asked_as'), $named, $known, $taken, $first);
+                $touched = array_filter($changed, static fn (array $asked, string $key): bool => in_array($key, $ofStaff, true)
+                    || ReviewText::plain((string) reset($asked['question'])) === ReviewText::plain($question[$first]), ARRAY_FILTER_USE_BOTH);
+                $ofStaff = array_values(array_diff($ofStaff, array_keys($touched)));
+                if ($same === null && $touched !== [] && (array_diff_key($sources, $places) === []
+                    || array_any($touched, static fn (array $asked, string $key): bool => ! isset($own[$key]) || $own[$key]['answer'] !== []))) {
+                    // The last word belongs to the person. Reviews may ask it again next time.
+                    continue;
+                }
+                $hidden = array_find_key($touched, static fn (array $asked, string $key): bool => $own[$key]['is_hidden'] ?? false);
                 if ($same !== null) {
                     $taken[$same] = true;
                 }
@@ -222,7 +235,7 @@ final class BuyerVoiceAnalyst
                     'missing' => $missing,
                     'is_safety' => $isSafety,
                     'topic' => $isSafety ? self::topic($item['topic'] ?? null) : null,
-                    'resembles' => $same === null ? self::hiddenLike($codes, $missing, $named, $known, $edits) : $known[$same]['resembles'] ?? null,
+                    'resembles' => $same === null ? $hidden ?? self::hiddenLike($codes, $missing, $named, $known, $edits) : $known[$same]['resembles'] ?? null,
                 ];
                 $askedAs += array_fill_keys($ofStaff, $id);
             }

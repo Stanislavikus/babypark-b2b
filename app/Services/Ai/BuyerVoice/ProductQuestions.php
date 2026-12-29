@@ -48,9 +48,12 @@ final readonly class ProductQuestions
             $answer = $written + $answer;
             $topic = self::topicOf($item, $settings, $question);
             // Perhaps a question a person has hidden, in words the model has not recognised.
-            $resembles = isset($item['resembles']) && ($edits['items'][$item['resembles']]['is_hidden'] ?? false)
-                ? array_find($work->items ?? [], static fn (array $other): bool => $other['id'] === $item['resembles'])['question'] ?? null
-                : null;
+            $like = $item['resembles'] ?? null;
+            $resembles = match (true) {
+                $like === null => null,
+                $edits['items'][$like]['is_hidden'] ?? false => array_find($work->items ?? [], static fn (array $other): bool => $other['id'] === $like)['question'] ?? null,
+                default => array_find($edits['own'] ?? [], static fn (array $own): bool => $own['key'] === $like && ($own['is_hidden'] ?? false))['question'] ?? null,
+            };
             $asks = ($topic !== null || $resembles !== null) && ! ($change['is_shown'] ?? false) ? array_keys(array_diff_key($automatic, $written)) : [];
             $status = match (true) {
                 $change['is_hidden'] ?? false, $topic !== null && ! ($change['is_shown'] ?? false) && in_array($topic, $hidden, true) => BuyerVoiceStatus::Hidden,
