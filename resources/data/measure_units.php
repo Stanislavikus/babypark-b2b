@@ -4,7 +4,7 @@
  * Units of measure the platform knows from the first day. Data only: a new spelling or unit is a line here, not code.
  *
  * Factors are not written here: ICU, which PHP has, carries the conversion table of Unicode CLDR (units.xml) and the names in
- * every language. The table adds what CLDR does not have: which units a shop compares, and how suppliers write them.
+ * every language. A factor stands here only where ICU has none or renames the unit between versions. The table adds what CLDR does not have: which units a shop compares, and how suppliers write them.
  *
  * family => label (Ukrainian, for the screen), hints (stems by which a label tells what is measured), units:
  *   id => [id in CLDR or null, also => spellings in any language, languages => words of one language only,
@@ -55,7 +55,7 @@ return [
                 'mg' => ['milligram'],
                 'g' => ['gram', 'names' => ['г', 'г', 'g', 'g', 'гр'], 'also' => ['gr', 'грам', 'граммов', 'gms']],
                 'kg' => ['kilogram', 'names' => ['кг', 'кг', 'kg', 'kg'], 'also' => ['kgs', 'килограммов', 'кило', 'кіло', 'kilo', 'kilos']],
-                't' => ['tonne', 'symbols' => ['uk' => 'т', 'ru' => 'т', 'en' => 't'], 'also' => ['тн', 'тонна', 'тонни', 'тонн', 'тонны', 'tonnes']],
+                't' => ['tonne', 'factor' => 1000.0, 'like' => 'kilogram', 'symbols' => ['uk' => 'т', 'ru' => 'т', 'en' => 't'], 'also' => ['тн', 'тонна', 'тонни', 'тонн', 'тонны', 'tonnes']],
                 'oz' => ['ounce', 'also' => ['ozs', 'унц']],
                 'lb' => ['pound', 'also' => ['lbs', 'фунт', 'фунти', 'фунта']],
                 'st' => ['stone'],
@@ -163,7 +163,7 @@ return [
             'units' => [
                 'percent' => ['percent', 'also' => ['%', 'проц', 'відс', 'pct']],
                 'permille' => ['permille', 'also' => ['‰']],
-                'ppm' => ['permillion', 'also' => ['ppm']],
+                'ppm' => ['permillion', 'factor' => 1e-6, 'also' => ['ppm']],
             ],
         ],
         'power' => [
@@ -329,7 +329,7 @@ return [
             'units' => [
                 'n' => ['newton', 'also' => ['ньютон', 'ньютони', 'ньютонов', 'ньютонів']],
                 'kn' => ['kilonewton', 'symbols' => ['uk' => 'кН', 'ru' => 'кН', 'en' => 'kN']],
-                'kgf' => ['kilogram-force', 'symbols' => ['uk' => 'кгс', 'ru' => 'кгс', 'en' => 'kgf']],
+                'kgf' => ['kilogram-force', 'factor' => 9.80665, 'like' => 'newton', 'symbols' => ['uk' => 'кгс', 'ru' => 'кгс', 'en' => 'kgf']],
                 'lbf' => ['pound-force'],
             ],
         ],

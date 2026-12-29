@@ -99,7 +99,7 @@ class MeasureUnitsTest extends TestCase
         // Known values of units the table of ICU composes from parts.
         foreach ([[1, 'gal', 'l', 3.785411784], [1, 'psi', 'pa', 6894.75729317], [1, 'mmhg', 'pa', 133.322387415], [90, 'km_h', 'm_s', 25.0], [1, 'mph', 'km_h', 1.609344],
             [1, 'gib', 'mib', 1024.0], [1, 'kwh', 'j', 3600000.0], [1, 'cfm', 'm3_h', 1.69901079552], [1, 'ps', 'w', 735.49875], [1, 'oz_yd2', 'g_m2', 33.9057474749],
-            [1, 'lbf_ft', 'nm', 1.35581794833], [10000, 'mm_h2o', 'bar', 0.980665], [1, 'are', 'm2', 100.0]] as [$value, $from, $to, $expected]) {
+            [1, 'lbf_ft', 'nm', 1.35581794833], [10000, 'mm_h2o', 'bar', 0.980665], [1, 'are', 'm2', 100.0], [1, 't', 'kg', 1000.0], [1, 'kgf', 'n', 9.80665], [1, 'percent', 'ppm', 10000.0]] as [$value, $from, $to, $expected]) {
             $this->assertSame($expected, MeasureUnits::convert($value, $from, $to), "{$from} {$to}");
         }
         $this->assertSame(0.0, MeasureUnits::differencePercent(7, MeasureUnits::convert(7000, 'g', 'kg')));
