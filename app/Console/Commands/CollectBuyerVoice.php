@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Enums\BuyerVoiceState;
+use App\Enums\BuyerVoiceStep;
 use App\Models\BuyerVoiceLookup;
 use App\Models\Product;
 use App\Services\Ai\AiBudgetGuard;
@@ -49,7 +50,7 @@ final class CollectBuyerVoice extends Command
 
             return self::SUCCESS;
         }
-        $this->info('Taken into work: '.$work->start($workspace, $ids, onlyCollects: (bool) $this->option('only-collect')).'. Run the command without --confirm to see the result.');
+        $this->info('Taken into work: '.$work->start($workspace, $ids, step: $this->option('only-collect') ? BuyerVoiceStep::Collect : BuyerVoiceStep::All).'. Run the command without --confirm to see the result.');
 
         return self::SUCCESS;
     }

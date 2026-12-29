@@ -519,6 +519,52 @@ final class BuyerVoiceScreensTest extends AiTestCase
     }
 
     #[Test]
+    public function other_cards_of_the_model_are_named_before_the_texts_go_into_them(): void
+    {
+        $this->budget('10');
+        $blue = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $colour = fn (string $name): Product => Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => $name, 'name' => $name]);
+        $green = $colour('Дриль зелений');
+        $own = $colour('Дриль зі своїм текстом');
+        foreach ([$green, $own] as $product) {
+            BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'model_key' => 'makita|dhp 486']);
+        }
+        app(BuyerVoiceTexts::class)->edit($own, [], ['buyer_summary' => ['uk' => '<p>Мій</p>', 'en' => '<p>Mine</p>']], $this->seller);
+
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('buyer_voice_accept', [$blue]);
+        $list->assertMountedActionModalSee([__('buyer_voice.accept_many.cards', ['cards' => 2, 'chosen' => 1]), 'Дриль зелений'])->assertMountedActionModalDontSee('Дриль зі своїм текстом');
+
+        // A new colour has appeared while the window was open.
+        $late = $colour('Дриль сірий');
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $late->id, 'model_key' => 'makita|dhp 486']);
+        $list->callMountedTableBulkAction();
+        $this->assertEmpty($blue->fresh()->buyer_summary_translations, 'What the person has not seen is not written.');
+
+        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('buyer_voice_accept', [$blue])->assertNotified(__('buyer_voice.accept_many.done', ['count' => 3]));
+        foreach ([$blue, $green, $late] as $product) {
+            $this->assertStringContainsString('отужний', $product->fresh()->buyer_summary_translations['uk']);
+        }
+        $this->assertSame('<p>Мій</p>', $own->fresh()->buyer_summary_translations['uk']);
+    }
+
+    #[Test]
+    public function a_start_that_costs_more_than_was_shown_is_asked_again(): void
+    {
+        Queue::fake();
+        $this->budget('10');
+        $this->aiModel();
+        $product = $this->collected([self::theme('Потужний', 5)]);
+        BuyerVoiceLookup::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486', 'brand' => 'Makita', 'model' => 'DHP 486', 'country' => 'UA', 'search_by' => BuyerVoiceSearch::Name, 'state' => BuyerVoiceState::Done, 'found_id' => '486', 'found_title' => 'Makita DHP 486']);
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('buyer_voice', [$product]);
+        BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 'older']);
+        $list->callMountedTableBulkAction()->assertNotified(__('buyer_voice.launch.changed'));
+        Queue::assertNothingPushed();
+
+        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('buyer_voice', [$product]);
+        Queue::assertPushed(PrepareBuyerVoiceJob::class);
+    }
+
+    #[Test]
     public function every_text_of_these_screens_is_translated(): void
     {
         $keys = [];

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\ProductResource\Support;
 
 use App\Enums\BuyerVoiceState;
+use App\Enums\BuyerVoiceStep;
 use App\Enums\LocalizedProductField;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
@@ -36,6 +37,9 @@ use Livewire\Component;
 /** Reviews of buyers for one product and for the chosen ones. Both start the same work. */
 final class BuyerVoiceActions
 {
+    /** Other cards named in the window; the rest is a number. */
+    private const NAMED = 10;
+
     public static function one(Product $product): Action
     {
         $work = BuyerVoiceQuestions::query()->where('product_id', $product->getKey())->first();
@@ -46,8 +50,8 @@ final class BuyerVoiceActions
                 ->color('gray')
                 ->disabled((bool) $work?->is_waiting),
             static fn (): array => [(int) $product->getKey()],
-        )->action(static function (array $data, Component $livewire) use ($product): void {
-            self::start([(int) $product->getKey()], $data);
+        )->action(static function (array $data, Component $livewire, Action $action) use ($product): void {
+            self::start([(int) $product->getKey()], $data, $action);
             $livewire->dispatch('buyer-voice-changed');
         });
     }
@@ -101,7 +105,7 @@ final class BuyerVoiceActions
             static fn (BulkAction $action): array => $chosen($action->getSelectedRecords()),
         )
             ->deselectRecordsAfterCompletion()
-            ->action(static fn (Collection $records, array $data) => self::start($chosen($records), $data));
+            ->action(static fn (Collection $records, array $data, BulkAction $action) => self::start($chosen($records), $data, $action));
     }
 
     /** The third step on its own: ready texts of many products go into their cards. Nothing is paid and nothing leaves the platform. */
@@ -111,22 +115,55 @@ final class BuyerVoiceActions
             ->label(__('buyer_voice.accept_many.title'))
             ->icon('heroicon-o-check')
             ->visible(self::isAllowed(...))
-            ->requiresConfirmation()
+            ->modalHeading(__('buyer_voice.accept_many.title'))
             ->modalDescription(__('buyer_voice.accept_many.about'))
+            ->modalWidth(Width::Large)
             ->modalSubmitActionLabel(__('buyer_voice.accept_many.submit'))
+            ->schema(static function (BulkAction $action): array {
+                $chosen = array_map(intval(...), $action->getSelectedRecords()->modelKeys());
+                $cards = self::cards($chosen);
+                $others = array_values(array_diff(array_keys($cards), $chosen));
+
+                return [
+                    // What the person has seen: other cards are not changed without another look.
+                    Hidden::make('agreed')->default(self::mark($cards)),
+                    View::make('filament.products.buyer-voice-accept')->viewData([
+                        'cards' => count($cards),
+                        'chosen' => count($chosen),
+                        'others' => Product::query()->whereKey($others)->orderBy('name')->limit(self::NAMED)->pluck('name', 'id')->all(),
+                        'count' => count($others),
+                    ]),
+                ];
+            })
             ->deselectRecordsAfterCompletion()
-            ->action(static function (Collection $records): void {
+            ->action(static function (Collection $records, array $data, BulkAction $action): void {
                 abort_unless(self::isAllowed(), 403);
-                $workspace = app(WorkspaceContext::class)->current();
-                $changed = 0;
-                foreach ($records->modelKeys() as $id) {
-                    foreach (BuyerVoiceTexts::FIELDS as $field) {
-                        $changed += app(BuyerVoiceTexts::class)->accept($workspace, (int) $id, $field, auth()->user());
-                    }
+                $cards = self::cards(array_map(intval(...), $records->modelKeys()));
+                if (self::mark($cards) !== ($data['agreed'] ?? null)) {
+                    Notification::make()->title(__('buyer_voice.accept_many.changed'))->warning()->send();
+                    $action->halt();
                 }
+                $changed = app(BuyerVoiceTexts::class)->acceptMany(app(WorkspaceContext::class)->current(), $cards, auth()->user());
 
                 Notification::make()->title(__('buyer_voice.accept_many.done', ['count' => $changed]))->success()->send();
             });
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @return array<int, list<LocalizedProductField>>
+     */
+    private static function cards(array $productIds): array
+    {
+        return app(BuyerVoiceTexts::class)->preview(app(WorkspaceContext::class)->current(), $productIds, auth()->user());
+    }
+
+    /** @param array<int, list<LocalizedProductField>> $cards */
+    private static function mark(array $cards): string
+    {
+        ksort($cards);
+
+        return json_encode($cards, JSON_THROW_ON_ERROR);
     }
 
     /** How far the products of the list have come. */
@@ -187,6 +224,11 @@ final class BuyerVoiceActions
 
                 return [
                     View::make('filament.products.buyer-voice-plan')->viewData(['plan' => $plan]),
+                    // The prices this person has seen: a start that would cost more is asked again.
+                    Hidden::make('agreed')->default(json_encode([
+                        'signature' => $plan->signature,
+                        'costs' => array_map($plan->costOf(...), [BuyerVoiceStep::Collect->value => BuyerVoiceStep::Collect, BuyerVoiceStep::Analyse->value => BuyerVoiceStep::Analyse, BuyerVoiceStep::All->value => BuyerVoiceStep::All]),
+                    ], JSON_THROW_ON_ERROR)),
                     Radio::make('what')->hiddenLabel()->required()
                         ->options(array_filter([
                             'collect' => __('buyer_voice.launch.only_collect', ['count' => $plan->models - $plan->collected]),
@@ -217,17 +259,32 @@ final class BuyerVoiceActions
      * @param  list<int>  $productIds
      * @param  array<string, mixed>  $data
      */
-    private static function start(array $productIds, array $data): void
+    private static function start(array $productIds, array $data, Action $action): void
     {
         abort_unless(self::isAllowed(), 403);
         $workspace = app(WorkspaceContext::class)->current();
-        if (($data['what'] ?? 'all') === 'collected') {
-            $productIds = BuyerVoicePlan::of($workspace, $productIds)->collectedProducts;
+        $plan = BuyerVoicePlan::of($workspace, $productIds);
+        $step = BuyerVoiceStep::tryFrom((string) ($data['what'] ?? '')) ?? BuyerVoiceStep::All;
+        $agreed = json_decode((string) ($data['agreed'] ?? ''), true);
+        $cost = $plan->costOf($step);
+        if (($agreed['signature'] ?? null) !== $plan->signature || bccomp($cost ?? '0', (string) ($agreed['costs'][$step->value] ?? '0'), 6) > 0) {
+            Notification::make()->title(__('buyer_voice.launch.changed'))->warning()->send();
+            $action->halt();
+        }
+        if ($plan->models > 0 && $plan->collected === $plan->models && $step === BuyerVoiceStep::All) {
+            // Nothing is left to search for.
+            $step = BuyerVoiceStep::Analyse;
+        }
+        if ($step === BuyerVoiceStep::Analyse) {
+            $productIds = $plan->collectedProducts;
+        }
+        if ($cost !== null && bccomp($cost, '0', 6) === 0 && $step !== BuyerVoiceStep::All) {
+            $step = BuyerVoiceStep::Free;
         }
         $taken = 0;
         // One job takes a limited number of products, so a long list goes in portions.
         foreach (array_chunk($productIds, BuyerVoiceWork::MAX_PRODUCTS) as $portion) {
-            $taken += app(BuyerVoiceWork::class)->start($workspace, $portion, auth()->user(), onlyCollects: ($data['what'] ?? 'all') === 'collect');
+            $taken += app(BuyerVoiceWork::class)->start($workspace, $portion, auth()->user(), step: $step);
         }
 
         Notification::make()->title(__('buyer_voice.started', ['count' => $taken]))->success()->send();

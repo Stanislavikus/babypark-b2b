@@ -4,6 +4,7 @@ namespace App\Services\Ai\BuyerVoice;
 
 use App\Enums\AiFailure;
 use App\Enums\BuyerVoiceState;
+use App\Enums\BuyerVoiceStep;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
@@ -48,10 +49,9 @@ final class BuyerVoiceWork
      *
      * @param  list<int>  $productIds
      * @param  User|null  $actor  who has asked: the texts are written in the name of this person, without one they stay as they are
-     * @param  bool  $onlyCollects  stops when the reviews are saved: no AI model is asked, the analysis is started later on its own
      * @return int how many were taken
      */
-    public function start(Workspace $workspace, array $productIds, ?User $actor = null, bool $onlyCollects = false): int
+    public function start(Workspace $workspace, array $productIds, ?User $actor = null, BuyerVoiceStep $step = BuyerVoiceStep::All): int
     {
         if (! ReviewSettings::inForce($workspace)->outside) {
             return 0;
@@ -68,11 +68,13 @@ final class BuyerVoiceWork
         }
         if ($taken !== []) {
             $models = array_keys($this->collector->models($workspace, count($taken), $taken)['models']);
-            $this->forgetSearches($workspace, $models);
-            if (! $onlyCollects) {
+            if ($step->searches()) {
+                $this->forgetSearches($workspace, $models);
+            }
+            if ($step === BuyerVoiceStep::All || $step === BuyerVoiceStep::Analyse) {
                 $this->forgetAnalyses($workspace, $models);
             }
-            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken, onlyCollects: $onlyCollects);
+            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken, step: $step);
         }
 
         return count($taken);
@@ -84,7 +86,7 @@ final class BuyerVoiceWork
      * @param  list<int>  $productIds
      * @return array{waiting: list<int>, has_more: bool} products that still wait, and whether some of them can go on at once
      */
-    public function advance(Workspace $workspace, array $productIds, bool $onlyCollects = false): array
+    public function advance(Workspace $workspace, array $productIds, BuyerVoiceStep $step = BuyerVoiceStep::All): array
     {
         if (! ReviewSettings::inForce($workspace)->outside) {
             // Switched off while the products were waiting: nothing more is paid for.
@@ -102,7 +104,9 @@ final class BuyerVoiceWork
 
         $refusal = null;
         try {
-            $this->collector->advance($workspace, $models);
+            if ($step->searches()) {
+                $this->collector->advance($workspace, $models);
+            }
         } catch (AiCallFailed $failure) {
             $refusal = $failure->reason;
         }
@@ -121,8 +125,8 @@ final class BuyerVoiceWork
 
                 continue;
             }
-            $isSearching = ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
-            if ($isDone && $onlyCollects) {
+            $isSearching = $step->searches() && ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
+            if ($isDone && ($step === BuyerVoiceStep::Collect || ($step === BuyerVoiceStep::Free && $this->analyst->unanswered($workspace, [$id => $key]) !== []))) {
                 $this->finish($workspace, $id, $key);
 
                 continue;

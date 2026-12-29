@@ -28,28 +28,33 @@ final class ShoppingAnswer
     }
 
     /**
-     * The product with most reviews among those that surely are this model.
+     * The product with most reviews among those that surely are this model. When there is none, the one most like it, only to be shown.
      *
      * @param  array<string, mixed>  $answer
-     * @return array{id: ?string, title: string, reviews: int}|null
+     * @return array{id: ?string, title: string, reviews: int, is_sure: bool}|null
      */
-    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by): ?array
+    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by, TitleMatch $match): ?array
     {
         $best = null;
+        $products = [];
         foreach (self::items($answer) as $item) {
-            foreach ([$item, ...(is_array($item['items'] ?? null) ? $item['items'] : [])] as $product) {
-                $title = is_array($product) ? (string) ($product['title'] ?? '') : '';
-                if ($title === '' || ! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($title) : $model->isNamedIn($title))) {
-                    continue;
-                }
-                $id = filled($product['gid'] ?? null) ? (string) $product['gid'] : null;
-                $found = [
-                    'id' => $id,
-                    'title' => mb_substr($title, 0, 500),
-                    'reviews' => $id === null ? 0 : (int) ($product['reviews_count'] ?? $product['product_rating']['votes_count'] ?? 0),
-                ];
-                $best = $best === null || $found['reviews'] > $best['reviews'] ? $found : $best;
+            array_push($products, $item, ...array_filter(is_array($item['items'] ?? null) ? $item['items'] : [], is_array(...)));
+        }
+        $titles = array_map(static fn (array $product): string => (string) ($product['title'] ?? ''), $products);
+        foreach ($products as $place => $product) {
+            $title = $titles[$place];
+            if ($title === '' || ! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($title) : $model->isNamedIn($title))) {
+                continue;
             }
+            $id = filled($product['gid'] ?? null) ? (string) $product['gid'] : null;
+            $found = [
+                'id' => $id,
+                'title' => mb_substr($title, 0, 500),
+                'reviews' => $id === null ? 0 : (int) ($product['reviews_count'] ?? $product['product_rating']['votes_count'] ?? 0),
+                // A lead in reviews never outweighs the model: first it is proven, then the reviews are compared.
+                'is_sure' => $match->of($model, $title, $titles) === true,
+            ];
+            $best = $best === null || [$found['is_sure'], $found['reviews']] > [$best['is_sure'], $best['reviews']] ? $found : $best;
         }
 
         return $best;

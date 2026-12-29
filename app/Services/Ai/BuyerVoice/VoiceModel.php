@@ -8,7 +8,7 @@ final readonly class VoiceModel
     /** «A cover for …»: what stands before the brand is an accessory of the model and not the model. */
     private const FOR = '(?:для|до|for|für|do|dla|pro|per|pour|para|voor|pentru|till|til)';
 
-    private function __construct(public string $brand, public string $model, public string $key, public ?string $barcode, public bool $isAccessory) {}
+    private function __construct(public string $brand, public string $model, public string $key, public ?string $barcode, public bool $isAccessory, public ?string $name = null) {}
 
     /** @param string|null $name name of the product: tells an accessory of a model from the model itself */
     public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null): ?self
@@ -29,6 +29,7 @@ final readonly class VoiceModel
             $brandKey.'|'.$modelKey.($isAccessory ? '#'.$barcode : ''),
             $barcode,
             $isAccessory,
+            $name,
         );
     }
 
@@ -44,11 +45,51 @@ final readonly class VoiceModel
         return $this->isOfBrand($title) && self::holds($title, $this->model);
     }
 
-    /** Enough for a product found by its barcode: shops spell the model in their own way. */
+    /** The brand stands in the title, and not as the goods an accessory is for. */
     public function isOfBrand(string $title): bool
     {
         return self::holds($title, $this->brand)
             && ($this->isAccessory || preg_match('/(?<!\p{L})'.self::FOR.' '.preg_quote(self::normalize($this->brand), '/').'(?!\p{L})/u', self::normalize($title)) !== 1);
+    }
+
+    /**
+     * Words of a title behind the model, in their letters. A word is apart when a bracket, a comma or a dash stands before it.
+     *
+     * @return list<array{word: string, is_apart: bool}>|null null when the title does not name the whole model
+     */
+    public function after(string $title): ?array
+    {
+        $parts = $this->around($title);
+
+        return $parts === null ? null : self::tokens($parts[1]);
+    }
+
+    /** The word right before the model, in small letters. */
+    public function before(string $title): ?string
+    {
+        $tokens = self::tokens($this->around($title)[0] ?? '');
+
+        return $tokens === [] ? null : mb_strtolower(end($tokens)['word']);
+    }
+
+    /** @return list<array{word: string, is_apart: bool}> */
+    public static function tokens(string $text): array
+    {
+        preg_match_all('/([^\p{L}\d+]*)([\p{L}\d]+|\+)/u', $text, $found, PREG_SET_ORDER);
+
+        return array_map(static fn (array $token): array => [
+            'word' => $token[2],
+            'is_apart' => preg_match('~[(\[;|/:!?]|[,.](?=\s)|\s[-–—]+\s~u', $token[1]) === 1 || ($token[2] === '+' && $token[1] !== ''),
+        ], $found);
+    }
+
+    /** @return array{string, string}|null what stands before and behind the model */
+    private function around(string $title): ?array
+    {
+        $words = implode('[^\p{L}\d+]*', array_map(static fn (string $part): string => preg_quote($part, '/'), explode(' ', self::words($this->model))));
+        $parts = preg_split('/(?<![\p{L}\d])'.$words.'(?![\p{L}\d])/iu', $title, 2);
+
+        return is_array($parts) && count($parts) === 2 ? $parts : null;
     }
 
     /**

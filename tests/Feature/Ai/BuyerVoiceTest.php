@@ -10,6 +10,7 @@ use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceStatus;
+use App\Enums\BuyerVoiceStep;
 use App\Enums\FieldObjectType;
 use App\Enums\LocalizedValueOrigin;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
@@ -31,6 +32,7 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
 use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
+use App\Services\Ai\BuyerVoice\BuyerVoicePlan;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
@@ -40,10 +42,13 @@ use App\Services\Ai\BuyerVoice\ProductQuestions;
 use App\Services\Ai\BuyerVoice\ReviewSettings;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
+use App\Services\Ai\BuyerVoice\ShoppingAnswer;
+use App\Services\Ai\BuyerVoice\TitleMatch;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
 use App\Services\Ai\BuyerVoice\VoiceModel;
 use App\Services\Ai\DataCall;
 use App\Services\Ai\DataEndpoint;
+use App\Services\Ai\Names\NameSettings;
 use App\Services\Fields\CreateFieldData;
 use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
@@ -180,7 +185,7 @@ final class BuyerVoiceTest extends AiTestCase
     #[Test]
     public function reviews_already_ordered_under_another_model_are_waited_for(): void
     {
-        $this->fakeServices([['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
+        $this->fakeServices([['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7], ['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
         $this->advance();
         $this->advance();
         $same = VoiceModel::of('Makita', 'DHP486 Z');
@@ -282,6 +287,122 @@ final class BuyerVoiceTest extends AiTestCase
 
         $this->assertSame(BuyerVoiceState::NotFound, $this->lookup()->state);
         $this->assertSame(0, BuyerVoiceRecord::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    #[DataProvider('neighbours')]
+    public function a_title_of_a_neighbour_model_is_told_from_ours(string $brand, string $model, string $title, ?bool $expected, ?string $name = null, array $others = []): void
+    {
+        $this->assertSame($expected, (new TitleMatch(NameSettings::defaults()))->of(VoiceModel::of($brand, $model, null, $name), $title, $others));
+    }
+
+    /** @return iterable<string, array<mixed>> */
+    public static function neighbours(): iterable
+    {
+        yield 'the same' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z прогулянкова', true];
+        yield 'a longer one' => ['Anex', 'Air-Z', 'Anex Air-Z Plus', false];
+        yield 'a sign' => ['Anex', 'Air-Z', 'Anex Air-Z+', false];
+        yield 'behind a colour' => ['Anex', 'Air-Z', 'Anex Air-Z чорна Plus', false];
+        yield 'a shorter one' => ['Anex', 'Air-Z Plus', 'Anex Air-Z', null];
+        yield 'a colour' => ['Anex', 'Air-Z', 'Anex Air-Z Black', true];
+        yield 'a set' => ['Anex', 'Air-Z', 'Anex Air-Z 3 in 1', true];
+        yield 'an unknown word' => ['Anex', 'Air-Z', 'Anex Air-Z Adventure', null];
+        yield 'our own name has the word' => ['Anex', 'Air-Z', 'Anex Air-Z Adventure', true, 'Коляска Anex Air-Z Adventure'];
+        yield 'our own name says more' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Коляска Anex Air-Z Plus'];
+        yield 'other models carry the word too' => ['Medivon', 'Lift', 'Medivon Lift Massagepistole', true, null, ['Bosch X1 Massagepistole']];
+        yield 'a phone' => ['Samsung', 'Galaxy S24', 'Samsung Galaxy S24 Ultra 256GB', false];
+        yield 'a laptop of the next year' => ['Lenovo', 'ThinkPad T14', 'Lenovo ThinkPad T14 G2 Core i7-1165G7', false];
+        yield 'a longer number' => ['Overmax', 'Camspot 4', 'Overmax Camspot 4.7', null];
+        yield 'a next number' => ['Medivon', 'Travel', 'Medivon Travel 3', null];
+        yield 'pieces' => ['Medivon', 'Gun Tytan Pro', 'Medivon Gun Tytan Pro 1 кс', true];
+        yield 'an article' => ['Zazu', 'SuzyDeluxe', 'Комфортер Zazu Suzy Deluxe (ZA-SUZYDELUXE-01) (2328524)', true];
+        yield 'a tool with a letter' => ['Makita', 'DHP486', 'Makita DHP486Z', null];
+    }
+
+    #[Test]
+    #[DataProvider('searches')]
+    public function the_proven_model_wins_over_a_neighbour_with_more_reviews(BuyerVoiceSearch $by): void
+    {
+        $match = new TitleMatch(NameSettings::defaults());
+        $answer = static fn (string ...$titles): array => self::ready(array_map(static fn (string $title, int $place): array => ['title' => $title, 'gid' => 'g-'.$place, 'reviews_count' => 10 ** ($place + 1)], $titles, array_keys($titles)));
+        $short = VoiceModel::of('Anex', 'Air-Z');
+        $long = VoiceModel::of('Anex', 'Air-Z Plus');
+
+        $this->assertSame('Anex Air-Z', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Plus'), $short, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Plus', ShoppingAnswer::product($answer('Anex Air-Z Plus', 'Anex Air-Z'), $long, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Black', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Black', 'Anex Air-Z Plus'), $short, $by, $match)['title'], 'Among colours of our model the most reviews win.');
+        $this->assertFalse(ShoppingAnswer::product($answer('Anex Air-Z Plus'), $short, $by, $match)['is_sure']);
+    }
+
+    /** @return list<array{BuyerVoiceSearch}> */
+    public static function searches(): array
+    {
+        return [[BuyerVoiceSearch::Name], [BuyerVoiceSearch::Barcode]];
+    }
+
+    #[Test]
+    public function reviews_of_a_model_that_is_not_proven_are_not_ordered_and_its_title_is_shown(): void
+    {
+        $this->fakeServices([['title' => 'Makita DHP 486 Pro', 'gid' => 'g-9', 'reviews_count' => 900]]);
+        $product = $this->drill('T-1');
+        $this->work([$product]);
+
+        $this->assertSame([BuyerVoiceState::NotFound, null], [$this->lookup()->state, $this->lookup()->found_id]);
+        Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'));
+        $this->assertSame('similar', BuyerVoiceReport::of($this->workspace, $product->id)->emptyReason());
+        $this->actingAs($this->staff([WorkspacePermissions::MANAGE_PRODUCTS]));
+        Livewire::test(BuyerSummaryPanel::class, ['productId' => $product->id])->assertSee('Makita DHP 486 Pro');
+    }
+
+    #[Test]
+    public function what_is_shown_as_free_asks_no_model_and_old_answers_have_a_price(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
+        $this->work([$product]);
+        $cost = fn (): string => BuyerVoicePlan::of($this->workspace, [$product->id])->costOfCollected;
+        $this->assertSame(0.0, (float) $cost());
+
+        $row = static fn (): BuyerVoiceQuestions => BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $row()->update(['facts_hash' => 'before PR 405']);
+        $this->assertGreaterThan(0, (float) $cost(), 'The price follows the same rule as the work.');
+        $row()->update(['facts_hash' => null]);
+        $this->assertGreaterThan(0, (float) $cost());
+
+        // Agreed as free, and only then something has changed.
+        $calls = $this->modelCalls();
+        $sent = count(Http::recorded());
+        foreach ([BuyerVoiceStep::Free, BuyerVoiceStep::Collect] as $step) {
+            Queue::fake();
+            app(BuyerVoiceWork::class)->start($this->workspace, [$product->id], step: $step);
+            Queue::pushed(PrepareBuyerVoiceJob::class)->sole()->handle(app(BuyerVoiceWork::class));
+            $this->assertFalse($row()->is_waiting);
+        }
+        $this->assertSame([$calls, $sent], [$this->modelCalls(), count(Http::recorded())]);
+
+        $this->work([$product]);
+        $this->assertGreaterThan($calls, $this->modelCalls());
+        $this->assertSame(0.0, (float) $cost());
+
+        $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
+        $this->assertGreaterThan(0, (float) $cost(), 'A new language has a price.');
+        $this->workspace->update(['content_locales' => ['uk', 'en']]);
+        BuyerVoiceInsight::withoutWorkspaceScope()->sole()->update(['failure' => AiFailure::Overloaded]);
+        $this->assertGreaterThan(0, (float) $cost(), 'So has a repeat of what has failed.');
+    }
+
+    #[Test]
+    public function only_the_analysis_never_searches(): void
+    {
+        $product = $this->drill('T-1');
+        $this->fakeServices();
+        Queue::fake();
+        app(BuyerVoiceWork::class)->start($this->workspace, [$product->id], step: BuyerVoiceStep::Analyse);
+        Queue::pushed(PrepareBuyerVoiceJob::class)->sole()->handle(app(BuyerVoiceWork::class));
+
+        Http::assertNothingSent();
+        $this->assertFalse(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->is_waiting);
     }
 
     #[Test]
@@ -929,7 +1050,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', '')]], ['items' => []]);
         Queue::fake();
         $ids = array_column($products, 'id');
-        $this->assertSame(2, app(BuyerVoiceWork::class)->start($this->workspace, $ids, onlyCollects: true), 'No AI model is allowed here, and none is needed.');
+        $this->assertSame(2, app(BuyerVoiceWork::class)->start($this->workspace, $ids, step: BuyerVoiceStep::Collect), 'No AI model is allowed here, and none is needed.');
         for ($run = 0; $run < 6 && Queue::pushed(PrepareBuyerVoiceJob::class)->isNotEmpty(); $run++) {
             $job = Queue::pushed(PrepareBuyerVoiceJob::class)->sole();
             Queue::fake();
@@ -948,7 +1069,7 @@ final class BuyerVoiceTest extends AiTestCase
         $this->assertSame($spent + $this->modelCalls(), AiUsageEntry::withoutWorkspaceScope()->count(), 'Only the model is paid now.');
 
         BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 0]);
-        app(BuyerVoiceWork::class)->start($this->workspace, $ids, onlyCollects: true);
+        app(BuyerVoiceWork::class)->start($this->workspace, $ids, step: BuyerVoiceStep::Collect);
         $this->assertSame(1, BuyerVoiceInsight::withoutWorkspaceScope()->count(), 'Collecting never throws an analysis away.');
     }
 

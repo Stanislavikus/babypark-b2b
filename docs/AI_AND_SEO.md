@@ -353,6 +353,18 @@ The list of products is narrowed by stock, category, brand and the state of the 
 found). Colours of one model lead to one paid search. The filter looks at products: a colour never started itself is still shown as not
 collected, and the window counts its model as already paid for.
 
+**Which goods reviews are taken from.** First a title has to prove that it is about our model, then the number of reviews is compared. What
+stands right after the model decides: a word of versions («Plus», «Pro», «Mini», a generation, a year) names another model; a colour, a
+quantity, a type of goods, or a word that other models of the same answer carry too says nothing about the model; anything else is not
+certain. The same check follows a search by barcode. Without a proven model no reviews are ordered, and the card names the similar goods
+that were found. The rule holds for any trade: colours, types and units come from the dictionaries of the shop (AI-002).
+
+**The price before a start** is counted by the same rule as the work, so what is shown as free asks no model. A start that would cost more
+than the person has seen, or a changed list of models, is asked again. "Only analyse" never searches, "only collect" never asks a model.
+
+**Putting texts into many cards** shows how many cards change and names those of other colours that were not chosen: the summary belongs to
+the model, the questions to one product. Texts of a person stay.
+
 Left before buyers see the texts in Magento, in this order:
 
 1. Done: a migration puts the two fields into the directory of fields of an installed platform, so they can be mapped.

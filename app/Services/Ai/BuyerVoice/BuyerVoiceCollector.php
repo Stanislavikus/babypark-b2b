@@ -46,6 +46,9 @@ final class BuyerVoiceCollector
     /** The service takes at most 100 tasks in one request. */
     private const BATCH = 100;
 
+    /** @var array<string, TitleMatch> by workspace, for one run */
+    private array $matches = [];
+
     public function __construct(
         private readonly AiGateway $gateway,
         private readonly DataTransport $transport,
@@ -79,6 +82,20 @@ final class BuyerVoiceCollector
         }
 
         return ['models' => $models, 'products' => $products, 'unknown' => $unknown];
+    }
+
+    private function match(Workspace $workspace): TitleMatch
+    {
+        return $this->matches[$workspace->id] ??= new TitleMatch(ProcessVersions::of(NameSettings::class)->settings($workspace));
+    }
+
+    /** Collected before the check of titles was as strict as today: the title that was paid for names another model. */
+    public function isOfAnotherModel(Workspace $workspace, string $modelKey): bool
+    {
+        $lookup = $this->lookups($workspace, [$modelKey => true])->firstWhere('state', BuyerVoiceState::Done);
+        $model = $lookup === null ? null : VoiceModel::of($lookup->brand, $lookup->model);
+
+        return $model !== null && $this->match($workspace)->of($model, (string) $lookup->found_title) === false;
     }
 
     /** The most the search may cost: every model is found at the last step and has every wanted review. */
@@ -339,7 +356,13 @@ final class BuyerVoiceCollector
         if ($answer === null) {
             return false;
         }
-        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by);
+        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by, $this->match($workspace));
+        if ($product !== null && ! $product['is_sure']) {
+            // Only its title is kept, so a person sees what was refused. Nothing is ordered.
+            $lookup->fill(['state' => BuyerVoiceState::NotFound, 'found_title' => $product['title'], 'task_id' => null])->save();
+
+            return false;
+        }
         $lookup->fill(['found_id' => $product['id'] ?? null, 'found_title' => $product['title'] ?? null, 'found_reviews' => $product['reviews'] ?? null]);
 
         if (($product['reviews'] ?? 0) > 0) {

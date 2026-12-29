@@ -5,7 +5,6 @@ namespace App\Services\Ai\BuyerVoice;
 use App\Enums\AiFailure;
 use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceSource;
-use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceTopic;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceQuestions;
@@ -16,6 +15,7 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\AiModelChoice;
+use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Localization\ContentLocaleResolver;
 use Closure;
@@ -69,6 +69,7 @@ final class BuyerVoiceAnalyst
         private readonly ContentLocaleResolver $locales,
         private readonly BuyerVoiceCollector $collector,
         private readonly MakerSites $makerSites,
+        private readonly NameCatalog $catalog,
     ) {}
 
     /**
@@ -105,14 +106,13 @@ final class BuyerVoiceAnalyst
 
             throw $failure;
         }
-        $title = $this->collector->lookups($workspace, [$modelKey => true])->firstWhere('state', BuyerVoiceState::Done)?->found_title;
         $insight->update([
             'themes' => $themes,
             'version' => self::VERSION,
             'reviews' => $counted->count(),
             'shops' => $counted->pluck('source_name')->filter()->unique()->count(),
             'doubt' => match (true) {
-                VoiceModel::namesAnotherVersion((string) $title, $modelKey) => BuyerVoiceDoubt::OtherVersion,
+                $this->collector->isOfAnotherModel($workspace, $modelKey) => BuyerVoiceDoubt::OtherVersion,
                 $used !== [] && count($used) * 100 >= $reviews->count() * self::USED_PERCENT => BuyerVoiceDoubt::UsedGoods,
                 self::looksBought($counted) => BuyerVoiceDoubt::OneShop,
                 default => null,
@@ -131,22 +131,8 @@ final class BuyerVoiceAnalyst
     public function answer(Workspace $workspace, NameProduct $product, BuyerVoiceInsight $insight, BuyerVoiceQuestions $questions): void
     {
         $languages = $this->locales->enabled($workspace);
-        // Built key by key: MySQL returns the keys of a stored theme in another order, which would change the hash.
-        $themes = array_map(
-            static fn (array $theme): array => ['question' => $theme['question'], 'is_safety' => $theme['is_safety']],
-            $asking = array_values(array_filter($insight->themes ?? [], static fn (array $theme): bool => $theme['question'] !== '')),
-        );
-        // Place of the question => the statement of buyers it comes from.
-        $said = array_map(static fn (array $theme): array => ['key' => ReviewSummary::keyOf($theme), 'text' => $theme['texts'][reset($languages)] ?? reset($theme['texts'])], $asking);
-        $asked = array_filter($questions->edits['own'] ?? [], static fn (array $own): bool => $own['answer'] === [] && ! ($own['is_hidden'] ?? false));
-        // Place of the question among all => key of the question of the staff.
-        $places = [];
-        foreach ($asked as $own) {
-            $places[count($themes)] = $own['key'];
-            $themes[] = ['question' => (string) reset($own['question']), 'is_safety' => false];
-        }
         $facts = $this->facts->of($workspace, [(int) $product->key])[(int) $product->key] ?? [];
-        $hash = hash('sha256', json_encode([self::VERSION, self::ANSWERS, $languages, $product->name, $themes, array_column($said, 'key'), array_map(static fn (array $fact): string => $fact['label'], $facts)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        ['themes' => $themes, 'said' => $said, 'asked' => $asked, 'places' => $places, 'hash' => $hash] = self::asking($languages, $product->name, $insight, $questions, $facts);
         if ($questions->items !== null && $questions->facts_hash === $hash) {
             return;
         }
@@ -277,6 +263,76 @@ final class BuyerVoiceAnalyst
             }
             $questions->fill(['items' => $items, 'facts_hash' => $hash, 'edits' => $edits === [] ? null : $edits])->save();
         });
+    }
+
+    /**
+     * Products an AI model would be paid for, by the very same rule as the work itself. The price shown before a start is made of it.
+     *
+     * @param  array<int, string>  $products  keys of models by product
+     * @return list<int>
+     */
+    public function unanswered(Workspace $workspace, array $products): array
+    {
+        $insights = $this->current($workspace, array_values(array_unique($products)));
+        $rows = BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', array_keys($products))->get()->keyBy('product_id');
+        $analysed = array_keys(array_filter($products, static fn (string $key): bool => isset($insights[$key])));
+        $facts = $analysed === [] ? [] : $this->facts->of($workspace, $analysed);
+        $names = $analysed === [] ? collect() : collect($this->catalog->products($workspace, count($analysed), $analysed))->keyBy(static fn (NameProduct $product): string => $product->key);
+        $languages = $this->locales->enabled($workspace);
+        $unanswered = array_diff(array_keys($products), $analysed);
+        foreach ($analysed as $id) {
+            $row = $rows->get($id);
+            ['themes' => $themes, 'hash' => $hash] = self::asking($languages, (string) $names->get((string) $id)?->name, $insights[$products[$id]], $row, $facts[$id] ?? []);
+            // Without a question the model is not asked.
+            if ($themes !== [] && ($row?->items === null || $row->facts_hash !== $hash)) {
+                $unanswered[] = $id;
+            }
+        }
+
+        return array_values($unanswered);
+    }
+
+    /**
+     * Analyses that another start would not make again.
+     *
+     * @param  list<string>  $modelKeys
+     * @return array<string, BuyerVoiceInsight> by key of the model
+     */
+    public function current(Workspace $workspace, array $modelKeys): array
+    {
+        $languages = $this->locales->enabled($workspace);
+
+        return BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', array_map(strval(...), $modelKeys))
+            ->whereNotNull('themes')->whereNull('failure')->get()
+            ->filter(static fn (BuyerVoiceInsight $insight): bool => $insight->isCurrent() && $insight->isWrittenIn($languages))->keyBy('model_key')->all();
+    }
+
+    /**
+     * Everything the model is asked about one product, and the mark of it: nothing is paid while the mark stays the same.
+     *
+     * @param  list<string>  $languages
+     * @param  array<string, array<string, mixed>>  $facts
+     * @return array{themes: list<array{question: string, is_safety: bool}>, said: list<array{key: string, text: string}>, asked: array<mixed>, places: array<int, string>, hash: string}
+     */
+    private static function asking(array $languages, string $name, BuyerVoiceInsight $insight, ?BuyerVoiceQuestions $questions, array $facts): array
+    {
+        // Built key by key: MySQL returns the keys of a stored theme in another order, which would change the hash.
+        $themes = array_map(
+            static fn (array $theme): array => ['question' => $theme['question'], 'is_safety' => $theme['is_safety']],
+            $asking = array_values(array_filter($insight->themes ?? [], static fn (array $theme): bool => $theme['question'] !== '')),
+        );
+        // Place of the question => the statement of buyers it comes from.
+        $said = array_map(static fn (array $theme): array => ['key' => ReviewSummary::keyOf($theme), 'text' => $theme['texts'][reset($languages)] ?? reset($theme['texts'])], $asking);
+        $asked = array_filter($questions?->edits['own'] ?? [], static fn (array $own): bool => $own['answer'] === [] && ! ($own['is_hidden'] ?? false));
+        // Place of the question among all => key of the question of the staff.
+        $places = [];
+        foreach ($asked as $own) {
+            $places[count($themes)] = $own['key'];
+            $themes[] = ['question' => (string) reset($own['question']), 'is_safety' => false];
+        }
+        $hash = hash('sha256', json_encode([self::VERSION, self::ANSWERS, $languages, $name, $themes, array_column($said, 'key'), array_map(static fn (array $fact): string => $fact['label'], $facts)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        return ['themes' => $themes, 'said' => $said, 'asked' => $asked, 'places' => $places, 'hash' => $hash];
     }
 
     /**
