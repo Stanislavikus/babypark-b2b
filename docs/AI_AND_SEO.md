@@ -355,9 +355,10 @@ collected, and the window counts its model as already paid for.
 
 Left before buyers see the texts in Magento, in this order:
 
-1. The two fields exist in the product card but not in the directory of fields of an installed platform, so they cannot be mapped yet.
+1. Done: a migration puts the two fields into the directory of fields of an installed platform, so they can be mapped.
 2. Two text attributes with a value for each store view in Magento, in the needed sets, and their place on the page of a product.
-3. The mapping by the existing screen (CH-006) and texts for store views (ADR-107); a switch for each field and channel, off by default.
+3. The mapping by the existing screen (CH-006) and texts for store views (ADR-107). The mapping is the switch for each field and channel:
+   nothing is mapped by itself, and without it nothing is sent.
 4. An order that takes our own text away when it is not valid any more (ADR-106).
 5. A certification on a test product, then the permission of the owner.
 

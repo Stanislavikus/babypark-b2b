@@ -6,6 +6,7 @@ use App\Enums\BuyerVoiceStatus;
 use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
+use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -47,5 +48,31 @@ final class BuyerVoiceMigrationTest extends TestCase
         $this->assertSame(['Вага', 'Температура корпусу'], array_column($items, 'missing'));
         $this->assertSame([BuyerVoiceStatus::Missing, BuyerVoiceStatus::Missing], array_column($items, 'status'));
         $this->assertCount(2, array_unique(array_column($items, 'key')));
+    }
+
+    #[Test]
+    public function an_installed_platform_gets_the_same_fields_as_a_new_one(): void
+    {
+        $migration = require database_path('migrations/2026_12_29_190000_register_buyer_texts_as_fields.php');
+        Artisan::call('migrate:fresh');
+        $this->assertSame(0, DB::table('field_definitions')->whereIn('code', ['buyer_summary', 'faq'])->count(), 'An empty directory is left to the seeder.');
+        $this->seed(FieldDefinitionSeeder::class);
+        $ids = DB::table('field_definitions')->whereIn('code', ['buyer_summary', 'faq'])->pluck('id');
+        $places = static fn () => DB::table('product_type_field_placements')->whereIn('field_binding_id', DB::table('field_bindings')->whereIn('storage_path', ['products.buyer_summary', 'products.faq'])->select('id'));
+        $before = $places()->count();
+        $this->assertGreaterThan(0, $before);
+        $places()->delete();
+        DB::table('field_bindings')->whereIn('field_definition_id', $ids)->delete();
+        DB::table('field_definitions')->whereIn('id', $ids)->delete();
+
+        $migration->up();
+        $migration->up();
+        $this->assertSame(['products.buyer_summary', 'products.faq'], DB::table('field_bindings')->join('field_definitions', 'field_definitions.id', '=', 'field_bindings.field_definition_id')
+            ->whereIn('code', ['buyer_summary', 'faq'])->orderBy('code')->pluck('storage_path')->all());
+        $this->assertSame($before, $places()->count());
+        $this->assertSame(0, DB::table('field_mappings')->count(), 'A channel gets nothing until a person maps the field.');
+
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->assertSame(2, DB::table('field_definitions')->whereIn('code', ['buyer_summary', 'faq'])->count(), 'The seeder finds its own rows and no difference.');
     }
 }
