@@ -106,7 +106,7 @@ final class FieldDefinitionMutationService
 
     /**
      * Numbers that are stored are not converted. When there are some, another unit needs the word of a person that they are
-     * already in it: 12 kg must not become 12 g.
+     * already in it: 12 kg must not become 12 g, and a bare 12 must not become 12 cm unseen.
      */
     public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false): FieldDefinition
     {
@@ -117,7 +117,7 @@ final class FieldDefinitionMutationService
             }
             $before = $definition->measureUnit();
             $definition->fill(['unit' => $unit, 'tolerance_percent' => $tolerancePercent, 'is_safety' => $isSafety]);
-            if ($before !== null && $definition->measureUnit() !== $before && ! $isUnitConfirmed && $this->filledCount($definition) > 0) {
+            if ($definition->measureUnit() !== $before && ! $isUnitConfirmed && $this->filledCount($definition) > 0) {
                 throw ValidationException::withMessages(['unit_confirmed' => __('field_measure.confirm_required')]);
             }
             $definition->save();

@@ -5,10 +5,9 @@
  * nothing else, asked in Ukrainian, Russian and English. The empty key: no unit without the words of the label.
  */
 return [
-    '' => ['ø', 'Ø', 'dia', 'диаметр', 'діаметр', 'гр', 'гр.', 'n', 'н', 'р', 'р.', 'y', 'v', 'в', 'а', 'min', 'мин', 'мин.', 'c', 'f', 'ip', 'ipx', 'ipxx', 'ipx4', 'ipx5', 'ipx6', 'ip67', 'ip68', 'ip44', 'ip54', 'ip65', 'K', 'nm', 'нм', 'EU', 'UK', 'US'],
-    'a' => ['amp', 'amps', 'ампер', 'A', 'А'],
+    '' => ['ø', 'Ø', 'dia', 'диаметр', 'діаметр', 'гр', 'гр.', 'n', 'н', 'р', 'р.', 'y', 'v', 'в', 'a', 'а', 'min', 'мин', 'мин.', 'c', 'f', 'ip', 'ipx', 'ipxx', 'ipx4', 'ipx5', 'ipx6', 'ip67', 'ip68', 'ip44', 'ip54', 'ip65', 'A', 'А', 'K', 'nm', 'нм', 'EU', 'UK', 'US'],
+    'a' => ['amp', 'amps', 'ампер'],
     'ah' => ['ah', 'A·h', 'Ач', 'А·ч', 'Ah'],
-    'are' => ['a'],
     'bar' => ['bar', 'бар', 'bars'],
     'bit' => ['bit'],
     'btu' => ['BTU'],

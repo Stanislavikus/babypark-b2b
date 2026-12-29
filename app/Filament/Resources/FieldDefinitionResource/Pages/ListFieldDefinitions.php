@@ -53,7 +53,7 @@ class ListFieldDefinitions extends ListRecords
         return $schema->components([
             Group::make([
                 Group::make(parent::content($schema)->getComponents(withHidden: true)),
-                LivewireComponent::make(FieldMeasurePanel::class, fn (): array => ['fieldId' => $this->measuredField])->key('field-measure')
+                LivewireComponent::make(FieldMeasurePanel::class, fn (): array => ['fieldId' => $this->measuredField, 'queue' => $this->measuredFields()])->key('field-measure')
                     ->visible(fn (): bool => $this->isMeasuring()),
             ])->extraAttributes(['class' => 'bp-brand-workspace']),
         ]);
@@ -81,6 +81,14 @@ class ListFieldDefinitions extends ListRecords
     public function isMeasuring(): bool
     {
         return $this->activeTab !== null && $this->activeTab !== 'all';
+    }
+
+    /** @return list<string> the numeric fields of the list in its order, all its pages */
+    private function measuredFields(): array
+    {
+        $numbers = $this->fieldsOf('numbers')->modelKeys();
+
+        return array_values(array_intersect(array_map(strval(...), $this->getFilteredSortedTableQuery()->pluck('id')->all()), $numbers));
     }
 
     public function openMeasure(string $record): void

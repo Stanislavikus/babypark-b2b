@@ -279,8 +279,8 @@ ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decim
 - **`unit`**: an id of `App\Support\Fields\MeasureUnits`, the only table of units. Empty means the unit the label names at its end
   («Вага, кг»), when it names exactly one, then the one in the code of the field (`c_width_cm`); the platform's own columns (`width_mm`,
   `net_weight`) have a fixed one. A unit chosen by a person wins; `none` means that a person has decided that there is no unit. Values are
-  stored as before, as a bare number in the unit of the field. Choosing another unit converts nothing, so when numbers are already stored a
-  person confirms that they are in the new unit.
+  stored as before, as a bare number in the unit of the field. Choosing a unit converts nothing, so when numbers are already stored a
+  person confirms that they are in it, the first time too.
 - **`tolerance_percent`**: by how much two proven numbers may differ and still be one value. 0 unless a person sets it.
 - **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
   the model enforces this, not only the form.
@@ -301,6 +301,9 @@ shop compares, how suppliers write them, and the words by which a label tells wh
 
 - Case is kept: «MHz» is not «mHz», «mA» is not «MA». Another case is accepted only where it carries no meaning («KG», «mhz»). «Mb» is written
   for megabits and for megabytes, so it names nothing.
+- A unit must be one of what the label measures: «Вага, см», «Ширина, кг» and «Кількість коліс, кг» have none, also when the code of the field
+  or another language names one. `quantities` in the data file say in which measures the words of a label are measured. Two units give none
+  («Вага, кг (lbs)»); a letter beside a unit is a size («Висота, см (L)» is centimetres).
 - A word with two meanings is settled by the rest of the label: «Вес, г.» is grams, «Возраст, г.» years, «Час роботи, год» hours. «Параметр, г.»
   and «Гарантія, год» name nothing.
 - Units of different measures are never converted, nor months to days.

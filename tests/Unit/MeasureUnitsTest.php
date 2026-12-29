@@ -23,9 +23,13 @@ class MeasureUnitsTest extends TestCase
             // Case tells units apart. What it leaves in doubt is left to a person.
             ['en', 'Frequency, MHz', 'mhz'], ['en', 'Frequency, mhz', 'mhz'], ['en', 'Frequency, mHz', null], ['uk', 'Вага, KG', 'kg'],
             ['en', 'Memory, MB', 'mb'], ['en', 'Memory, Mb', null], ['ru', 'Память, Гб', 'gb'], ['en', 'Speed, Mbit/s', 'mbit_s'],
-            ['en', 'Current, mA', 'ma'], ['en', 'Current, MA', null], ['en', 'Torque, Nm', 'nm'], ['en', 'Torque, nm', null], ['en', 'Wavelength, nm', 'nanometer'],
+            ['en', 'Current, mA', 'ma'], ['en', 'Current, MA', null], ['en', 'Torque, Nm', 'nm'], ['en', 'Torque, nm', 'nm'], ['en', 'Wavelength, nm', 'nanometer'],
             // «г» is a gram or a year, and only the label can tell.
             ['ru', 'Возраст, г.', 'year'], ['ru', 'Гарантия, г.', 'year'], ['ru', 'Вес, г.', 'g'], ['ru', 'Белки, г', 'g'], ['ru', 'Параметр, г.', null],
+            // A unit of something else contradicts the label, and a letter beside a unit is a size.
+            ['uk', 'Сила струму, a', 'a'], ['uk', 'Вага, см', null], ['uk', 'Ширина, кг', null], ['uk', 'Максимальна вага дитини, см', null],
+            ['uk', 'Висота, см (L)', 'cm'], ['uk', 'Висота, см (кг)', null], ['uk', 'Вага, кг (lbs)', null], ['uk', 'Кількість коліс, кг', null],
+            ['uk', 'Клас, A', null], ['uk', 'Розмір, L', null], ['uk', 'Акумулятор, В', 'v'], ['uk', 'Вага [кг]', 'kg'], ['uk', 'Вага: кг', 'kg'],
             ['uk', 'Гарантія, год', null], ['de', 'Garantie, J', 'year'], ['de', 'Energie, J', 'j'],
             ['uk', 'Вага кг', 'kg'], ['uk', 'Вага, кг (макс.)', 'kg'], ['uk', 'Час роботи, мин', 'min'], ['uk', 'Шум, дБ(А)', 'db'], ['uk', 'Ємність, мaч', 'mah'],
             ['uk', 'Колірна температура, К', 'k'], ['uk', 'Тиск, мм рт. ст.', 'mmhg'], ['uk', 'Компресія, DEN', 'den'], ['ru', 'Мощность, л.с.', 'ps'], ['en', 'Power, hp', 'hp'],
@@ -54,6 +58,59 @@ class MeasureUnitsTest extends TestCase
             }
         }
         $this->assertSame([], $wrong);
+    }
+
+    /** One spelling of two units, settled by the label. «л.» of years and «Мб» of bits are left to a person. */
+    private const SAME_SPELLING = [
+        'kn' => 'kn', 'cal' => 'inch', 'л.' => 'l', 'г' => 'year', 'J' => 'year', 'km' => 'ps', 'w.' => 'w', 'a' => 'a', 'нм' => 'nm', 'nm' => 'nm',
+        'с' => 'c', 'c' => 'c', 'Мб' => null, 'Гб' => null,
+    ];
+
+    /** Every kind of characteristic with every unit, those that contradict it included. */
+    #[Test]
+    public function no_label_gets_a_unit_of_something_else(): void
+    {
+        $wrong = [];
+        foreach (require dirname(__DIR__).'/Fixtures/measure_labels.php' as [$labels, $accepted]) {
+            foreach ($labels as $locale => $label) {
+                $expected = $accepted === [] ? null : $accepted[0];
+                foreach (self::families() as $family => $units) {
+                    foreach ($units as $unit) {
+                        $symbol = MeasureUnits::symbol($unit, $locale);
+                        $text = $label.', '.$symbol;
+                        $found = MeasureUnits::fromLabels([$locale => $text]);
+                        $isAccepted = in_array($family, $accepted, true) || in_array($unit, $accepted, true);
+                        if (array_key_exists($symbol, self::SAME_SPELLING) && in_array($found, [null, self::SAME_SPELLING[$symbol]], true)) {
+                            continue;
+                        }
+                        if ($found !== null && ($found !== $unit || ! $isAccepted)) {
+                            $wrong[] = "{$text}: {$found}";
+                        }
+                        if ($family === $expected && $found !== $unit) {
+                            $wrong[] = "{$text}: ".($found ?? 'nothing')." instead of {$unit}";
+                        }
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $wrong);
+    }
+
+    /** @return array<string, list<string>> */
+    private static function families(): array
+    {
+        $data = require dirname(__DIR__, 2).'/resources/data/measure_units.php';
+
+        return array_map(static fn (array $family): array => array_map(strval(...), array_keys($family['units'])), $data['families']);
+    }
+
+    #[Test]
+    public function a_label_that_contradicts_itself_is_not_saved_by_its_code_or_another_language(): void
+    {
+        $this->assertNull(MeasureUnits::fromLabels(['uk' => 'Вага, см', 'en' => 'Weight, kg']));
+        $this->assertNull(MeasureUnits::fromLabels(['uk' => 'Вага', 'ru' => 'Параметр, см']));
+        $this->assertNull(MeasureUnits::fromLabels(['uk' => 'Вага, см'], 'c_weight_kg'));
+        $this->assertNull(MeasureUnits::fromLabels(['uk' => 'Вага'], 'c_weight_cm'));
     }
 
     #[Test]

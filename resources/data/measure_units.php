@@ -4,9 +4,10 @@
  * Units of measure the platform knows from the first day. Data only: a new spelling or unit is a line here, not code.
  *
  * Factors are not written here: ICU, which PHP has, carries the conversion table of Unicode CLDR (units.xml) and the names in
- * every language. A factor stands here only where ICU has none or renames the unit between versions. The table adds what CLDR does not have: which units a shop compares, and how suppliers write them.
+ * every language. A factor stands here only where ICU has none or renames the unit between versions.
+ * The table adds what CLDR does not have: which units a shop compares, and how suppliers write them.
  *
- * family => label (Ukrainian, for the screen), hints (stems by which a label tells what is measured), units:
+ * quantities: what the words of a label measure. families => label (Ukrainian, for the screen), units:
  *   id => [id in CLDR or null, also => spellings in any language, languages => words of one language only,
  *          symbols => what is shown where CLDR has no short name or an unusual one, names => words of the dictionary of product
  *          names (uk, ru, en, de, supplier spellings; forms after a slash follow the number)]
@@ -15,13 +16,10 @@
  */
 return [
     // Spellings that mean a unit only when the label itself tells the family: «Час роботи, мин», but not «Вага (мин)».
-    'only_with_hint' => ['min', 'Min', 'MIN', 'мин', 'Мин', 'мін', 'Мін', 'р', 'j', 'J', 'y', 'K', 'К', 'c', 'C', 'С', 'F', 'D', 'nm', 'нм', 'ct', 'st', 'St'],
+    'only_with_hint' => ['min', 'Min', 'MIN', 'мин', 'Мин', 'мін', 'Мін', 'р', 'j', 'J', 'y', 'K', 'К', 'c', 'C', 'С', 'F', 'D', 'a', 'A', 'А', 'L', 'nm', 'нм', 'ct', 'st', 'St'],
 
-    // Written by some for bits and by others for bytes: a person decides.
-    'never' => ['Kb', 'Mb', 'Gb', 'Tb'],
-
-    // A label that speaks about a count or a mark needs no unit, when it names none.
-    'countless' => 'кількіст|кіл-сть|к-сть|количеств|кол-во|число(?!\p{L})|number of|quantity|count(?!\p{L})|anzahl|ilość|liczba|номер|рейтинг|rating|індекс|индекс|index|клас(?!\p{L}|и)|класс(?!\p{L}|и)|class(?!\p{L})|коефіцієнт|коэффициент|порядок',
+    // «Mb» is written for bits and for bytes, «CD» is a carat only to ICU: a person decides.
+    'never' => ['Kb', 'Mb', 'Gb', 'Tb', 'CD'],
 
     // Last part of the code of a field, when its labels name nothing.
     'code_suffixes' => [
@@ -29,10 +27,79 @@ return [
         'watt' => 'w', 'watts' => 'w', 'rpm' => 'rpm', 'db' => 'db', 'months' => 'month', 'years' => 'year', 'hours' => 'h', 'minutes' => 'min', 'percent' => 'percent',
     ],
 
+    /*
+     * Words of a label => families (or single units) in which that is measured, the usual one first. A unit of anything else
+     * contradicts the label: «Вага, см» has no unit. Read from the top, and a phrase that is found is not read again: «сила струму» is
+     * a current and no force.
+     */
+    'quantities' => [
+        ['колірн\S* температур|температур\S* (?:кольор|світл|цвет|свет)|цветов\S* температур|colou?r temperature|farbtemperatur|temperatura barw', ['color_temperature']],
+        ['сил[аиу] струм|сил[аы] тока', ['current']],
+        ['сил[аи] світл|сил[аы] света|luminous intensity', ['luminous_intensity']],
+        ['сил[аи] (?:всмокт|втяг)|сил[аы] всас|suction', ['pressure', 'power', 'flow']],
+        ['світлов\S* пот[іо]|светов\S* поток|світлопот|luminous flux|lichtstrom', ['light']],
+        ['звуков\S* тиск|тиск\S* звук|звуков\S* давлен|sound pressure|schalldruck', ['sound', 'pressure']],
+        ['оптичн\S* сил|оптическ\S* сил|діоптр|диоптр|diopt', ['optics']],
+        ['водян\S* (?:стовп|столб)|water column|wassersäule', ['pressure']],
+        ['(?:ємніст|об.?єм)\S* (?:акумулят|батаре)|[её]мкост\S* (?:аккум|батаре)|battery capacity|akkukapazität', ['charge', 'energy']],
+        ['(?:об.?єм|об.?[её]м|розмір|размер|кількіст|количеств)\S* (?:\S+ )?(?:пам.?ят|накопич|накопит|диск)', ['data']],
+        ['(?:кількіст|количеств|число)\S* (?:оберт|оборот)', ['rotation']],
+        // A count of something has no kilograms, unlike «Кількість, кг» and «Кількість в упаковці, кг».
+        ['(?:кількіст|количеств)\S*(?=\s(?!в\s|у\s|на\s)\p{L})|number of|anzahl|liczba', ['count']],
+        ['(?:рік|год) випуск|год выпуск|year of', []],
+        ['спожив|потребл|consum|verbrauch', ['power', 'energy', 'apparent_power', 'current', 'flow', 'volume']],
+        ['довжин|глибин|діаметр|діагонал|радіус|зріст|ріст(?!\p{L})|длин|глубин|диаметр|диагонал|радиус|рост(?!\p{L})|length|depth|diameter|diagonal|radius|länge|tiefe|durchmesser|długoś|średnic|відстан|расстоян|distance|дальніст|дальност', ['length']],
+        ['wavelength', ['length']],
+        ['ширин|висот|высот|width|height|breite|höhe|szerokoś|wysokoś', ['length', 'picture']],
+        ['товщин|толщин|thickness|dicke(?!\p{L})', ['length', 'fibre']],
+        ['розмір|размер|габарит|size|größe|rozmiar|dimension', ['length', 'picture', 'area', 'data']],
+        ['навантаж|нагрузк|вантаж|грузоподъ|load', ['mass', 'force', 'power', 'apparent_power']],
+        ['ваг[аиоу]|вагою|мас[аиоу](?!\p{L})|масс[аы]|вес(?!\p{L})|веса|weight|mass(?!\p{L})|gewicht|ciężar|waga|masa(?!\p{L})', ['mass', 'density']],
+        ['білк|жирн|жир[иуі]?(?!\p{L})|вуглевод|цук[ор]|клітковин|сіль(?!\p{L})|белк|белок|білок|углевод|сахар|соль(?!\p{L})|клетчатк|protein|fat(?!\p{L})|sugar|carb', ['mass', 'share', 'concentration']],
+        ['ємніст|[её]мкост|місткіст|вместим|вместит|capacity|pojemnoś', ['volume', 'charge', 'energy', 'data', 'mass', 'count', 'power']],
+        ['volume(?!\p{L})', ['volume', 'sound']],
+        ['об.?єм|об.?[её]м|літраж|литраж|volumen|inhalt|objętoś', ['volume']],
+        ['площ|area(?!\p{L})|fläche|powierzchni', ['area']],
+        ['щільн|густин|плотн|density|dichte', ['density', 'concentration', 'print']],
+        ['вологіст|влажн|humidity', ['share']],
+        ['вік(?!\p{L}|о)|віку|віком|возраст|гарант|warranty|guarantee|garantie|gwaranc|age(?!\p{L})|alter(?!\p{L})|wiek|(?:строк|термін|срок)\S* (?:служб|придатн|годн|експл|экспл)|lifespan|shelf life', ['age', 'day', 'week']],
+        ['час(?!\p{L}|т)|часу|тривал|врем|длительн|продолжит|time|duration|dauer|zeit|czas', ['time']],
+        ['потужн|мощност|power|wattage|leistung|moc(?!\p{L})', ['power', 'apparent_power']],
+        ['напруг|напряж|вольтаж|voltage|spannung|napięci', ['voltage']],
+        ['струм|ток(?!\p{L})|тока(?!\p{L})|current|amperage|strom(?!\p{L})|prąd', ['current']],
+        ['енерг|энерг|калорій|калорий|energ|calor|kalori|brennwert', ['energy']],
+        ['швидк|скорост|speed|geschwindigkeit|prędkoś', ['speed', 'rotation', 'data_rate', 'rate', 'flow', 'operations']],
+        ['частот|frequen|frequenz|częstotl', ['frequency', 'rate', 'rotation']],
+        ['оберт|оборот|обертанн|вращен|rotation|drehzahl|obrot', ['rotation', 'frequency']],
+        ['продуктивн|производительн|витрат|расход|flow', ['flow', 'volume', 'power', 'mass']],
+        ['тиск|давлен|pressure|druck(?!\p{L})|ciśnien', ['pressure']],
+        ['крутн|крутящ|момент|torque|drehmoment', ['torque']],
+        ['сил[аиу](?!\p{L})|зусилл|усили|force|kraft(?!\p{L})', ['force']],
+        ['температур|temperatur', ['temperature']],
+        ['кут(?!\p{L})|кута|нахил|угол|угла|наклон|поворот|angle|tilt|winkel|kąt', ['angle', 'share']],
+        ['яскрав|яркост|brightness', ['luminance', 'light', 'share']],
+        ['освітлен|освещ[её]нн|illuminance', ['illuminance']],
+        ['опір|імпеданс|сопротивл|импеданс|resist|impedan|widerstand', ['resistance']],
+        ['шум|гучн|громк|noise|loudness|lautstärke|hałas', ['sound', 'share']],
+        ['роздільн|разрешен|resolution|auflösung', ['picture', 'print']],
+        ['кількіст|кіл-сть|к-сть|количеств|кол-во|число(?!\p{L})|quantity|count(?!\p{L})|ilość', ['count', 'mass', 'volume', 'data']],
+        ['номер|рейтинг|rating|індекс|индекс|index|клас(?!\p{L}|и)|класс(?!\p{L}|и)|class(?!\p{L})|коефіцієнт|коэффициент|порядок', []],
+    ],
+
+    // Things rather than quantities: they settle a word with two meanings, but any other unit may follow too.
+    'things' => [
+        ['акумулят|аккумулят|батаре|battery|akku|batteri', ['charge']],
+        ['пам.?ят|память|накопич|накопит|memory|storage|speicher|pamię', ['data']],
+        ['зарядк|заряджанн|таймер|автономн|timer|runtime', ['time']],
+        ['порці|порци|фасув|фасов|нетто|брутто|упаков', ['mass', 'volume']],
+        ['ламп|lamp', ['power']],
+        ['світл|свет|light', ['light']],
+        ['нагрів|нагрев|охолодж|охлажд', ['temperature']],
+    ],
+
     'families' => [
         'length' => [
             'label' => 'Довжина',
-            'hints' => 'довжин|ширин|висот|глибин|товщин|діаметр|діагонал|радіус|зріст|ріст(?!\p{L})|длин|высот|глубин|толщин|диаметр|диагонал|радиус|рост(?!\p{L})|length|width|height|depth|wavelength|diameter|thickness|diagonal|radius|länge|breite|höhe|tiefe|durchmesser|długoś|szerokoś|wysokoś|średnic',
             'units' => [
                 'mm' => ['millimeter', 'names' => ['мм', 'мм', 'mm', 'mm']],
                 'cm' => ['centimeter', 'names' => ['см', 'см', 'cm', 'cm']],
@@ -49,7 +116,6 @@ return [
         ],
         'mass' => [
             'label' => 'Маса',
-            'hints' => 'ваг|мас[аиу](?!\p{L})|вес(?!\p{L}|н)|веса|навантаж|нагрузк|вантаж|грузоподъ|порці|порци|фасув|фасов|нетто|брутто|білк|жир|вуглевод|цук[ор]|клітковин|сіль(?!\p{L})|белк|белок|білок|углевод|сахар|соль(?!\p{L})|клетчатк|weight|mass(?!\p{L})|load|protein|fat(?!\p{L})|sugar|carb|gewicht|waga|ciężar|masa(?!\p{L})',
             'units' => [
                 'ug' => ['microgram', 'also' => ['ug', 'mcg', 'мкг']],
                 'mg' => ['milligram'],
@@ -59,12 +125,11 @@ return [
                 'oz' => ['ounce', 'also' => ['ozs', 'унц']],
                 'lb' => ['pound', 'also' => ['lbs', 'фунт', 'фунти', 'фунта']],
                 'st' => ['stone'],
-                'ct' => ['carat', 'also' => ['ct', 'карат', 'карати', 'каратів', 'каратов']],
+                'ct' => ['carat', 'symbols' => ['uk' => 'кар', 'ru' => 'кар', 'en' => 'ct'], 'also' => ['ct', 'карат', 'карати', 'каратів', 'каратов']],
             ],
         ],
         'volume' => [
             'label' => 'Обʼєм',
-            'hints' => 'об.?єм|об.?[её]м|місткіст|ємніст|літраж|литраж|вместим|вместит|[её]мкост|volume|capacity|volumen|inhalt|pojemnoś|objętoś',
             'units' => [
                 'ml' => ['milliliter', 'names' => ['мл', 'мл', 'ml', 'ml']],
                 'cl' => ['centiliter', 'also' => ['сл']],
@@ -86,7 +151,6 @@ return [
         ],
         'area' => [
             'label' => 'Площа',
-            'hints' => 'площ|поверхн|area|fläche|powierzchni',
             'units' => [
                 'mm2' => ['square-millimeter', 'also' => ['кв.мм', 'sq mm']],
                 'cm2' => ['square-centimeter', 'also' => ['кв.см', 'sq cm', 'qcm']],
@@ -131,7 +195,6 @@ return [
         ],
         'age' => [
             'label' => 'Вік і гарантія',
-            'hints' => 'вік(?!\p{L}|о)|віку|віком|возраст|гарант|строк служб|термін служб|термін придатн|срок служб|срок годн|age(?!\p{L})|warranty|guarantee|lifespan|shelf life|alter(?!\p{L})|garantie|wiek|gwaranc',
             'units' => [
                 // «г» of a Russian label is a gram or a year: the label decides, else a person.
                 'month' => ['month', 'names' => ['місяць/місяці/місяців', 'месяц/месяца/месяцев', 'month/months', 'Monat/Monate', 'міс,мес'], 'also' => ['міс+', 'мес+', 'м-ців', 'mo', 'mos', 'mth', 'mths', 'Mon', 'm+']],
@@ -140,7 +203,6 @@ return [
         ],
         'time' => [
             'label' => 'Час',
-            'hints' => 'час(?!\p{L}|т)|часу|тривал|автономн|зарядк|заряджанн|таймер|врем|длительн|продолжит|time|duration|runtime|timer|dauer|zeit|laufzeit|czas',
             'units' => [
                 'ms' => ['millisecond'],
                 's' => ['second', 'also' => ['сек', 'sec', 'secs', 's']],
@@ -168,7 +230,6 @@ return [
         ],
         'power' => [
             'label' => 'Потужність',
-            'hints' => 'потужн|мощност|power|wattage|leistung|moc(?!\p{L})',
             'units' => [
                 'mw' => ['milliwatt'],
                 'w' => ['watt', 'names' => ['Вт', 'Вт', 'W', 'W'], 'also' => ['w', 'ват', 'ватт', 'watts']],
@@ -189,7 +250,6 @@ return [
         ],
         'voltage' => [
             'label' => 'Напруга',
-            'hints' => 'напруг|напряж|вольтаж|voltage|spannung|napięci',
             'units' => [
                 'mv' => ['millivolt', 'also' => ['мВ', 'mV']],
                 'v' => ['volt', 'names' => ['В', 'В', 'V', 'V'], 'also' => ['volts', 'VAC', 'VDC', 'V AC', 'V DC']],
@@ -198,7 +258,6 @@ return [
         ],
         'current' => [
             'label' => 'Струм',
-            'hints' => 'струм|ток(?!\p{L})|тока(?!\p{L})|current|amperage|strom(?!\p{L})|prąd',
             'units' => [
                 'ua' => ['microampere', 'also' => ['uA', 'мкА', 'µA']],
                 'ma' => ['milliampere', 'also' => ['мА', 'mA']],
@@ -207,7 +266,6 @@ return [
         ],
         'charge' => [
             'label' => 'Ємність акумулятора',
-            'hints' => 'акумулят|аккумулят|батаре|ємніст|[её]мкост|battery|capacity|akku|batteri|akumulator',
             'units' => [
                 'mah' => ['milliampere-hour', 'names' => ['мА·год', 'мА·ч', 'mAh', 'mAh', 'мач,маг,мАгод'], 'symbols' => ['uk' => 'мА·год', 'ru' => 'мА·ч', 'en' => 'mAh'], 'also' => ['мАч', 'мАг', 'мАг']],
                 'ah' => ['ampere-hour', 'symbols' => ['uk' => 'А·год', 'ru' => 'А·ч', 'en' => 'Ah'], 'also' => ['Аг']],
@@ -215,7 +273,6 @@ return [
         ],
         'energy' => [
             'label' => 'Енергія',
-            'hints' => 'енерг|энерг|калорій|калорий|energ|calor|kalori|brennwert',
             'units' => [
                 'j' => ['joule'],
                 'kj' => ['kilojoule'],
@@ -230,7 +287,6 @@ return [
         ],
         'data' => [
             'label' => 'Памʼять',
-            'hints' => 'пам.?ят|память|накопич|накопит|memory|storage|speicher|pamię',
             'units' => [
                 'bit' => ['bit'],
                 'byte' => ['byte', 'also' => ['Б', 'байти', 'байтів', 'байта', 'байтов']],
@@ -265,7 +321,6 @@ return [
         ],
         'frequency' => [
             'label' => 'Частота',
-            'hints' => 'частот|frequen|frequenz|częstotl',
             'units' => [
                 'hz' => ['hertz'],
                 'khz' => ['kilohertz'],
@@ -275,7 +330,6 @@ return [
         ],
         'rotation' => [
             'label' => 'Оберти',
-            'hints' => 'оберт|оборот|обертанн|вращен|rotation|drehzahl|obrot',
             'units' => [
                 'rpm' => ['revolution-per-minute', 'also' => ['rpm', 'об/хв', 'об/мин', 'об.хв', 'U/min', 'r/min', 'obr/min']],
             ],
@@ -290,7 +344,6 @@ return [
         ],
         'speed' => [
             'label' => 'Швидкість',
-            'hints' => 'швидк|скорост|speed|geschwindigkeit|prędkoś',
             'units' => [
                 'm_s' => ['meter-per-second'],
                 'km_h' => ['kilometer-per-hour', 'also' => ['kmh', 'kph', 'km/hr']],
@@ -309,7 +362,6 @@ return [
         ],
         'pressure' => [
             'label' => 'Тиск',
-            'hints' => 'тиск|давлен|pressure|druck(?!\p{L})|ciśnien|водяний стовп|водяной столб',
             'units' => [
                 'pa' => ['pascal', 'also' => ['Pa', 'Па', 'паскаль', 'паскалі']],
                 'hpa' => ['hectopascal'],
@@ -325,7 +377,6 @@ return [
         ],
         'force' => [
             'label' => 'Сила',
-            'hints' => 'сил[аиу](?!\p{L})|зусилл|усили|force|kraft(?!\p{L})',
             'units' => [
                 'n' => ['newton', 'also' => ['ньютон', 'ньютони', 'ньютонов', 'ньютонів']],
                 'kn' => ['kilonewton', 'symbols' => ['uk' => 'кН', 'ru' => 'кН', 'en' => 'kN']],
@@ -335,7 +386,6 @@ return [
         ],
         'torque' => [
             'label' => 'Крутний момент',
-            'hints' => 'момент|torque|drehmoment',
             'units' => [
                 'nm' => ['newton-meter', 'also' => ['Нм', 'Nm']],
                 'lbf_ft' => ['pound-force-foot', 'also' => ['ft-lb', 'lb-ft', 'ft-lbs']],
@@ -343,7 +393,6 @@ return [
         ],
         'temperature' => [
             'label' => 'Температура',
-            'hints' => 'температур|temperatur|нагрів|нагрев|охолодж|охлажд',
             'units' => [
                 'c' => ['celsius', 'also' => ['°C', 'C°', '°С', 'С°', 'град. C', 'градусов C', 'градусів C', 'цельсий', 'цельсій', 'град. С', 'градусов С', 'градусів С', 'C', 'С']],
                 'f' => ['fahrenheit', 'also' => ['°F', 'F°', 'фаренгейт', 'F']],
@@ -351,14 +400,12 @@ return [
         ],
         'color_temperature' => [
             'label' => 'Колірна температура',
-            'hints' => 'колірна температур|колірної температур|температура кольор|цветовая температур|температура св|colou?r temperature|farbtemperatur|barwa',
             'units' => [
                 'k' => ['kelvin', 'also' => ['K', 'К', 'кельвін', 'кельвин']],
             ],
         ],
         'angle' => [
             'label' => 'Кут',
-            'hints' => 'кут(?!\p{L})|кута|нахил|угол|угла|наклон|поворот|angle|tilt|winkel|kąt',
             'units' => [
                 'deg' => ['degree', 'also' => ['°', 'град', 'гр.', 'градус', 'градуси', 'degrees']],
                 'rad' => ['radian'],
@@ -366,7 +413,6 @@ return [
         ],
         'light' => [
             'label' => 'Світловий потік',
-            'hints' => 'світлов|светов|luminous flux|lichtstrom',
             'units' => ['lm' => ['lumen', 'also' => ['lumens', 'люменов', 'люмен', 'люмени']]],
         ],
         'illuminance' => [
@@ -383,7 +429,6 @@ return [
         ],
         'resistance' => [
             'label' => 'Опір',
-            'hints' => 'опір|імпеданс|сопротивл|импеданс|resist|impedan|widerstand',
             'units' => [
                 'ohm' => ['ohm', 'also' => ['Ω', 'Ω', 'Ом', 'ohm', 'ohms']],
                 'kohm' => ['kiloohm', 'symbols' => ['uk' => 'кОм', 'ru' => 'кОм', 'en' => 'kΩ']],
@@ -391,12 +436,10 @@ return [
         ],
         'sound' => [
             'label' => 'Гучність',
-            'hints' => 'шум|гучн|громк|noise|loudness|lautstärke|hałas',
             'units' => ['db' => [null, 'factor' => 1.0, 'symbols' => ['uk' => 'дБ', 'ru' => 'дБ', 'en' => 'dB'], 'also' => ['dBA', 'dB(A)', 'дБА', 'дБ(А)', 'децибел', 'децибелів', 'децибелов', 'decibel', 'decibels']]],
         ],
         'optics' => [
             'label' => 'Оптична сила',
-            'hints' => 'оптичн|оптическ|діоптр|диоптр|diopt',
             'units' => ['dpt' => [null, 'factor' => 1.0, 'symbols' => ['uk' => 'дптр', 'ru' => 'дптр', 'en' => 'dpt'], 'also' => ['діоптрій', 'диоптрий', 'dioptre', 'diopter', 'D']]],
         ],
         'picture' => [

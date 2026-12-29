@@ -23,8 +23,10 @@ use Database\Seeders\WorkspaceSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
+use ReflectionMethod;
 use Tests\Concerns\InteractsWithWorkspaceRbac;
 use Tests\TestCase;
 
@@ -78,7 +80,7 @@ class FieldMeasurePanelTest extends TestCase
         $width = $this->field('c_a_width', 'Ширина шасі');
         $noise = $this->field('c_b_noise', 'Рівень шуму');
 
-        Livewire::test(FieldMeasurePanel::class)
+        Livewire::test(FieldMeasurePanel::class, ['queue' => [$width->id, $noise->id]])
             ->assertSet('fieldId', $width->id)
             ->assertSee('Можливо, це')
             ->call('choose', 'cm')
@@ -100,7 +102,7 @@ class FieldMeasurePanelTest extends TestCase
     {
         $weight = $this->field('c_weight', 'Вага, кг');
 
-        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id])
+        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id, 'queue' => [$weight->id]])
             ->assertSet('first', '7')->assertSet('second', '7000')->assertSet('secondUnit', 'g')
             ->assertSee('Однакові значення')
             ->set('second', '7 070')
@@ -114,7 +116,7 @@ class FieldMeasurePanelTest extends TestCase
             ->assertHasNoErrors();
         $this->assertSame([0.0, true], [$weight->refresh()->tolerance_percent, $weight->is_safety]);
 
-        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id])
+        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id, 'queue' => [$weight->id]])
             ->fillForm(['is_safety' => false, 'tolerance_percent' => 101])
             ->call('save')
             ->assertHasFormErrors(['tolerance_percent']);
@@ -130,7 +132,7 @@ class FieldMeasurePanelTest extends TestCase
             'field_binding_id' => $weight->fieldBindings()->sole()->id, 'value_num' => 12.1,
         ]);
 
-        $panel = Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id])
+        $panel = Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id, 'queue' => [$weight->id]])
             ->assertFormFieldHidden('unit_confirmed')
             ->fillForm(['unit' => 'g'])
             ->assertFormFieldVisible('unit_confirmed')
@@ -141,6 +143,51 @@ class FieldMeasurePanelTest extends TestCase
         $panel->fillForm(['unit_confirmed' => true])->call('save')->assertHasNoErrors();
         $this->assertSame('g', $weight->refresh()->measureUnit());
         $this->assertEquals(12.1, ProductFieldValue::query()->sole()->value_num);
+    }
+
+    #[Test]
+    public function the_first_unit_of_filled_numbers_needs_it_too(): void
+    {
+        $width = $this->field('c_width', 'Ширина шасі');
+        $product = Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => 'B2BTEST-1', 'name' => 'Товар']);
+        ProductFieldValue::query()->create([
+            'workspace_id' => $this->workspace->id, 'product_id' => $product->id,
+            'field_binding_id' => $width->fieldBindings()->sole()->id, 'value_num' => 60,
+        ]);
+
+        $panel = Livewire::test(FieldMeasurePanel::class, ['queue' => [$width->id]])
+            ->assertFormFieldHidden('unit_confirmed')
+            ->call('choose', 'cm')
+            ->assertSee('12 стане 12 см')
+            ->call('save')
+            ->assertHasErrors(['data.unit_confirmed']);
+        $this->assertNull($width->refresh()->measureUnit());
+
+        $panel->fillForm(['unit_confirmed' => true])->call('save')->assertHasNoErrors();
+        $this->assertSame('cm', $width->refresh()->measureUnit());
+    }
+
+    #[Test]
+    public function the_arrows_follow_the_list_as_it_is_shown(): void
+    {
+        $fields = [];
+        foreach (['c_aa' => 'Вага, кг', 'c_bb' => 'Довжина, м', 'c_cc' => 'Маса, г'] as $code => $label) {
+            $fields[$code] = $this->field($code, $label, isSafety: $code !== 'c_bb')->id;
+        }
+        $queue = function (Testable $list): array {
+            return (new ReflectionMethod(ListFieldDefinitions::class, 'measuredFields'))->invoke($list->instance());
+        };
+        $list = Livewire::test(ListFieldDefinitions::class)->set('activeTab', 'safety');
+        $this->assertSame([$fields['c_aa'], $fields['c_cc']], $queue($list));
+        $this->assertSame([$fields['c_cc']], $queue($list->searchTable('Маса')));
+        $this->assertSame([$fields['c_bb']], $queue($list->set('activeTab', 'numbers')->searchTable('Довжина')));
+
+        Livewire::test(FieldMeasurePanel::class, ['queue' => [$fields['c_aa'], $fields['c_cc']]])
+            ->assertSet('fieldId', $fields['c_aa'])->assertSee('1 з 2')
+            ->call('step', 1)->assertSet('fieldId', $fields['c_cc'])->assertSee('2 з 2')
+            ->call('step', 1)->assertSet('fieldId', $fields['c_aa'])
+            ->call('step', -1)->assertSet('fieldId', $fields['c_cc'])
+            ->call('close')->assertSet('fieldId', null);
     }
 
     #[Test]

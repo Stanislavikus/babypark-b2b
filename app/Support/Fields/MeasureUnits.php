@@ -100,8 +100,9 @@ final class MeasureUnits
      */
     public static function suggestions(array $labels): array
     {
-        $families = self::hinted(implode("\n", array_filter($labels)));
-        $units = array_keys(array_filter(self::table(), static fn (array $row): bool => in_array($row['family'], $families, true)));
+        $label = implode("\n", array_filter($labels));
+        $usual = (self::measured($label) ?? self::things($label))[0] ?? null;
+        $units = array_keys(array_filter(self::table(), static fn (array $row): bool => $row['family'] === $usual));
 
         return array_slice(array_filter($units, self::isCommon(...)) ?: $units, 0, 6);
     }
@@ -128,7 +129,9 @@ final class MeasureUnits
      */
     public static function isCountless(array $labels): bool
     {
-        return preg_match('/(?<!\p{L})(?:'.self::data()['countless'].')/iu', implode("\n", array_filter($labels))) === 1;
+        $measured = self::measured(implode("\n", array_filter($labels)));
+
+        return $measured !== null && ($measured === [] || $measured[0] === 'count');
     }
 
     /** @return list<string> other units of the same measure */
@@ -158,102 +161,149 @@ final class MeasureUnits
     }
 
     /**
-     * The unit the labels of a field name: «Вага, кг», «Weight (kg)», «Вага кг». Null when they name none, a word has two
-     * meanings the label does not settle, or languages disagree. The code of the field is asked last.
+     * The unit the labels of a field name: «Вага, кг», «Weight (kg)», «Вага кг». Null when they name none, when a word has two
+     * meanings the label does not settle, when the unit contradicts what the label measures («Вага, см»), or when languages
+     * disagree. The code of the field is asked last.
      *
      * @param  array<string, string|null>  $labels  by language
      */
     public static function fromLabels(array $labels, string $code = ''): ?string
     {
+        $labels = array_filter($labels, filled(...));
+        $all = implode("\n", $labels);
         $found = [];
         foreach ($labels as $locale => $label) {
-            $unit = self::fromLabel((string) $label, (string) $locale);
+            $unit = self::fromLabel($label, (string) $locale, $all);
+            if ($unit === false) {
+                return null;
+            }
             if ($unit !== null) {
                 $found[$unit] = true;
             }
         }
         if ($found === []) {
-            return self::data()['code_suffixes'][substr((string) strrchr($code, '_'), 1)] ?? null;
+            $unit = self::data()['code_suffixes'][substr((string) strrchr($code, '_'), 1)] ?? null;
+
+            return $unit !== null && self::agrees($unit, self::measured($all)) ? $unit : null;
         }
 
         return count($found) === 1 ? (string) array_key_first($found) : null;
     }
 
-    private static function fromLabel(string $label, string $locale): ?string
+    /** False when the label names a unit that contradicts it, or two units. */
+    private static function fromLabel(string $label, string $locale, string $all): string|false|null
     {
         $label = trim((string) preg_replace(['/[\x{00A0}\x{202F}]/u', '/(dB|дБ)\s?\([AА]\)/iu'], [' ', '$1A'], $label));
-        $hinted = self::hinted($label);
-        // From the end: «Вага, кг (макс.)».
-        $parts = preg_split('/,\s+|\s*\(|\)(?=\s|$)|,(?=\D)/u', $label) ?: [];
-        foreach (array_reverse(array_slice($parts, 1)) as $part) {
-            $unit = trim($part) === '' ? null : self::meaning($part, $locale, $hinted);
-            if ($unit !== null) {
-                return $unit;
+        $parts = preg_split('/,\s+|\s*[(\[]|[)\]](?=\W|$)|,(?=\D)|[:;]\s*|\s[-–—]\s/u', $label) ?: [];
+        $found = [];
+        $isContradicted = false;
+        foreach (array_slice($parts, 1, null, true) as $place => $part) {
+            if (trim($part) === '') {
+                continue;
+            }
+            // The unit itself says nothing about the label: «Вес, час».
+            $rest = implode("\n", array_diff_key($parts, [$place => true]));
+            $unit = self::meaning($part, $locale, self::measured($rest) ?? self::measured($all), self::things($rest));
+            if (is_string($unit)) {
+                $found[$unit] = true;
+            } elseif ($unit === false) {
+                // A letter beside a unit is a size or a side: «Висота, см (L)».
+                $isContradicted = $isContradicted || mb_strlen(self::spelling($part)) > 1 || count(array_filter(array_map(trim(...), $parts))) === 2;
             }
         }
+        if ($isContradicted || count($found) > 1) {
+            return false;
+        }
+        if ($found !== []) {
+            return (string) array_key_first($found);
+        }
         // Without a comma only when the label itself says what is measured.
-        if (preg_match('/\s(\S+)$/u', $label, $last) === 1) {
-            $unit = self::meaning($last[1], $locale, $hinted);
+        if (count($parts) === 1 && preg_match('/^(.+)\s(\S+)$/u', $label, $last) === 1) {
+            $measured = self::measured($last[1]);
+            $things = self::things($last[1]);
+            $unit = self::meaning($last[2], $locale, $measured, $things);
 
-            return $unit !== null && in_array(self::table()[$unit]['family'], $hinted, true) ? $unit : null;
+            return is_string($unit) && ($measured !== null || self::agrees($unit, $things)) ? $unit : null;
         }
 
         return null;
     }
 
-    /** @param list<string> $hinted families the label speaks about */
-    private static function meaning(string $word, string $locale, array $hinted): ?string
+    /**
+     * @param  list<string>|null  $measured  families and units in which the label can be measured; null when it does not say
+     * @param  list<string>  $things  families the label only makes likely
+     * @return string|false|null false when the word is a unit, but not one of this label
+     */
+    private static function meaning(string $word, string $locale, ?array $measured, array $things): string|false|null
     {
         $word = self::spelling($word);
-        $fits = static fn (string $unit): bool => in_array(self::table()[$unit]['family'], $hinted, true);
-        $own = self::units($word, $locale, $fits) ?: self::units($word, 'en', $fits);
+        $isLikely = static fn (string $unit): bool => self::agrees($unit, $measured ?? $things);
+        $own = self::units($word, $locale, $isLikely);
         $any = [];
-        if ($own === [] || mb_strlen($word) <= 3) {
-            foreach (self::LANGUAGES as $language) {
-                $any = [...$any, ...self::units($word, $language, $fits)];
+        foreach (array_unique(['en', ...self::LANGUAGES]) as $language) {
+            $any[$language] = self::units($word, $language, $isLikely);
+        }
+        $likely = array_values(array_filter($own, $isLikely));
+        if (count($likely) === 1) {
+            return $likely[0];
+        }
+        $others = array_values(array_unique(array_merge(...array_values($any))));
+        if ($own === [] && $likely === []) {
+            $likely = array_values(array_filter($any['en'], $isLikely)) ?: array_values(array_filter($others, $isLikely));
+            if (count($likely) === 1) {
+                return $likely[0];
             }
         }
-        $own = $own ?: array_values(array_unique($any));
-        $told = array_values(array_filter($own, $fits));
-        if (count($told) === 1) {
-            return $told[0];
+        $own = $own ?: $any['en'] ?: $others;
+        $isWeak = in_array($word, self::data()['only_with_hint'], true);
+        if ($measured !== null) {
+            return $own === [] || $isWeak ? null : false;
         }
-        // «Гарантія, год»: hours in Ukrainian, but the label speaks about years. A person decides.
-        if (count($own) !== 1 || array_filter($any, $fits) !== [] || in_array($word, self::data()['only_with_hint'], true)) {
+        // «г» with a label that may mean years as well: a person decides.
+        if (count($own) !== 1 || $isWeak || array_filter($others, $isLikely) !== []) {
             return null;
         }
 
         return $own[0];
     }
 
+    /** @param list<string>|null $measured */
+    private static function agrees(string $unit, ?array $measured): bool
+    {
+        return $measured === null || in_array(self::table()[$unit]['family'], $measured, true) || in_array($unit, $measured, true);
+    }
+
     /**
      * As written first. In another case only where case carries no meaning: «KG» is «kg», but «mHz», «Mb» and «MA» are not
      * «MHz», «MB» and «mA». All small letters are taken as written without attention to case.
      *
-     * @param  callable(string): bool  $fits
+     * @param  callable(string): bool  $isLikely
      * @return list<string>
      */
-    private static function units(string $word, string $locale, callable $fits): array
+    private static function units(string $word, string $locale, callable $isLikely): array
     {
         $index = self::spellings($locale);
-        if (isset($index[$word])) {
-            return $index[$word];
-        }
+        $exact = $index[$word] ?? [];
         $small = mb_strtolower($word);
+        // Only small letters may be meant as another case: «Момент, нм» is N·m, but «Ширина, Нм» is no nanometre.
+        if (array_filter($exact, $isLikely) !== [] || ($exact !== [] && $word !== $small)) {
+            return $exact;
+        }
         $units = [];
         foreach (self::$folded[$locale][$small] ?? [] as $spelling) {
             $isSafe = $word === $small || mb_strlen($word) > 4 || (
                 self::sameLetter($word, $spelling, '/^[mм]/iu') && self::sameLetter($word, $spelling, '/[bб]$/iu')
             );
             foreach ($isSafe ? $index[$spelling] : [] as $unit) {
-                // One letter in another case is too little: «Напруга, в», but not «Розмір (M)».
-                if (mb_strlen($word) > 1 || $fits($unit)) {
+                // A small letter for a capital one needs the label: «Напруга, в». A capital for a small one is a size: «Розмір (M)».
+                if (mb_strlen($word) > 1 || ($word === $small && $isLikely($unit))) {
                     $units[] = $unit;
                 }
             }
         }
+        $units = array_values(array_unique($units));
 
-        return array_values(array_unique($units));
+        return $exact === [] || array_filter($units, $isLikely) !== [] ? $units : $exact;
     }
 
     private static function sameLetter(string $word, string $other, string $pattern): bool
@@ -264,18 +314,31 @@ final class MeasureUnits
         return $one === $two;
     }
 
-    /** @return list<string> */
-    private static function hinted(string $label): array
+    /** @return list<string>|null families and units in which the words of a label are measured; null when they name no quantity */
+    private static function measured(string $label): ?array
     {
-        $families = [];
-        foreach (self::data()['families'] as $family => $row) {
-            if (isset($row['hints']) && preg_match('/(?<!\p{L})(?:'.$row['hints'].')/iu', $label) === 1) {
-                $families[] = $family;
+        $families = null;
+        foreach (self::data()['quantities'] as [$words, $measures]) {
+            $label = (string) preg_replace('/(?<!\p{L})(?:'.$words.')/iu', '|', $label, -1, $count);
+            if ($count > 0) {
+                $families = [...$families ?? [], ...$measures];
             }
         }
 
-        // «Колірна температура» is no temperature of water.
-        return in_array('color_temperature', $families, true) ? array_values(array_diff($families, ['temperature'])) : $families;
+        return $families === null ? null : array_values(array_unique($families));
+    }
+
+    /** @return list<string> */
+    private static function things(string $label): array
+    {
+        $families = [];
+        foreach (self::data()['things'] as [$words, $measures]) {
+            if (preg_match('/(?<!\p{L})(?:'.$words.')/iu', $label) === 1) {
+                $families = [...$families, ...$measures];
+            }
+        }
+
+        return $families;
     }
 
     /** @return array<string, list<string>> */
@@ -287,7 +350,7 @@ final class MeasureUnits
         $result = [];
         $place = array_search($locale, self::NAMED, true);
         foreach (self::table() as $unit => $row) {
-            $words = [...($row['also'] ?? []), ...($row['languages'][$locale] ?? []), self::symbol($unit, $locale)];
+            $words = [...($row['also'] ?? []), ...($row['languages'][$locale] ?? []), ...(isset($row['symbols']) ? [self::symbol($unit, $locale)] : [])];
             foreach ($row[0] === null ? [] : [1, 2, 5, 1.5] as $number) {
                 foreach (['short', 'full-name'] as $width) {
                     $word = self::printed($row[0], $number, $locale, $width);

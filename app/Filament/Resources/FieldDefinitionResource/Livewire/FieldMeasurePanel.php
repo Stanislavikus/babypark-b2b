@@ -21,6 +21,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Reactive;
 use Livewire\Component;
 
 /** The unit and the tolerance of one numeric field, beside the list of fields. */
@@ -35,6 +36,14 @@ final class FieldMeasurePanel extends Component implements HasSchemas
     #[Locked]
     public bool $isOpened = false;
 
+    /** @var list<string> the fields of the list as it is shown: its tab, filters, search and order */
+    #[Reactive]
+    public array $queue = [];
+
+    /** Closed by a person, so another list does not open it again. */
+    #[Locked]
+    public bool $isClosed = false;
+
     private ?FieldDefinition $field = null;
 
     /** @var array<string, mixed>|null */
@@ -47,22 +56,25 @@ final class FieldMeasurePanel extends Component implements HasSchemas
 
     public string $secondUnit = '';
 
-    public function mount(?string $fieldId = null): void
+    /** @param list<string> $queue */
+    public function mount(?string $fieldId = null, array $queue = []): void
     {
+        $this->queue = $queue;
         $this->isOpened = $fieldId !== null;
-        $this->show($fieldId ?? $this->queue()[0] ?? null);
+        $this->show($fieldId ?? $this->waiting() ?? $this->queue[0] ?? null);
     }
 
     #[On('field-measure-open')]
     public function open(string $fieldId): void
     {
         $this->isOpened = true;
+        $this->isClosed = false;
         $this->show($fieldId);
     }
 
     public function step(int $by): void
     {
-        $queue = $this->queue();
+        $queue = $this->queue;
         if ($queue !== []) {
             $at = array_search($this->fieldId, $queue, true);
             $this->show($queue[(($at === false ? 0 : $at) + ($by < 0 ? -1 : 1) + count($queue)) % count($queue)]);
@@ -72,6 +84,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
     public function close(): void
     {
         $this->isOpened = false;
+        $this->isClosed = true;
         $this->show(null);
     }
 
@@ -126,25 +139,26 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         Notification::make()->title(__('field_measure.saved', ['field' => $field->localizedLabel()]))->success()->send();
         $this->dispatch('field-measure-saved');
         // The next one that waits for a person; otherwise the same field stays open.
-        $next = $this->queue()[0] ?? null;
-        $isWaiting = $next !== null && FieldDefinition::query()->find($next)?->measureOrigin() === MeasureOrigin::Missing;
-        $this->show($isWaiting ? $next : $field->id);
+        $this->show($this->waiting($field->id) ?? $field->id);
     }
 
     public function render(): View
     {
+        // The list has changed and no longer has the open field.
+        if (! $this->isClosed && ! in_array($this->fieldId, $this->queue, true)) {
+            $this->show($this->waiting() ?? $this->queue[0] ?? null);
+        }
         $field = $this->field();
         if ($field === null) {
             return view('filament.field-measure-panel', ['field' => null]);
         }
         $locale = app()->getLocale();
         $unit = $this->chosenUnit();
-        $queue = $this->queue();
 
         return view('filament.field-measure-panel', [
             'field' => $field,
-            'position' => (int) array_search($field->id, $queue, true) + 1,
-            'total' => count($queue),
+            'position' => (int) array_search($field->id, $this->queue, true) + 1,
+            'total' => count($this->queue),
             'canEdit' => $this->canEdit(),
             'origin' => match ($this->data['unit'] ?? null) {
                 null, '' => $field->unit === null ? $field->measureOrigin() : (clone $field)->fill(['unit' => null])->measureOrigin(),
@@ -240,15 +254,12 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         $field = $this->field();
         $old = $field?->measureUnit();
         $new = $unit === MeasureUnits::NONE ? null : ($unit ?: $field?->automaticUnit());
-        if ($old === null || $old === $new || ($count = app(FieldDefinitionMutationService::class)->filledCount($field)) === 0) {
+        if ($field === null || $old === $new || ($count = app(FieldDefinitionMutationService::class)->filledCount($field)) === 0) {
             return null;
         }
+        $name = static fn (?string $unit): string => $unit === null ? '('.mb_strtolower(__('field_measure.without')).')' : MeasureUnits::symbol($unit, app()->getLocale());
 
-        return __('field_measure.filled', [
-            'count' => $count, 'number' => 12,
-            'from' => MeasureUnits::symbol($old, app()->getLocale()),
-            'to' => $new === null ? '('.mb_strtolower(__('field_measure.without')).')' : MeasureUnits::symbol($new, app()->getLocale()),
-        ]);
+        return __($old === null ? 'field_measure.filled_first' : 'field_measure.filled', ['count' => $count, 'number' => 12, 'from' => $name($old), 'to' => $name($new)]);
     }
 
     /**
@@ -260,12 +271,14 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         return array_combine($units, array_map(static fn (string $unit): string => MeasureUnits::symbol($unit, $locale), $units));
     }
 
-    /** @return list<string> numeric fields, those that wait for a person first */
-    private function queue(): array
+    /** The next field of the list whose unit only a person can tell. */
+    private function waiting(?string $after = null): ?string
     {
-        return FieldDefinitionResource::numericFields()
-            ->sortBy(fn (FieldDefinition $field): array => [$field->measureOrigin() === MeasureOrigin::Missing ? 0 : 1, $field->code])
-            ->pluck('id')->values()->all();
+        $at = $after === null ? false : array_search($after, $this->queue, true);
+        $ids = $at === false ? $this->queue : [...array_slice($this->queue, $at + 1), ...array_slice($this->queue, 0, $at)];
+        $fields = FieldDefinitionResource::numericFields()->keyBy('id');
+
+        return array_find($ids, static fn (string $id): bool => $fields->get($id)?->measureOrigin() === MeasureOrigin::Missing);
     }
 
     private function canEdit(): bool
