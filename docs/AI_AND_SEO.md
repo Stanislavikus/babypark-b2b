@@ -250,6 +250,9 @@ same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inne
   question always waits for a person and is never answered by experience.
 - **The second look** goes through every pair of a question and what is to answer it, also the name of a missing characteristic. The
   characteristic stays only when its value alone settles the question. What this look has not confirmed is no answer.
+- **An empty characteristic** is judged by its name by both looks, so that the staff sees which field to fill. Until ADR-016 is built, a unit is
+  read by code from the name of the characteristic («Weight, kg»), not from the opinion of a model; a sentence that leaves it out gives
+  way to the name with the value.
 - **Experience** follows the rules of the reviews: enough reviews and shops, no doubt, enough mentions. Praise and complaints about the
   same thing stand together; when a repeated complaint is hidden, there is no answer. It is put together without AI and changes with the
   rules and decisions about the reviews.
@@ -259,6 +262,10 @@ same thing: a Wi-Fi standard for a stable connection, «air-filled» for an inne
   summary keeps the majority, and the few stay in the list with both numbers.
 - **Both ways in one review.** «Clear by day, hardly visible at night» makes two statements with their conditions. When a statement
   names no condition, such a review is counted as «partly» and for neither side.
+- **Trial of 2026-12-29** on five collected models: 12.1 kg and «from 6 months» came from the card, the second one waits for a person; one-hand folding,
+  an inner tube and folded sizes without a confirmed value gave no answer; a changed or removed characteristic changed the answer
+  without a request. Weak spots: the analysis of a model with 50 long reviews takes about 13 minutes of the 15 a job has, because one long
+  answer makes all later portions small; when the budget ends between the two looks, the first one is paid for nothing.
 - **The threshold** (three times) is a constant for now. It moves to the rules of a shop and its categories with the next stage
   (ADR-113), by the mechanism of settings that exists (AI-002).
 
@@ -356,6 +363,10 @@ To be researched for this stage, asked for by the owner on 2026-12-29, the solut
   mixes the weight or size of the product with those of the package.
 - **How far a characteristic can be trusted:** now a mistake of a supplier shows in the answer as well. The check belongs to the
   characteristics themselves (CAT-005, ADR-108), so that the card, the channel and the answer use one result.
+- **Whether the characteristics fit the product at all**, before they are given to an analysis: a projector with a weight limit of a child
+  must not be answered from it. The employee is warned about a conflict between the characteristics, the category and the kind of the
+  product, and the unfit characteristics are left out of the answers. The check is common to every trade and works from the fields of
+  the product type (CAT-004) and the filling of characteristics (ADR-108), not from a list of words.
 - **The number of statements** read from the reviews of a model, now at most eight, as a setting of the shop.
 
 ## Filling of characteristics and filters [Approved, 2026-12-26]

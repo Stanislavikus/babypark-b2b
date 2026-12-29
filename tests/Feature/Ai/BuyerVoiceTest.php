@@ -387,6 +387,32 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    public function a_unit_in_the_name_of_a_characteristic_is_enough_for_an_answer(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        foreach (['c_weight' => 'Вага, кг', 'c_length' => 'Довжина, см'] as $code => $label) {
+            app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
+                AttributeScope::WorkspaceCustom, $code, ['uk' => $label, 'en' => 'en '.$label], AttributeDataType::Decimal, FieldAssignmentLevel::Product, 'characteristics', null, true,
+            ));
+            $this->fill($product, $code, '7');
+        }
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Легкий', 'Скільки важить?')]], ['items' => [
+            // The model says that there is no unit, although the name of the characteristic has it.
+            ['is_measure' => true, 'sentence' => ['uk' => 'Дриль важить {c_weight} кг.', 'en' => 'The drill weighs {c_weight} kg.']] + self::item('Скільки важить?', ['c_weight']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Довжина дриля {c_length}.', 'en' => 'The drill is {c_length} long.']] + self::item('Яка довжина?', ['c_length']),
+        ]]);
+        $this->work([$product]);
+
+        $this->assertSame(
+            ['Дриль важить 7 кг.', 'Довжина, см: 7.'],
+            array_column(array_column($this->questions($product)->having(BuyerVoiceStatus::Shown), 'answer'), 'uk'),
+            'A sentence without the unit gives way to the name of the characteristic, which has it.',
+        );
+    }
+
+    #[Test]
     public function a_characteristic_about_the_same_thing_is_not_an_answer(): void
     {
         $product = $this->drill('T-1');

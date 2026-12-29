@@ -26,7 +26,7 @@ final class ProductFacts
 
     /**
      * @param  list<int>  $productIds
-     * @return array<int, array<string, array{label: string, labels: array<string, string>, value: string, texts: array<string, string>, is_yes: bool|null, is_yes_no: bool, lacks_unit: bool, is_choice: bool, placement: string|null}>> by product and code
+     * @return array<int, array<string, array{label: string, labels: array<string, string>, value: string, texts: array<string, string>, is_yes: bool|null, is_yes_no: bool, lacks_unit: bool, names_unit: bool, is_choice: bool, placement: string|null}>> by product and code
      */
     public function of(Workspace $workspace, array $productIds): array
     {
@@ -62,6 +62,7 @@ final class ProductFacts
                 'is_yes_no' => $isYesNo,
                 // Things are counted in whole numbers, so a fraction is always a measure.
                 'lacks_unit' => $field !== null && is_numeric($field->text) && str_contains($field->text, '.') && ! self::namesUnit($label),
+                'names_unit' => self::namesUnit($label),
                 'is_choice' => false,
                 'placement' => $placements[$code] ?? null,
             ];
@@ -76,6 +77,7 @@ final class ProductFacts
                     'is_yes' => null,
                     'is_yes_no' => false,
                     'lacks_unit' => false,
+                    'names_unit' => false,
                     'is_choice' => true,
                     'placement' => null,
                 ];
