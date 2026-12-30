@@ -600,8 +600,19 @@ service ran out of paid searches after 33 of the planned 100 products.
 - The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
   their rank or date, Oracle by a confidence level per source and attribute; the barcode lookup of Odoo takes one paid catalogue.
 
-**Not built**: a stored result per model, a screen, writing, fields that do not apply, facts about a brand (its country belongs to
-the card of the brand), scans without text.
+**Kept and shown (2026-12-30)**: every found value is stored per product and field with its sources and level (`ProductCharacteristic`),
+and the page «Характеристики товарів» shows it. A button puts proven values into empty fields; a filled field is never replaced, and
+every change can be taken back. A doubtful value is a question; the answer of a person is stronger than any search. "Does not concern
+these goods" is said for one product or for its type of goods, is kept in the names dictionary and holds for later products.
+
+**What is asked.** Only facts about the goods: `NoCharacteristics` leaves out what the store fills itself, prices, labels of pictures and
+page layouts, by the classification of store attributes that exists (CH-010), and fields the platform already feeds, such as the brand.
+
+**When a product is ready.** It has a set of characteristics of its own, all required ones and at least 90% of the others are filled, and
+every value has a known source. A product that has only the common fields of the platform is shown as one without a set, never as ready.
+
+**Not built**: a stored result per model (it is per product), facts about a brand (its country belongs to the card of the brand), scans
+without text, sets of characteristics for goods whose shop has none.
 
 ### One rule for every field [Approved, 2026-12-26]
 
@@ -616,7 +627,7 @@ change the value; two shops against it make a dispute that more sources decide. 
 are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
 confirms nothing beforehand, and a value a person corrected is never changed. For numbers ADR-124 is stricter.
 
-Not built: writing into products, switched off for every field until a separate decision.
+Writing by itself is switched off for every field until a separate decision; a person puts proven values with a button.
 
 ### Different numbers are not taken [Approved, 2026-12-29]
 
