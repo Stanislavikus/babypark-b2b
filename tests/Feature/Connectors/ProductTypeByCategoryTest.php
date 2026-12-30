@@ -285,10 +285,18 @@ final class ProductTypeByCategoryTest extends TestCase
         $withChoice = $this->product($category);
         ProductVariantAxis::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $withChoice->id,
             'field_binding_id' => $this->binding('color')->id, 'position' => 1]);
-        $this->map($category, $one);
+        $mapping = $this->map($category, $one);
 
         $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
         $this->assertSame([$this->basic(), null], $this->typeOf($withChoice));
+
+        // Once the type has the colour as well, the choice of a buyer is no obstacle.
+        ProductTypeFieldPlacement::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_type_id' => $one->product_type_id,
+            'product_type_group_placement_id' => ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $one->product_type_id)->value('product_type_group_placement_id'),
+            'field_binding_id' => ProductVariantAxis::withoutWorkspaceScope()->sole()->field_binding_id, 'sort_order' => 1, 'required_for_completeness' => false]);
+        $mapping->delete();
+        $this->map($category, $one);
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($withChoice));
     }
 
     #[Test]
@@ -496,7 +504,8 @@ final class ProductTypeByCategoryTest extends TestCase
 
         $this->assertSame($withDestination ? [$two->product_type_id, 'category'] : [$this->basic(), null], $this->typeOf($product));
         $this->assertSame([$one->product_type_id, 'manual'], $this->typeOf($chosen));
-        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($withChoice));
+        // The next type has no colour to choose from, the common one has.
+        $this->assertSame($withDestination ? [$one->product_type_id, 'category'] : [$this->basic(), null], $this->typeOf($withChoice));
         $this->assertSame(1, ProductFieldValue::withoutWorkspaceScope()->where('product_id', $product->id)->count());
         $this->assertArrayNotHasKey('mg_c_first', app(ProductFacts::class)->of($this->workspace, [$product->id])[$product->id]);
     }

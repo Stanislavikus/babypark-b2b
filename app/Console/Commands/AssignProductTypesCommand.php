@@ -27,7 +27,8 @@ final class AssignProductTypesCommand extends Command
 
         if (filled($this->option('follow'))) {
             $ids = array_values(array_unique(array_map(intval(...), explode(',', (string) $this->option('follow')))));
-            $this->line($this->option('apply') ? 'following '.$types->letFollow($workspaceId, $ids) : 'would follow '.count($ids));
+            $done = $this->option('apply') ? $types->letFollow($workspaceId, $ids) : null;
+            $this->line($done === null ? 'would follow '.count($ids) : "following {$done['following']}, kept because of declared choices {$done['declared_choices']}");
 
             return self::SUCCESS;
         }

@@ -8,6 +8,7 @@ use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\ProductActiveOptionalGroup;
 use App\Models\ProductType;
+use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
 use App\Models\ProductVariantAxis;
 use Illuminate\Support\Facades\DB;
@@ -88,7 +89,7 @@ final class ProductTypeByCategory
         $target = $this->resolve($workspaceId, $product->category_id === null ? null : (int) $product->category_id);
         $type = $target ?? (string) $default;
         if ($type !== (string) $stored->product_type_id) {
-            if ($this->withAxes([(int) $product->id]) !== []) {
+            if ($this->wouldLoseChoices([(int) $product->id], $type) !== []) {
                 return;
             }
             $this->forgetGroups([(int) $product->id], $type);
@@ -127,7 +128,7 @@ final class ProductTypeByCategory
             [$counter, $source] = count($candidates) === 1 ? ['assigned', self::BY_CATEGORY] : ['taken_back', null];
             $ids = $waiting()->where('category_id', $categoryId)->where('product_type_id', '!=', $type)->pluck('id')->map(intval(...));
             foreach ($ids->chunk(self::CHUNK) as $chunk) {
-                $blocked = $this->withAxes($chunk->values()->all());
+                $blocked = $this->wouldLoseChoices($chunk->values()->all(), $type);
                 $free = array_values(array_diff($chunk->all(), $blocked));
                 $result['declared_choices'] += count($blocked);
                 $result[$counter] += ! $write ? count($free) : DB::transaction(function () use ($waiting, $free, $categoryId, $type, $source): int {
@@ -176,16 +177,17 @@ final class ProductTypeByCategory
      * A person has looked at the list and wants these products to follow their category from now on.
      *
      * @param  list<int>  $productIds
+     * @return array{following: int, declared_choices: int} the second kept their type for now
      */
-    public function letFollow(string $workspaceId, array $productIds): int
+    public function letFollow(string $workspaceId, array $productIds): array
     {
-        return DB::transaction(function () use ($workspaceId, $productIds): int {
+        return DB::transaction(function () use ($workspaceId, $productIds): array {
             $products = Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
-                ->whereKey(array_values(array_diff($productIds, $this->withAxes($productIds))))->orderBy('id')->lockForUpdate()->get(['id', 'category_id']);
+                ->whereKey($productIds)->orderBy('id')->lockForUpdate()->get(['id', 'category_id']);
             Product::withoutWorkspaceScope()->whereKey($products->modelKeys())->update(['product_type_source' => self::BY_CATEGORY]);
-            $this->assign($workspaceId, $products->pluck('category_id')->unique()->map(static fn ($id): ?int => $id === null ? null : (int) $id)->values()->all());
+            $result = $this->assign($workspaceId, $products->pluck('category_id')->unique()->map(static fn ($id): ?int => $id === null ? null : (int) $id)->values()->all());
 
-            return $products->count();
+            return ['following' => $products->count(), 'declared_choices' => $result['declared_choices']];
         });
     }
 
@@ -200,14 +202,20 @@ final class ProductTypeByCategory
     }
 
     /**
-     * The choices of a buyer are declared on fields of the present type, so only a person may change it.
+     * Products whose declared choices of a buyer stand on fields the other type does not have.
      *
      * @param  list<int>  $productIds
      * @return list<int>
      */
-    private function withAxes(array $productIds): array
+    private function wouldLoseChoices(array $productIds, string $typeId): array
     {
-        return ProductVariantAxis::withoutWorkspaceScope()->whereIn('product_id', $productIds)->distinct()->pluck('product_id')->map(intval(...))->all();
+        $groups = ProductTypeGroupPlacement::withoutWorkspaceScope()->select('id')->where('product_type_id', $typeId)
+            ->where(static fn ($query) => $query->where('is_optional', false)->orWhere('default_active', true));
+
+        return ProductVariantAxis::withoutWorkspaceScope()->whereIn('product_id', $productIds)
+            ->whereNotIn('field_binding_id', ProductTypeFieldPlacement::withoutWorkspaceScope()->select('field_binding_id')
+                ->where('product_type_id', $typeId)->whereIn('product_type_group_placement_id', $groups))
+            ->distinct()->pluck('product_id')->map(intval(...))->all();
     }
 
     /**
