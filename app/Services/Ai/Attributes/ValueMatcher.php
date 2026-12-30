@@ -144,7 +144,7 @@ final class ValueMatcher
             [$token, $at] = $tokens[$i];
             $end = $at + strlen($token);
             $isJoined = isset($tokens[$i + 1]) && preg_match(self::TOGETHER, substr($text, $end, $tokens[$i + 1][1] - $end)) === 1;
-            $next = MeasureUnits::after(substr($text, $end), $units) ?? ($isJoined ? $next : null);
+            $next = $isJoined ? $next : MeasureUnits::after(substr($text, $end), $units);
             $result[$i] = [$this->readings($token), $next];
         }
         ksort($result);

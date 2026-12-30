@@ -249,6 +249,7 @@ final class AttributeConsensusTest extends TestCase
         yield 'one unit before a size' => ['Ширина, см', '50', 'Розмір, мм: 650 x 500 x 300', true];
         yield 'a size in another unit' => ['Ширина, см', '65', '65 x 50 x 30 мм', false];
         yield 'a range' => ['Вага, кг', '9', 'від 9 до 18 кг', true];
+        yield 'a range in English' => ['Зріст, см', '40', 'from 40 to 83 cm in height', true];
         yield 'pounds are rounded' => ['Вага, кг', '22.7', 'up to 50 lbs', true];
         yield 'pounds are no kilograms' => ['Вага, кг', '50', 'up to 50 lbs', false];
         yield 'pounds asked for' => ['Max weight, lb', '50', 'up to 50 lb', true];
