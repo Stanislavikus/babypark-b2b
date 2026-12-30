@@ -15,15 +15,20 @@ final class AttributeFields
     /**
      * Only what the card of a product shows as well: nothing from the archive, every characteristic once, also when it is placed
      * for the product and for its variants. A list without values is left out, because nothing could be chosen from it.
+     * The default type holds the fields of all types. While a shop has other types, a product of the default one is not decided
+     * yet, and only the common fields of the platform are looked for: «ISOFIX» is no question about a rain cover.
      *
      * @return list<AttributeField>
      */
     public function of(ProductType $type, ?string $locale = null): array
     {
+        $isUndecided = $type->is_default && ProductType::query()->where('is_default', false)->where('status', 'active')->exists();
+
         return ProductTypeFieldPlacement::query()
             ->where('product_type_id', $type->id)
             ->whereHas('fieldBinding', static fn ($binding) => $binding->where('field_group', self::GROUP)->where('status', AttributeStatus::Active)
-                ->whereHas('fieldDefinition', static fn ($definition) => $definition->where('status', AttributeStatus::Active)))
+                ->whereHas('fieldDefinition', static fn ($definition) => $definition->where('status', AttributeStatus::Active)
+                    ->when($isUndecided, static fn ($common) => $common->whereNull('workspace_id'))))
             ->whereHas('groupPlacement.attributeGroup', static fn ($group) => $group->where('status', 'active'))
             ->with('fieldBinding.fieldDefinition')
             ->orderBy('sort_order')

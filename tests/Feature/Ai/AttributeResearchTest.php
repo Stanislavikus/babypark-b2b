@@ -551,4 +551,30 @@ final class AttributeResearchTest extends AiTestCase
 
         $this->assertSame(['mice_style'], array_column(app(AttributeFields::class)->of($type), 'code'));
     }
+
+    #[Test]
+    public function a_product_without_a_decided_type_is_asked_only_common_characteristics(): void
+    {
+        $ids = ['workspace_id' => $this->workspace->id];
+        ProductType::query()->where('is_default', false)->delete();
+        $basic = ProductType::query()->where('is_default', true)->first()
+            ?? ProductType::query()->create([...$ids, 'code' => 'basic_product', 'localized_labels' => ['uk' => 'Товар'], 'status' => 'active', 'is_default' => true, 'structure_revision' => 1]);
+        $group = ProductTypeGroupPlacement::query()->create([...$ids, 'product_type_id' => $basic->id, 'sort_order' => 90, 'is_optional' => false, 'default_active' => true,
+            'attribute_group_id' => AttributeGroup::query()->create([...$ids, 'code' => 'found', 'localized_labels' => ['uk' => 'Характеристики'], 'status' => 'active'])->id]);
+        foreach (['common_thing' => null, 'dpi' => $this->workspace->id] as $code => $owner) {
+            $definition = FieldDefinition::withoutWorkspaceScope()->create(['workspace_id' => $owner, 'code' => $code, 'data_type' => AttributeDataType::Text, 'scope' => $owner === null ? AttributeScope::System : AttributeScope::WorkspaceCustom,
+                'localized_labels' => ['uk' => $code], 'is_localizable' => false, 'is_multi_value' => false, 'status' => AttributeStatus::Active]);
+            $binding = FieldBinding::withoutWorkspaceScope()->create(['workspace_id' => $owner, 'object_type' => FieldObjectType::Product, 'storage_type' => AttributeStorageType::Dynamic, 'field_group' => 'characteristics',
+                'is_required' => false, 'is_filterable' => true, 'is_sortable' => false, 'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []], 'sort_order' => 1, 'status' => AttributeStatus::Active, 'field_definition_id' => $definition->id]);
+            ProductTypeFieldPlacement::query()->firstOrCreate(['product_type_id' => $basic->id, 'field_binding_id' => $binding->id], [...$ids, 'product_type_group_placement_id' => $group->id, 'sort_order' => 90, 'required_for_completeness' => false]);
+        }
+        $asked = fn (): array => array_values(array_intersect(array_column(app(AttributeFields::class)->of($basic), 'code'), ['common_thing', 'dpi']));
+
+        // A shop with one type for everything: all its fields are its own.
+        $this->assertEqualsCanonicalizing(['common_thing', 'dpi'], $asked());
+
+        // «dpi» stands in no special type any more or never did; whose it is cannot be told, so it is not asked.
+        ProductType::query()->create([...$ids, 'code' => 'mice', 'localized_labels' => ['uk' => 'Миші'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]);
+        $this->assertSame(['common_thing'], $asked());
+    }
 }
