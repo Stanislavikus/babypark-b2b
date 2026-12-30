@@ -30,7 +30,7 @@
         <p class="text-base">{{ $short }}</p>
     @elseif ($summary === null || $summary->obstacle() !== null)
         @if (! $report->isWaiting())
-            <p class="{{ $muted }}">{{ $report->obstacleText() ?? ($report->emptyReason() === null ? '' : __('buyer_voice.empty.'.$report->emptyReason())) }}</p>
+            <p class="{{ $muted }}">{{ $report->obstacleText() ?? ($report->emptyReason() === null ? '' : __('buyer_voice.empty.'.$report->emptyReason(), ['titles' => '«'.implode('», «', $report->similar).'»'])) }}</p>
         @endif
     @endif
 

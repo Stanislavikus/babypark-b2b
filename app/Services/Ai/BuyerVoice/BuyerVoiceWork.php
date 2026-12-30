@@ -4,6 +4,7 @@ namespace App\Services\Ai\BuyerVoice;
 
 use App\Enums\AiFailure;
 use App\Enums\BuyerVoiceState;
+use App\Enums\BuyerVoiceStep;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
@@ -39,6 +40,7 @@ final class BuyerVoiceWork
         private readonly BuyerVoiceCollector $collector,
         private readonly BuyerVoiceAnalyst $analyst,
         private readonly BuyerVoiceTexts $texts,
+        private readonly SavedReviews $saved,
         private readonly NameCatalog $catalog,
         private readonly ContentLocaleResolver $locales,
     ) {}
@@ -50,7 +52,7 @@ final class BuyerVoiceWork
      * @param  User|null  $actor  who has asked: the texts are written in the name of this person, without one they stay as they are
      * @return int how many were taken
      */
-    public function start(Workspace $workspace, array $productIds, ?User $actor = null): int
+    public function start(Workspace $workspace, array $productIds, ?User $actor = null, BuyerVoiceStep $step = BuyerVoiceStep::All): int
     {
         if (! ReviewSettings::inForce($workspace)->outside) {
             return 0;
@@ -66,8 +68,16 @@ final class BuyerVoiceWork
             }
         }
         if ($taken !== []) {
-            $this->forgetFailures($workspace, array_keys($this->collector->models($workspace, count($taken), $taken)['models']));
-            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken);
+            // Reviews paid for earlier may have found their model since: then they are not bought again.
+            $this->saved->settle($workspace, onlyAside: true);
+            $models = array_keys($this->collector->models($workspace, count($taken), $taken)['models']);
+            if ($step->searches()) {
+                $this->forgetSearches($workspace, $models);
+            }
+            if ($step === BuyerVoiceStep::All || $step === BuyerVoiceStep::Analyse) {
+                $this->forgetAnalyses($workspace, $models);
+            }
+            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken, step: $step);
         }
 
         return count($taken);
@@ -79,7 +89,7 @@ final class BuyerVoiceWork
      * @param  list<int>  $productIds
      * @return array{waiting: list<int>, has_more: bool} products that still wait, and whether some of them can go on at once
      */
-    public function advance(Workspace $workspace, array $productIds): array
+    public function advance(Workspace $workspace, array $productIds, BuyerVoiceStep $step = BuyerVoiceStep::All): array
     {
         if (! ReviewSettings::inForce($workspace)->outside) {
             // Switched off while the products were waiting: nothing more is paid for.
@@ -97,7 +107,9 @@ final class BuyerVoiceWork
 
         $refusal = null;
         try {
-            $this->collector->advance($workspace, $models);
+            if ($step->searches()) {
+                $this->collector->advance($workspace, $models);
+            }
         } catch (AiCallFailed $failure) {
             $refusal = $failure->reason;
         }
@@ -116,7 +128,17 @@ final class BuyerVoiceWork
 
                 continue;
             }
-            $isSearching = ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
+            $isSearching = $step->searches() && ! $isDone && $states->contains(static fn (BuyerVoiceState $state): bool => $state->isWaiting() || $state === BuyerVoiceState::Planned || $state === BuyerVoiceState::Ordering);
+            if ($isDone && ($step === BuyerVoiceStep::Collect || $step === BuyerVoiceStep::Free)) {
+                // What is not ready stays as it is: the next start shows its price.
+                $isAnswered = $step === BuyerVoiceStep::Free && $this->analyst->answerForFree($workspace, $products[(string) $id], $key, $this->row($workspace, $id));
+                $this->finish($workspace, $id, $key);
+                if ($isAnswered) {
+                    $this->texts->fill($workspace, $id);
+                }
+
+                continue;
+            }
             if ($isSearching || now() >= $deadline) {
                 $waiting[] = $id;
                 $hasMore = $hasMore || ! $isSearching;
@@ -180,15 +202,25 @@ final class BuyerVoiceWork
      *
      * @param  list<string>  $modelKeys
      */
-    private function forgetFailures(Workspace $workspace, array $modelKeys): void
+    private function forgetSearches(Workspace $workspace, array $modelKeys): void
     {
-        $modelKeys = array_map(strval(...), $modelKeys);
         $lost = now()->subMinutes(self::LOST_MINUTES);
-        BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', $modelKeys)
+        BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', array_map(strval(...), $modelKeys))
             ->where(static fn (Builder $query) => $query->where('state', BuyerVoiceState::Failed)
                 ->orWhere(static fn (Builder $query) => $query->whereIn('state', [BuyerVoiceState::Planned, BuyerVoiceState::Ordering])->where('updated_at', '<', $lost))
                 ->orWhere(static fn (Builder $query) => $query->whereIn('state', [BuyerVoiceState::NotFound, BuyerVoiceState::Nothing])->where('updated_at', '<', now()->subDays(self::ASK_AGAIN_DAYS))))
             ->delete();
+    }
+
+    /**
+     * The same for analyses. Those made by older instructions or without a language of the shop are made again.
+     *
+     * @param  list<string>  $modelKeys
+     */
+    private function forgetAnalyses(Workspace $workspace, array $modelKeys): void
+    {
+        $modelKeys = array_map(strval(...), $modelKeys);
+        $lost = now()->subMinutes(self::LOST_MINUTES);
         BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('model_key', $modelKeys)
             ->where(static fn (Builder $query) => $query->whereNotNull('failure')
                 ->orWhere(static fn (Builder $query) => $query->whereNull('themes')->where('updated_at', '<', $lost)))

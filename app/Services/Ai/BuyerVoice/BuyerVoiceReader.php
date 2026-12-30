@@ -40,7 +40,8 @@ final class BuyerVoiceReader
         $decisions = $this->decisions($workspace);
         $summaries = [];
         $insights = BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('themes')
-            ->when($modelKeys !== null, static fn ($query) => $query->whereIn('model_key', array_map(strval(...), $modelKeys)))->orderBy('model_key')->get();
+            ->when($modelKeys !== null, static fn ($query) => $query->whereIn('model_key', array_map(strval(...), $modelKeys)))
+            ->where('model_key', 'not like', SavedReviews::ASIDE.'%')->orderBy('model_key')->get();
         foreach ($insights as $insight) {
             $summaries[$insight->model_key] = ReviewSummary::of($insight, $settings, $decisions);
         }
