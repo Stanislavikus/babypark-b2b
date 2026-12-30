@@ -15,6 +15,14 @@ class ProductImportFieldCoercionTest extends TestCase
         $this->assertTrue(ProductImportFieldCoercion::isUnitPresetCompatible('net_weight', 'g_to_kg'));
     }
 
+    public function test_factors_come_from_the_table_of_units(): void
+    {
+        $this->assertSame([0.001, 'kg'], ProductImportFieldCoercion::conversion('g_to_kg'));
+        $this->assertSame([10.0, 'mm'], ProductImportFieldCoercion::conversion('cm_to_mm'));
+        $this->assertSame([0.000001, 'm3'], ProductImportFieldCoercion::conversion('cm3_to_m3'));
+        $this->assertSame([1.0, ''], ProductImportFieldCoercion::conversion('none'));
+    }
+
     public function test_boolean_parsing_accepts_common_literals(): void
     {
         foreach (['true', '1', 'Yes', '+'] as $value) {

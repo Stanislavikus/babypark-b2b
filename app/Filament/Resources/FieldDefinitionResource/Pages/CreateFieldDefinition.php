@@ -91,7 +91,9 @@ class CreateFieldDefinition extends CreateRecord
                             ->label('Тип даних')
                             ->options($dataTypeOptions)
                             ->required()
+                            ->live()
                             ->native(false),
+                        ...FieldDefinitionResource::measureComponents(),
                     ]),
                 Step::make('Рівень')
                     ->schema([
@@ -194,6 +196,9 @@ class CreateFieldDefinition extends CreateRecord
             fieldGroup: (string) ($data['field_group'] ?? 'characteristics'),
             productTypeId: filled($data['product_type_id'] ?? null) ? (string) $data['product_type_id'] : null,
             confirmDistinctField: (bool) ($data['confirm_distinct_field'] ?? false),
+            unit: filled($data['unit'] ?? null) ? (string) $data['unit'] : null,
+            tolerancePercent: (float) ($data['tolerance_percent'] ?? 0),
+            isSafety: (bool) ($data['is_safety'] ?? false),
         );
 
         try {

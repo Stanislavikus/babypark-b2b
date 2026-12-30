@@ -11,6 +11,7 @@ RUN apk add --no-cache \
     libwebp-dev \
     freetype-dev \
     icu-dev \
+    icu-data-full \
     oniguruma-dev \
     libxml2-dev \
     libzip-dev \

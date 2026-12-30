@@ -6,6 +6,7 @@ use App\Enums\AiNameBlock;
 use App\Enums\AiNameSeparator;
 use App\Enums\AiNameWordKind;
 use App\Services\Ai\Process\ProcessSettings;
+use App\Support\Fields\MeasureUnits;
 use Illuminate\Support\Str;
 
 /**
@@ -53,27 +54,6 @@ final readonly class NameSettings implements ProcessSettings
         ['dark_brown', 'темно-коричневий/темно-коричнева/темно-коричневе/темно-коричневі', 'тёмно-коричневый/тёмно-коричневая/тёмно-коричневое/тёмно-коричневые', 'dark brown', 'dunkelbraun', 'brown'],
     ];
 
-    /** Name per language, then supplier spellings. A unit of one letter is matched with its case. Forms after a slash follow the number: one, few, many. */
-    private const UNITS = [
-        ['mm', 'мм', 'мм', 'mm', 'mm'],
-        ['cm', 'см', 'см', 'cm', 'cm'],
-        ['m', 'м', 'м', 'm', 'm'],
-        ['inch', 'дюйм/дюйми/дюймів', 'дюйм/дюйма/дюймов', 'in', 'Zoll', 'inch,″'],
-        ['g', 'г', 'г', 'g', 'g', 'гр'],
-        ['kg', 'кг', 'кг', 'kg', 'kg'],
-        ['ml', 'мл', 'мл', 'ml', 'ml'],
-        ['l', 'л', 'л', 'l', 'l', 'Л,L'],
-        ['w', 'Вт', 'Вт', 'W', 'W'],
-        ['v', 'В', 'В', 'V', 'V'],
-        ['mah', 'мА·год', 'мА·ч', 'mAh', 'mAh', 'мач,маг,мАгод'],
-        ['mb', 'МБ', 'МБ', 'MB', 'MB'],
-        ['gb', 'ГБ', 'ГБ', 'GB', 'GB', 'гіг'],
-        ['tb', 'ТБ', 'ТБ', 'TB', 'TB'],
-        ['pcs', 'шт', 'шт', 'pcs', 'Stk.', 'stk'],
-        ['month', 'місяць/місяці/місяців', 'месяц/месяца/месяцев', 'month/months', 'Monat/Monate', 'міс,мес'],
-        ['year', 'рік/роки/років', 'год/года/лет', 'year/years', 'Jahr/Jahre', 'року'],
-    ];
-
     /** @return list<string> */
     public static function languages(): array
     {
@@ -116,7 +96,7 @@ final readonly class NameSettings implements ProcessSettings
             'types' => [],
             'values' => [],
             'colors' => array_map(static fn (array $row): array => ['id' => $row[0], 'words' => $words($row), 'also' => '', 'base' => $row[5] ?? ''], self::COLORS),
-            'units' => array_map(static fn (array $row): array => ['id' => $row[0], 'words' => $words($row), 'also' => $row[5] ?? ''], self::UNITS),
+            'units' => array_map(static fn (array $row): array => ['id' => $row[0], 'words' => $words($row), 'also' => $row[5] ?? ''], MeasureUnits::forNames()),
         ];
     }
 

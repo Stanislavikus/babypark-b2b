@@ -132,6 +132,23 @@ class CreateFieldDefinitionPageTest extends TestCase
         );
     }
 
+    #[Test]
+    public function a_number_gets_its_unit_and_tolerance_while_it_is_created(): void
+    {
+        Livewire::test(CreateFieldDefinition::class)
+            ->fillForm($this->validFormOverrides(['data_type' => 'text']))
+            ->assertFormFieldHidden('unit')
+            ->fillForm($this->validFormOverrides(['data_type' => 'decimal']))
+            ->assertFormFieldVisible('unit')
+            ->assertSchemaStateSet(['tolerance_percent' => 0, 'is_safety' => false])
+            ->fillForm(['unit' => 'kg', 'tolerance_percent' => 2.5])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $field = FieldDefinition::query()->where('code', 'c_livewire_default')->sole();
+        $this->assertSame(['kg', 2.5, false], [$field->unit, $field->tolerance_percent, $field->is_safety]);
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>

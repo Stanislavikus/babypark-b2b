@@ -17,6 +17,12 @@ enum AttributeDataType: string
     case Url = 'url';
     case Computed = 'computed';
 
+    /** @return list<self> numbers that may have a unit of measure */
+    public static function measurable(): array
+    {
+        return [self::Number, self::Decimal];
+    }
+
     public function label(): string
     {
         return match ($this) {
