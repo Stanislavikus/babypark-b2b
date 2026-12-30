@@ -402,6 +402,11 @@ final class AttributeConsensusTest extends TestCase
         yield 'the name in a menu and a denial in the table' => ['Дощовик', 'Так', 'Дощовик', "Дощовик\nКоляски\nДощовик: ні", false];
         yield 'a table with strokes' => ['Дощовик', 'Так', 'Дощовик|ні', '|Сумка|так|Дощовик|ні|', false];
         yield 'one thing of the set is missing' => ['Дощовик', 'Так', 'дощовик', 'Люлька, дощовик, без москітної сітки', true];
+        yield 'a part of it is sold separately' => ['Встановлення автокрісла', 'Так', 'автокріслом', 'Сумісна з автокріслом (адаптери купуються окремо)', true];
+        yield 'out of stock is no denial' => ['Дощовик', 'Так', 'дощовик у комплекті', 'дощовик у комплекті немає в наявності', true];
+        yield 'a denial that comes later in the sentence' => ['Знімний чохол', 'Так', 'Чохол можна зняти', 'Чохол можна зняти, не розбираючи ремені', true];
+        yield 'an answer about another characteristic before' => ['Матеріал', 'Шкіра', 'Матеріал: шкіра', "Чохол: ні\nМатеріал: шкіра", true];
+        yield 'the same on one line' => ['Матеріал', 'Шкіра', 'Матеріал: шкіра', 'Чохол: ні Матеріал: шкіра Гарантія: немає', true];
         yield 'both answers to choose from' => ['Дощовик', 'Так', 'Дощовик: так / ні', 'Дощовик: так / ні', false];
         yield 'nobody knows, yes' => ['Дощовик', 'Так', 'Дощовик: не вказано', 'Дощовик: не вказано', false];
         yield 'nobody knows, no' => ['Дощовик', 'Ні', 'Дощовик: не вказано', 'Дощовик: не вказано', false];
@@ -427,6 +432,10 @@ final class AttributeConsensusTest extends TestCase
         yield 'not for newborns' => ['Вік від, міс.', '0', 'для новонароджених', 'Не рекомендується для новонароджених', false];
         yield 'months from birth' => ['Вік від, міс.', '0', '6 months from birth', '6 months from birth', false];
         yield 'a weight at birth' => ['Вік від, міс.', '0', 'вага при народженні', 'вага при народженні', false];
+        yield 'from the first days' => ['Вік від, міс.', '0', 'з перших днів життя', 'Для дітей з перших днів життя', true];
+        yield 'an ending after a number' => ['Вік від, міс.', '6', 'від 6-ти місяців', 'Вік дитини: від 6-ти місяців', true];
+        yield 'an ending in a range' => ['Вага, кг', '9', 'От 9-ти до 36-ти кг', 'Вес ребенка : От 9-ти до 36-ти кг', true];
+        yield 'must not exceed' => ['Вага, кг', '13', 'не повинна перевищувати 13 кг', 'Вага не повинна перевищувати 13 кг', true];
         yield 'birth starts a range' => ['Вік від, міс.', '0', 'birth to 4 years', 'Suitable: birth to 4 years', true];
         yield 'a limit in a denial' => ['Вага, кг', '22', 'понад 22 кг', 'Не призначено для дітей вагою понад 22 кг', true];
         yield 'a denied number' => ['Вага, кг', '9', 'Не підходить для дітей до 9 кг', 'Не підходить для дітей до 9 кг', false];

@@ -12,6 +12,11 @@ final class DenialReader
     /** Lines above an item in which the heading of its list is looked for. */
     private const int HEADING = 12;
 
+    /** Letters after the name of a thing, and before it, in which it may be said that it is not included. */
+    private const int NEAR = 80;
+
+    private const int NEAR_BEFORE = 25;
+
     private const string SENTENCE = '/(?<=[;!•·\n])|(?<=\.)(?=\s)/u';
 
     /** @var array<string, mixed>|null */
@@ -55,47 +60,60 @@ final class DenialReader
             if ($isTurned) {
                 return $isYes && self::has('denial', $text);
             }
+            $isAbsent = self::isAbsent($text, array_map(static fn (array $clause): int => $clause[0] + (self::firstName($label, $clause[1]) ?? max(0, $from - $start - $clause[0])), $own));
             if ($isYes) {
                 // «Without a cover, bag» denies the bag too; «a cover, bag, without a net» does not.
                 $end = max(array_map(static fn (array $clause): int => $clause[0] + strlen($clause[1]), $own));
 
-                return ! $isListDenied && ! self::has('denial', substr($text, 0, $end)) && ! self::has('denies', $text) && ! self::has('absent', $text)
-                    && self::answer($text)[0] !== false;
+                return ! $isListDenied && ! $isAbsent && ! self::has('denial', substr($text, 0, $end)) && self::answer($text)[0] !== false;
             }
 
             // «Rain cover, without a net» denies the net only; «Rain cover, net: not included» denies both.
-            return $isListDenied || self::has('absent', $text) || array_all($own, static fn (array $clause): bool => self::has('denial', $clause[1]));
+            return $isListDenied || $isAbsent || array_all($own, static fn (array $clause): bool => self::has('denial', $clause[1]));
         });
     }
 
-    /** Whether the page denies a value of a list or a text at the quote: «без амортизації», «не шкіра, а тканина». */
+    /**
+     * Whether the page denies a value of a list or a text at the quote: «без амортизації», «не шкіра, а тканина». Only the words
+     * of the quote and those right beside it count: on a flat page the rest of the line is about other characteristics.
+     */
     public static function denies(string $value, string $line, int $from, int $to, string $before = '', string $behind = ''): bool
     {
         [$line, $isListDenied] = self::prepare($line, $before, $behind);
-        $sentences = self::touched(self::split(self::SENTENCE, $line), $from, $to);
+        $quote = substr($line, $from, $to - $from);
+        $isDeniedAhead = preg_match('/(?<![\p{L}:=|])(?<![:=|]\s)(?:'.self::words()['ahead'].')[^\S\n]+(?:\p{L}+[^\S\n]+)?$/iu', substr($line, 0, $from)) === 1;
+        $isDeniedAfter = preg_match('/^[^\S\n]*[:=(–—-]?[^\S\n]*(?:'.EvidenceReader::word('no').'|'.self::words()['denies'].'|'.self::words()['absent'].')(?![\p{L}\d])/iu', substr($line, $to)) === 1;
         if (self::has('denial', $value)) {
             // «Без капюшона» is stated by a denial only.
-            return ! array_any($sentences, static fn (array $sentence): bool => self::has('denial', $sentence[1]) || self::has('absent', $sentence[1]) || self::answer($sentence[1])[0] === false);
+            return ! ($isDeniedAhead || $isDeniedAfter || self::has('denial', $quote) || self::has('absent', $quote));
         }
-        if ($isListDenied) {
+        if ($isListDenied || $isDeniedAhead || $isDeniedAfter) {
             return true;
         }
-        $places = [];
-        foreach ($sentences as [$start, $text]) {
-            foreach (self::touched(self::clauses($text), $from - $start, $to - $start) as $clause) {
-                $places[] = [$clause[1], $text];
-            }
+        $sentences = array_column(self::split(self::SENTENCE, $quote), 1);
+        $clauses = array_merge(...array_map(static fn (string $sentence): array => array_column(self::clauses($sentence), 1), $sentences));
+        $named = array_filter($clauses, static fn (string $clause): bool => self::names($value, $clause));
+        if ($named !== []) {
+            return array_all($named, static fn (string $clause): bool => self::has('denial', substr($clause, 0, (int) self::firstName($value, $clause))) || self::has('absent', $clause) || self::answer($clause)[0] === false);
         }
-        $named = array_filter($places, static fn (array $place): bool => self::names($value, $place[0]));
-        $isDenied = static function (array $place) use ($value): bool {
-            [$clause, $sentence] = $place;
-            $ahead = self::firstName($value, $clause);
 
-            return self::has('absent', $sentence) || self::answer($clause)[0] === false || self::has('denial', $ahead === null ? $clause : substr($clause, 0, $ahead));
-        };
+        // In another language the word is not found, and any denial in the sentence may be about it.
+        return $sentences !== [] && array_all($sentences, static fn (string $sentence): bool => self::has('denial', $sentence) || self::has('absent', $sentence));
+    }
 
-        // In another language the word is not found, and any denial in the quote may be about it.
-        return $named !== [] ? array_all($named, $isDenied) : array_any($places, $isDenied);
+    /**
+     * Whether the thing named at one of these places does not come with the product: «немає дощовика», «дощовик, сумка не входять
+     * у комплект». Far from its name the words are about something else.
+     *
+     * @param  list<int>  $places
+     */
+    private static function isAbsent(string $sentence, array $places): bool
+    {
+        // «A car seat (adapters are sold separately)» is about the adapters; «a cover (sold separately)» is about the cover.
+        $sentence = (string) preg_replace_callback('/\((?![\s:]*(?:'.self::words()['absent'].'))[^()]*\)/iu', static fn (array $match): string => str_repeat(' ', strlen($match[0])), $sentence);
+
+        return array_any($places, static fn (int $place): bool => preg_match('/^.{0,'.self::NEAR.'}?(?<!\p{L})(?:'.self::words()['absent'].')(?!\p{L})/isu', substr($sentence, $place)) === 1
+            || preg_match('/(?<!\p{L})(?:'.self::words()['absent'].')(?!\p{L}).{0,'.self::NEAR_BEFORE.'}$/isu', substr($sentence, 0, $place)) === 1);
     }
 
     /** Whether a number or a word at this place is denied: «не підходить від народження», but not «вага без люльки 7 кг». */

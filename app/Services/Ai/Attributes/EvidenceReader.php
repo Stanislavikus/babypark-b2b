@@ -190,6 +190,8 @@ final class EvidenceReader
     {
         $family = $unit === null ? null : MeasureUnits::family($unit);
         $comparable = $unit === null ? [] : [$unit, ...MeasureUnits::comparable($unit)];
+        // «6-ти місяців» is «6 місяців».
+        $line = (string) preg_replace_callback('/(?<=\d)\s?[-–]\s?(?:'.self::words()['endings'].')(?=[\s.,)]|$)/u', static fn (array $match): string => str_repeat(' ', strlen($match[0])), $line);
         preg_match_all(self::NUMBER, $line, $found, PREG_OFFSET_CAPTURE);
         $items = [];
         foreach ($found[0] as $i => [$token, $from]) {
