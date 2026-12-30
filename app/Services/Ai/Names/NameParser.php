@@ -233,6 +233,12 @@ final class NameParser
         return $this->colors->row($label);
     }
 
+    /** @return array<string, array<string, mixed>> every type of goods this word may mean, by id */
+    public function typesOf(string $word): array
+    {
+        return $this->types->all($word);
+    }
+
     /** @return list<array<string, string>> */
     private function takeTail(string &$text): array
     {

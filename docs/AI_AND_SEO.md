@@ -353,17 +353,33 @@ The list of products is narrowed by stock, category, brand and the state of the 
 found). Colours of one model lead to one paid search. The filter looks at products: a colour never started itself is still shown as not
 collected, and the window counts its model as already paid for.
 
-**Which goods reviews are taken from.** First a title has to prove that it is about our model, then the number of reviews is compared.
-There is no list of versions. The title and our own name are taken apart by the one parser of names (AI-003). Explained are only the brand,
-the model, the type of goods and the colours of the dictionaries of the shop, our article numbers and barcodes, and «one piece». Every
-other word has to stand on both sides, wherever it stands and in any alphabet: «Plus», «Adventure», «Rain Cover», a year, a size or a
-foreign article number stop the order in the same way. The same check follows a search by barcode. A title that names no type is accepted
-only while neither our shop nor the same answer uses the model for other goods. Without proof no reviews are ordered, and the card names
-the similar goods that were found. Fewer reviews are the accepted price of this rule. A type or a colour added to the dictionary of names
-explains the word for all products at once.
+**Which goods reviews are taken from** (ADR-115, 2026-12-30). First titles have to prove that they are about our model, then the number of
+reviews is compared. There is no list of versions and none of accessories. A title and our own name are taken apart by the one parser of
+names (AI-003), and one rule holds for every trade:
+
+- Explained are only the brand, the model, the type of goods of the dictionary, our article numbers and barcodes, and «one piece». Every
+  other word has to stand on both sides, wherever it stands: «Plus», «Adventure», a year, a size, a set.
+- When our card says what the goods are, a title has to say it too, in any language of the dictionary. A bare «Anex Air-Z» is not enough for
+  a rain cover «Дощовик Anex Air-Z», whether the card has «for» or not and whatever else the shop sells.
+- A number is compared whole and as often as it stands: 4.2 is not 42, 5 litres are not 5,5, 55 is not 55 by 55. Signs like «½», «Ⅱ», «²» and
+  «♀» are read and not dropped.
+- A different colour is the same model only when the data of our card has a colour. Otherwise the colour is a part of the name, as with a
+  whisky or a perfume.
+- One product of the search service has a title in every country, and all of them are read together. One has to prove our model, none may name
+  other goods or another generation. Words nobody explained are forgiven only when they differ from country to country, as translations do.
+- The whole brand is compared, so the size of the catalogue and the order of its cards change nothing. The same rule follows a search by
+  barcode and decides about reviews saved before.
+
+Without proof no reviews are ordered, and the card names the similar goods that were found. Fewer reviews are the accepted price.
+
+**Words of other shops.** Titles that a search has brought are kept with it. From them the platform proposes words for the dictionary of
+types: a word is sure when at least two products stand under two titles that differ only in it, otherwise it is a guess to look at. A person
+confirms them on the screen of names, all sure ones with one button, once for the whole type of goods: the word then works for every brand
+and model. The same screen joins two types that shops do not tell apart. After a new version of the dictionary refused titles are checked
+again in the background without a new search, and reviews set aside return by themselves when they are proven.
 
 **One model or two.** Cards share reviews only when their brand, model, type of goods and all unexplained words of the name are the same.
-A short field «Air-Z» does not join «Air-Z» and «Air-Z Plus», in any order of the cards; colours of the dictionary or of the card stay
+A short field «Air-Z» does not join «Air-Z» and «Air-Z Plus», in any order of the cards; colours in the data of the cards stay
 together. A new word in the dictionary may change the model of a card: the next start then shows its price again.
 
 **Reviews paid for before this rule** go to the one model that the title they were bought by proves, whatever key they had. All others are
@@ -372,8 +388,9 @@ uses them, and nothing of them is deleted. Own questions of a person stay in the
 the dictionary proves the title, or when a person confirms whose they are (`buyer-voice:aside` lists them and takes the confirmation).
 Nothing is paid for either way.
 
-Known limit: when our card is an accessory whose name does not say «for», nobody in the shop or in the answer sells the model itself under
-its type, and a title names the bare model, the platform cannot see the difference.
+Known limits. When neither our card nor a title says what the goods are, an accessory named like its model cannot be told from it. A shop that
+writes colours only into names pays for each colour apart. An unknown word on our own card («Petrol Blue» missing in the dictionary of
+colours) leads to a refusal, not to an error.
 
 **The price before a start** is counted by the same rule as the work, so what is shown as free asks no model. In a free
 start the ban stands at the only door to the model: a question changed while the work runs is left for a new confirmation. A start that would cost more

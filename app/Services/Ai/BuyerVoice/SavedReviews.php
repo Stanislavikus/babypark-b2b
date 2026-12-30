@@ -35,20 +35,26 @@ final class SavedReviews
      * Gives every saved model to its owner.
      *
      * @param  bool  $onlyAside  look again only at what is set aside: a word may have been added to the dictionary since
+     * @param  bool  $withLost  and at models no card has any more: a type added to the dictionary changes how a card is read, and its reviews go with it
      * @return list<array{key: string, titles: list<string>, reviews: int, cards: array<int, string>, owner: ?string}> what has moved, been set aside or stays aside
      */
-    public function settle(Workspace $workspace, bool $onlyAside = false): array
+    public function settle(Workspace $workspace, bool $onlyAside = false, bool $withLost = false): array
     {
         $of = static fn (string $model): Builder => $model::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('model_key')
-            ->where('model_key', $onlyAside ? 'like' : 'not like', self::ASIDE.'%');
+            ->unless($onlyAside && $withLost, static fn (Builder $query): Builder => $query->where('model_key', $onlyAside ? 'like' : 'not like', self::ASIDE.'%'));
         $keys = $of(BuyerVoiceLookup::class)->distinct()->pluck('model_key')->merge($of(BuyerVoiceInsight::class)->distinct()->pluck('model_key'));
-        if (! $onlyAside) {
+        if (! $onlyAside || $withLost) {
             $keys = $keys->merge($of(BuyerVoiceQuestions::class)->distinct()->pluck('model_key'));
         }
         if ($keys->isEmpty()) {
             return [];
         }
         $models = $this->modelsOfShop($workspace);
+        if ($onlyAside && $withLost) {
+            $current = array_unique(array_map(static fn (VoiceModel $model): string => $model->key, $models));
+            $bases = array_unique(array_map(self::base(...), $current));
+            $keys = $keys->filter(static fn (string $key): bool => str_starts_with($key, self::ASIDE) || (! in_array($key, $current, true) && in_array(self::base($key), $bases, true)));
+        }
         $report = [];
         foreach ($keys->unique()->sort()->values() as $key) {
             $settled = DB::transaction(fn (): ?array => $this->settleOne($workspace, (string) $key, $models));
@@ -96,8 +102,7 @@ final class SavedReviews
             // Searches without a result belong to whoever was searched for.
             $owner = count($candidates) === 1 ? array_key_first($candidates) : $key;
         } else {
-            $needsType = count(array_unique(array_map(static fn (VoiceModel $model): string => $model->goods, $candidates))) > 1;
-            $proven = $bought->isEmpty() ? [] : array_keys(array_filter($candidates, fn (VoiceModel $model): bool => $this->isProven($workspace, $model, $bought, $needsType)));
+            $proven = $bought->isEmpty() ? [] : array_keys(array_filter($candidates, fn (VoiceModel $model): bool => $this->isProven($workspace, $model, $bought)));
             $owner = count($proven) === 1 ? $proven[0] : null;
         }
         $target = $owner ?? ($isAside ? $key : self::ASIDE.$key);
@@ -126,16 +131,24 @@ final class SavedReviews
         ];
     }
 
-    /** One product of the service may be found under several titles: one of them is enough, but every product has to be proven. */
-    private function isProven(Workspace $workspace, VoiceModel $model, Collection $bought, bool $needsType): bool
+    /** Every product the reviews came from has to be proven. */
+    private function isProven(Workspace $workspace, VoiceModel $model, Collection $bought): bool
     {
         return $bought->groupBy(static fn (BuyerVoiceLookup $lookup): string => $lookup->found_id ?? $lookup->id)
-            ->every(fn (Collection $lookups): bool => $lookups->contains(fn (BuyerVoiceLookup $lookup): bool => $this->collector->isProven($workspace, $model, (string) $lookup->found_title, $needsType)));
+            ->every(fn (Collection $lookups): bool => $this->collector->isProven($workspace, $model, $lookups->first()->found_id, $lookups->pluck('found_title')->map(strval(...))->all()));
     }
 
     private function isCandidate(VoiceModel $model, string $key): bool
     {
-        return in_array(ltrim($key, self::ASIDE), [$model->shortKey, $model->key], true);
+        $key = ltrim($key, self::ASIDE);
+
+        return $key === $model->shortKey || self::base($key) === self::base($model->key);
+    }
+
+    /** The key without the kind of goods: «дриль» becomes a type of the dictionary, and the model is the same. */
+    private static function base(string $key): string
+    {
+        return explode('#', $key, 2)[0];
     }
 
     /** @return Collection<int, BuyerVoiceLookup> */

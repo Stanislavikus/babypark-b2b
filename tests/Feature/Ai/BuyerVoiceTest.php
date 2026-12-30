@@ -27,6 +27,7 @@ use App\Models\BuyerVoiceQuestions;
 use App\Models\BuyerVoiceRecord;
 use App\Models\FieldBinding;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\User;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
@@ -83,7 +84,7 @@ final class BuyerVoiceTest extends AiTestCase
 
     private const NO_TEXT = ['uk' => '', 'en' => '', 'de' => ''];
 
-    private const DRILL = ['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7];
+    private const DRILL = ['title' => 'Дриль Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7];
 
     /** @var array<string, mixed> what the model answers about the questions */
     private array $answers = [];
@@ -173,9 +174,9 @@ final class BuyerVoiceTest extends AiTestCase
         $this->advance();
         $this->advance();
         $this->advance();
-        $same = VoiceModel::of('Makita', 'DHP486 Z');
+        $same = VoiceModel::of('Makita', 'DHP 486', null, 'Дриль Makita DHP 486')->with([], null, ['дриль']);
         Http::swap(new Factory);
-        $this->fakeServices([['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
+        $this->fakeServices();
 
         $this->advance($same);
         $this->assertSame(0, $this->advance($same));
@@ -187,10 +188,10 @@ final class BuyerVoiceTest extends AiTestCase
     #[Test]
     public function reviews_already_ordered_under_another_model_are_waited_for(): void
     {
-        $this->fakeServices([['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7], ['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
+        $this->fakeServices();
         $this->advance();
         $this->advance();
-        $same = VoiceModel::of('Makita', 'DHP486 Z');
+        $same = VoiceModel::of('Makita', 'DHP 486', null, 'Дриль Makita DHP 486')->with([], null, ['дриль']);
         $this->advance($same);
         $this->assertSame(1, $this->advance($same));
         $orders = static fn (): int => Http::recorded(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'))->count();
@@ -295,7 +296,7 @@ final class BuyerVoiceTest extends AiTestCase
     #[DataProvider('neighbours')]
     public function a_title_is_ours_only_when_every_word_is_explained(string $brand, string $model, string $title, ?bool $expected, ?string $name = null): void
     {
-        $this->assertSame($expected, self::titles_of_a_shop()->of(VoiceModel::of($brand, $model, null, $name, ['8885020503784', 'AZ-17']), $title));
+        $this->assertSame($expected, self::titles_of_a_shop()->of(VoiceModel::of($brand, $model, null, $name, ['8885020503784', 'AZ-17'], ['Синій']), $title));
     }
 
     /** @return iterable<string, array{0: string, 1: string, 2: string, 3: bool|null, 4?: string|null}> */
@@ -303,7 +304,10 @@ final class BuyerVoiceTest extends AiTestCase
     {
         yield 'the same' => ['Anex', 'Air-Z', 'Anex AirZ', true];
         yield 'our type and model' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', true, 'Коляска Anex Air-Z'];
-        yield 'a title without a type' => ['Anex', 'Air-Z', 'Anex Air-Z', true, 'Коляска Anex Air-Z'];
+        yield 'a title that does not say what it is' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Коляска Anex Air-Z'];
+        yield 'the model is not our accessory, with «for» or without' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Дощовик Anex Air-Z'];
+        yield 'an accessory named by its type' => ['Anex', 'Air-Z', 'Дощовик Anex Air-Z', true, 'Дощовик Anex Air-Z'];
+        yield 'an accessory nobody has put into the dictionary' => ['Bosch', 'GSR 12V-15', 'Bosch GSR 12V-15', null, 'Кейс Bosch GSR 12V-15'];
         yield 'a colour' => ['Anex', 'Air-Z', 'Anex Air-Z Black', true];
         yield 'our own numbers' => ['Anex', 'Air-Z', 'Anex Air-Z AZ-17 (8885020503784)', true];
         yield 'one piece' => ['Medivon', 'Gun Tytan Pro', 'Medivon Gun Tytan Pro 1 кс', true];
@@ -315,13 +319,14 @@ final class BuyerVoiceTest extends AiTestCase
         foreach (['Дощовик Anex Air-Z', 'Rain Cover Anex Air-Z', 'Pro Anex Air-Z', 'Anex Pro Air-Z', 'Коляска Anex Air-Z з дощовиком'] as $title) {
             yield 'in front of it: '.$title => ['Anex', 'Air-Z', $title, $title === 'Pro Anex Air-Z' ? false : null, 'Коляска Anex Air-Z'];
         }
-        yield 'a kind of goods the dictionary does not know' => ['Makita', 'DHP 486', 'Makita DHP 486', true, 'Акумуляторний дриль Makita DHP 486'];
+        yield 'a kind of goods the dictionary does not know' => ['Makita', 'DHP 486', 'Акумуляторний дриль Makita DHP 486', true, 'Акумуляторний дриль Makita DHP 486'];
+        yield 'and a title that does not name it' => ['Makita', 'DHP 486', 'Makita DHP 486', null, 'Акумуляторний дриль Makita DHP 486'];
         yield 'another kind of goods' => ['Makita', 'DHP 486', 'Чохол Makita DHP 486', null, 'Дриль Makita DHP 486'];
         yield 'goods for our model' => ['Anex', 'Air-Z', 'Сумка для Anex Air-Z', false, 'Коляска Anex Air-Z'];
         yield 'our accessory is not the model' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Дощовик для Anex Air-Z'];
         yield 'our accessory' => ['Anex', 'Air-Z', 'Дощовик для Anex Air-Z', true, 'Дощовик для Anex Air-Z'];
 
-        yield 'our own name has the word' => ['Anex', 'Air-Z', 'Anex Air-Z Adventure', true, 'Коляска Anex Air-Z Adventure'];
+        yield 'our own name has the word' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z Adventure', true, 'Коляска Anex Air-Z Adventure'];
         yield 'our own name says more' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Коляска Anex Air-Z Plus'];
         yield 'and says it all' => ['Anex', 'Air-Z', 'Anex Air-Z Plus Adventure', null, 'Коляска Anex Air-Z Plus'];
         yield 'every word of a version' => ['Apple', 'iPhone 15', 'Apple iPhone 15 Pro Max', null, 'Apple iPhone 15 Pro'];
@@ -349,11 +354,13 @@ final class BuyerVoiceTest extends AiTestCase
         $this->assertNotSame($key('Anex Air-Z'), $key('Anex Air-Z Plus'));
         $this->assertSame($key('Anex Air-Z Plus', 'Air-Z Plus'), $key('Anex Air-Z Plus'), 'A short field says no less than the name.');
         $this->assertNotSame($key('Коляска Anex Air-Z'), $key('Дощовик Anex Air-Z'));
-        $this->assertSame($key('Anex Air-Z'), $key('Anex Air-Z Black'));
-        $this->assertSame($key('Коляска Anex Air-Z, чорна'), $key('Коляска Anex Air-Z, колір Elvie'));
+        $this->assertSame($key('Anex Air-Z'), $key('Anex Air-Z Black', colors: ['Чорний']));
+        $this->assertNotSame($key('Anex Air-Z'), $key('Anex Air-Z Black'), 'Nothing in the data says that it comes in colours: a whisky does not.');
+        $this->assertSame($key('Коляска Anex Air-Z, чорна', colors: ['Чорний']), $key('Коляска Anex Air-Z, колір Elvie'));
         $this->assertSame($key('Anex Air-Z'), $key('Anex Air-Z Elvie', colors: ['Elvie']), 'A colour of the card is a colour.');
 
         $products = array_map(fn (string $name): Product => $this->card($name), ['Коляска Makita DHP 486', 'Коляска Makita DHP 486 Plus', 'Коляска Makita DHP 486 Black']);
+        $this->paint($products[2], 'black');
         $ids = array_map(static fn (Product $product): int => $product->id, $products);
         foreach ([$ids, array_reverse($ids)] as $order) {
             ['models' => $models, 'products' => $keys] = $this->collector()->models($this->workspace, 50, $order);
@@ -375,8 +382,8 @@ final class BuyerVoiceTest extends AiTestCase
         // Our card is a rain cover, and the answer shows that the model itself is a stroller.
         $cover = VoiceModel::of('Anex', 'Air-Z', null, 'Дощовик Anex Air-Z');
         $answer = self::ready([['title' => 'Anex Air-Z', 'gid' => 'g-1', 'reviews_count' => 9], ['title' => 'Коляска Anex Air-Z', 'gid' => 'g-2', 'reviews_count' => 90]]);
-        $this->assertFalse(ShoppingAnswer::product($answer, $cover, BuyerVoiceSearch::Name, $match)['is_sure']);
-        $this->assertSame('g-2', ShoppingAnswer::product($answer, $model, BuyerVoiceSearch::Name, $match)['id']);
+        $this->assertFalse(ShoppingAnswer::choose(ShoppingAnswer::offers($answer), $cover, BuyerVoiceSearch::Name, $match)['is_sure']);
+        $this->assertSame('g-2', ShoppingAnswer::choose(ShoppingAnswer::offers($answer), $model, BuyerVoiceSearch::Name, $match)['id']);
     }
 
     #[Test]
@@ -404,15 +411,15 @@ final class BuyerVoiceTest extends AiTestCase
     {
         $match = new TitleMatch(NameSettings::defaults());
         $answer = static fn (string ...$titles): array => self::ready(array_map(static fn (string $title, int $place): array => ['title' => $title, 'gid' => 'g-'.$place, 'reviews_count' => 10 ** ($place + 1)], $titles, array_keys($titles)));
-        $short = VoiceModel::of('Anex', 'Air-Z');
+        $short = VoiceModel::of('Anex', 'Air-Z', colors: ['Синій']);
         $long = VoiceModel::of('Anex', 'Air-Z Plus');
 
-        $this->assertSame('Anex Air-Z', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Plus'), $short, $by, $match)['title']);
-        $this->assertSame('Anex Air-Z Plus', ShoppingAnswer::product($answer('Anex Air-Z Plus', 'Anex Air-Z'), $long, $by, $match)['title']);
-        $this->assertSame('Anex Air-Z Black', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Black', 'Anex Air-Z Plus'), $short, $by, $match)['title'], 'Among colours of our model the most reviews win.');
+        $this->assertSame('Anex Air-Z', ShoppingAnswer::choose(ShoppingAnswer::offers($answer('Anex Air-Z', 'Anex Air-Z Plus')), $short, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Plus', ShoppingAnswer::choose(ShoppingAnswer::offers($answer('Anex Air-Z Plus', 'Anex Air-Z')), $long, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Black', ShoppingAnswer::choose(ShoppingAnswer::offers($answer('Anex Air-Z', 'Anex Air-Z Black', 'Anex Air-Z Plus')), $short, $by, $match)['title'], 'Among colours of our model the most reviews win.');
         foreach ([['Anex Air-Z Plus'], ['Anex Air-Z Adventure', 'Bosch X1 Adventure'], ['Anex Air-Z Rain Cover', 'Cybex Rain Cover'], ['Anex Air-Z (Adventure)']] as $doubtful) {
-            $this->assertFalse(ShoppingAnswer::product($answer(...$doubtful), $short, $by, $match)['is_sure'], $doubtful[0]);
-            $this->assertSame('Anex Air-Z', ShoppingAnswer::product($answer('Anex Air-Z', ...$doubtful), $short, $by, $match)['title'], 'Whatever else the answer holds.');
+            $this->assertFalse(ShoppingAnswer::choose(ShoppingAnswer::offers($answer(...$doubtful)), $short, $by, $match)['is_sure'], $doubtful[0]);
+            $this->assertSame('Anex Air-Z', ShoppingAnswer::choose(ShoppingAnswer::offers($answer('Anex Air-Z', ...$doubtful)), $short, $by, $match)['title'], 'Whatever else the answer holds.');
         }
     }
 
@@ -536,7 +543,7 @@ final class BuyerVoiceTest extends AiTestCase
     #[Test]
     public function reviews_become_themes_and_answers_that_are_checked(): void
     {
-        $product = $this->drill('T-1', color: 'Синій');
+        $product = $this->drill('T-1', color: 'blue');
         $this->aiModel();
         $this->fakeWork([
             'ignored' => [12, 99],
@@ -1342,7 +1349,7 @@ final class BuyerVoiceTest extends AiTestCase
 
     private static function model(): VoiceModel
     {
-        return VoiceModel::of('Makita', 'DHP 486');
+        return VoiceModel::of('Makita', 'DHP 486', null, 'Дриль Makita DHP 486');
     }
 
     private function collector(): BuyerVoiceCollector
@@ -1412,7 +1419,21 @@ final class BuyerVoiceTest extends AiTestCase
     {
         $brand = Brand::query()->firstOrCreate(['workspace_id' => $this->workspace->id, 'name' => 'Makita']);
 
-        return Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => $sku, 'name' => trim('Дриль Makita DHP 486 '.$color)]);
+        $product = Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => $sku, 'name' => trim('Дриль Makita DHP 486 '.$color)]);
+        if ($color !== '') {
+            $this->paint($product, $color);
+        }
+
+        return $product;
+    }
+
+    /** The colour stands in the data of the card, and not only in its name. */
+    private function paint(Product $product, string $color): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $variant = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'sku' => $product->sku.'-V']);
+        $binding = FieldBinding::query()->where('object_type', FieldObjectType::ProductVariant)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', 'color'))->sole();
+        app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::ProductVariant, $variant->id, $binding->id, $color);
     }
 
     private function card(string $name): Product
@@ -1541,7 +1562,7 @@ final class BuyerVoiceTest extends AiTestCase
             self::FOUND => Http::response(self::ready($products ?? [
                 ['type' => 'google_shopping_serp', 'title' => 'Makita DHP 486 Z', 'gid' => 'g-1', 'reviews_count' => 2],
                 ['type' => 'google_shopping_carousel', 'title' => 'Popular', 'items' => [
-                    ['title' => 'Makita DHP486', 'gid' => 'g-2', 'product_rating' => ['votes_count' => 7]],
+                    ['title' => 'Дриль Makita DHP486', 'gid' => 'g-2', 'product_rating' => ['votes_count' => 7]],
                     ['title' => 'Bosch GSB 18', 'gid' => 'g-3', 'reviews_count' => 500],
                 ]],
             ])),

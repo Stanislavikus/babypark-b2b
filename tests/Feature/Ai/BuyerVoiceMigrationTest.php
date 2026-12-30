@@ -147,7 +147,7 @@ final class BuyerVoiceMigrationTest extends TestCase
         yield 'one card, reviews of the shorter one' => [['Anex Air-Z Plus'], ['Anex Air-Z'], null];
         yield 'one card, reviews of the longer one' => [['Anex Air-Z'], ['Anex Air-Z Plus'], null];
         yield 'one card and its own title' => [['Anex Air-Z Plus'], ['Anex Air-Z Plus'], 0];
-        yield 'two colours' => [['Anex Air-Z Black', 'Anex Air-Z White'], ['Anex Air-Z'], 0];
+        yield 'two colours that the data of the cards does not name' => [['Anex Air-Z Black', 'Anex Air-Z White'], ['Anex Air-Z'], null];
         yield 'goods of two kinds' => [['Коляска Anex Air-Z', 'Люлька Anex Air-Z'], ['Anex Air-Z'], null];
         yield 'goods of two kinds and a title that says which' => [['Коляска Anex Air-Z', 'Люлька Anex Air-Z'], ['Люлька Anex Air-Z'], 1];
         yield 'three versions' => [['Anex Air-Z', 'Anex Air-Z Plus', 'Anex Air-Z Pro Max'], ['Anex Air-Z Pro Max'], 2];

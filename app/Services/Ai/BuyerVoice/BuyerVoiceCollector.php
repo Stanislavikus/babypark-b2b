@@ -38,7 +38,7 @@ final class BuyerVoiceCollector
     /** Paid by ten. In stored data the first twenty of fifty missed up to a half of the shops. */
     public const REVIEWS = 50;
 
-    /** Newest products looked through for models. */
+    /** Products read at once, and the newest ones looked through when none are named. It decides nothing about a title. */
     private const NEWEST = 500;
 
     /** Longer than that the service does not prepare reviews. */
@@ -50,7 +50,7 @@ final class BuyerVoiceCollector
     /** @var array<string, TitleMatch> by workspace, for one run */
     private array $matches = [];
 
-    /** @var array<string, array<string, array<string, VoiceModel>>> by workspace and brand, for one run */
+    /** @var array<string, array<string, array<string, array<string, VoiceModel>>>> by workspace, brand and short key, for one run */
     private array $brandModels = [];
 
     public function __construct(
@@ -93,22 +93,116 @@ final class BuyerVoiceCollector
         return $this->matches[$workspace->id] ??= new TitleMatch(ProcessVersions::of(NameSettings::class)->settings($workspace));
     }
 
-    /** The title is surely about this model, by the rule of a purchase. */
-    public function isProven(Workspace $workspace, VoiceModel $model, string $title, bool $needsType = false): bool
+    /**
+     * The product of the service is surely this model, by the rule of a purchase: all its titles ever seen are looked at.
+     *
+     * @param  list<string>  $titles
+     */
+    public function isProven(Workspace $workspace, VoiceModel $model, ?string $productId, array $titles): bool
     {
-        return $this->match($workspace)->of($model, $title, $needsType) === true;
+        $seen = $productId === null ? [] : array_column($this->offersOf($workspace, $model, [$productId]), 'title');
+
+        return $this->match($workspace)->owns($model, array_values(array_unique([...$titles, ...$seen])), $this->sharesModel($workspace, $model));
     }
 
     /** Goods of another type with the same brand and model, such as a stroller and its carrycot: a title has to say which one it is. */
     private function sharesModel(Workspace $workspace, VoiceModel $model): bool
     {
-        $ids = fn (): array => Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
-            ->where(static fn ($query) => $query->whereLike('name', '%'.addcslashes($model->brand, '%_\\').'%')->orWhereRelation('brand', 'name', $model->brand))
-            ->latest('id')->limit(self::NEWEST)->pluck('id')->all();
-        $this->brandModels[$workspace->id][$model->brand] ??= $this->models($workspace, PHP_INT_MAX, $ids())['models'];
+        return array_any($this->modelsOfBrand($workspace, $model->brand)[$model->shortKey] ?? [], static fn (VoiceModel $other): bool => $other->type === null || $model->type === null
+            ? $other->goods !== $model->goods
+            : $other->type !== $model->type);
+    }
 
-        return array_any($this->brandModels[$workspace->id][$model->brand], static fn (VoiceModel $other): bool => $other->shortKey === $model->shortKey
-            && ($other->type === null || $model->type === null ? $other->goods !== $model->goods : $other->type !== $model->type));
+    /**
+     * Every card of the shop with this brand, however many there are and whenever they came: what a title proves must not depend on it.
+     *
+     * @return array<string, array<string, VoiceModel>> by brand and model of the card, then by the whole key
+     */
+    private function modelsOfBrand(Workspace $workspace, string $brand): array
+    {
+        if (isset($this->brandModels[$workspace->id][$brand])) {
+            return $this->brandModels[$workspace->id][$brand];
+        }
+        $models = [];
+        // «X-lander», «X Lander» and «XLander» are one brand.
+        $words = '%'.implode('%', array_map(static fn (string $word): string => addcslashes($word, '%_\\'), VoiceModel::wordsOf($brand))).'%';
+        Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->select('id')
+            ->where(static fn ($query) => $query->whereLike('name', $words)->orWhereHas('brand', static fn ($query) => $query->whereLike('name', $words)))
+            ->chunkById(self::NEWEST, function ($products) use ($workspace, &$models): void {
+                foreach ($this->models($workspace, PHP_INT_MAX, $products->pluck('id')->map(intval(...))->all())['models'] as $key => $model) {
+                    $models[$model->shortKey][$key] = isset($models[$model->shortKey][$key]) ? $models[$model->shortKey][$key]->and($model) : $model;
+                }
+            });
+
+        return $this->brandModels[$workspace->id][$brand] = $models;
+    }
+
+    /**
+     * What earlier answers have shown of these products, whichever model of the brand they were asked for.
+     *
+     * @param  list<string>  $productIds
+     * @return list<array{id: ?string, title: string, reviews: int}>
+     */
+    private function offersOf(Workspace $workspace, VoiceModel $model, array $productIds): array
+    {
+        if ($productIds === []) {
+            return [];
+        }
+
+        return BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('brand', $model->brand)
+            ->where(static function ($query) use ($productIds): void {
+                foreach ($productIds as $id) {
+                    $query->orWhereLike('offers', '%"'.addcslashes($id, '%_\\').'"%');
+                }
+            })
+            ->orderBy('created_at')->orderBy('id')->get(['id', 'offers'])
+            ->flatMap(static fn (BuyerVoiceLookup $lookup): array => $lookup->offers ?? [])
+            ->filter(static fn (array $offer): bool => in_array($offer['id'], $productIds, true))->values()->all();
+    }
+
+    /**
+     * The best product for a model by this answer and all earlier ones. Reads what is saved and asks nobody.
+     *
+     * @param  list<array{id: ?string, title: string, reviews: int}>  $offers
+     * @return array{id: ?string, title: string, reviews: int, is_sure: bool}|null
+     */
+    private function choose(Workspace $workspace, VoiceModel $model, BuyerVoiceSearch $by, array $offers): ?array
+    {
+        $offers = [...$offers, ...$this->lookups($workspace, [$model->key => true])->flatMap(static fn (BuyerVoiceLookup $lookup): array => $lookup->offers ?? [])->all()];
+        $ids = array_values(array_unique(array_filter(array_map(
+            static fn (array $offer): ?string => $model->isNamedIn($offer['title']) ? $offer['id'] : null,
+            $offers,
+        ))));
+
+        return ShoppingAnswer::choose([...$offers, ...$this->offersOf($workspace, $model, $ids)], $model, $by, $this->match($workspace), $this->sharesModel($workspace, $model));
+    }
+
+    /**
+     * A model refused before may be proven now: by a word added to the dictionary, or by a title seen in another country.
+     *
+     * @param  array<string, VoiceModel>  $models
+     * @return list<BuyerVoiceLookup> products whose reviews can be ordered without a new search
+     */
+    private function provenSince(Workspace $workspace, array $models): array
+    {
+        $proven = [];
+        foreach ($this->lookups($workspace, $models)->groupBy('model_key') as $key => $asked) {
+            $refused = $asked->where('state', BuyerVoiceState::NotFound)->whereNotNull('offers');
+            if ($refused->isEmpty() || $asked->contains(static fn (BuyerVoiceLookup $lookup): bool => $lookup->state->isWaiting() || $lookup->state === BuyerVoiceState::Done)) {
+                continue;
+            }
+            $product = $this->choose($workspace, $models[$key], BuyerVoiceSearch::Name, []);
+            if ($product === null || ! $product['is_sure'] || $product['reviews'] === 0) {
+                continue;
+            }
+            $lookup = $refused->first(static fn (BuyerVoiceLookup $lookup): bool => in_array($product['id'], array_column($lookup->offers, 'id'), true));
+            if ($lookup !== null) {
+                $lookup->update(['state' => BuyerVoiceState::Searching, 'found_id' => $product['id'], 'found_title' => $product['title'], 'found_reviews' => $product['reviews']]);
+                $proven[] = $lookup;
+            }
+        }
+
+        return $proven;
     }
 
     /** Collected before the check of titles was as strict as today: the title that was paid for names another model. */
@@ -145,6 +239,9 @@ final class BuyerVoiceCollector
             } elseif ($this->readProduct($workspace, $lookup, $models[$lookup->model_key])) {
                 $found[$lookup->country][] = $lookup;
             }
+        }
+        foreach ($this->provenSince($workspace, $models) as $lookup) {
+            $found[$lookup->country][] = $lookup;
         }
         foreach ($found as $lookups) {
             // Two models may lead to one product: the second one takes its reviews on the next run.
@@ -378,7 +475,10 @@ final class BuyerVoiceCollector
         if ($answer === null) {
             return false;
         }
-        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by, $this->match($workspace), $this->sharesModel($workspace, $model));
+        $offers = ShoppingAnswer::offers($answer);
+        // Kept whole for the brand, so a word added to the dictionary later needs no new search.
+        $lookup->update(['offers' => array_values(array_filter($offers, static fn (array $offer): bool => $model->mentionsBrand($offer['title'])))]);
+        $product = $this->choose($workspace, $model, $lookup->search_by, $offers);
         if ($product !== null && ! $product['is_sure']) {
             // Only its title is kept, so a person sees what was refused. Nothing is ordered.
             $lookup->fill(['state' => BuyerVoiceState::NotFound, 'found_title' => $product['title'], 'task_id' => null])->save();
