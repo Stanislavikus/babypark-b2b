@@ -553,7 +553,8 @@ service ran out of paid searches after 33 of the planned 100 products.
 | In force, ADR-117 | 479 | 152 | 9 | 3 and 1 |
 | Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
 | More than twice as many sites as any other value, ADR-123, not taken over | 452 | 149 | 6 | 2 and 0 |
-| **Different numbers are not taken, units are checked, ADR-124, now in force** | 423 | 132 | 4 | not measured |
+| Different numbers are not taken, units are checked, ADR-124 | 423 | 132 | 4 | not measured |
+| **The same, value and denial read from the saved page, now in force** | 415 | 130 | 4 | not measured |
 | No site disputes the value | 411 | 136 | 4 | 1 and 0 |
 
 - Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
@@ -606,16 +607,21 @@ or half of a number, or drop a «not». So `EvidenceReader` takes the line of th
 - takes zero only when it is written, or for an age said in words («from birth»);
 - takes «1,250» only when other numbers of the page tell whether the comma separates decimals or thousands;
 - passes over prices, times, names of models, deviations («± 5») and numbers of pieces («2 x 500 W» is no 2 W);
-- reads a denial in the whole sentence (`DenialReader`): before, inside or after the quote, in the next cell of a table, in the
-  heading of a list («not included: …»). «Rain cover: no» proves no «yes», «rain cover: yes» proves no «no», and a «no» needs a denial
-  or the answer itself. The same words elsewhere on the page, as in a menu, do not help. «Not suitable from birth» and «not 7 kg but 8»
-  prove neither zero nor 7; a limit («not more than 9 kg», «not for children over 22 kg») is no denial;
+- reads a denial on the page (`DenialReader`): before, inside or after the quote, in the next cell of a table, in the heading of a
+  list («not included: …»). For yes and no the clause and what is said of the thing right after it count, for an option only the words
+  of the quote and those beside it. «Rain cover: no» proves no «yes», «rain cover: yes» proves no «no», and a «no» needs a denial or
+  the answer itself. The same words elsewhere on the page, as in a menu, do not help. «Not suitable from birth» and «not 7 kg but 8»
+  prove neither zero nor 7; a limit («not more than 9 kg», «not for children over 22 kg») and «not in stock» are no denial;
 - refuses an option when the quote names exactly one option of the list and it is another one;
 - wants the numbers of a text from the page as well.
 
 What can be read in two ways proves nothing. Words of languages are data (`resources/data/evidence_words.php`), units come from the
 common table; there are no rules for a trade, a brand or a site. Whether the right number was taken from a page with several is
 still for the two models and the second site.
+
+Measured without a paid request on the 33 products (2026-12-30): 3558 statements that counted before, 3548 of them with the saved
+page, 10 with the quote only. 75 no longer prove their value. Two right values are lost: a «no» for rotation whose quote says
+nothing about it, and «forward-facing» concluded from «reversible seat: no». The 4 errors stay: they are numbers a page really states.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
