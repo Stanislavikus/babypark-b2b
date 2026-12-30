@@ -185,8 +185,6 @@ A name is composed from product fields by a rule. No AI and no request is involv
   characteristic, and what the shop knows but this product lacks competes for the words too. A minus belongs to the number. An
   upper or lower limit in the text must be one in the data. The names of the characteristics come from the shop, so where one has no
   name in the language of the text, its number waits for a person. Words without a number are not checked against the facts.
-- **Only fields of the product type are used** (`NameCatalog::placements()`), in names, texts and answers: a value left from
-  another type stays stored and is not shown on the card, so it is not said to buyers either.
 - Also checked here, not by the model: no word in the letters of another language except names, the brand once in a title, length limits, no foreign markup (the platform
   builds the HTML). A text that fails is left out with a reason.
 - Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.

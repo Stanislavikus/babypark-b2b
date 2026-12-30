@@ -3,8 +3,12 @@
 namespace App\Services\Ai\BuyerVoice;
 
 use App\Enums\AttributeDataType;
+use App\Enums\FieldObjectType;
+use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductActiveOptionalGroup;
+use App\Models\ProductTypeFieldPlacement;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameField;
@@ -29,7 +33,7 @@ final class ProductFacts
     public function of(Workspace $workspace, array $productIds): array
     {
         $fields = $this->catalog->fields($workspace, withYesNo: true);
-        $empty = $this->catalog->placements($workspace, $productIds, $fields);
+        $empty = $this->placements($workspace, $productIds, $fields);
         // The units a shop knows, with its own ones: «net» or «max» in brackets is none.
         $units = array_keys(NameParser::units(ProcessVersions::of(NameSettings::class)->settings($workspace)['units']));
         $facts = [];
@@ -102,5 +106,39 @@ final class ProductFacts
         $isOption = in_array($definition->data_type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true);
 
         return array_filter($field->texts + ($isOption ? [] : [$main => $field->text]), static fn (string $text): bool => $text !== '');
+    }
+
+    /**
+     * Fields of the whole product by its type, without the groups that are switched off for it.
+     *
+     * @param  list<int>  $productIds
+     * @param  array<string, FieldDefinition>  $fields
+     * @return array<int, array<string, string>> product => code => placement
+     */
+    private function placements(Workspace $workspace, array $productIds, array $fields): array
+    {
+        $codes = array_column($fields, 'code', 'id');
+        $types = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productIds)->pluck('product_type_id', 'id');
+        $placements = ProductTypeFieldPlacement::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->whereIn('product_type_id', $types->filter()->unique()->values())
+            ->with(['fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(), 'groupPlacement' => static fn ($query) => $query->withoutGlobalScopes()])
+            ->orderBy('sort_order')->orderBy('id')->get()
+            ->filter(static fn (ProductTypeFieldPlacement $placement): bool => $placement->fieldBinding instanceof FieldBinding
+                && $placement->fieldBinding->object_type === FieldObjectType::Product && isset($codes[$placement->fieldBinding->field_definition_id]))
+            ->groupBy('product_type_id');
+        $switches = ProductActiveOptionalGroup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $productIds)->get()
+            ->mapWithKeys(static fn (ProductActiveOptionalGroup $group): array => [$group->product_id.'|'.$group->product_type_group_placement_id => (bool) $group->is_active]);
+
+        $result = [];
+        foreach ($types as $productId => $type) {
+            foreach ($placements->get($type, []) as $placement) {
+                $group = $placement->groupPlacement;
+                if ($group !== null && (! $group->is_optional || ($switches[$productId.'|'.$group->id] ?? (bool) $group->default_active))) {
+                    $result[$productId][$codes[$placement->fieldBinding->field_definition_id]] ??= (string) $placement->id;
+                }
+            }
+        }
+
+        return $result;
     }
 }

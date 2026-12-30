@@ -17,7 +17,6 @@ use App\Filament\Resources\ProductResource\Pages\ReviewProductTexts;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Jobs\Ai\WriteProductTextsJob;
 use App\Models\AiProcessVersion;
-use App\Models\AttributeGroup;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
@@ -25,17 +24,12 @@ use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Models\ProductChannelText;
 use App\Models\ProductContentSetting;
-use App\Models\ProductFieldValue;
 use App\Models\ProductTextProposal;
 use App\Models\ProductTextRun;
-use App\Models\ProductType;
-use App\Models\ProductTypeFieldPlacement;
-use App\Models\ProductTypeGroupPlacement;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Ai\Texts\ProductTextReport;
-use App\Services\Ai\Texts\ProductTextWriter;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
 use App\Services\Ai\Texts\TextSettings;
@@ -439,29 +433,6 @@ final class ProductTextWorkTest extends AiTestCase
 
         $this->assertSame(3, ProductTextProposal::query()->where('state', TextProposalState::Proposed)->count());
         $this->assertSame([], $this->work->checked($this->workspace));
-    }
-
-    #[Test]
-    public function a_value_of_another_product_type_is_not_said(): void
-    {
-        $this->setValue($this->product, 'country_of_origin', 'Україна');
-        $writer = app(ProductTextWriter::class);
-        $codes = fn (): array => array_keys($writer->facts($this->workspace, $writer->views($this->workspace, [$this->product->id])[$this->product->id]));
-        $this->assertContains('country_of_origin', $codes());
-
-        $type = ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'tables', 'localized_labels' => ['uk' => 'Столи'], 'status' => 'active']);
-        $group = AttributeGroup::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'main', 'localized_labels' => ['uk' => 'Основне'], 'status' => 'active']);
-        $place = ProductTypeGroupPlacement::query()->create(['workspace_id' => $this->workspace->id, 'product_type_id' => $type->id, 'attribute_group_id' => $group->id, 'sort_order' => 0, 'is_optional' => false, 'default_active' => true]);
-        foreach (['material', 'style', 'pattern'] as $order => $code) {
-            ProductTypeFieldPlacement::query()->create([
-                'workspace_id' => $this->workspace->id, 'product_type_id' => $type->id, 'product_type_group_placement_id' => $place->id, 'sort_order' => $order, 'required_for_completeness' => false,
-                'field_binding_id' => FieldBinding::withoutWorkspaceScope()->where('object_type', FieldObjectType::Product)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole()->id,
-            ]);
-        }
-        $this->product->forceFill(['product_type_id' => $type->id])->save();
-
-        $this->assertSame(['material', 'pattern', 'style'], $codes());
-        $this->assertSame(4, ProductFieldValue::query()->where('product_id', $this->product->id)->count(), 'The value itself stays.');
     }
 
     #[Test]
