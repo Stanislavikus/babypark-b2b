@@ -28,34 +28,63 @@ final class ShoppingAnswer
     }
 
     /**
-     * The product with most reviews among those that surely are this model. When there is none, the one most like it, only to be shown.
+     * Goods of shops in the answer, as short as they are kept.
      *
      * @param  array<string, mixed>  $answer
+     * @return list<array{id: ?string, title: string, reviews: int}>
+     */
+    public static function offers(array $answer): array
+    {
+        $offers = [];
+        foreach (self::items($answer) as $item) {
+            foreach ([$item, ...array_filter(is_array($item['items'] ?? null) ? $item['items'] : [], is_array(...))] as $product) {
+                $title = trim((string) ($product['title'] ?? ''));
+                $id = filled($product['gid'] ?? null) ? (string) $product['gid'] : null;
+                if ($title !== '') {
+                    $offers[] = [
+                        'id' => $id,
+                        'title' => mb_substr($title, 0, 500),
+                        'reviews' => $id === null ? 0 : (int) ($product['reviews_count'] ?? $product['product_rating']['votes_count'] ?? 0),
+                    ];
+                }
+            }
+        }
+
+        return $offers;
+    }
+
+    /**
+     * The product with most reviews among those that surely are this model, by all titles it has. When there is none, the one most
+     * like it, only to be shown.
+     *
+     * @param  list<array{id: ?string, title: string, reviews: int}>  $offers
      * @return array{id: ?string, title: string, reviews: int, is_sure: bool}|null
      */
-    public static function product(array $answer, VoiceModel $model, BuyerVoiceSearch $by, TitleMatch $match, bool $needsType = false): ?array
+    public static function choose(array $offers, VoiceModel $model, BuyerVoiceSearch $by, TitleMatch $match, bool $needsType = false): ?array
     {
-        $best = null;
-        $products = [];
-        foreach (self::items($answer) as $item) {
-            array_push($products, $item, ...array_filter(is_array($item['items'] ?? null) ? $item['items'] : [], is_array(...)));
+        // Somebody here sells other goods under the model, so our own type has to be named exactly.
+        $needsType = $needsType || $match->isShared($model, array_values(array_unique(array_column($offers, 'title'))));
+        $titles = $reviews = [];
+        foreach ($offers as $offer) {
+            if ($offer['id'] !== null) {
+                $reviews[$offer['id']] = max($offer['reviews'], $reviews[$offer['id']] ?? 0);
+            }
+            if ($offer['id'] !== null) {
+                $titles[$offer['id']][] = $offer['title'];
+            }
         }
-        // Somebody in this very answer sells other goods under the model: a title without a type may be about them.
-        $needsType = $needsType || array_any($products, static fn (array $product): bool => $match->isOfOtherGoods($model, (string) ($product['title'] ?? '')));
-        foreach ($products as $product) {
-            $title = (string) ($product['title'] ?? '');
-            if ($title === '' || ! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($title) : $model->isNamedIn($title))) {
+        $sure = array_map(static fn (array $of): bool => $match->owns($model, array_values(array_unique($of)), $needsType), $titles);
+        $best = null;
+        foreach ($offers as $offer) {
+            if (! ($by === BuyerVoiceSearch::Barcode ? $model->isOfBrand($offer['title']) : $model->isNamedIn($offer['title']))) {
                 continue;
             }
-            $id = filled($product['gid'] ?? null) ? (string) $product['gid'] : null;
-            $found = [
-                'id' => $id,
-                'title' => mb_substr($title, 0, 500),
-                'reviews' => $id === null ? 0 : (int) ($product['reviews_count'] ?? $product['product_rating']['votes_count'] ?? 0),
-                // A lead in reviews never outweighs the model: first it is proven, then the reviews are compared.
-                'is_sure' => $match->of($model, $title, $needsType) === true,
-            ];
-            $best = $best === null || [$found['is_sure'], $found['reviews']] > [$best['is_sure'], $best['reviews']] ? $found : $best;
+            // A lead in reviews never outweighs the model: first it is proven, then the reviews are compared.
+            $isSure = ($offer['id'] === null || $sure[$offer['id']]) && $match->of($model, $offer['title'], $needsType) === true;
+            $offer['reviews'] = $reviews[$offer['id']] ?? 0;
+            if ($best === null || [$isSure, $offer['reviews']] > [$best['is_sure'], $best['reviews']]) {
+                $best = [...$offer, 'is_sure' => $isSure];
+            }
         }
 
         return $best;

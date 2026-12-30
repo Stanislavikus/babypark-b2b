@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
+use Normalizer;
+
 /** A brand and a model as buyers search for them, and the check that a found title is about the same model. */
 final readonly class VoiceModel
 {
@@ -9,6 +11,9 @@ final readonly class VoiceModel
     private const FOR = '(?:для|до|for|für|do|dla|pro|per|pour|para|voor|pentru|till|til)';
 
     private const GENERATION = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+
+    /** So many digits are an article number and not two numbers: «85 020» is «85020», and «1-2» is not «12». */
+    private const NUMBER_DIGITS = 5;
 
     /**
      * @param  string  $model  as the card has it, sometimes shorter than the name of the product
@@ -18,6 +23,7 @@ final readonly class VoiceModel
      * @param  list<string>  $colors  colours of our product
      * @param  string|null  $type  type of goods in the dictionary of the shop
      * @param  string  $goods  the type and words of the kind of goods in front of the brand
+     * @param  string|null  $prepared  our own name of the product when it differs from the one of the supplier
      */
     private function __construct(
         public string $brand,
@@ -32,14 +38,16 @@ final readonly class VoiceModel
         public array $colors,
         public ?string $type = null,
         public string $goods = '',
+        public ?string $prepared = null,
     ) {}
 
     /**
      * @param  string|null  $name  name of the product: tells an accessory of a model from the model itself
      * @param  list<string>  $codes
      * @param  list<string>  $colors
+     * @param  string|null  $prepared  our own name of the product when it differs from the one of the supplier
      */
-    public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null, array $codes = [], array $colors = []): ?self
+    public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null, array $codes = [], array $colors = [], ?string $prepared = null): ?self
     {
         $brand = trim((string) $brand);
         $model = trim((string) $model);
@@ -48,13 +56,13 @@ final readonly class VoiceModel
         if ($brandKey === '' || $modelKey === '' || mb_strlen($brandKey.$modelKey) > 160) {
             return null;
         }
-        $isAccessory = $name !== null && preg_match('/(?<!\p{L})(?:для|for|für|dla|pour|para|per|voor)(?!\p{L}).*'.preg_quote(self::normalize($brand), '/').'/u', self::normalize($name)) === 1;
+        $isAccessory = array_any(array_filter([$name, $prepared], filled(...)), static fn (string $name): bool => preg_match('/(?<!\p{L})(?:для|for|für|dla|pour|para|per|voor)(?!\p{L}).*'.preg_quote(self::normalize($brand), '/').'/u', self::normalize($name)) === 1);
 
         // Reviews of the model itself must not be shown at its bag or cover.
-        $key = $brandKey.'|'.$modelKey.($isAccessory ? '#'.$barcode : '');
+        $key = str_replace('.', ' ', $brandKey.'|'.$modelKey).($isAccessory ? '#'.$barcode : '');
         $model = mb_substr($model, 0, 160);
 
-        return new self(mb_substr($brand, 0, 120), $model, $model, $key, $key, $barcode, $isAccessory, $name, $codes, $colors);
+        return new self(mb_substr($brand, 0, 120), $model, $model, $key, $key, $barcode, $isAccessory, $name, $codes, $colors, prepared: $prepared);
     }
 
     /**
@@ -66,15 +74,16 @@ final readonly class VoiceModel
      */
     public function with(array $words, ?string $type, array $kind): ?self
     {
+        $words = array_map(self::plain(...), $words);
         $full = implode(' ', [$this->model, ...$words]);
         [$short, $accessory] = [...explode('#', $this->shortKey, 2), ''];
         $goods = implode(' ', array_filter([$type, ...$kind], filled(...)));
-        $key = implode(' ', [$short, ...$words]);
+        $key = implode(' ', [$short, ...array_map(static fn (string $word): string => str_replace('.', ' ', $word), $words)]);
         $key .= rtrim('#'.implode('#', array_filter([$accessory, $goods], filled(...))), '#');
 
         return mb_strlen($full) > 160 || mb_strlen($key) > 191
             ? null
-            : new self($this->brand, $this->model, $full, $key, $this->shortKey, $this->barcode, $this->isAccessory, $this->name, $this->codes, $this->colors, $type, $goods);
+            : new self($this->brand, $this->model, $full, $key, $this->shortKey, $this->barcode, $this->isAccessory, $this->name, $this->codes, $this->colors, $type, $goods, $this->prepared);
     }
 
     /** Another card of the same model: its colours and numbers are ours as well, whichever card comes first. */
@@ -82,7 +91,7 @@ final readonly class VoiceModel
     {
         return new self(
             $this->brand, $this->model, $this->full, $this->key, $this->shortKey, $this->barcode ?? $other->barcode, $this->isAccessory, $this->name,
-            array_values(array_unique([...$this->codes, ...$other->codes])), array_values(array_unique([...$this->colors, ...$other->colors])), $this->type, $this->goods,
+            array_values(array_unique([...$this->codes, ...$other->codes])), array_values(array_unique([...$this->colors, ...$other->colors])), $this->type, $this->goods, $this->prepared,
         );
     }
 
@@ -98,6 +107,12 @@ final readonly class VoiceModel
         return $this->isOfBrand($title) && self::holds($title, $this->model);
     }
 
+    /** The brand stands in the title in any role. */
+    public function mentionsBrand(string $title): bool
+    {
+        return self::holds($title, $this->brand);
+    }
+
     /** The brand stands in the title, and not as the goods an accessory is for. */
     public function isOfBrand(string $title): bool
     {
@@ -109,7 +124,8 @@ final readonly class VoiceModel
     public function without(string $text): string
     {
         foreach ([$this->model, $this->brand] as $words) {
-            $text = (string) preg_replace(self::pattern($words), ' ', $text);
+            // «5» may stand in a title twice and say two things.
+            $text = (string) preg_replace(self::pattern($words), ' ', $text, preg_match('/\p{L}/u', $words) === 1 ? -1 : 1);
         }
 
         return $text;
@@ -125,7 +141,50 @@ final readonly class VoiceModel
 
     private static function pattern(string $words): string
     {
-        return '/(?<![\p{L}\d])'.implode('[^\p{L}\d+]*', array_map(static fn (string $part): string => preg_quote($part, '/'), self::wordsOf($words))).'(?![\p{L}\d])/iu';
+        return '/'.self::joined($words, '[^\p{L}\d+]').'/iu';
+    }
+
+    /**
+     * Words of a model in a row. «P 85 020» may be written as «P85020», and «4.2» is neither «42» nor a part of «4.2.1».
+     *
+     * @param  string  $gap  what may stand between two words
+     */
+    private static function joined(string $words, string $gap): string
+    {
+        $parts = self::wordsOf($words);
+        $pattern = '';
+        foreach ($parts as $place => $part) {
+            $previous = $parts[$place - 1] ?? '';
+            $isNumber = ctype_digit(substr($previous, -1)) && ctype_digit($part[0]);
+            $pattern .= $place === 0 ? '' : ($isNumber && strlen($previous.$part) < self::NUMBER_DIGITS ? '(?:(?![.,]\d)'.$gap.')+' : $gap.'*');
+            $pattern .= str_replace('\.', '[.,]', preg_quote($part, '/'));
+        }
+
+        return '(?<![\p{L}\d]|\d[.,])'.$pattern.'(?![\p{L}\d]|[.,]\d)';
+    }
+
+    /**
+     * Words with every number in them as often as it is there: «5 5» has the words «5» and «5×2».
+     *
+     * @param  list<string>  $words
+     * @param  list<string>  $all  words of the whole text, with repetitions
+     * @return list<string>
+     */
+    public static function counted(array $words, array $all): array
+    {
+        $times = array_count_values($all);
+        foreach ($words as $word) {
+            for ($time = 2; preg_match('/^\d/', $word) === 1 && $time <= ($times[$word] ?? 0); $time++) {
+                $words[] = $word.'×'.$time;
+            }
+        }
+
+        return $words;
+    }
+
+    private static function plain(string $word): string
+    {
+        return explode('×', $word)[0];
     }
 
     /** @return list<string> in small letters; «SuzyDeluxe» and «Suzy Deluxe» are the same two words */
@@ -177,14 +236,9 @@ final readonly class VoiceModel
     public static function wordBehind(string $name, string $model): ?string
     {
         $found = self::words($model) !== ''
-            && preg_match('/(?<![\p{L}\d])'.self::together($model).' (?!20[12]\d(?!\d))([\p{L}\d]+)/u', self::normalize($name), $match) === 1;
+            && preg_match('/'.self::joined($model, ' ').' (?!20[12]\d(?!\d))([\p{L}\d]+)/u', self::normalize($name), $match) === 1;
 
         return $found && ! in_array($match[1], ['0', '1'], true) ? $match[1] : null;
-    }
-
-    private static function together(string $words): string
-    {
-        return implode(' ?', array_map(static fn (string $part): string => preg_quote($part, '/'), explode(' ', self::words($words))));
     }
 
     private static function holds(string $text, string $words, string $notBefore = ''): bool
@@ -193,7 +247,7 @@ final readonly class VoiceModel
             return false;
         }
 
-        return preg_match('/(?<![\p{L}\d])'.self::together($words).'(?![\p{L}\d])'.$notBefore.'/u', self::normalize($text)) === 1;
+        return preg_match('/'.self::joined($words, ' ').$notBefore.'/u', self::normalize($text)) === 1;
     }
 
     /** «AirX» is one word here and may be two there, so a change of letter case or to a digit is a border too. */
@@ -204,6 +258,16 @@ final readonly class VoiceModel
 
     private static function normalize(string $text): string
     {
-        return trim((string) preg_replace('/[^\p{L}\d+]+/u', ' ', mb_strtolower($text)));
+        $text = (string) preg_replace('/(?<=\d),(?=\d)/', '.', mb_strtolower(self::readable($text)));
+
+        return trim((string) preg_replace('/(?:[^\p{L}\d+.]|(?<!\d)\.|\.(?!\d))+/u', ' ', $text));
+    }
+
+    /** Signs that say something become letters and digits: «Ⅱ», «²», «½», «♀». Without it they would be dropped as a comma is. */
+    public static function readable(string $text): string
+    {
+        $text = str_replace(['™', '®', '©', '♀', '♂'], [' ', ' ', ' ', ' women ', ' men '], $text);
+
+        return Normalizer::normalize((string) preg_replace('/(?<=[\p{L}\d])(?=[\x{00B2}\x{00B3}\x{00B9}\x{00BC}-\x{00BE}\x{2070}-\x{2079}\x{2150}-\x{218B}])/u', ' ', $text), Normalizer::FORM_KC) ?: $text;
     }
 }

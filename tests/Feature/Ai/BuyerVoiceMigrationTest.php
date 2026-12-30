@@ -133,6 +133,8 @@ final class BuyerVoiceMigrationTest extends TestCase
                 $this->assertSame([count($titles), 1], [$collector->lookups($workspace, [$row->model_key => true])->count(), $of(BuyerVoiceInsight::class)->where('model_key', $row->model_key)->count()]);
                 $this->assertSame(['Питання з відгуків?', 'old', false], [$row->items[0]['question']['uk'], $row->facts_hash, isset($row->edits['aside'])]);
                 $this->assertFalse($saved->confirm($workspace, '?anex|air z', $id), 'Once.');
+                $saved->settle($workspace);
+                $this->assertCount(count($titles), $collector->lookups($workspace, [$row->model_key => true]), 'What a person has said is not taken back by a rule.');
             }
         }
     }
@@ -147,7 +149,7 @@ final class BuyerVoiceMigrationTest extends TestCase
         yield 'one card, reviews of the shorter one' => [['Anex Air-Z Plus'], ['Anex Air-Z'], null];
         yield 'one card, reviews of the longer one' => [['Anex Air-Z'], ['Anex Air-Z Plus'], null];
         yield 'one card and its own title' => [['Anex Air-Z Plus'], ['Anex Air-Z Plus'], 0];
-        yield 'two colours' => [['Anex Air-Z Black', 'Anex Air-Z White'], ['Anex Air-Z'], 0];
+        yield 'two colours that the data of the cards does not name' => [['Anex Air-Z Black', 'Anex Air-Z White'], ['Anex Air-Z'], null];
         yield 'goods of two kinds' => [['Коляска Anex Air-Z', 'Люлька Anex Air-Z'], ['Anex Air-Z'], null];
         yield 'goods of two kinds and a title that says which' => [['Коляска Anex Air-Z', 'Люлька Anex Air-Z'], ['Люлька Anex Air-Z'], 1];
         yield 'three versions' => [['Anex Air-Z', 'Anex Air-Z Plus', 'Anex Air-Z Pro Max'], ['Anex Air-Z Pro Max'], 2];

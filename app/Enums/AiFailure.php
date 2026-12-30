@@ -28,6 +28,8 @@ enum AiFailure: string
     case Network = 'network';
     case InvalidOutput = 'invalid_output';
     case ProviderRejected = 'provider_rejected';
+    /** The product was changed after its price was agreed, and going on would cost more. */
+    case ChangedSince = 'changed_since';
 
     public function message(): string
     {

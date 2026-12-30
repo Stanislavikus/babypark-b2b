@@ -4,11 +4,13 @@ namespace App\Models;
 
 use App\Casts\LocalizedTextMap;
 use App\Enums\ProductLifecycleStatus;
+use App\Services\Ai\BuyerVoice\BuyerVoiceCardObserver;
 use App\Services\Localization\ProductLocalizedContentObserver;
 use App\Services\ProductStructure\BasicProductStructureReconciler;
 use App\Support\Catalog\Exceptions\ProductMediaException;
 use App\Support\Workspace\BelongsToWorkspace;
 use App\Support\Workspace\WorkspaceContext;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -16,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Schema;
 
+#[ObservedBy(BuyerVoiceCardObserver::class)]
 class Product extends Model
 {
     use BelongsToWorkspace;

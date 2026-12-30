@@ -50,6 +50,34 @@
                 </div>
             </x-filament::section>
         @endif
+        @php
+            $shopWords = $this->shopWords();
+            $typeNames = array_map(fn (array $type): string => $type['words'][$primary] ?: (array_values(array_filter($type['words']))[0] ?? $type['also']), array_column($settings['types'], null, 'id'));
+        @endphp
+        @if ($shopWords !== [])
+            <x-filament::section collapsible :heading="__('ai.names.shop_words.title', ['count' => count($shopWords)])" :description="__('ai.names.shop_words.hint')">
+                @if (array_any($shopWords, fn (array $word): bool => $word['is_sure']))
+                    <x-slot name="afterHeader">
+                        <x-filament::button size="sm" icon="heroicon-m-check" wire:click="acceptSureShopWords">{{ __('ai.names.shop_words.accept_sure') }}</x-filament::button>
+                    </x-slot>
+                @endif
+                <div class="flex flex-col text-sm">
+                    @foreach ($shopWords as $word)
+                        <div class="{{ $row }} flex flex-wrap items-center gap-x-6 gap-y-1 py-2" wire:key="shop-word-{{ $word['kind'] }}-{{ $word['type'] }}-{{ $word['text'] }}">
+                            <span class="min-w-64 flex-1">
+                                <span class="font-medium">«{{ $word['kind'] === 'same' ? ($typeNames[$word['text']] ?? $word['text']) : $word['text'] }}»</span>
+                                {{ __('ai.names.shop_words.is') }} <span class="font-medium">{{ $typeNames[$word['type']] ?? $word['type'] }}</span>
+                                <span class="block text-xs text-gray-600 dark:text-gray-400">{{ $word['is_sure'] ? __('ai.names.shop_words.sure', ['count' => $word['products']]) : __('ai.names.shop_words.guess') }}</span>
+                            </span>
+                            <span class="min-w-64 flex-1 {{ $muted }}">{{ implode(' · ', $word['titles']) }}</span>
+                            <x-filament::button color="gray" size="sm" icon="heroicon-m-plus" wire:click="acceptShopWord({{ Js::from($word['kind']) }}, {{ Js::from($word['type']) }}, {{ Js::from($word['text']) }})">
+                                {{ __('ai.names.shop_words.accept') }}
+                            </x-filament::button>
+                        </div>
+                    @endforeach
+                </div>
+            </x-filament::section>
+        @endif
         @foreach (NameSettings::DICTIONARIES as $dictionary)
             <x-filament::section :heading="__('ai.names.fields.' . $dictionary)" :description="__('ai.names.hints.' . $dictionary)">
                 <x-slot name="afterHeader">
@@ -109,6 +137,12 @@
                                         <x-filament::input.wrapper>
                                             <x-filament::input type="text" maxlength="500" wire:model.blur="{{ $path }}.also" :aria-label="__('ai.names.also')" />
                                         </x-filament::input.wrapper>
+                                        @foreach ($dictionary === 'types' ? (array) ($word['same'] ?? []) : [] as $same)
+                                            <span class="mt-1 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400">
+                                                {{ __('ai.names.shop_words.same', ['type' => $typeNames[$same] ?? $same]) }}
+                                                <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="xs" :label="__('ai.names.remove')" wire:click="removeSameType({{ Js::from($word['id']) }}, {{ Js::from($same) }})" />
+                                            </span>
+                                        @endforeach
                                     </td>
                                     @if ($dictionary === 'types')
                                         <td class="p-1 text-center">
