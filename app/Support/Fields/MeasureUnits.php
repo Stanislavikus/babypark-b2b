@@ -26,6 +26,9 @@ final class MeasureUnits
     /** Languages in which a word is looked for when its own language does not know it. */
     private const LANGUAGES = ['uk', 'ru', 'en', 'de', 'pl'];
 
+    /** More languages of pages on the internet, asked when the first ones do not know a word. */
+    private const OF_PAGES = ['it', 'fr', 'es', 'nl', 'cs', 'sk', 'ro', 'hu', 'pt', 'tr', 'bg', 'sv'];
+
     /** @var array<string, mixed>|null */
     private static ?array $data = null;
 
@@ -123,8 +126,10 @@ final class MeasureUnits
         $first = (string) preg_replace('/[ \x{00A0}].*$/us', '', $match[1]);
         foreach (array_unique([$match[1], $first, explode('/', $first)[0]]) as $word) {
             $found = [];
-            foreach (self::LANGUAGES as $language) {
-                $found = [...$found, ...self::units(self::spelling($word), $language, static fn (): bool => true)];
+            foreach ([self::LANGUAGES, self::OF_PAGES] as $languages) {
+                foreach ($found === [] ? $languages : [] as $language) {
+                    $found = [...$found, ...self::units(self::spelling($word), $language, static fn (): bool => true)];
+                }
             }
             $found = array_values(array_unique($found));
             if ($found === []) {

@@ -501,20 +501,22 @@ service ran out of paid searches after 33 of the planned 100 products.
 | In force, ADR-116 | 479 | 152 | 9 | 3 and 1 |
 | Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
 | More than twice as many sites as any other value, ADR-122, not taken over | 452 | 149 | 6 | 2 and 0 |
-| **Different numbers are not taken, ADR-123, now in force** | 419 | 132 | 3 | not measured |
+| **Different numbers are not taken, units are checked, ADR-123, now in force** | 423 | 132 | 4 | not measured |
 | No site disputes the value | 411 | 136 | 4 | 1 and 0 |
 
 - Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
   their own. So a detector of copies is **not built**. The literature finds copying by shared false values, not by shared words
   ([Dong and others](https://lunadong.com/publication/dependence_vldb.pdf)); that needs many checked products per shop.
 - The large errors had one thing in common: a third site stated another value and two sites outvoted it. Under ADR-123 such a
-  number is not taken. 60 numbers that ADR-116 confirmed stay empty, 6 of them stated by the manufacturer. The 3 errors left are
-  widths that differ from the reference by at most 1.5 cm, and nobody states another number for them. The products are few.
+  number is not taken. 60 numbers that ADR-116 confirmed stay empty, 6 of them stated by the manufacturer. 3 of the 4 errors
+  left are widths that differ from the reference by at most 1.5 cm; the fourth is an age all shops state otherwise than the reference.
+- The common table of units took the proof from 12 of 1148 statements, all rightly: «from 6 months» for half a month, a weight in
+  centimetres, 50 pounds for 50 kilograms. The products are few.
 - The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
   their rank or date, Oracle by a confidence level per source and attribute; the barcode lookup of Odoo takes one paid catalogue.
 
 **Not built**: a stored result per model, a screen, writing, fields that do not apply, facts about a brand (its country belongs to
-the card of the brand), scans without text, a unit as a property of the field (ADR-016).
+the card of the brand), scans without text.
 
 ### One rule for every field [Approved, 2026-12-26]
 
@@ -536,7 +538,11 @@ Not built: writing into products, switched off for every field until a separate 
 Owner decision of 2026-12-29 (ADR-123). When proven numbers for one characteristic differ, none of them is taken: not the one
 of most sites and not the one of the manufacturer. The field stays empty and a person sees every number with its sources. The
 tolerance is a property of the characteristic, zero by default; a characteristic about safety may have no automatic tolerance.
-The tolerance is zero everywhere until fields have this property. Lists and yes/no stay under ADR-116. A number that is not proven on its page disputes nothing.
+Numbers within it are one value, stated by all their sites. Lists and yes/no stay under ADR-116. A number that is not proven on
+its page disputes nothing.
+
+A quote is read with the unit of the field and the common table of units (ADR-016): 7000 g proves 7 kg; 70 cm, 70 kg and 7000 mm do
+not. A number without any unit counts only as written. A field without a unit takes the usual units of what its name measures.
 
 ### What a page may prove [Proposed, 2026-12-27]
 

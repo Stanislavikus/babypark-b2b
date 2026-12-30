@@ -254,6 +254,8 @@ final class AttributeConsensusTest extends TestCase
         yield 'pounds asked for' => ['Max weight, lb', '50', 'up to 50 lb', true];
         yield 'grams are not rounded' => ['Вага, кг', '7', '7050 г', false];
         yield 'years' => ['Вік, міс.', '36', 'до 3 років', true];
+        yield 'months in Italian' => ['Вік, років', '1.25', 'fino a 15 mesi', true];
+        yield 'kilograms in French' => ['Ширина, см', '7', '7 kilogrammes', false];
         yield 'both units side by side' => ['Вага, кг', '15', 'вага 15 кг, 33 фунти', true];
         yield 'inches for a name without a unit' => ['Розмір колеса', '12', 'wheels 12"', true];
         yield 'inches are no centimetres' => ['Width (cm)', '24', 'width 24 inches', false];
