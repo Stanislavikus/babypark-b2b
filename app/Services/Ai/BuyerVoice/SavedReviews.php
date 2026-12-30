@@ -51,12 +51,66 @@ final class SavedReviews
         }
         $models = $this->modelsOfShop($workspace);
         if ($onlyAside && $withLost) {
+            $left = array_column($this->movedCards($workspace, array_map(static fn (VoiceModel $model): string => $model->key, $models)), 'model_key');
             $current = array_unique(array_map(static fn (VoiceModel $model): string => $model->key, $models));
-            $keys = $keys->filter(fn (string $key): bool => str_starts_with($key, self::ASIDE)
+            $keys = $keys->filter(fn (string $key): bool => str_starts_with($key, self::ASIDE) || in_array($key, $left, true)
                 || (! in_array($key, $current, true) && array_any($models, fn (VoiceModel $model): bool => $this->isCandidate($model, $key) || self::mayHaveBeen($model, $key))));
         }
+
+        return $this->settleKeys($workspace, $keys->unique()->sort()->values()->all(), $models);
+    }
+
+    /**
+     * Cards whose brand, model or name was changed leave the reviews of their former model. Reads the whole shop only when there are such cards.
+     *
+     * @param  list<int>  $productIds
+     */
+    public function follow(Workspace $workspace, array $productIds): void
+    {
+        $keys = $this->collector->models($workspace, PHP_INT_MAX, $productIds)['products'];
+        $moved = $this->movedCards($workspace, $keys, $productIds);
+        if ($moved === []) {
+            return;
+        }
+        // The card may also have found reviews set aside before: it says again what it said, or was corrected at last.
+        $brands = array_unique(array_map(static fn (string $key): string => explode('|', $key, 2)[0], array_intersect_key($keys, array_flip(array_column($moved, 'product_id')))));
+        $aside = BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', 'like', self::ASIDE.'%')->distinct()->pluck('model_key')
+            ->filter(static fn (string $key): bool => in_array(explode('|', ltrim($key, self::ASIDE), 2)[0], $brands, true))->all();
+        $left = array_values(array_unique([...array_filter(array_column($moved, 'model_key'), is_string(...)), ...$aside]));
+        sort($left);
+        $this->settleKeys($workspace, $left, $this->modelsOfShop($workspace));
+    }
+
+    /**
+     * @param  array<int, string>  $keys  of models by product, as the cards say now
+     * @param  list<int>|null  $productIds  null for all
+     * @return list<BuyerVoiceQuestions> work that still stands under another model
+     */
+    private function movedCards(Workspace $workspace, array $keys, ?array $productIds = null): array
+    {
+        return BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->when($productIds !== null, static fn (Builder $query): Builder => $query->whereIn('product_id', $productIds))
+            ->get(['id', 'workspace_id', 'product_id', 'model_key', 'edits'])
+            ->filter(static fn (BuyerVoiceQuestions $row): bool => $row->model_key !== ($keys[$row->product_id] ?? null)
+                && ($row->model_key !== null || isset($row->edits['aside'])))->values()->all();
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @param  array<int, VoiceModel>  $models  by product
+     * @return list<array{key: string, titles: list<string>, reviews: int, cards: array<int, string>, owner: ?string}>
+     */
+    private function settleKeys(Workspace $workspace, array $keys, array $models): array
+    {
+        // The model was unknown for a while: the card had no brand, or its names spoke of different goods.
+        foreach ($this->movedCards($workspace, array_map(static fn (VoiceModel $model): string => $model->key, $models)) as $row) {
+            if ($row->model_key === null) {
+                $row->update(['model_key' => $models[$row->product_id]->key, 'is_stale' => true]);
+                $this->restore($workspace, $row->model_key);
+            }
+        }
         $report = [];
-        foreach ($keys->unique()->sort()->values() as $key) {
+        foreach ($keys as $key) {
             $settled = DB::transaction(fn (): ?array => $this->settleOne($workspace, (string) $key, $models));
             if ($settled !== null) {
                 $report[] = $settled;
@@ -74,12 +128,13 @@ final class SavedReviews
             || $this->bought($workspace, $key)->isEmpty() || $this->bought($workspace, $model->key)->isNotEmpty()) {
             return false;
         }
-        DB::transaction(function () use ($workspace, $key, $model): void {
-            $this->bought($workspace, $key)->each(static fn (BuyerVoiceLookup $lookup) => $lookup->update(['is_confirmed' => true]));
+        $for = ['product' => $productId, 'card' => $this->collector->cardOf($workspace, $productId)];
+        DB::transaction(function () use ($workspace, $key, $model, $for): void {
+            $this->bought($workspace, $key)->each(static fn (BuyerVoiceLookup $lookup) => $lookup->update(['is_confirmed' => true, 'confirmed_for' => $for]));
             $this->move($workspace, $key, $model->key);
             BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $model->key)
                 ->where('doubt', BuyerVoiceDoubt::OtherVersion)->update(['doubt' => null]);
-            $this->restore($workspace, $model->key, $key);
+            $this->restore($workspace, $model->key);
         });
 
         return true;
@@ -105,12 +160,17 @@ final class SavedReviews
         if ($bought->isEmpty() && ! $hasInsight) {
             // Searches without a result belong to whoever was searched for.
             $owner = count($candidates) === 1 ? array_key_first($candidates) : $key;
-        } elseif (! $isAside && $bought->isNotEmpty() && $bought->every('is_confirmed', true)) {
-            // A person has said whose they are, and no rule takes it back.
-            $owner = isset($candidates[$key]) || count($candidates) !== 1 ? $key : array_key_first($candidates);
-        } else {
+        } elseif (($owner = $this->confirmedOwner($workspace, $key, $bought, $models)) === null) {
+            // The only card left is no proof: its title has to be.
             $proven = $bought->isEmpty() ? [] : array_keys(array_filter($candidates, fn (VoiceModel $model): bool => $this->isProven($workspace, $model, $bought)));
             $owner = count($proven) === 1 ? $proven[0] : null;
+        }
+        // The word of the person is kept with the reviews and holds again as soon as the card says what it said.
+        $isConfirmed = $owner !== null && $this->confirmedOwner($workspace, $key, $bought, $models) !== null;
+        foreach ($bought as $lookup) {
+            if ($lookup->is_confirmed !== ($isConfirmed && $lookup->confirmed_for !== null)) {
+                $lookup->update(['is_confirmed' => ! $lookup->is_confirmed]);
+            }
         }
         $target = $owner ?? ($isAside ? $key : $this->asideKey($workspace, $key));
         $this->move($workspace, $key, $target);
@@ -119,14 +179,19 @@ final class SavedReviews
         $rows = $isAside ? collect() : BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $key)->get();
         foreach ($rows as $row) {
             $row->model_key = isset($models[$row->product_id]) ? $models[$row->product_id]->key : null;
-            if (($bought->isNotEmpty() || $hasInsight) && $row->model_key !== $owner && $row->items !== null) {
+            $row->is_stale = $row->is_stale || $row->model_key !== $target;
+            if (($bought->isNotEmpty() || $hasInsight) && ($owner === null || $row->model_key !== $owner) && $row->items !== null) {
                 $row->edits = [...$row->edits ?? [], 'aside' => ['key' => $target, 'items' => $row->items, 'facts_hash' => $row->facts_hash]];
                 $row->items = $row->facts_hash = null;
             }
             $row->save();
         }
         if ($isAside && $owner !== null) {
-            $this->restore($workspace, $owner, $key);
+            $this->restore($workspace, $owner);
+        }
+        foreach ($rows->pluck('model_key')->filter()->unique() as $new) {
+            // The card is back at the model its questions were made for.
+            $this->restore($workspace, $new);
         }
 
         return $target === $key && ! $isAside ? null : [
@@ -147,6 +212,26 @@ final class SavedReviews
         }
 
         return $aside;
+    }
+
+    /**
+     * A person has said whose the reviews are. It holds for that product, as long as its card means the same model: the dictionary may
+     * name the model in another way, a changed card is another model.
+     *
+     * @param  array<int, VoiceModel>  $models  by product
+     */
+    private function confirmedOwner(Workspace $workspace, string $key, Collection $bought, array $models): ?string
+    {
+        $confirmed = $bought->filter(static fn (BuyerVoiceLookup $lookup): bool => ($lookup->confirmed_for ?? null) !== null);
+        $for = $confirmed->first()?->confirmed_for;
+        $model = $models[$for['product'] ?? 0] ?? null;
+        if ($model === null || ! $confirmed->every(static fn (BuyerVoiceLookup $lookup): bool => $lookup->confirmed_for['product'] === $for['product'])
+            || ($model->key !== ltrim($key, self::ASIDE) && $this->collector->cardOf($workspace, $for['product']) !== $for['card'])) {
+            return null;
+        }
+        $others = $bought->filter(static fn (BuyerVoiceLookup $lookup): bool => ($lookup->confirmed_for ?? null) === null);
+
+        return $others->isEmpty() || $this->isProven($workspace, $model, $others) ? $model->key : null;
     }
 
     /** Every product the reviews came from has to be proven. */
@@ -199,6 +284,12 @@ final class SavedReviews
         if (! $of(BuyerVoiceInsight::class, $to)->exists()) {
             $of(BuyerVoiceInsight::class, $from)->update(['model_key' => $to]);
         }
+        if ($this->bought($workspace, $from)->isEmpty()) {
+            // Questions put away know where the reviews they were made from are now.
+            foreach (BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('edits->aside->key', $from)->get() as $row) {
+                $row->update(['edits' => ['aside' => ['key' => $to] + $row->edits['aside']] + $row->edits]);
+            }
+        }
         foreach ($of(BuyerVoiceDecision::class, $from)->get() as $decision) {
             if (! $of(BuyerVoiceDecision::class, $to)->where('process', $decision->process)->where('subject', $decision->subject)->exists()) {
                 $decision->update(['model_key' => $to]);
@@ -207,15 +298,16 @@ final class SavedReviews
     }
 
     /** Questions put away together with these reviews come back, unless the card has got new ones since. */
-    private function restore(Workspace $workspace, string $owner, string $aside): void
+    private function restore(Workspace $workspace, string $owner): void
     {
         foreach (BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $owner)->get() as $row) {
             $edits = $row->edits ?? [];
-            if (($edits['aside']['key'] ?? null) !== $aside || $row->items !== null) {
+            if (($edits['aside']['key'] ?? null) !== $owner || $row->items !== null) {
                 continue;
             }
             [$row->items, $row->facts_hash] = [$edits['aside']['items'], $edits['aside']['facts_hash']];
             unset($edits['aside']);
+            $row->is_stale = true;
             $row->edits = $edits === [] ? null : $edits;
             $row->save();
         }

@@ -1770,6 +1770,7 @@
     "ai.failure.network": "Провайдер не відповів. Перевірте з’єднання і спробуйте ще раз.",
     "ai.failure.invalid_output": "Модель повернула непридатну відповідь.",
     "ai.failure.provider_rejected": "Провайдер відхилив запит.",
+    "ai.failure.changed_since": "Картку змінено після запуску, тому додаткові запити не надсилалися. Запустіть ще раз: вартість буде показано заново.",
     "ai.tabs.workspaces": "Магазини",
     "ai.actions.platform_settings": "Загальний ліміт платформи",
     "ai.actions.workspace_limit": "Змінити межу",

@@ -502,6 +502,52 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    #[DataProvider('changesWhileWaiting')]
+    public function nothing_is_paid_for_beyond_what_was_agreed(string $change): void
+    {
+        $products = [$this->card('Дриль Makita DHP 486'), $this->card('Дриль Makita DHP 486')];
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
+        $this->work([$products[0]]);
+        [$calls, $searches] = [$this->modelCalls(), count($this->sentWords())];
+
+        // Agreed: only the answers of the second product, for its model has been collected and analysed.
+        Queue::fake();
+        app(BuyerVoiceWork::class)->start($this->workspace, array_column($products, 'id'));
+        $job = Queue::pushed(PrepareBuyerVoiceJob::class)->sole();
+        match ($change) {
+            'nothing' => null,
+            'another model' => $products[1]->update(['name' => 'Дриль Makita DHP 999 XL']),
+            'another question' => BuyerVoiceQuestions::withoutWorkspaceScope()->where('product_id', $products[0]->id)->sole()
+                ->update(['edits' => ['own' => [['key' => 'q-1', 'question' => ['uk' => 'Яка вага?', 'en' => 'What weight?'], 'answer' => []]]]]),
+            'analysis is gone' => BuyerVoiceInsight::withoutWorkspaceScope()->delete(),
+        };
+        // As the queue does it: written down and read again.
+        unserialize(serialize($job))->handle(app(BuyerVoiceWork::class));
+
+        $this->assertSame($searches, count($this->sentWords()), 'No other search.');
+        // An answer is one request for the questions and one for their check.
+        $this->assertSame($calls + (in_array($change, ['nothing', 'another question'], true) ? 2 : 0), $this->modelCalls());
+        $rows = BuyerVoiceQuestions::withoutWorkspaceScope()->orderBy('product_id')->get();
+        $changed = AiFailure::ChangedSince;
+        $this->assertSame(match ($change) {
+            'nothing' => [null, null],
+            'another model' => [null, $changed],
+            'another question' => [$changed, null],
+            'analysis is gone' => [$changed, $changed],
+        }, $rows->pluck('failure')->all());
+        $this->assertSame([false, false], $rows->pluck('is_waiting')->all());
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function changesWhileWaiting(): iterable
+    {
+        foreach (['nothing', 'another model', 'another question', 'analysis is gone'] as $change) {
+            yield $change => [$change];
+        }
+    }
+
+    #[Test]
     public function only_the_analysis_never_searches(): void
     {
         $product = $this->drill('T-1');

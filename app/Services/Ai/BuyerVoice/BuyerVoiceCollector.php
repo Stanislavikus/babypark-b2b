@@ -88,6 +88,14 @@ final class BuyerVoiceCollector
         return ['models' => $models, 'products' => $products, 'unknown' => $unknown];
     }
 
+    /** What the card says about its model, whatever the dictionary makes of it. Null when there is no such card. */
+    public function cardOf(Workspace $workspace, int $productId): ?string
+    {
+        $product = $this->catalog->products($workspace, 1, [$productId])[0] ?? null;
+
+        return $product === null ? null : hash('sha256', json_encode([$product->brand, $product->model, $product->name, $product->original()], JSON_THROW_ON_ERROR));
+    }
+
     private function match(Workspace $workspace): TitleMatch
     {
         return $this->matches[$workspace->id] ??= new TitleMatch(ProcessVersions::of(NameSettings::class)->settings($workspace));

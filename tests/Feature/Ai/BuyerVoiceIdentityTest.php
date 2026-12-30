@@ -5,14 +5,24 @@ namespace Tests\Feature\Ai;
 use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
 use App\Enums\FieldObjectType;
+use App\Enums\LocalizedProductField;
+use App\Enums\LocalizedValueOrigin;
 use App\Filament\Pages\Ai\ManageNames;
 use App\Jobs\Ai\SettleBuyerVoiceJob;
 use App\Models\Brand;
+use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
+use App\Models\BuyerVoiceQuestions;
 use App\Models\BuyerVoiceRecord;
+use App\Models\DataSource;
 use App\Models\FieldBinding;
 use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\SourceRecord;
+use App\Services\Ai\BuyerVoice\BuyerVoiceAnalyst;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
+use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
+use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\SavedReviews;
 use App\Services\Ai\BuyerVoice\ShoppingAnswer;
 use App\Services\Ai\BuyerVoice\TitleMatch;
@@ -22,6 +32,7 @@ use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\Localization\ProductLocalizedValueWriter;
 use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -349,6 +360,156 @@ final class BuyerVoiceIdentityTest extends AiTestCase
         $this->assertNotSame($before, $key());
         app()->call([new SettleBuyerVoiceJob($this->workspace->id), 'handle']);
         $this->assertSame($key(), BuyerVoiceLookup::query()->sole()->model_key);
+    }
+
+    /**
+     * Reviews of one card, then one field of the card is changed, then changed back. Another card of the same brand stands beside it all the time.
+     *
+     * @param  bool  $leaves  the card means another model after the change
+     */
+    #[Test]
+    #[DataProvider('changedCards')]
+    public function whichever_field_changes_reviews_never_go_to_another_product(string $field, bool $leaves, string $name, string $other, bool $isConfirmed, bool $isNightly): void
+    {
+        Http::fake();
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish(self::settings());
+        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Anex']);
+        $values = ['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id];
+        // The other card is the older or the newer one: the order decides nothing.
+        $ids = [];
+        foreach ($isConfirmed ? ['ours', 'other'] : ['other', 'ours'] as $card) {
+            $ids[$card] = $this->product([...$values, 'name' => $card === 'ours' ? $name : $other], 'Air-Z');
+        }
+        ['ours' => $ours, 'other' => $theirs] = $ids;
+        $source = DataSource::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Odoo', 'code' => 'odoo', 'type' => 'odoo']);
+        $record = SourceRecord::query()->create(['workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'external_model' => 'product', 'external_id' => '1', 'product_id' => $ours, 'source_snapshot' => ['origin_supplier_name' => $name]]);
+        $variant = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $ours, 'sku' => 'V-1']);
+        $key = fn (int $id): ?string => app()->build(BuyerVoiceCollector::class)->models($this->workspace, 1, [$id])['products'][$id] ?? null;
+        [$before, $second] = [$key($ours), $key($theirs)];
+
+        $aside = $isConfirmed ? '?' : '';
+        // What nobody can prove is confirmed, the rest proves itself.
+        $this->lookup($aside.$before, [], ['brand' => 'Anex', 'state' => BuyerVoiceState::Done, 'found_id' => '9', 'found_title' => $isConfirmed ? $name.' Adventure' : $name]);
+        BuyerVoiceRecord::query()->create(['workspace_id' => $this->workspace->id, 'buyer_voice_lookup_id' => BuyerVoiceLookup::query()->sole()->id, 'text' => 'Легка', 'fingerprint' => 'x']);
+        BuyerVoiceInsight::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => $aside.$before, 'version' => BuyerVoiceAnalyst::VERSION, 'reviews' => 20, 'shops' => 4, 'themes' => [[
+            'is_like' => true, 'texts' => ['uk' => 'Легка', 'en' => 'Light'], 'short' => ['uk' => 'легка', 'en' => 'light'], 'question' => '', 'is_safety' => false, 'topic' => null, 'reviews' => range(0, 9), 'quotes' => ['Легка'],
+        ]]]);
+        $items = [['id' => 'question:1', 'question' => ['uk' => 'Чи легка?'], 'codes' => [], 'sentence' => [], 'negative' => [], 'is_measure' => false, 'missing' => 'Вага', 'is_safety' => false, 'topic' => null]];
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $ours, 'model_key' => $before, 'items' => $isConfirmed ? null : $items, 'edits' => $isConfirmed ? ['aside' => ['key' => '?'.$before, 'items' => $items, 'facts_hash' => 'h']] : null]);
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $theirs, 'model_key' => $second, 'items' => null]);
+        if ($isConfirmed) {
+            $this->assertTrue(app()->build(SavedReviews::class)->confirm($this->workspace, '?'.$before, $ours));
+        }
+        app()->build(BuyerVoiceTexts::class)->accept($this->workspace, $ours, LocalizedProductField::BuyerSummary, $this->owner);
+
+        $look = function (bool $isThere, string $when) use ($key, $ours, $theirs, $isConfirmed, $isNightly): void {
+            foreach ([1, 2] as $run) {
+                // Every time as in a new process: nothing is remembered from before the change.
+                array_map(app()->forgetInstance(...), [BuyerVoiceCollector::class, SavedReviews::class, BuyerVoiceTexts::class]);
+                if ($isNightly) {
+                    BuyerVoiceQuestions::query()->update(['is_stale' => false]);
+                    $this->artisan('buyer-voice:aside --all')->assertSuccessful();
+                }
+                $this->artisan('buyer-voice:refresh')->assertSuccessful();
+                $row = BuyerVoiceQuestions::query()->where('product_id', $ours)->first();
+                $this->assertSame($key($ours), $row?->model_key, $when);
+                $found = $row?->model_key === null ? 0 : BuyerVoiceLookup::query()->where('model_key', $row->model_key)->count();
+                $this->assertSame([$isThere ? 1 : 0, $isThere], [$found, $row?->items !== null], $when);
+                $this->assertSame($isThere, $row?->model_key !== null && app()->build(BuyerVoiceReader::class)->summary($this->workspace, $row->model_key) !== null, $when);
+                $this->assertSame($isThere && $isConfirmed, BuyerVoiceLookup::query()->sole()->is_confirmed, $when);
+                $other = BuyerVoiceQuestions::query()->where('product_id', $theirs)->sole();
+                $this->assertSame([$key($theirs), null, 0, 0], [$other->model_key, $other->items, BuyerVoiceLookup::query()->where('model_key', $other->model_key)->count(), BuyerVoiceInsight::query()->where('model_key', $other->model_key)->count()], $when);
+                $this->assertSame([1, 1], [BuyerVoiceRecord::query()->count(), BuyerVoiceInsight::query()->count()], 'Nothing paid for is lost.');
+            }
+        };
+        $text = static fn (): string => Product::query()->find($ours)?->buyer_summary_translations['uk'] ?? '';
+        $look(true, 'before');
+        $this->assertStringContainsString('егка', $text());
+
+        $set = function (string $code, ?string $value) use ($ours): void {
+            $binding = FieldBinding::query()->where('object_type', FieldObjectType::Product)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+            $value === null ? app(GovernedDynamicFieldValueWriter::class)->clear($this->workspace->id, FieldObjectType::Product, $ours, $binding->id)
+                : app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::Product, $ours, $binding->id, $value);
+        };
+        $product = Product::query()->find($ours);
+        $change = [
+            'model' => static fn (bool $back) => $set('model', $back ? 'Air-Z' : 'Air-Z 2025'),
+            'model, emptied' => static fn (bool $back) => $set('model', $back ? 'Air-Z' : null),
+            'name' => static fn (bool $back) => $product->update(['name' => $back ? $name : $name.' Comfort']),
+            'name, other goods' => static fn (bool $back) => $product->update(['name' => $back ? $name : 'Дощовик Anex Air-Z']),
+            'name in another language' => static fn (bool $back) => app(ProductLocalizedValueWriter::class)->set($product, LocalizedProductField::Name, 'ru', $back ? 'Коляска' : 'Другая коляска', LocalizedValueOrigin::Manual),
+            'brand' => fn (bool $back) => $product->update(['brand_id' => $back ? $brand->id : Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Cybex'])->id]),
+            'brand, renamed' => static fn (bool $back) => $brand->update(['name' => $back ? 'Anex' : 'Zenith']),
+            'brand, spelled in capitals' => static fn (bool $back) => $brand->update(['name' => $back ? 'Anex' : 'ANEX']),
+            'name of the supplier' => static fn (bool $back) => $record->update(['source_snapshot' => ['origin_supplier_name' => $back ? $name : $name.' Sport']]),
+            'barcode' => static fn (bool $back) => $product->update(['barcode_ean' => $back ? null : '4006381333931']),
+            'article' => static fn (bool $back) => $product->update(['sku' => $back ? 'A' : 'B']),
+            'description' => static fn (bool $back) => $product->update(['description' => $back ? 'A' : 'B']),
+            'colour' => function (bool $back) use ($variant): void {
+                $binding = FieldBinding::query()->where('object_type', FieldObjectType::ProductVariant)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', 'color'))->sole();
+                app(GovernedDynamicFieldValueWriter::class)->set($this->workspace->id, FieldObjectType::ProductVariant, $variant->id, $binding->id, $back ? 'blue' : 'black');
+            },
+        ][$field];
+        $change(false);
+        $look(! $leaves, 'changed');
+        $this->assertSame($leaves, $text() === '', 'Our text about another model does not stay in the card.');
+        $change(true);
+        $look(true, 'changed back');
+        Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function the_word_of_a_person_follows_its_product_and_no_other(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Bosch']);
+        [$ours, $twin, $plain] = array_map(fn (string $name): int => $this->product(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'name' => $name], 'GSR 12V'), ['Дриль Bosch GSR 12V Plus', 'Дриль Bosch GSR 12V Plus', 'Дриль Bosch GSR 12V']);
+        $key = fn (int $id): string => app()->build(BuyerVoiceCollector::class)->models($this->workspace, 1, [$id])['products'][$id];
+        $settle = fn (bool $isJob): array => app()->build(SavedReviews::class)->settle($this->workspace, onlyAside: $isJob, withLost: $isJob);
+        $now = static fn (): array => [BuyerVoiceLookup::query()->sole()->model_key, BuyerVoiceLookup::query()->sole()->is_confirmed];
+        $first = $key($ours);
+        $this->lookup('?'.$first, [], ['brand' => 'Bosch', 'state' => BuyerVoiceState::Done, 'found_id' => '9', 'found_title' => 'Bosch GSR 12V Mystery']);
+        $this->assertTrue(app()->build(SavedReviews::class)->confirm($this->workspace, '?'.$first, $ours));
+
+        // The dictionary has learned what «дриль» is: the card says the same, only its model is written in another way.
+        $this->publish(self::settings());
+        $this->assertNotSame($first, $key($ours));
+        foreach ([true, false] as $isJob) {
+            $settle($isJob);
+            $this->assertSame([$key($ours), true], $now());
+        }
+        // The twin is the same model now, but nobody has said anything about it. It says nothing when it changes or goes.
+        Product::query()->find($twin)->update(['name' => 'Дриль Bosch GSR 12V']);
+        $settle(false);
+        $this->assertSame([$key($ours), true], $now());
+        Product::query()->find($twin)->update(['name' => 'Дриль Bosch GSR 12V Plus']);
+
+        Product::query()->find($ours)->delete();
+        foreach ([true, false] as $isJob) {
+            $settle($isJob);
+            $this->assertStringStartsWith($isJob ? 'bosch' : '?bosch', $now()[0]);
+            $this->assertNotSame($key($plain), $now()[0]);
+        }
+        $this->assertFalse($now()[1]);
+    }
+
+    /** @return iterable<string, array{string, bool, string, string, bool, bool}> */
+    public static function changedCards(): iterable
+    {
+        $fields = [
+            'model' => true, 'model, emptied' => false, 'name' => true, 'name, other goods' => true, 'name in another language' => false, 'brand' => true, 'brand, renamed' => true, 'brand, spelled in capitals' => false,
+            'name of the supplier' => true, 'barcode' => false, 'article' => false, 'description' => false, 'colour' => false,
+        ];
+        foreach ($fields as $field => $leaves) {
+            foreach ([['Коляска Anex Air-Z Plus', 'Коляска Anex Air-Z'], ['Коляска Anex Air-Z', 'Люлька Anex Air-Z']] as [$name, $other]) {
+                foreach ([false, true] as $isConfirmed) {
+                    foreach ([false, true] as $isNightly) {
+                        yield $field.', '.$name.($isConfirmed ? ', confirmed' : '').($isNightly ? ', at night' : '') => [$field, $leaves, $name, $other, $isConfirmed, $isNightly];
+                    }
+                }
+            }
+        }
     }
 
     /** @return array<string, mixed> */

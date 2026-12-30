@@ -389,7 +389,16 @@ together. A new word in the dictionary may change the model of a card: the next 
 set aside with their analysis, decisions and the questions made from them: they do not count as collected, no analysis, summary or card
 uses them, and nothing of them is deleted. Own questions of a person stay in the card. They come back by themselves when a word added to
 the dictionary proves the title, or when a person confirms whose they are (`buyer-voice:aside` lists them and takes the confirmation).
-Nothing is paid for either way. `buyer-voice:aside --all` proves everything again, what is set aside too; what a person has confirmed stays.
+Nothing is paid for either way. `buyer-voice:aside --all` proves everything again, what is set aside too, and runs every night.
+
+The word of a person holds for one product and for what its card said then. A word added to the dictionary changes nothing about it. When the
+brand, the model or a name in the card changes so that it means another model, the reviews are set aside with everything made from them, unless
+their title proves an owner; the only card left is no proof. When the card says again what it said, they come back without a new
+confirmation. Any change of these fields, also from a source, is looked at within minutes (`buyer-voice:refresh`), and always before a text is put
+into a card. Our text made from reviews that belong to another model now leaves the card; a text a person has written stays.
+
+A start keeps what was agreed: the models, their analyses and the products with answers. When a card has changed while the work was waiting and
+going on would need a request that was not in the price, that product is left with a note and waits for a new start.
 
 Known limits. When neither our card nor a title says what the goods are, an accessory named like its model cannot be told from it. When only
 the titles say it, the reviews wait until our card says it too. A shop that

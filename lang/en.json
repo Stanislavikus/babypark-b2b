@@ -1605,6 +1605,7 @@
     "ai.failure.network": "The provider did not respond. Check the connection and try again.",
     "ai.failure.invalid_output": "The model returned an unusable response.",
     "ai.failure.provider_rejected": "The provider rejected the request.",
+    "ai.failure.changed_since": "The product was changed after the start, so no further requests were sent. Start again to see the new price.",
     "ai.tabs.workspaces": "Workspaces",
     "ai.actions.platform_settings": "Platform limit",
     "ai.actions.workspace_limit": "Change limit",

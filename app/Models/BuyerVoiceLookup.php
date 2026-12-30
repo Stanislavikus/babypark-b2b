@@ -17,12 +17,12 @@ class BuyerVoiceLookup extends Model
     use HasUuids;
 
     protected $fillable = [
-        'workspace_id', 'search_by', 'model_key', 'brand', 'model', 'country', 'state', 'failure', 'task_id', 'found_id', 'found_title', 'found_reviews', 'offers', 'is_confirmed',
+        'workspace_id', 'search_by', 'model_key', 'brand', 'model', 'country', 'state', 'failure', 'task_id', 'found_id', 'found_title', 'found_reviews', 'offers', 'is_confirmed', 'confirmed_for',
     ];
 
     protected function casts(): array
     {
-        return ['search_by' => BuyerVoiceSearch::class, 'state' => BuyerVoiceState::class, 'failure' => AiFailure::class, 'found_reviews' => 'integer', 'offers' => 'json:unicode', 'is_confirmed' => 'boolean'];
+        return ['search_by' => BuyerVoiceSearch::class, 'state' => BuyerVoiceState::class, 'failure' => AiFailure::class, 'found_reviews' => 'integer', 'offers' => 'json:unicode', 'is_confirmed' => 'boolean', 'confirmed_for' => 'array'];
     }
 
     public function records(): HasMany
