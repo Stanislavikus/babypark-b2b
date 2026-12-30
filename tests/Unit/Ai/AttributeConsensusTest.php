@@ -131,7 +131,7 @@ final class AttributeConsensusTest extends TestCase
         yield 'thousands in the quote' => ['22999', 'Ціна 22 999,00 грн', 'Ціна 22 999,00 грн', 'verified'];
         yield 'thousands with a comma' => ['1800', 'Capacity: 1,800 mAh', 'Capacity: 1,800 mAh', 'value_not_in_quote'];
         yield 'thousands with a dot' => ['1800', 'Ємність 1.800 мАг', 'Ємність 1.800 мАг', 'value_not_in_quote'];
-        yield 'a decimal written the same way' => ['1.8', 'Вага 1,800 кг', 'Вага 1,800 кг', 'verified'];
+        yield 'a decimal written the same way' => ['1.8', 'Вага 1,800 кг', 'Вага 1,800 кг, ширина 7,5 см', 'verified'];
         yield 'a fraction sign' => ['1.5', 'Width 1½ in', 'Width 1½ in', 'verified'];
         yield 'the model read 17 where the page says 7' => ['17', 'Weight: 7 kg', 'Weight: 7 kg', 'value_not_in_quote'];
         yield 'words without the number' => ['2', 'для двох', 'для двох', 'value_not_in_quote'];
