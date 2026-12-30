@@ -38,7 +38,7 @@ use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\ProductStructure\ProductCompletenessService;
 use App\Support\Workspace\WorkspacePermissions;
-use Database\Seeders\ConnectorDefinitionSeeder;
+use Database\Seeders\ConnectorFoundationSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
@@ -235,7 +235,7 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->field('mg_updated_at', AttributeDataType::Date, true);
         $this->field('mg_vendor', AttributeDataType::Text, true);
         $this->field('mg_torque', AttributeDataType::Decimal, true);
-        $this->seed(ConnectorDefinitionSeeder::class);
+        $this->seed(ConnectorFoundationSeeder::class);
         $account = $this->createConnectorAccount($this->workspace);
         $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
         foreach (['updated_at', 'vendor', 'torque'] as $number => $key) {
