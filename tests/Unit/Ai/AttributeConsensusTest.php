@@ -171,7 +171,7 @@ final class AttributeConsensusTest extends TestCase
             array_map(static fn (array $verdict): string => $verdict['status'], $finding->policies),
         );
 
-        // One shop against the manufacturer changes nothing in a list; for numbers see ADR-123.
+        // One shop against the manufacturer changes nothing in a list; for numbers see ADR-124.
         $list = [new AttributeField('a', 'A', 'select', options: ['7' => 'Steel', '8' => 'Wood'])];
         $oneShop = [...$alone, self::seen('a', '8', 'https://one.example/x')];
         $this->assertSame('7', $consensus->decide($list, $oneShop, self::pages($oneShop), ['https://nordo.example/x'])['a']->value);

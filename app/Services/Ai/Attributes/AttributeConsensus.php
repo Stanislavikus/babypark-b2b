@@ -11,7 +11,7 @@ use Throwable;
  * Decides by code what the observations of a model are worth. Only proven observations count: the page was really read,
  * the quote is in its text, and for a number the quote carries that number. A value is confirmed when the site of the
  * manufacturer states it, or at least two different sites do, and no other value is supported as well. A number is
- * confirmed only when no other number is proven at all, also against the manufacturer (ADR-123). Pages, languages and
+ * confirmed only when no other number is proven at all, also against the manufacturer (ADR-124). Pages, languages and
  * subdomains of one site count once. What is not proven is kept with the reason and proves nothing.
  */
 final class AttributeConsensus
@@ -24,7 +24,7 @@ final class AttributeConsensus
 
     public const string THREE = 'three';
 
-    /** The choice of the second model when nobody disputes it, also from one site (ADR-120, compared, not in force). */
+    /** The choice of the second model when nobody disputes it, also from one site (ADR-121, compared, not in force). */
     public const string UNDISPUTED = 'undisputed';
 
     /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
