@@ -21,7 +21,8 @@ final class AttributeConsensusTest extends TestCase
         yield 'thousands with a space' => ['weight', '22 999.00', '22999'];
         yield 'thousands with a dot' => ['weight', '1.250,5', '1250.5'];
         yield 'a unit is not a number' => ['weight', '12.1 кг', null];
-        yield 'option by its code' => ['fold', '908', '908'];
+        yield 'a code of an option is not its name' => ['fold', '908', null];
+        yield 'a name that is the code of another option' => ['wheels', '4', '3'];
         yield 'option with a stray space and another case' => ['fold', 'book', '908'];
         yield 'option that is not in the list' => ['fold', 'Подвійна', null];
         yield 'text keeps its words' => ['note', '  Made  of OAK. ', 'made of oak'];
@@ -34,6 +35,7 @@ final class AttributeConsensusTest extends TestCase
         $fields = [
             'weight' => new AttributeField('weight', 'Вага, кг', 'decimal'),
             'fold' => new AttributeField('fold', 'Складання', 'select', options: ['908' => 'Book ', '909' => 'Umbrella']),
+            'wheels' => new AttributeField('wheels', 'Кількість коліс', 'select', options: ['3' => '4', '4' => '6']),
             'note' => new AttributeField('note', 'Примітка', 'text'),
         ];
 
@@ -173,7 +175,7 @@ final class AttributeConsensusTest extends TestCase
         );
 
         // One shop against the manufacturer changes nothing in a list; for numbers see ADR-124.
-        $list = [new AttributeField('a', 'A', 'select', options: ['7' => 'Steel', '8' => 'Wood'])];
+        $list = [new AttributeField('a', 'A', 'select', options: ['7' => '7', '8' => '8'])];
         $oneShop = [...$alone, self::seen('a', '8', 'https://one.example/x')];
         $this->assertSame('7', $consensus->decide($list, $oneShop, self::pages($oneShop), ['https://nordo.example/x'])['a']->value);
 

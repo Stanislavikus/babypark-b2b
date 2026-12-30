@@ -73,9 +73,7 @@ final class ValueMatcher
 
     private function option(AttributeField $field, string $value): ?string
     {
-        if (isset($field->options[$value])) {
-            return $value;
-        }
+        // Models see only the names. A code is no answer: under the code «4» may stand «6 wheels».
         $wanted = self::plain($value);
         foreach ($field->options as $code => $label) {
             if (self::plain($label) === $wanted) {

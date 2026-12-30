@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeStatus;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 
@@ -10,14 +12,23 @@ final class AttributeFields
 {
     public const string GROUP = 'characteristics';
 
-    /** @return list<AttributeField> */
+    /**
+     * Only what the card of a product shows as well: nothing from the archive, every characteristic once, also when it is placed
+     * for the product and for its variants. A list without values is left out, because nothing could be chosen from it.
+     *
+     * @return list<AttributeField>
+     */
     public function of(ProductType $type, ?string $locale = null): array
     {
         return ProductTypeFieldPlacement::query()
             ->where('product_type_id', $type->id)
-            ->whereHas('fieldBinding', static fn ($binding) => $binding->where('field_group', self::GROUP))
+            ->whereHas('fieldBinding', static fn ($binding) => $binding->where('field_group', self::GROUP)->where('status', AttributeStatus::Active)
+                ->whereHas('fieldDefinition', static fn ($definition) => $definition->where('status', AttributeStatus::Active)))
+            ->whereHas('groupPlacement.attributeGroup', static fn ($group) => $group->where('status', 'active'))
             ->with('fieldBinding.fieldDefinition')
             ->orderBy('sort_order')
+            // The same order every time: another order would be another request, paid again.
+            ->orderBy('id')
             ->get()
             ->map(static function (ProductTypeFieldPlacement $placement) use ($locale): AttributeField {
                 $definition = $placement->fieldBinding->fieldDefinition;
@@ -40,6 +51,8 @@ final class AttributeFields
                     tolerance: $definition->automaticTolerancePercent(),
                 );
             })
+            ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))
+            ->unique('code')
             ->values()
             ->all();
     }

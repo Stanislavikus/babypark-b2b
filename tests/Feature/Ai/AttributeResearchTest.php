@@ -30,6 +30,7 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\Attributes\AttributeField;
+use App\Services\Ai\Attributes\AttributeFields;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeResearch;
@@ -398,7 +399,7 @@ final class AttributeResearchTest extends AiTestCase
     {
         // The address of a shop may begin with the name of the brand.
         $shop = 'https://logi-shop.example/m185';
-        $model = $this->internet([$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], stated: [$shop => [['weight', '80', 'Weight: 80 g']], self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']]]);
+        $model = $this->internet([$shop => 'Weight: 80 g', self::MAKER => 'Weight: 75.2 g'], stated: [$shop => [['weight', '80 g', 'Weight: 80 g']], self::MAKER => [['weight', '75.2 g', 'Weight: 75.2 g']]]);
         $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Logi']);
         [$mice, $chairs] = array_map(fn (string $name): int => Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => $name])->id, ['Миші', 'Крісла']);
         $weight = fn (?int $category): AttributeFinding => app(AttributeResearch::class)->run(
@@ -518,5 +519,36 @@ final class AttributeResearchTest extends AiTestCase
             ->expectsOutputToContain('two_sites    mice_connection = Бездротове (maker.example, shop.example)')->assertSuccessful();
         $this->assertSame('1', json_decode((string) file_get_contents($file), true)[0]['fields'][0]['chosen'] ?? null);
         unlink($file);
+    }
+
+    #[Test]
+    public function only_characteristics_a_person_still_uses_are_searched_and_every_one_once(): void
+    {
+        $ids = ['workspace_id' => $this->workspace->id];
+        $type = ProductType::withoutWorkspaceScope()->create([...$ids, 'code' => 'mice', 'localized_labels' => ['uk' => 'Миші'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]);
+        $groups = [];
+        foreach (['active', 'archived'] as $order => $status) {
+            $groups[$status] = ProductTypeGroupPlacement::withoutWorkspaceScope()->create([...$ids, 'product_type_id' => $type->id, 'sort_order' => $order, 'is_optional' => false, 'default_active' => true,
+                'attribute_group_id' => AttributeGroup::withoutWorkspaceScope()->create([...$ids, 'code' => 'mice_'.$status, 'localized_labels' => ['uk' => 'Характеристики'], 'status' => $status])->id,
+            ]);
+        }
+        $place = function (string $code, string $group = 'active', array $field = [], array $binding = [], array $objects = [FieldObjectType::Product]) use ($ids, $type, $groups): void {
+            $definition = FieldDefinition::withoutWorkspaceScope()->create([...$ids, 'code' => 'mice_'.$code, 'data_type' => AttributeDataType::Text, 'scope' => AttributeScope::WorkspaceCustom,
+                'localized_labels' => ['uk' => $code], 'is_localizable' => false, 'is_multi_value' => false, 'status' => AttributeStatus::Active, ...$field]);
+            foreach ($objects as $object) {
+                ProductTypeFieldPlacement::withoutWorkspaceScope()->create([...$ids, 'product_type_id' => $type->id, 'product_type_group_placement_id' => $groups[$group]->id, 'sort_order' => 1, 'required_for_completeness' => false,
+                    'field_binding_id' => FieldBinding::withoutWorkspaceScope()->create([...$ids, 'object_type' => $object, 'storage_type' => AttributeStorageType::Dynamic, 'field_group' => 'characteristics',
+                        'is_required' => false, 'is_filterable' => true, 'is_sortable' => false, 'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []], 'sort_order' => 1,
+                        'status' => AttributeStatus::Active, 'field_definition_id' => $definition->id, ...$binding])->id,
+                ]);
+            }
+        };
+        $place('style', objects: [FieldObjectType::Product, FieldObjectType::ProductVariant]);
+        $place('old_field', field: ['status' => AttributeStatus::Archived]);
+        $place('old_binding', binding: ['status' => AttributeStatus::Archived]);
+        $place('old_group', 'archived');
+        $place('empty_list', field: ['data_type' => AttributeDataType::Select, 'validation_rules' => ['options' => []]]);
+
+        $this->assertSame(['mice_style'], array_column(app(AttributeFields::class)->of($type), 'code'));
     }
 }
