@@ -111,6 +111,137 @@ final class NumberCheckTest extends TestCase
         $this->assertSame($problem, $this->check(array_intersect_key($facts + $kind, array_flip($filled)), $names, array_diff_key($facts, array_flip($filled)))->problem($text, 'uk'), 'Empty for this product.');
     }
 
+    /** @return list<array{0: string, 1: string, 2: ?string}> */
+    public static function limits(): array
+    {
+        $turned = NumberCheck::OTHER_LIMIT;
+
+        return [
+            ['uk', 'Розрахована на дитину вагою до 22 кг', null],
+            ['uk', 'Вага дитини не більше 22 кг', null],
+            ['uk', 'Дитина вагою не більше ніж 22 кг', null],
+            ['uk', 'Вага дитини: 22 кг максимум', null],
+            ['uk', 'Максимальна вага дитини 22 кг', null],
+            ['uk', 'Вага дитини 22 кг і менше', null],
+            ['ru', 'Вес ребёнка не более 22 кг', null],
+            ['en', 'Child weight up to 22 kg', null],
+            ['en', 'Child weight at most 22 kg', null],
+            ['uk', 'Вага дитини не повинна перевищувати 22 кг', null],
+            ['ru', 'Вес ребёнка не должен превышать 22 кг', null],
+            ['en', 'Nordo Max: maximum child weight 22 kg', null],
+            ['en', 'Nordo Max: child weight 22 kg', $turned],
+            ['uk', 'Вага дитини від 22 кг', $turned],
+            ['uk', 'Розрахована на дитину вагою від 22 кг', $turned],
+            ['uk', 'Вага дитини понад 22 кг', $turned],
+            ['uk', 'Вага дитини більше 22 кг', $turned],
+            ['uk', 'Вага дитини не менше 22 кг', $turned],
+            ['uk', 'Вага дитини щонайменше 22 кг', $turned],
+            ['uk', 'Вага дитини 22 кг і більше', $turned],
+            ['uk', 'Вага дитини 22+ кг', $turned],
+            ['uk', 'Вага дитини 22 кг+', $turned],
+            ['uk', 'Вага дитини ≥ 22 кг', $turned],
+            ['uk', 'Вага дитини > 22 кг', $turned],
+            ['uk', 'Вага дитини менше 22 кг', $turned],
+            ['uk', 'Вага дитини 22 кг', $turned],
+            ['ru', 'Вес ребёнка от 22 кг', $turned],
+            ['ru', 'Вес ребёнка свыше 22 кг', $turned],
+            ['en', 'Child weight from 22 kg', $turned],
+            ['en', 'Child weight over 22 kg', $turned],
+            ['en', 'Child weight of at least 22 kg', $turned],
+            ['uk', 'Вага коляски 7 кг', null],
+            ['uk', 'Вага коляски від 7 кг', $turned],
+            ['uk', 'Вага коляски понад 7 кг', $turned],
+            ['uk', 'Вага коляски менше 7 кг', $turned],
+            ['uk', 'Мінімальний зріст дитини 80 см', null],
+            ['uk', 'Зріст дитини від 80 см', null],
+            ['uk', 'Зріст дитини не менше 80 см', null],
+            ['uk', 'Зріст дитини до 80 см', $turned],
+            ['uk', 'Вік 6–36 міс', null],
+            ['uk', 'Вік від 6 до 36 міс', null],
+            ['uk', 'Вік від 6 міс до 36 міс', null],
+            ['uk', 'Вік від 6 міс', null],
+            ['uk', 'Вік до 36 міс', null],
+            ['uk', 'Вік від 36 міс', $turned],
+            ['uk', 'Вік до 6 міс', $turned],
+            ['uk', 'Ширина 120 см', null],
+            ['uk', 'Ширина від 60 до 120 см', null],
+            ['uk', 'Ширина від 90 см', $turned],
+            ['uk', 'Навантаження на кошик 5 кг', null],
+            ['uk', 'Кошик витримує до 5 кг', null],
+            ['uk', 'Навантаження на кошик від 5 кг', $turned],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('limits')]
+    public function a_limit_is_neither_lost_nor_turned_round(string $locale, string $text, ?string $problem): void
+    {
+        app()->setLocale('uk');
+        $facts = [
+            'weight' => ['7', ['uk' => 'Вага коляски', 'ru' => 'Вес коляски', 'en' => 'Weight of the pushchair'], 'kg'],
+            'child' => ['22', ['uk' => 'Максимальна вага дитини', 'ru' => 'Максимальный вес ребёнка', 'en' => 'Maximum weight of the child'], 'kg'],
+            'size' => ['80', ['uk' => 'Мінімальний зріст дитини'], 'cm'],
+            'age' => ['6–36 міс', ['uk' => 'Вік'], null],
+            'width' => ['60 / 90 / 120', ['uk' => 'Ширина'], 'cm'],
+            'load' => ['5', ['uk' => 'Максимальне навантаження на кошик'], 'kg'],
+        ];
+
+        $this->assertSame($problem, $this->check($facts, ['Коляска Nordo Max', 'Nordo', 'Коляски'])->problem($text, $locale));
+    }
+
+    /** @return list<array{0: string, 1: bool}> text, whether it says 7 kg */
+    public static function signs(): array
+    {
+        return [
+            ['Вага коляски – 7 кг', true],
+            ['Вага коляски — 7 кг', true],
+            ['Вага коляски - 7 кг', true],
+            ['Вага коляски: 7 кг', true],
+            ['Вага коляски (7 кг)', true],
+            ['Вага коляски:−7 кг', false],
+            ['Вага коляски:-7 кг', false],
+            ['Вага коляски: −7 кг', false],
+            ['Вага коляски:–7 кг', false],
+            ['Вага коляски: - 7 кг', false],
+            ['Вага коляски=-7 кг', false],
+            ['Вага коляски «-7 кг»', false],
+            ['Вага коляски/-7 кг', false],
+            ['Вага коляски−7 кг', false],
+            ['Вага коляски: мінус 7 кг', false],
+            ['Вага коляски 7½ кг', false],
+            ['Вага коляски 0,7 кг', false],
+            ['Вага коляски ,7 кг', false],
+            ['Вага коляски 7 тис. кг', false],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('signs')]
+    public function nothing_that_belongs_to_a_number_is_lost(string $text, bool $isRight): void
+    {
+        app()->setLocale('uk');
+        $check = $this->check(['weight' => ['7', ['uk' => 'Вага коляски'], 'kg']], ['Коляска Nordo Air', 'Nordo', 'Коляски']);
+
+        $this->assertSame($isRight ? null : NumberCheck::UNKNOWN, $check->problem($text, 'uk'));
+    }
+
+    #[Test]
+    public function limits_hold_for_another_trade(): void
+    {
+        app()->setLocale('uk');
+        $check = $this->check([
+            'cold' => ['-20', ['uk' => 'Мінімальна температура'], 'c'],
+            'heat' => ['40', ['uk' => 'Максимальна температура'], 'c'],
+            'room' => ['25', ['uk' => 'Площа приміщення, м²'], null],
+        ], ['Обігрівач Volta', 'Volta', 'Обігрівачі']);
+
+        $this->assertNull($check->problem('Температура від −20 до +40 °C', 'uk'));
+        $this->assertNull($check->problem('Температура до −20 °C', 'uk'));
+        $this->assertNotNull($check->problem('Температура від 40 °C', 'uk'));
+        $this->assertNotNull($check->problem('Температура понад 40 °C', 'uk'));
+        $this->assertSame(NumberCheck::OTHER_LIMIT, $check->problem('Площа приміщення від 25 м²', 'uk'));
+    }
+
     #[Test]
     public function it_works_for_another_trade(): void
     {

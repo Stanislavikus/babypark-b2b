@@ -506,6 +506,62 @@ final class ProductTextWorkTest extends AiTestCase
         $this->assertSame(0, ProductChannelText::query()->count());
     }
 
+    /** @return array<string, array{0: string, 1: string, 2: bool}> field and language of the common text that changes, whether the text of the channel was written with it */
+    public static function commonTexts(): array
+    {
+        return [
+            'the same text' => ['description', 'uk', true],
+            'another text of the same request' => ['meta_title', 'uk', true],
+            'a language nobody has asked for' => ['description', 'ru', false],
+            'a text that was empty then' => ['meta_description', 'uk', false],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('commonTexts')]
+    public function a_changed_common_text_holds_back_what_a_channel_says_in_other_words(string $changed, string $locale, bool $isHeld): void
+    {
+        $this->aiModel();
+        $account = $this->channel();
+        $values = app(ProductLocalizedValueWriter::class);
+        foreach (['uk', 'ru'] as $language) {
+            $values->set($this->product->refresh(), LocalizedProductField::Description, $language, 'У комплекті є полиця.', LocalizedValueOrigin::Manual);
+        }
+        $values->set($this->product->refresh(), LocalizedProductField::MetaTitle, 'uk', 'Стіл із полицею', LocalizedValueOrigin::Manual);
+        $this->answer(['description_paragraphs' => ['Стіл із полицею.'], 'description_points' => []]);
+        $this->write($this->launch(channel: (string) $account->id));
+        $this->assertCount(3, $ids = $this->work->checked($this->workspace));
+        $values->set($this->product->refresh(), LocalizedProductField::from($changed), $locale, 'Полиця продається окремо.', LocalizedValueOrigin::Manual);
+
+        $this->assertCount($isHeld ? 0 : 3, $this->work->checked($this->workspace));
+        // One by one is refused as well.
+        $this->assertSame($isHeld ? 0 : 1, $this->work->accept($this->workspace, $this->editor, [$ids[0]]));
+        $this->assertSame($isHeld ? 0 : 1, ProductChannelText::query()->count());
+        $this->assertSame($isHeld ? 3 : 0, $this->work->plan($this->workspace, [$this->product->id], $this->launch(channel: (string) $account->id))->texts, 'Only an outdated text may be ordered anew.');
+    }
+
+    #[Test]
+    public function a_channel_switched_off_in_the_queue_is_not_paid_for(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $account = $this->channel();
+        Queue::fake();
+        $ids = [$this->product->id, $this->furniture('T-2')->id];
+        $run = $this->work->start($this->workspace, $this->editor, $ids, $this->launch(['meta_title'], (string) $account->id));
+        $this->assertTrue($this->work->step($run->refresh()));
+        $paid = $run->refresh()->cost_usd;
+
+        $this->publish(['channels' => [['id' => $account->id, 'own_texts' => false, 'wishes' => '']]]);
+        while ($this->work->step($run->refresh())) {
+        }
+
+        Http::assertSentCount(1);
+        $this->assertSame([AiFailure::ChannelTextsOff, $paid], [$run->refresh()->failure, $run->cost_usd]);
+        $this->assertNotNull($run->finished_at);
+        $this->assertSame(1, ProductTextProposal::query()->count());
+    }
+
     #[Test]
     public function data_changed_while_the_model_is_writing_counts_too(): void
     {

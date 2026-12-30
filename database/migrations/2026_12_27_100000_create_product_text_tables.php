@@ -69,6 +69,7 @@ return new class extends Migration
             $table->string('before_origin', 32)->nullable();
             $table->longText('text')->nullable();
             $table->char('data_hash', 64)->nullable();
+            $table->json('other_texts')->nullable();
             $table->string('reason', 64)->nullable();
             $table->string('state', 32);
             $table->foreignId('decided_by_user_id')->nullable()->constrained('users')->nullOnDelete();

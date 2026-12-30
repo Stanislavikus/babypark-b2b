@@ -182,8 +182,9 @@ A name is composed from product fields by a rule. No AI and no request is involv
   another unit («7 г» instead of «7 кг»), or one that stands with another characteristic («Вага коляски 22 кг», where 22 kg is the
   weight of the child), does not: the text waits with a remark, "accept all checked" passes it by and the console command does not
   write it. This holds also when the weight of the pushchair is not filled: the words beside a number have to name its own
-  characteristic, and what the shop knows but this product lacks competes for the words too. A minus belongs to the number. An
-  upper or lower limit in the text must be one in the data. The names of the characteristics come from the shop, so where one has no
+  characteristic, and what the shop knows but this product lacks competes for the words too. A minus belongs to the number,
+  whatever stands before it. A limit in the text must be the same one as in the data: «від 22 кг», «понад 22 кг» and a plain «22 кг» wait for a
+  person when 22 kg is the most (`other_limit`). The limit is read from the value, or else from the name of the characteristic. The names of the characteristics come from the shop, so where one has no
   name in the language of the text, its number waits for a person. Words without a number are not checked against the facts.
 - Also checked here, not by the model: no word in the letters of another language except names, the brand once in a title, length limits, no foreign markup (the platform
   builds the HTML). A text that fails is left out with a reason.
@@ -217,7 +218,9 @@ Mock-ups accepted by the owner on 2026-12-27 (ADR-048, ADR-049, ADR-053, ADR-054
 - **A text is as old as its data.** Every proposal keeps a hash of the names, brand, category and characteristics (value, name and
   unit) it was written from. After a change of them, also one made while the model was writing, it cannot be accepted, neither alone nor with others. It
   says why, and a new one may be ordered; nothing is ordered and paid for by itself. The same holds when the
-  shop has switched off the language or the own texts of the channel.
+  shop has switched off the language or the own texts of the channel. A text of a channel also keeps hashes of the common texts the
+  model was shown (`other_texts`), and a change of one of them holds it back too. The channel is looked at once more before every
+  request: switched off in the meantime, it ends the run and nothing more is paid for.
 - **Decision** (`ReviewProductTexts` or the card): a proposed text reaches the product only when a person accepts it, and only while the text it would
   replace is still the same. "Accept all checked" takes texts for empty fields only, and only those of the list as it is filtered.
   Accepting chosen texts first says how many replace a text or have a remark. An accepted text can be taken back as long

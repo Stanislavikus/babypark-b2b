@@ -18,13 +18,14 @@ final class ProductTextProposal extends Model
 
     protected $fillable = [
         'workspace_id', 'product_text_run_id', 'product_id', 'connector_account_id', 'field', 'locale',
-        'before', 'before_origin', 'text', 'data_hash', 'reason', 'state', 'decided_by_user_id', 'decided_at',
+        'before', 'before_origin', 'text', 'data_hash', 'other_texts', 'reason', 'state', 'decided_by_user_id', 'decided_at',
     ];
 
     protected function casts(): array
     {
         return [
             'field' => LocalizedProductField::class,
+            'other_texts' => 'array',
             'before_origin' => LocalizedValueOrigin::class,
             'state' => TextProposalState::class,
             'decided_at' => 'datetime',

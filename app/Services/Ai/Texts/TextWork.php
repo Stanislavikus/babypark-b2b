@@ -34,7 +34,7 @@ final class TextWork
     private const array ENDS_THE_RUN = [
         AiFailure::PlatformDisabled, AiFailure::PlatformLimitNotSet, AiFailure::PlatformLimitExceeded, AiFailure::WorkspaceDisabled,
         AiFailure::ConnectionDisabled, AiFailure::ModelDisabled, AiFailure::ModelWithoutPrice, AiFailure::BudgetNotSet, AiFailure::BudgetExceeded,
-        AiFailure::InvalidKey, AiFailure::NoCredits, AiFailure::ModelUnavailable, AiFailure::RateLimited, AiFailure::Overloaded, AiFailure::Network,
+        AiFailure::ChannelTextsOff, AiFailure::InvalidKey, AiFailure::NoCredits, AiFailure::ModelUnavailable, AiFailure::RateLimited, AiFailure::Overloaded, AiFailure::Network,
     ];
 
     public function __construct(
@@ -128,6 +128,10 @@ final class TextWork
         if ($products->isNotEmpty()) {
             $order = $this->orders($workspace, $products, TextLaunch::from($run->choice), agreed: $run->ordered)[$productId];
             try {
+                // The shop may have changed its mind while the work was waiting: then nothing is paid for.
+                if ($run->connector_account_id !== null && ! isset($this->rules->channelsWithOwnTexts($workspace)[$run->connector_account_id])) {
+                    throw new AiCallFailed(AiFailure::ChannelTextsOff);
+                }
                 $left = bcsub((string) $run->agreed_usd, (string) $run->cost_usd, 6);
                 $this->keep($run, $products->sole(), $this->writer->draft($workspace, $products->sole(), $order, $left));
             } catch (AiCallFailed $failure) {
@@ -172,13 +176,13 @@ final class TextWork
     {
         $found = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->when($among !== null, static fn ($query) => $query->whereIn('id', $among))
-            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->get(['id', 'product_id', 'connector_account_id', 'locale', 'data_hash', 'state']);
+            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->get(['id', 'product_id', 'connector_account_id', 'locale', 'data_hash', 'other_texts', 'state']);
 
         return array_values(array_diff($found->modelKeys(), array_keys($this->obstacles($workspace, $found))));
     }
 
     /**
-     * Why a waiting text cannot be accepted any more: the data it was written from is different by now, or the shop has switched off
+     * Why a waiting text cannot be accepted any more: the data it was written from is different by now, also a common text the text of a channel says in other words, or the shop has switched off
      * its language or the own texts of its channel.
      *
      * @param  iterable<ProductTextProposal>  $proposals
@@ -199,7 +203,7 @@ final class TextWork
                 $hash = isset($known[$product->id]) ? $this->writer->dataHash($workspace, $product, $known[$product->id], $fields) : null;
                 foreach ($waiting[$product->id] as $proposal) {
                     $obstacle = match (true) {
-                        $proposal->data_hash !== $hash => 'outdated',
+                        $proposal->data_hash !== $hash || $this->isSourceChanged($product, $proposal) => 'outdated',
                         ! in_array($proposal->locale, $languages, true) => 'language_off',
                         $proposal->connector_account_id !== null && ! isset($channels[$proposal->connector_account_id]) => 'channel_off',
                         default => null,
@@ -212,6 +216,18 @@ final class TextWork
         }
 
         return $obstacles;
+    }
+
+    private function isSourceChanged(Product $product, ProductTextProposal $proposal): bool
+    {
+        foreach ($proposal->other_texts ?? [] as $place => $hash) {
+            [$code, $locale] = explode('.', $place, 2);
+            if ($this->writer->textHash($product, $code, $locale) !== $hash) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function decline(Workspace $workspace, User $user, array $proposalIds): int
@@ -252,7 +268,7 @@ final class TextWork
             : (string) (array_column($this->rules->settings($workspace)['channels'], 'wishes', 'id')[$launch->channelId] ?? '');
         $waiting = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->whereIntegerInRaw('product_id', $products->modelKeys())->where('state', TextProposalState::Proposed)
-            ->where('connector_account_id', $launch->channelId)->get(['id', 'product_id', 'connector_account_id', 'field', 'locale', 'state', 'data_hash']);
+            ->where('connector_account_id', $launch->channelId)->get(['id', 'product_id', 'connector_account_id', 'field', 'locale', 'state', 'data_hash', 'other_texts']);
         $waiting = $waiting->except(array_keys($this->obstacles($workspace, $waiting, $views), 'outdated', true))->groupBy('product_id');
         $orders = [];
 
@@ -291,7 +307,7 @@ final class TextWork
                         continue;
                     }
                     $run->proposals()->create([
-                        ...$common, 'field' => $field, 'locale' => $locale, 'text' => $text, 'data_hash' => $draft->dataHash, 'before' => $before[$locale] ?? null,
+                        ...$common, 'field' => $field, 'locale' => $locale, 'text' => $text, 'data_hash' => $draft->dataHash, 'other_texts' => $draft->otherTexts ?: null, 'before' => $before[$locale] ?? null,
                         'before_origin' => isset($before[$locale]) ? $this->origin($product, $field, $locale, $run->connector_account_id) : null,
                         'state' => TextProposalState::Proposed, 'reason' => $draft->doubts[$code][$locale] ?? null,
                     ]);

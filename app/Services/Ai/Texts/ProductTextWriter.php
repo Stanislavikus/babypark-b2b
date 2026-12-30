@@ -138,8 +138,8 @@ final class ProductTextWriter
         if ($order->channelId !== null) {
             $instructions .= "\n".self::CHANNEL_INSTRUCTIONS;
             $data['wishes'] = $order->wishes;
-            foreach ($missing as $code => $languages) {
-                foreach (array_intersect_key($this->texts($product, LocalizedProductField::from($code)), array_flip($languages)) as $locale => $text) {
+            foreach ($this->otherTexts($product, $missing) as $code => $texts) {
+                foreach ($texts as $locale => $text) {
                     $data['other_texts'][$code][$locale] = trim((string) preg_replace('/\s+/u', ' ', strip_tags(str_replace('<', ' <', $text))));
                 }
             }
@@ -156,6 +156,28 @@ final class ProductTextWriter
             productId: (int) $product->id,
             promptVersion: self::VERSION,
         );
+    }
+
+    /**
+     * Common texts the model is shown when it writes for a channel.
+     *
+     * @param  array<string, list<string>>  $missing
+     * @return array<string, array<string, string>> field => language => text
+     */
+    private function otherTexts(Product $product, array $missing): array
+    {
+        $texts = [];
+        foreach ($missing as $code => $languages) {
+            $texts[$code] = array_filter(array_intersect_key($this->texts($product, LocalizedProductField::from($code)), array_flip($languages)), filled(...));
+        }
+
+        return array_filter($texts);
+    }
+
+    /** What a common text was, or is now. */
+    public function textHash(Product $product, string $code, string $locale): string
+    {
+        return hash('sha256', (string) ($this->texts($product, LocalizedProductField::from($code))[$locale] ?? ''));
     }
 
     /**
@@ -176,6 +198,12 @@ final class ProductTextWriter
 
         if ($limitUsd !== null && bccomp(self::highestCost($call), $limitUsd, 6) > 0) {
             throw new AiCallFailed(AiFailure::AgreedCostExceeded);
+        }
+        $otherTexts = [];
+        foreach ($order->channelId === null ? [] : $this->otherTexts($product, $ordered) as $code => $texts) {
+            foreach (array_keys($texts) as $locale) {
+                $otherTexts[$code.'.'.$locale] = $this->textHash($product, $code, $locale);
+            }
         }
         $result = $this->gateway->run($call);
         $facts = $this->facts($workspace, $view);
@@ -207,7 +235,7 @@ final class ProductTextWriter
             }
         }
 
-        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd, $doubts, $this->dataHash($workspace, $product, $view));
+        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd, $doubts, $this->dataHash($workspace, $product, $view), $otherTexts);
     }
 
     /** The most this request may cost. */
