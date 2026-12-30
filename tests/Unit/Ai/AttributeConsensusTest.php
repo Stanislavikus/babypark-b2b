@@ -355,6 +355,104 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame($objection, (new EvidenceReader)->objection($field, $value, $quote, $page));
     }
 
+    /** @return iterable<string, array{string, string, string, string, bool}> name of the field, value, quote, page, whether it proves it */
+    public static function denials(): iterable
+    {
+        $sides = [
+            'the whole line' => ['Дощовик: ні', 'Дощовик: ні'],
+            'only the name' => ['Дощовик', 'Дощовик: ні'],
+            'a cell of a table' => ['Дощовик', "Дощовик\nні\nКолір\nсірий"],
+            'both cells of a table' => ["Дощовик\nні", "Дощовик\nні"],
+            'no sign between' => ['Дощовик ні', 'Дощовик ні'],
+            'a question' => ['Чи є дощовик? Ні', 'Чи є дощовик? Ні, але є чохол'],
+            'a sign for no' => ['Дощовик', 'Дощовик: ✗'],
+            'a dash for no' => ['Дощовик', 'Дощовик: —'],
+            'not in the set' => ['Дощовик не входить у комплект', 'Дощовик не входить у комплект'],
+            'in brackets' => ['Дощовик', 'Дощовик (не входить у комплект)'],
+            'after a comma' => ['Дощовик', 'Дощовик, не входить у комплект'],
+            'sold separately' => ['Дощовик', 'Дощовик продається окремо'],
+            'a list that is not included' => ['Дощовик, сумка', 'Дощовик, сумка та підсклянник не входять у комплект'],
+            'a list under a heading' => ['дощовик', "Не входить у комплект:\n- сумка\n- дощовик"],
+            'without' => ['без дощовика', 'Коляска без дощовика'],
+            'English' => ['Rain cover not included', 'Rain cover not included'],
+            'English, short form' => ["Rain cover isn't included", "Rain cover isn't included"],
+            'English, no' => ['no rain cover', 'There is no rain cover'],
+            'German' => ['Regenschutz nicht enthalten', 'Regenschutz nicht enthalten'],
+            'Polish' => ['Folia przeciwdeszczowa: brak', 'Folia przeciwdeszczowa: brak'],
+        ];
+        foreach ($sides as $name => [$quote, $page]) {
+            yield $name.' is no yes' => ['Дощовик', 'Так', $quote, $page, false];
+            yield $name.' is a no' => ['Дощовик', 'Ні', $quote, $page, true];
+        }
+        $sides = [
+            'yes' => ['Дощовик: так', 'Дощовик: так'],
+            'a sign for yes' => ['Дощовик', 'Дощовик: ✓'],
+            'a cell with yes' => ['Дощовик', "Дощовик\nтак\nСумка\nні"],
+            'in the set' => ['Дощовик у комплекті', 'Дощовик у комплекті.'],
+            'not only' => ['не тільки сумка, а й дощовик', 'У комплекті не тільки сумка, а й дощовик'],
+            'a denial of the next feature' => ['Дощовик: так; сумка: ні', 'Дощовик: так; сумка: ні'],
+            'a denial of the next feature after a comma' => ['Дощовик: так, сумка: ні', 'Дощовик: так, сумка: ні'],
+            'a denial of the next sentence' => ['Дощовик у комплекті', 'Дощовик у комплекті. Не прати'],
+            'a list of another heading' => ['дощовик', "Не входить у комплект:\n- сумка\nУ комплекті:\n- дощовик"],
+        ];
+        foreach ($sides as $name => [$quote, $page]) {
+            yield $name.' is a yes' => ['Дощовик', 'Так', $quote, $page, true];
+            yield $name.' is no no' => ['Дощовик', 'Ні', $quote, $page, false];
+        }
+        yield 'the name in a menu and a denial in the table' => ['Дощовик', 'Так', 'Дощовик', "Дощовик\nКоляски\nДощовик: ні", false];
+        yield 'a table with strokes' => ['Дощовик', 'Так', 'Дощовик|ні', '|Сумка|так|Дощовик|ні|', false];
+        yield 'one thing of the set is missing' => ['Дощовик', 'Так', 'дощовик', 'Люлька, дощовик, без москітної сітки', true];
+        yield 'both answers to choose from' => ['Дощовик', 'Так', 'Дощовик: так / ні', 'Дощовик: так / ні', false];
+        yield 'nobody knows, yes' => ['Дощовик', 'Так', 'Дощовик: не вказано', 'Дощовик: не вказано', false];
+        yield 'nobody knows, no' => ['Дощовик', 'Ні', 'Дощовик: не вказано', 'Дощовик: не вказано', false];
+        yield 'another thing is missing' => ['Дощовик', 'Ні', 'дощовик, без москітної сітки', 'Дощовик, без москітної сітки', false];
+        yield 'a question with a denial' => ['Підходить для бігу', 'Так', 'Не підходить для бігу: так', 'Не підходить для бігу: так', false];
+        yield 'a field that denies' => ['Без бісфенолу', 'Так', 'без бісфенолу', 'Пластик без бісфенолу', true];
+        yield 'a field that denies, turned round' => ['Без бісфенолу', 'Ні', 'без бісфенолу', 'Пластик без бісфенолу', false];
+        yield 'another trade' => ['Bluetooth', 'Так', 'Bluetooth: No', 'Bluetooth: No', false];
+
+        yield 'a material' => ['Матеріал', 'Шкіра', 'шкіра', 'Матеріал: шкіра', true];
+        yield 'a denied material' => ['Матеріал', 'Шкіра', 'Матеріал: не шкіра, а тканина', 'Матеріал: не шкіра, а тканина', false];
+        yield 'the material instead of it' => ['Матеріал', 'Тканина', 'Матеріал: не шкіра, а тканина', 'Матеріал: не шкіра, а тканина', true];
+        yield 'another material' => ['Матеріал', 'Шкіра', 'Матеріал: тканина', 'Матеріал: тканина', false];
+        yield 'a material in another language' => ['Матеріал', 'Шкіра', 'Material: leather', 'Material: leather', true];
+        yield 'a denied material in another language' => ['Матеріал', 'Шкіра', 'Material: not leather', 'Material: not leather', false];
+        yield 'a value that denies' => ['Матеріал', 'Без покриття', 'без покриття', 'Рама без покриття', true];
+        yield 'a value that denies, turned round' => ['Матеріал', 'Без покриття', 'покриття', 'Рама має покриття', false];
+
+        yield 'from birth' => ['Вік від, міс.', '0', 'з самого народження', 'Коляска з самого народження', true];
+        yield 'not from birth' => ['Вік від, міс.', '0', 'від народження', 'Не підходить від народження', false];
+        yield 'not only from birth' => ['Вік від, міс.', '0', 'не лише від народження', 'Підходить не лише від народження', true];
+        yield 'for newborns' => ['Вік від, міс.', '0', 'для новонароджених', 'Для новонароджених', true];
+        yield 'not for newborns' => ['Вік від, міс.', '0', 'для новонароджених', 'Не рекомендується для новонароджених', false];
+        yield 'months from birth' => ['Вік від, міс.', '0', '6 months from birth', '6 months from birth', false];
+        yield 'a weight at birth' => ['Вік від, міс.', '0', 'вага при народженні', 'вага при народженні', false];
+        yield 'birth starts a range' => ['Вік від, міс.', '0', 'birth to 4 years', 'Suitable: birth to 4 years', true];
+        yield 'a limit in a denial' => ['Вага, кг', '22', 'понад 22 кг', 'Не призначено для дітей вагою понад 22 кг', true];
+        yield 'a denied number' => ['Вага, кг', '9', 'Не підходить для дітей до 9 кг', 'Не підходить для дітей до 9 кг', false];
+        yield 'a corrected number' => ['Вага, кг', '7', 'Вага не 7 кг, а 8 кг', 'Вага не 7 кг, а 8 кг', false];
+        yield 'the right number after it' => ['Вага, кг', '8', 'Вага не 7 кг, а 8 кг', 'Вага не 7 кг, а 8 кг', true];
+        yield 'a limit is no denial' => ['Вага, кг', '9', 'не більше 9 кг', 'Навантаження не більше 9 кг', true];
+        yield 'a weight without a part' => ['Вага, кг', '7', 'Вага без люльки 7 кг', 'Вага без люльки 7 кг', true];
+        yield 'a denial after the number' => ['Вага, кг', '9', 'вага до 9 кг', 'вага до 9 кг не підтримується', false];
+    }
+
+    #[Test]
+    #[DataProvider('denials')]
+    public function what_a_page_denies_is_never_proven_and_the_other_way_round(string $label, string $value, string $quote, string $page, bool $isProof): void
+    {
+        $fields = is_numeric($value)
+            ? [new AttributeField('x', $label, 'decimal', unit: MeasureUnits::fromLabels(['uk' => $label]))]
+            : (in_array($value, ['Так', 'Ні'], true)
+                ? [new AttributeField('x', $label, 'boolean'), new AttributeField('x', $label, 'select', options: ['1' => 'Так', '2' => 'Ні'])]
+                : [new AttributeField('x', $label, 'select', options: ['1' => 'Шкіра', '2' => 'Тканина', '3' => 'Без покриття'])]);
+
+        foreach ($fields as $field) {
+            $kept = (string) (new ValueMatcher)->match($field, $value);
+            $this->assertSame($isProof, (new EvidenceReader)->objection($field, $kept, $quote, $page) === null, $field->type);
+        }
+    }
+
     #[Test]
     public function yes_and_no_are_the_same_in_every_language(): void
     {

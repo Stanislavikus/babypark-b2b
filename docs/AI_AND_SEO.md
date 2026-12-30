@@ -606,7 +606,11 @@ or half of a number, or drop a «not». So `EvidenceReader` takes the line of th
 - takes zero only when it is written, or for an age said in words («from birth»);
 - takes «1,250» only when other numbers of the page tell whether the comma separates decimals or thousands;
 - passes over prices, times, names of models, deviations («± 5») and numbers of pieces («2 x 500 W» is no 2 W);
-- refuses an option, a yes or a text when the page denies it at that place («side protection: no»), unless the option is a denial;
+- reads a denial in the whole sentence (`DenialReader`): before, inside or after the quote, in the next cell of a table, in the
+  heading of a list («not included: …»). «Rain cover: no» proves no «yes», «rain cover: yes» proves no «no», and a «no» needs a denial
+  or the answer itself. The same words elsewhere on the page, as in a menu, do not help. «Not suitable from birth» and «not 7 kg but 8»
+  prove neither zero nor 7; a limit («not more than 9 kg», «not for children over 22 kg») is no denial;
+- refuses an option when the quote names exactly one option of the list and it is another one;
 - wants the numbers of a text from the page as well.
 
 What can be read in two ways proves nothing. Words of languages are data (`resources/data/evidence_words.php`), units come from the

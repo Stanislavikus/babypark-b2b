@@ -14,6 +14,12 @@ final class EvidenceReader
     /** Words of the page a model may drop inside a long quote, as a part of the quote. It may not add or change any. */
     private const float DROPPED = 0.2;
 
+    /** Places of the same words that are looked at; a page repeats a short quote in menus. */
+    private const int PLACES = 100;
+
+    /** Bytes of the page above and under the line of a quote: the heading of a list, the next cell of a table. */
+    private const array NEAR = [1500, 40];
+
     /** Bytes of the line around a quote in which the unit and the name of a number are looked for. */
     private const int AROUND = 300;
 
@@ -50,17 +56,26 @@ final class EvidenceReader
         if (preg_match('/[\p{L}\d]/u', $quote) !== 1) {
             return 'no_quote';
         }
-        $places = self::places($quote, $text);
+        $places = array_slice(self::places($quote, $text), 0, self::PLACES);
         if ($places === []) {
             return 'quote_not_on_page';
         }
         if ($field->isNumber() && $field->options === []) {
             return array_any($places, fn (array $place): bool => $this->states($field, (float) $value, $place, $text)) ? null : 'value_not_in_quote';
         }
-        $isDenial = self::is('no', $field->options[$value] ?? $value);
-        $places = array_filter($places, static fn (array $place): bool => $isDenial || ! self::isDenied($place, $text));
-        if ($places === []) {
+        $shown = (string) ($field->options[$value] ?? $value);
+        $isYesOrNo = self::is('yes', $shown) || self::is('no', $shown);
+        // The same words may stand in a menu and in the table that denies them: every place of them counts.
+        $isDenied = array_any($places, static function (array $place) use ($field, $shown, $isYesOrNo, $text): bool {
+            $around = self::around($place, $text);
+
+            return $isYesOrNo ? DenialReader::answers(self::is('no', $shown), $field->label, ...$around) : DenialReader::denies($shown, ...$around);
+        });
+        if ($isDenied || ($isYesOrNo && ! array_any($places, static fn (array $place): bool => DenialReader::answers(self::is('yes', $shown), $field->label, ...self::around($place, $text))))) {
             return 'denied_on_page';
+        }
+        if (! $isYesOrNo && $this->namesAnother($field, $shown, $quote)) {
+            return 'value_not_in_quote';
         }
         if ($field->options === [] && preg_match_all('/\d+/', $value, $digits) > 0) {
             // A text with numbers («60 x 50 cm») has them from the page.
@@ -70,6 +85,12 @@ final class EvidenceReader
         }
 
         return null;
+    }
+
+    /** The words for «yes» or «no» in all languages, as a piece of a regular expression. */
+    public static function word(string $answer): string
+    {
+        return self::words()[$answer];
     }
 
     /** Whether a text is the word «yes» or «no» in any language. */
@@ -124,24 +145,16 @@ final class EvidenceReader
         ), $matches);
     }
 
-    /** @param list<array{int, int}> $place */
-    private static function isDenied(array $place, string $text): bool
+    /** «Рама: сталь» does not state «Алюміній»: the quote names exactly one option of the list, and it is another one. */
+    private function namesAnother(AttributeField $field, string $shown, string $quote): bool
     {
-        [$from, $to] = [$place[0][0], end($place)[1]];
-        $before = substr($text, max(0, $from - 40), min(40, $from));
-        $after = substr($text, $to, 60);
-        if (preg_match('/(?<!\p{L})(?:'.self::words()['denied_before'].')\s+$/iu', self::whole($before)) === 1
-            || preg_match('/^[^\S\n]*[:=–—-]?[^\S\n]*(?:'.self::words()['denied_after'].')(?!\p{L})/iu', self::whole($after)) === 1) {
-            return true;
+        if (DenialReader::names($shown, $quote)) {
+            return false;
         }
-        for ($i = 1, $count = count($place); $i < $count; $i++) {
-            $dropped = substr($text, $place[$i - 1][1], $place[$i][0] - $place[$i - 1][1]);
-            if (preg_match('/(?<!\p{L})(?:'.self::words()['denied_before'].')(?!\p{L})/iu', $dropped) === 1) {
-                return true;
-            }
-        }
+        $words = ' '.ValueMatcher::words($quote).' ';
+        $named = array_filter($field->options, static fn (string $label): bool => preg_match('/\p{L}{3}/u', $label) === 1 && str_contains($words, ' '.ValueMatcher::words($label).' '));
 
-        return false;
+        return count($named) === 1;
     }
 
     /** @param list<array{int, int}> $place */
@@ -157,7 +170,8 @@ final class EvidenceReader
             }
             foreach ($this->numbers($line, $unit, $units, $text) as [$from, $to, $value, $isWritten]) {
                 $isQuoted = array_any($place, static fn (array $word): bool => $word[0] < $start + $to && $word[1] > $start + $from);
-                if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))) {
+                if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
+                    && ! DenialReader::deniesNumber($line, $from, $to)) {
                     return true;
                 }
             }
@@ -392,8 +406,21 @@ final class EvidenceReader
     private function isZeroInWords(?string $unit, array $place, string $text): bool
     {
         $words = $unit === null ? implode('|', self::words()['zero']) : (self::words()['zero'][MeasureUnits::family($unit)] ?? null);
+        if ($words === null) {
+            return false;
+        }
+        [$line, $start] = self::line($place, $text);
+        // «від народження», «from the day of birth», «для новонароджених», «birth to 4 years»; not «6 months from birth».
+        $pattern = '/(?<!\p{L})(?:(?<!\d\s)(?:'.self::words()['from'].')\s+(?:\p{L}+\s+){0,3}?(?:'.$words.')|(?:'.self::words()['newborn'].')|(?:'.$words.')(?=\s*(?:[–—-]|до|to|bis|do|à|a|al|tot)\s*\d))(?!\p{L})/iu';
+        preg_match_all($pattern, $line, $found, PREG_OFFSET_CAPTURE);
 
-        return $words !== null && preg_match('/(?<!\p{L})(?:'.$words.')(?!\p{L})/iu', substr($text, $place[0][0], end($place)[1] - $place[0][0])) === 1;
+        return array_any($found[0], static function (array $match) use ($line, $start, $place): bool {
+            [$from, $to] = [$match[1], $match[1] + strlen($match[0])];
+
+            return $start + $from < end($place)[1] && $start + $to > $place[0][0]
+                && preg_match('/\d\s*-?\s*\p{L}+\.?\s*$/u', substr($line, 0, $from)) !== 1
+                && ! DenialReader::deniesNumber($line, $from, $to);
+        });
     }
 
     /**
@@ -417,6 +444,21 @@ final class EvidenceReader
         }
 
         return [self::whole(substr($text, $start, min($end, $to + self::AROUND) - $start)), $start];
+    }
+
+    /**
+     * @param  list<array{int, int}>  $place
+     * @return array{string, int, int, string, string} the line, where the quote starts and ends in it, the page above and under it
+     */
+    private static function around(array $place, string $text): array
+    {
+        [$line, $start] = self::line($place, $text);
+
+        return [
+            $line, $place[0][0] - $start, end($place)[1] - $start,
+            self::whole(substr($text, max(0, $start - self::NEAR[0]), min(self::NEAR[0], $start))),
+            self::whole(substr($text, $start + strlen($line), self::NEAR[1])),
+        ];
     }
 
     /** A piece of a text without halves of letters at its ends. */
