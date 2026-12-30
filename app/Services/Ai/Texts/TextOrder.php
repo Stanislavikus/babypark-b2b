@@ -14,6 +14,7 @@ final readonly class TextOrder
      * @param  ?string  $channelId  texts for one channel instead of the common ones
      * @param  string  $wishes  how the channel wants to be written for
      * @param  list<string>  $except  «field.language» that are not wanted
+     * @param  ?array<string, list<string>>  $agreed  field => languages a person has agreed to pay for; null = no such limit
      */
     public function __construct(
         public array $fields = ProductTextWriter::FIELDS,
@@ -22,5 +23,6 @@ final readonly class TextOrder
         public ?string $channelId = null,
         public string $wishes = '',
         public array $except = [],
+        public ?array $agreed = null,
     ) {}
 }

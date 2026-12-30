@@ -17,6 +17,7 @@ use App\Filament\Resources\ProductResource\Pages\ReviewProductTexts;
 use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Jobs\Ai\WriteProductTextsJob;
 use App\Models\AiProcessVersion;
+use App\Models\AttributeGroup;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
@@ -24,12 +25,17 @@ use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Models\ProductChannelText;
 use App\Models\ProductContentSetting;
+use App\Models\ProductFieldValue;
 use App\Models\ProductTextProposal;
 use App\Models\ProductTextRun;
+use App\Models\ProductType;
+use App\Models\ProductTypeFieldPlacement;
+use App\Models\ProductTypeGroupPlacement;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Ai\Texts\ProductTextReport;
+use App\Services\Ai\Texts\ProductTextWriter;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
 use App\Services\Ai\Texts\TextSettings;
@@ -378,6 +384,157 @@ final class ProductTextWorkTest extends AiTestCase
         Queue::assertNothingPushed();
         $start(false);
         Queue::assertPushed(PrepareBuyerVoiceJob::class);
+    }
+
+    private function setValue(Product $product, string $code, string $value): void
+    {
+        $binding = FieldBinding::withoutWorkspaceScope()->where('object_type', FieldObjectType::Product)
+            ->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole();
+        app(GovernedDynamicFieldValueWriter::class)->set((string) $this->workspace->id, FieldObjectType::Product, $product->id, $binding->id, $value);
+    }
+
+    #[Test]
+    public function a_text_written_from_older_data_is_not_taken(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $this->write($this->launch());
+        $old = $this->work->checked($this->workspace);
+        $this->assertCount(3, $old);
+        app()->setLocale('en');
+        $this->assertCount(3, $this->work->checked($this->workspace), 'The language of the interface changes nothing.');
+        app()->setLocale('uk');
+
+        $this->setValue($this->product, 'material', 'бук');
+        $this->assertSame([], $this->work->checked($this->workspace));
+        // Neither one by one nor many at once.
+        $this->assertSame(0, $this->work->accept($this->workspace, $this->editor, $old));
+        $this->assertNull($this->product->refresh()->description);
+        $this->actingAs($this->editor);
+        $page = Livewire::test(ReviewProductTexts::class)->assertSee(__('ai.texts.reasons.outdated'))->assertActionHidden('accept_checked');
+        $page->selectTableRecords([$old[0]])->callAction([['name' => 'accept', 'context' => ['table' => true, 'bulk' => true]]]);
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])->assertSee(__('ai.texts.reasons.outdated'))
+            ->callAction('acceptText', arguments: ['proposal' => $old[0]]);
+        $this->assertNull($this->product->refresh()->description);
+
+        // Nothing is ordered by itself, but a new text may be ordered and takes the place of the old one.
+        Http::assertSentCount(1);
+        $this->assertSame(3, $this->work->plan($this->workspace, [$this->product->id], $this->launch())->texts);
+        $this->write($this->launch());
+        $this->assertSame(3, ProductTextProposal::query()->where('state', TextProposalState::Proposed)->count());
+        $this->assertSame(3, $this->work->accept($this->workspace, $this->editor, $this->work->checked($this->workspace)));
+    }
+
+    #[Test]
+    public function data_changed_while_the_model_is_writing_counts_too(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        Http::globalRequestMiddleware(function ($request) {
+            $this->setValue($this->product, 'material', 'бук');
+
+            return $request;
+        });
+        $this->write($this->launch());
+
+        $this->assertSame(3, ProductTextProposal::query()->where('state', TextProposalState::Proposed)->count());
+        $this->assertSame([], $this->work->checked($this->workspace));
+    }
+
+    #[Test]
+    public function a_value_of_another_product_type_is_not_said(): void
+    {
+        $this->setValue($this->product, 'country_of_origin', 'Україна');
+        $writer = app(ProductTextWriter::class);
+        $codes = fn (): array => array_keys($writer->facts($this->workspace, $writer->views($this->workspace, [$this->product->id])[$this->product->id]));
+        $this->assertContains('country_of_origin', $codes());
+
+        $type = ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'tables', 'localized_labels' => ['uk' => 'Столи'], 'status' => 'active']);
+        $group = AttributeGroup::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'main', 'localized_labels' => ['uk' => 'Основне'], 'status' => 'active']);
+        $place = ProductTypeGroupPlacement::query()->create(['workspace_id' => $this->workspace->id, 'product_type_id' => $type->id, 'attribute_group_id' => $group->id, 'sort_order' => 0, 'is_optional' => false, 'default_active' => true]);
+        foreach (['material', 'style', 'pattern'] as $order => $code) {
+            ProductTypeFieldPlacement::query()->create([
+                'workspace_id' => $this->workspace->id, 'product_type_id' => $type->id, 'product_type_group_placement_id' => $place->id, 'sort_order' => $order, 'required_for_completeness' => false,
+                'field_binding_id' => FieldBinding::withoutWorkspaceScope()->where('object_type', FieldObjectType::Product)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->sole()->id,
+            ]);
+        }
+        $this->product->forceFill(['product_type_id' => $type->id])->save();
+
+        $this->assertSame(['material', 'pattern', 'style'], $codes());
+        $this->assertSame(4, ProductFieldValue::query()->where('product_id', $this->product->id)->count(), 'The value itself stays.');
+    }
+
+    #[Test]
+    public function only_the_agreed_texts_are_written_for_the_agreed_price(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        Queue::fake();
+        $second = $this->furniture('T-2');
+        $values = app(ProductLocalizedValueWriter::class);
+        $values->set($second, LocalizedProductField::Description, 'uk', 'Готовий опис', LocalizedValueOrigin::Manual);
+        $ids = [$this->product->id, $second->id];
+        $launch = $this->launch(['description']);
+        $shown = $this->work->plan($this->workspace, $ids, $launch);
+        $this->assertSame([$this->product->id], array_keys($shown->items));
+
+        // Emptied in the queue: this product was not in the plan, so nobody pays for it.
+        $run = $this->work->start($this->workspace, $this->editor, $ids, $launch, $shown->agreement());
+        $values->set($second->refresh(), LocalizedProductField::Description, 'uk', '', LocalizedValueOrigin::Manual);
+        while ($this->work->step($run)) {
+        }
+        Http::assertSentCount(1);
+        $this->assertSame([1, null], [$run->refresh()->products, $run->failure]);
+        $this->assertSame([$this->product->id], ProductTextProposal::query()->pluck('product_id')->unique()->all());
+        $this->assertLessThanOrEqual((float) $run->agreed_usd, (float) $run->cost_usd);
+
+        // Emptied before the start: the window has shown less.
+        $this->assertNull($this->work->start($this->workspace, $this->editor, $ids, $launch, $shown->agreement()));
+        $this->assertSame(1, ProductTextRun::query()->count());
+    }
+
+    #[Test]
+    public function a_request_above_the_agreed_price_is_not_sent(): void
+    {
+        $model = $this->aiModel();
+        Http::fake();
+        Queue::fake();
+        $run = $this->work->start($this->workspace, $this->editor, [$this->product->id], $this->launch());
+        $this->assertSame(1, bccomp((string) $run->agreed_usd, '0', 6));
+        $model->update(['output_price_per_mtok' => 1000]);
+        while ($this->work->step($run->refresh())) {
+        }
+
+        Http::assertNothingSent();
+        $this->assertSame(AiFailure::AgreedCostExceeded, $run->refresh()->failure);
+    }
+
+    #[Test]
+    public function the_window_starts_only_what_it_has_shown(): void
+    {
+        $this->aiModel();
+        Queue::fake();
+        $this->actingAs($this->editor);
+        app(ProductLocalizedValueWriter::class)->set($this->product, LocalizedProductField::MetaTitle, 'uk', 'Готовий', LocalizedValueOrigin::Manual);
+        $page = Livewire::test(ListProducts::class)
+            ->selectTableRecords([$this->product->id])
+            ->mountAction([['name' => 'write_texts', 'context' => ['table' => true, 'bulk' => true]]]);
+        app(ProductLocalizedValueWriter::class)->set($this->product->refresh(), LocalizedProductField::MetaTitle, 'uk', '', LocalizedValueOrigin::Manual);
+        $page->callMountedAction()->assertNotified(__('ai.texts.plan.changed'));
+        Queue::assertNothingPushed();
+    }
+
+    #[Test]
+    public function only_the_texts_of_the_shown_list_are_taken_together(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $this->write($this->launch());
+        $this->actingAs($this->editor);
+
+        $page = Livewire::test(ReviewProductTexts::class)->filterTable('field', 'meta_title');
+        $page->assertSee(__('ai.texts.actions.accept_checked', ['count' => 1]))->callAction('accept_checked');
+        $this->assertSame([self::TITLE, null], [$this->product->refresh()->meta_title, $this->product->description]);
     }
 
     #[Test]

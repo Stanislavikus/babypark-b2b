@@ -9,6 +9,7 @@ use App\Filament\Resources\BrandResource\Pages\ListBrands;
 use App\Filament\Resources\ProductResource;
 use App\Models\Brand;
 use App\Models\BrandLookup;
+use App\Services\Ai\AiCost;
 use App\Services\Catalog\Brands\BrandAddress;
 use App\Services\Catalog\Brands\BrandLookupService;
 use App\Services\Catalog\Brands\BrandProposals;
@@ -211,7 +212,7 @@ final class BrandLookupUi
 
         return $cost === null
             ? __('brand_card.no_model')
-            : __('brand_card.confirm', ['count' => $brands, 'cost' => number_format(max(0.01, (float) $cost), 2, '.', '')]);
+            : __('brand_card.confirm', ['count' => $brands, 'cost' => max('0.01', AiCost::shown((string) $cost))]);
     }
 
     private static function isFilled(Brand $brand): bool

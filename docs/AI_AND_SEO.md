@@ -181,8 +181,12 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - Numbers are checked by `NumberCheck`, without a model. A number that stands nowhere in the data leaves the text out. A number with
   another unit («7 г» instead of «7 кг»), or one that stands with another characteristic («Вага коляски 22 кг», where 22 kg is the
   weight of the child), does not: the text waits with a remark, "accept all checked" passes it by and the console command does not
-  write it. The names of the characteristics come from the shop, so where one has no name in the language of the text, a number
-  that several characteristics could own waits for a person too. Words without a number are not checked against the facts.
+  write it. This holds also when the weight of the pushchair is not filled: the words beside a number have to name its own
+  characteristic, and what the shop knows but this product lacks competes for the words too. A minus belongs to the number. An
+  upper or lower limit in the text must be one in the data. The names of the characteristics come from the shop, so where one has no
+  name in the language of the text, its number waits for a person. Words without a number are not checked against the facts.
+- **Only fields of the product type are used** (`NameCatalog::placements()`), in names, texts and answers: a value left from
+  another type stays stored and is not shown on the card, so it is not said to buyers either.
 - Also checked here, not by the model: no word in the letters of another language except names, the brand once in a title, length limits, no foreign markup (the platform
   builds the HTML). A text that fails is left out with a reason.
 - Fewer than 3 characteristics: only the meta title is ordered, because other texts could only be invented or padded.
@@ -209,8 +213,15 @@ Mock-ups accepted by the owner on 2026-12-27 (ADR-048, ADR-049, ADR-053, ADR-054
 - **Start** (`ProductTextActions`, `TextWork`): the person chooses rules, languages and the channel and sees the number of texts and
   the highest cost before anything is paid. At most 200 products at a time, one product per step of the queue. A product leaves
   the list before it is paid for, so it is never paid for twice. A spending limit or a missing model stops the whole run.
+- **The window is an agreement.** The start is refused when more texts or a higher cost are needed by then than the window has
+  shown. The run keeps its texts by product, field and language and the sum (`ordered`, `agreed_usd`): what is needed only later is
+  not written, and a request that does not fit into the rest of the sum is not sent. A shown sum is rounded up to a cent.
+- **A text is as old as its data.** Every proposal keeps a hash of the names, brand, category and characteristics it was written
+  from. After a change of them, also one made while the model was writing, it cannot be accepted, neither alone nor with others. It
+  says why, and a new one may be ordered; nothing is ordered and paid for by itself.
 - **Decision** (`ReviewProductTexts` or the card): a proposed text reaches the product only when a person accepts it, and only while the text it would
-  replace is still the same. "Accept all checked" takes texts for empty fields only. An accepted text can be taken back as long
+  replace is still the same. "Accept all checked" takes texts for empty fields only, and only those of the list as it is filtered.
+  Accepting chosen texts first says how many replace a text or have a remark. An accepted text can be taken back as long
   as nobody has changed it.
 - **Texts of a channel** (`ProductChannelText`, `ChannelTexts`): one row per product, channel, field and language. They are laid over the common texts
   when the product is checked for that channel or sent to it, also to its store views. Without a row the channel gets the

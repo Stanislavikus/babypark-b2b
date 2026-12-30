@@ -8,6 +8,7 @@ use App\Filament\Resources\ProductResource;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Ai\AiCost;
 use App\Services\Ai\BuyerVoice\BuyerVoicePlan;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
@@ -17,6 +18,7 @@ use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Toggle;
@@ -81,7 +83,7 @@ final class ProductTextActions
             ? $settings['rules']
             : array_keys(array_filter($rules->for(self::workspace(), [$product])[$product->id], static fn ($rule): bool => $rule->isOn));
 
-        return [
+        $data = [
             // Reviews are paid for separately, so a person chooses them.
             'rules' => array_values(array_intersect(ContentRule::textValues(), $on)),
             'languages' => array_values(array_intersect($locales = array_keys(self::languages()), $settings['languages'] ?: $locales)),
@@ -91,6 +93,8 @@ final class ProductTextActions
             'by_rules' => $product === null,
             ...self::reviews($ids, $product === null),
         ];
+
+        return [...$data, 'plan' => self::agreement($ids, $data)];
     }
 
     /**
@@ -107,6 +111,7 @@ final class ProductTextActions
             foreach (self::reviews($ids, $many && $get('by_rules')) as $name => $value) {
                 $set($name, $value);
             }
+            $set('plan', self::agreement($ids, self::chosen($get, $many)));
         };
 
         return [
@@ -123,14 +128,16 @@ final class ProductTextActions
                 ->options(self::languages())
                 ->columns(2)
                 ->required()
-                ->live(),
+                ->live()
+                ->afterStateUpdated($agree),
             Select::make('channel')
                 ->label(__('ai.texts.launch.channel'))
                 ->options($channels)
                 ->placeholder(__('ai.texts.launch.all_channels'))
                 ->helperText($channels === [] ? new HtmlString(e(__('ai.texts.launch.no_channels')).' '.self::settingsLink()) : __('ai.texts.launch.channel_hint'))
                 ->disabled($channels === [])
-                ->live(),
+                ->live()
+                ->afterStateUpdated($agree),
             Toggle::make('by_rules')
                 ->label(__('ai.texts.launch.by_rules'))
                 ->helperText(new HtmlString(e(__('ai.texts.launch.by_rules_hint')).' '.self::settingsLink()))
@@ -140,13 +147,12 @@ final class ProductTextActions
             Toggle::make('with_filled')
                 ->label(__('ai.texts.launch.with_filled'))
                 ->helperText(__('ai.texts.launch.with_filled_hint'))
-                ->live(),
-            Placeholder::make('plan')
+                ->live()
+                ->afterStateUpdated($agree),
+            Hidden::make('plan'),
+            Placeholder::make('plan_shown')
                 ->label(__('ai.texts.launch.plan'))
-                ->content(static fn (Get $get): HtmlString => self::plan($ids, TextLaunch::from([
-                    'rules' => $get('rules'), 'languages' => $get('languages'), 'channel' => $get('channel'),
-                    'with_filled' => $get('with_filled'), 'by_rules' => $many && $get('by_rules'),
-                ])))
+                ->content(static fn (Get $get): HtmlString => self::plan($ids, TextLaunch::from(self::chosen($get, $many)), (string) $get('plan')))
                 ->visible(static fn (Get $get): bool => array_intersect((array) $get('rules'), ContentRule::textValues()) !== []),
             Section::make(ContentRule::BuyerVoice->label())
                 ->description(BuyerVoiceActions::about(...))
@@ -187,7 +193,7 @@ final class ProductTextActions
     }
 
     /** @param list<int> $ids */
-    private static function plan(array $ids, TextLaunch $launch): HtmlString
+    private static function plan(array $ids, TextLaunch $launch, string $agreement): HtmlString
     {
         $lines = [];
         if (count($ids) > TextWork::MAX_PRODUCTS) {
@@ -202,7 +208,8 @@ final class ProductTextActions
                     __('ai.texts.plan.texts', ['texts' => $plan->texts, 'products' => $plan->withTexts, 'all' => $plan->products]),
                     $plan->onlyTitle > 0 ? __('ai.texts.plan.only_title', ['count' => $plan->onlyTitle]) : null,
                     $plan->withTexts < $plan->products ? __('ai.texts.plan.complete', ['count' => $plan->products - $plan->withTexts]) : null,
-                    __('ai.texts.plan.cost', ['cost' => number_format((float) $plan->costUsd, 2, '.', '')]),
+                    __('ai.texts.plan.cost', ['cost' => AiCost::shown($plan->costUsd)]),
+                    $plan->isWithin($agreement) ? null : __('ai.texts.plan.changed'),
                 ]),
             }];
         }
@@ -221,23 +228,47 @@ final class ProductTextActions
         $launch = TextLaunch::from([...$data, 'by_rules' => $data['by_rules'] ?? false]);
         $work = app(TextWork::class);
 
+        $plan = array_intersect($launch->rules, ContentRule::textValues()) === [] ? null : $work->plan(self::workspace(), $ids, $launch);
+        if ($plan !== null && ! $plan->isWithin((string) ($data['plan'] ?? ''))) {
+            Notification::make()->warning()->title(__('ai.texts.plan.changed'))->send();
+            $action->halt();
+        }
         if ($launch->has(ContentRule::BuyerVoice)) {
             BuyerVoiceActions::start(self::forBuyers($ids, $launch->byRules), $data, $action);
         }
-        if (array_intersect($launch->rules, ContentRule::textValues()) === []) {
+        if ($plan === null) {
             return;
         }
-        $plan = $work->plan(self::workspace(), $ids, $launch);
-        if ($plan->failure !== null || $plan->withTexts === 0) {
-            Notification::make()->warning()->title($plan->failure?->message() ?? __('ai.texts.plan.nothing'))->send();
+        $run = $work->start(self::workspace(), $user, $ids, $launch, (string) ($data['plan'] ?? ''));
+        if ($run === null) {
+            Notification::make()->warning()->title($plan->failure?->message() ?? __($plan->withTexts === 0 ? 'ai.texts.plan.nothing' : 'ai.texts.plan.changed'))->send();
 
             return;
         }
-        $work->start(self::workspace(), $user, $ids, $launch);
-        Notification::make()->success()->title(__('ai.texts.started', ['count' => $plan->withTexts]))
+        Notification::make()->success()->title(__('ai.texts.started', ['count' => $run->products]))
             ->body(__('ai.texts.started_hint'))
             ->actions([Action::make('review')->label(__('ai.texts.actions.review'))->url(ProductResource::getUrl('texts'))])
             ->send();
+    }
+
+    /** @return array<string, mixed> what is chosen in the window now */
+    private static function chosen(Get $get, bool $many): array
+    {
+        return [
+            'rules' => $get('rules'), 'languages' => $get('languages'), 'channel' => $get('channel'),
+            'with_filled' => $get('with_filled'), 'by_rules' => $many && $get('by_rules'),
+        ];
+    }
+
+    /**
+     * The texts and the highest cost the window shows, so they are what the person agrees to.
+     *
+     * @param  list<int>  $ids
+     * @param  array<string, mixed>  $data
+     */
+    private static function agreement(array $ids, array $data): string
+    {
+        return app(TextWork::class)->plan(self::workspace(), $ids, TextLaunch::from($data))->agreement();
     }
 
     /**

@@ -18,4 +18,12 @@ final class AiCost
 
         return bcdiv(bccomp($micros, $whole, 6) > 0 ? bcadd($whole, '1', 0) : $whole, '1000000', 6);
     }
+
+    /** Dollars and cents a person is told before the start, rounded up: nothing costs more than was shown. */
+    public static function shown(string $usd): string
+    {
+        $cents = bcadd($usd, '0', 2);
+
+        return bccomp($usd, $cents, 6) > 0 ? bcadd($cents, '0.01', 2) : $cents;
+    }
 }

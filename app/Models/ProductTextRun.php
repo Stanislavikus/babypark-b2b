@@ -14,11 +14,11 @@ final class ProductTextRun extends Model
     use BelongsToWorkspace;
     use HasUuids;
 
-    protected $fillable = ['workspace_id', 'user_id', 'connector_account_id', 'choice', 'pending_ids', 'current_product_id', 'products', 'cost_usd', 'failure', 'finished_at'];
+    protected $fillable = ['workspace_id', 'user_id', 'connector_account_id', 'choice', 'pending_ids', 'current_product_id', 'products', 'ordered', 'agreed_usd', 'cost_usd', 'failure', 'finished_at'];
 
     protected function casts(): array
     {
-        return ['choice' => 'array', 'pending_ids' => 'array', 'current_product_id' => 'integer', 'products' => 'integer', 'failure' => AiFailure::class, 'finished_at' => 'datetime'];
+        return ['choice' => 'array', 'pending_ids' => 'array', 'ordered' => 'array', 'current_product_id' => 'integer', 'products' => 'integer', 'failure' => AiFailure::class, 'finished_at' => 'datetime'];
     }
 
     public function proposals(): HasMany

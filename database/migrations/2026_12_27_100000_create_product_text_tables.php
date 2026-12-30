@@ -47,6 +47,8 @@ return new class extends Migration
             $table->json('pending_ids');
             $table->unsignedBigInteger('current_product_id')->nullable();
             $table->unsignedInteger('products');
+            $table->json('ordered');
+            $table->decimal('agreed_usd', 12, 6);
             $table->decimal('cost_usd', 12, 6)->default(0);
             $table->string('failure', 64)->nullable();
             $table->timestamp('finished_at')->nullable();
@@ -66,6 +68,7 @@ return new class extends Migration
             $table->longText('before')->nullable();
             $table->string('before_origin', 32)->nullable();
             $table->longText('text')->nullable();
+            $table->char('data_hash', 64)->nullable();
             $table->string('reason', 64)->nullable();
             $table->string('state', 32);
             $table->foreignId('decided_by_user_id')->nullable()->constrained('users')->nullOnDelete();

@@ -16,6 +16,7 @@ use App\Services\Ai\Texts\TextWork;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
+use Filament\Forms\Components\Hidden;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Page;
 use Filament\Support\Enums\Width;
@@ -36,6 +37,9 @@ class ReviewProductTexts extends Page implements HasTable
     use InteractsWithTable;
 
     protected static string $resource = ProductResource::class;
+
+    /** @var array<string, true>|null shown texts whose product has changed since */
+    private ?array $outdated = null;
 
     protected string $view = 'filament.resources.product-resource.pages.review-product-texts';
 
@@ -66,13 +70,16 @@ class ReviewProductTexts extends Page implements HasTable
     {
         return [
             Action::make('accept_checked')
-                ->label(fn (): string => __('ai.texts.actions.accept_checked', ['count' => count($this->work()->checked(self::workspace()))]))
+                ->label(fn (): string => __('ai.texts.actions.accept_checked', ['count' => count($this->checked())]))
                 ->icon('heroicon-o-check')
                 ->requiresConfirmation()
                 ->modalDescription(__('ai.texts.review.accept_checked_hint'))
-                ->visible(fn (): bool => $this->work()->checked(self::workspace()) !== [])
-                ->action(function (): void {
-                    $ids = $this->work()->checked(self::workspace());
+                ->visible(fn (): bool => $this->checked() !== [])
+                // Texts that appear while the window is open were not counted in it.
+                ->fillForm(fn (): array => ['ids' => $this->checked()])
+                ->schema([Hidden::make('ids')])
+                ->action(function (array $data): void {
+                    $ids = $this->work()->checked(self::workspace(), array_values(array_filter((array) ($data['ids'] ?? []), is_string(...))));
                     $this->report('accepted', $this->work()->accept(self::workspace(), self::user(), $ids), count($ids));
                 }),
         ];
@@ -108,8 +115,8 @@ class ReviewProductTexts extends Page implements HasTable
                 TextColumn::make('text')
                     ->label(__('ai.texts.review.proposed'))
                     ->state(static fn (ProductTextProposal $record): HtmlString => self::text($record->text, $record->reason === null ? '' : __('ai.texts.reasons.'.$record->reason)))
-                    ->description(static fn (ProductTextProposal $record): ?HtmlString => filled($record->text) && $record->reason !== null
-                        ? new HtmlString('<span class="text-warning-700 dark:text-warning-400">'.e(__('ai.texts.reasons.'.$record->reason)).'</span>') : null)
+                    ->description(fn (ProductTextProposal $record): ?HtmlString => filled($record->text) && ($reason = $this->reason($record)) !== null
+                        ? new HtmlString('<span class="text-warning-700 dark:text-warning-400">'.e(__('ai.texts.reasons.'.$reason)).'</span>') : null)
                     ->width('40%')
                     ->wrap(),
                 TextColumn::make('state')
@@ -134,12 +141,14 @@ class ReviewProductTexts extends Page implements HasTable
                     ->color('gray')
                     ->modalWidth(Width::FiveExtraLarge)
                     ->modalHeading(static fn (ProductTextProposal $record): string => (string) $record->product?->name)
-                    ->modalContent(static fn (ProductTextProposal $record) => view('filament.products.text-comparison', ['proposal' => $record]))
+                    ->modalContent(fn (ProductTextProposal $record) => view('filament.products.text-comparison', ['proposal' => $record, 'reason' => $this->reason($record)]))
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel(__('ai.texts.actions.close')),
             ])
             ->toolbarActions([
-                $this->bulk('accept', 'accepted', 'primary'),
+                $this->bulk('accept', 'accepted', 'primary')
+                    ->requiresConfirmation()
+                    ->modalDescription(fn (Collection $records): string => $this->warning($records)),
                 $this->bulk('decline', 'declined', 'gray'),
                 $this->bulk('undo', 'undone', 'gray')->requiresConfirmation(),
             ])
@@ -161,6 +170,34 @@ class ReviewProductTexts extends Page implements HasTable
         return __('ai.texts.review.run_name', ['date' => $run->created_at->timezone('Europe/Kyiv')->format('d.m.Y H:i'), 'count' => $run->products]);
     }
 
+    /** @return list<string> checked texts of the list as it is filtered now */
+    private function checked(): array
+    {
+        return $this->work()->checked(self::workspace(), $this->getFilteredTableQuery()?->pluck('id')->all() ?? []);
+    }
+
+    private function reason(ProductTextProposal $proposal): ?string
+    {
+        if ($proposal->state !== TextProposalState::Proposed) {
+            return $proposal->reason;
+        }
+        $this->outdated ??= array_fill_keys($this->work()->outdated(self::workspace(), collect($this->getTableRecords()->items())), true);
+
+        return isset($this->outdated[$proposal->id]) ? 'outdated' : $proposal->reason;
+    }
+
+    /** What a person takes knowingly, not together with the checked ones. */
+    private function warning(Collection $records): string
+    {
+        $waiting = $records->where('state', TextProposalState::Proposed);
+
+        return implode(' ', array_filter([
+            __('ai.texts.review.accept_chosen', ['count' => $waiting->count()]),
+            ($count = $waiting->whereNotNull('before')->count()) === 0 ? null : __('ai.texts.review.accept_replaces', ['count' => $count]),
+            ($count = $waiting->whereNotNull('reason')->count()) === 0 ? null : __('ai.texts.review.accept_doubtful', ['count' => $count]),
+        ]));
+    }
+
     private function bulk(string $method, string $message, string $color): BulkAction
     {
         return BulkAction::make($method)
@@ -174,6 +211,7 @@ class ReviewProductTexts extends Page implements HasTable
 
     private function report(string $message, int $done, int $asked): void
     {
+        $this->outdated = null;
         Notification::make()->title(__('ai.texts.notifications.'.$message, ['count' => $done]))
             ->body($done < $asked ? __('ai.texts.notifications.left', ['count' => $asked - $done]) : null)
             ->status($done < $asked ? 'warning' : 'success')->send();

@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
+use App\Services\Ai\Names\NameProduct;
 use App\Services\Localization\ChannelTexts;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use Illuminate\Database\Eloquent\Collection;
@@ -51,9 +52,10 @@ final class TextWork
     {
         $products = $this->products($workspace, $productIds);
         $views = $products->isEmpty() ? [] : $this->writer->views($workspace, array_map(intval(...), $products->modelKeys()));
-        $orders = $this->orders($workspace, $products, $launch);
+        $orders = $this->orders($workspace, $products, $launch, $views);
         $withTexts = $texts = $onlyTitle = 0;
         $cost = '0';
+        $items = [];
 
         try {
             foreach ($products as $product) {
@@ -63,41 +65,45 @@ final class TextWork
                     continue;
                 }
                 $withTexts++;
-                $texts += array_sum(array_map(count(...), $this->writer->missing($workspace, $product, $orders[$product->id], $view)));
+                $items[$product->id] = $this->writer->missing($workspace, $product, $orders[$product->id], $view);
+                $texts += array_sum(array_map(count(...), $items[$product->id]));
                 $onlyTitle += count($this->writer->facts($workspace, $view)) < ProductTextWriter::MIN_FACTS ? 1 : 0;
-                $cost = bcadd($cost, AiCost::of($call->model, $call->estimatedInputTokens(), $call->maxOutputTokens), 6);
+                $cost = bcadd($cost, ProductTextWriter::highestCost($call), 6);
             }
         } catch (AiCallFailed $failure) {
             return new TextPlan($products->count(), failure: $failure->reason);
         }
 
-        return new TextPlan($products->count(), $withTexts, $texts, $onlyTitle, $cost);
+        return new TextPlan($products->count(), $withTexts, $texts, $onlyTitle, $cost, items: $items);
     }
 
     /**
-     * Orders the texts and gives the work to the queue. Null when no text is wanted.
+     * Orders the texts and gives the work to the queue: exactly the texts of the plan, for its highest cost. Null when no text is
+     * wanted, or when more is wanted by now than the person has seen.
      *
      * @param  list<int>  $productIds
+     * @param  ?string  $agreement  of the plan the person has seen
      */
-    public function start(Workspace $workspace, User $user, array $productIds, TextLaunch $launch): ?ProductTextRun
+    public function start(Workspace $workspace, User $user, array $productIds, TextLaunch $launch, ?string $agreement = null): ?ProductTextRun
     {
-        $ids = array_map(intval(...), $this->products($workspace, $productIds)->modelKeys());
-        if ($ids === [] || array_intersect($launch->rules, ContentRule::textValues()) === []) {
-            return null;
-        }
         if ($launch->channelId !== null && ! array_key_exists($launch->channelId, $this->rules->channelsWithOwnTexts($workspace))) {
             throw new \InvalidArgumentException('The channel has no texts of its own.');
         }
+        $plan = $this->plan($workspace, $productIds, $launch);
+        if ($plan->items === [] || ($agreement !== null && ! $plan->isWithin($agreement))) {
+            return null;
+        }
         $run = ProductTextRun::query()->create([
             'workspace_id' => $workspace->id, 'user_id' => $user->id, 'connector_account_id' => $launch->channelId,
-            'choice' => $launch->toArray(), 'pending_ids' => $ids, 'products' => count($ids),
+            'choice' => $launch->toArray(), 'pending_ids' => array_keys($plan->items), 'products' => $plan->withTexts,
+            'ordered' => $plan->items, 'agreed_usd' => AiCost::shown($plan->costUsd),
         ]);
         WriteProductTextsJob::dispatch((string) $run->id);
 
         return $run;
     }
 
-    /** Writes for one product. A product leaves the list before it is paid for, so it is never paid for twice. */
+    /** Writes for one product, never more than was ordered and paid for in advance. A product leaves the list before it is paid for, so it is never paid for twice. */
     public function step(ProductTextRun $run): bool
     {
         $productId = DB::transaction(static function () use ($run): ?int {
@@ -118,10 +124,16 @@ final class TextWork
         $products = $this->products($workspace, [$productId]);
 
         if ($products->isNotEmpty()) {
-            $order = $this->orders($workspace, $products, TextLaunch::from($run->choice))[$productId];
+            $order = $this->orders($workspace, $products, TextLaunch::from($run->choice), agreed: $run->ordered)[$productId];
             try {
-                $this->keep($run, $products->sole(), $this->writer->draft($workspace, $products->sole(), $order));
+                $left = bcsub((string) $run->agreed_usd, (string) $run->cost_usd, 6);
+                $this->keep($run, $products->sole(), $this->writer->draft($workspace, $products->sole(), $order, $left));
             } catch (AiCallFailed $failure) {
+                if ($failure->mayHaveBeenCharged || $failure->reason === AiFailure::InvalidOutput) {
+                    // No usable answer, but its price counts.
+                    $call = $this->writer->call($workspace, $products->sole(), $order);
+                    $run->increment('cost_usd', $call === null ? $left : ProductTextWriter::highestCost($call));
+                }
                 $run->update(['failure' => $failure->reason]);
                 if (in_array($failure->reason, self::ENDS_THE_RUN, true)) {
                     $run->update(['finished_at' => now()]);
@@ -137,8 +149,8 @@ final class TextWork
     /** Takes the chosen texts into the products. One that was changed in the meantime is left for a new look. */
     public function accept(Workspace $workspace, User $user, array $proposalIds): int
     {
-        return $this->decide($workspace, $proposalIds, TextProposalState::Proposed, function (ProductTextProposal $proposal, Product $product) use ($user): bool {
-            if ($this->current($product, $proposal) !== $proposal->before) {
+        return $this->decide($workspace, $proposalIds, TextProposalState::Proposed, function (ProductTextProposal $proposal, Product $product) use ($workspace, $user): bool {
+            if ($this->current($product, $proposal) !== $proposal->before || $this->outdated($workspace, [$proposal]) !== []) {
                 return false;
             }
             $this->write($product, $proposal, (string) $proposal->text, LocalizedValueOrigin::AiAccepted, $user);
@@ -148,11 +160,42 @@ final class TextWork
         });
     }
 
-    /** @return list<string> texts that passed the checks and replace nothing: these may be taken all at once */
-    public function checked(Workspace $workspace): array
+    /**
+     * Texts that passed the checks, replace nothing and were written from the data of today: these may be taken all at once.
+     *
+     * @param  ?list<string>  $among  only of these
+     * @return list<string>
+     */
+    public function checked(Workspace $workspace, ?array $among = null): array
     {
-        return ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
-            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->pluck('id')->all();
+        $found = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->when($among !== null, static fn ($query) => $query->whereIn('id', $among))
+            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->get(['id', 'product_id', 'data_hash', 'state']);
+
+        return array_values(array_diff($found->modelKeys(), $this->outdated($workspace, $found)));
+    }
+
+    /**
+     * Texts that wait for a decision while the name, brand, category or characteristics they were written from are different by now.
+     *
+     * @param  iterable<ProductTextProposal>  $proposals
+     * @param  array<int, NameProduct>  $views  read already
+     * @return list<string>
+     */
+    public function outdated(Workspace $workspace, iterable $proposals, array $views = []): array
+    {
+        $waiting = collect($proposals)->where('state', TextProposalState::Proposed)->groupBy('product_id');
+        $outdated = [];
+        foreach ($waiting->keys()->chunk(self::MAX_PRODUCTS) as $ids) {
+            $missing = array_values(array_diff($ids->map(intval(...))->all(), array_keys($views)));
+            $known = $views + ($missing === [] ? [] : $this->writer->views($workspace, $missing));
+            foreach (Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIntegerInRaw('id', $ids)->with('category')->get() as $product) {
+                $hash = isset($known[$product->id]) ? $this->writer->dataHash($workspace, $product, $known[$product->id]) : null;
+                array_push($outdated, ...$waiting[$product->id]->where('data_hash', '!==', $hash)->pluck('id')->all());
+            }
+        }
+
+        return $outdated;
     }
 
     public function decline(Workspace $workspace, User $user, array $proposalIds): int
@@ -179,19 +222,22 @@ final class TextWork
     }
 
     /**
-     * What to write for each product. A text that already waits for a decision is not ordered again.
+     * What to write for each product. A text that already waits for a decision is not ordered again, unless its data has changed.
      *
      * @param  Collection<int, Product>  $products
+     * @param  array<int, NameProduct>  $views  read already
+     * @param  ?array<int, array<string, list<string>>>  $agreed  product => field => languages
      * @return array<int, TextOrder>
      */
-    private function orders(Workspace $workspace, Collection $products, TextLaunch $launch): array
+    private function orders(Workspace $workspace, Collection $products, TextLaunch $launch, array $views = [], ?array $agreed = null): array
     {
         $rules = $launch->byRules ? $this->rules->for($workspace, $products, $launch->channelId) : [];
         $wishes = $launch->channelId === null ? ''
             : (string) (array_column($this->rules->settings($workspace)['channels'], 'wishes', 'id')[$launch->channelId] ?? '');
         $waiting = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->whereIntegerInRaw('product_id', $products->modelKeys())->where('state', TextProposalState::Proposed)
-            ->where('connector_account_id', $launch->channelId)->get(['product_id', 'field', 'locale'])->groupBy('product_id');
+            ->where('connector_account_id', $launch->channelId)->get(['id', 'product_id', 'field', 'locale', 'state', 'data_hash']);
+        $waiting = $waiting->except($this->outdated($workspace, $waiting, $views))->groupBy('product_id');
         $orders = [];
 
         foreach ($products as $product) {
@@ -205,6 +251,7 @@ final class TextWork
                 channelId: $launch->channelId,
                 wishes: $wishes,
                 except: $waiting->get($product->id, collect())->map(static fn (ProductTextProposal $proposal): string => $proposal->field->value.'.'.$proposal->locale)->values()->all(),
+                agreed: $agreed === null ? null : ($agreed[$product->id] ?? []),
             );
         }
 
@@ -221,12 +268,14 @@ final class TextWork
                 $field = LocalizedProductField::from($code);
                 $before = $this->writer->texts($product, $field, $run->connector_account_id);
                 foreach ($texts as $locale => $text) {
+                    // An older text for the same place is ordered anew only when its data has changed.
+                    ProductTextProposal::withoutWorkspaceScope()->where([...$common, 'field' => $field, 'locale' => $locale, 'state' => TextProposalState::Proposed])->delete();
                     // The model has written the same once more.
                     if (($before[$locale] ?? null) === $text) {
                         continue;
                     }
                     $run->proposals()->create([
-                        ...$common, 'field' => $field, 'locale' => $locale, 'text' => $text, 'before' => $before[$locale] ?? null,
+                        ...$common, 'field' => $field, 'locale' => $locale, 'text' => $text, 'data_hash' => $draft->dataHash, 'before' => $before[$locale] ?? null,
                         'before_origin' => isset($before[$locale]) ? $this->origin($product, $field, $locale, $run->connector_account_id) : null,
                         'state' => TextProposalState::Proposed, 'reason' => $draft->doubts[$code][$locale] ?? null,
                     ]);
@@ -236,7 +285,7 @@ final class TextWork
                 ProductTextProposal::withoutWorkspaceScope()->where([...$common, 'field' => $rejected['field'], 'locale' => $rejected['locale'], 'state' => TextProposalState::LeftOut])->delete();
                 $run->proposals()->create([...$common, ...$rejected, 'state' => TextProposalState::LeftOut]);
             }
-            ProductTextRun::withoutWorkspaceScope()->whereKey($run->id)->increment('cost_usd', $draft->costUsd);
+            $run->increment('cost_usd', $draft->costUsd);
         });
     }
 

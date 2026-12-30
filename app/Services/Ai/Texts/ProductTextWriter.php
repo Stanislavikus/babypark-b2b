@@ -3,6 +3,8 @@
 namespace App\Services\Ai\Texts;
 
 use App\Enums\AiFailure;
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeStatus;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Models\FieldDefinition;
@@ -12,6 +14,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
+use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\AiModelChoice;
 use App\Services\Ai\Names\NameCatalog;
@@ -93,6 +96,7 @@ final class ProductTextWriter
                 $this->locales->enabled($workspace),
                 static fn (string $locale): bool => ($order->languages === null || in_array($locale, $order->languages, true))
                     && ! in_array($field->value.'.'.$locale, $order->except, true)
+                    && ($order->agreed === null || in_array($locale, $order->agreed[$field->value] ?? [], true))
                     && ($order->withFilled || blank($texts[$locale] ?? null)),
             ));
             if ($languages !== []) {
@@ -157,9 +161,11 @@ final class ProductTextWriter
     /**
      * Asks the model and checks the answer. Changes no product. Not inside a transaction: the cost is reserved first.
      *
+     * @param  ?string  $limitUsd  what a person has agreed to and is not spent yet
+     *
      * @throws AiCallFailed
      */
-    public function draft(Workspace $workspace, Product $product, TextOrder $order = new TextOrder): ProductTextDraft
+    public function draft(Workspace $workspace, Product $product, TextOrder $order = new TextOrder, ?string $limitUsd = null): ProductTextDraft
     {
         $view = $this->view($workspace, $product);
         $ordered = $this->missing($workspace, $product, $order, $view);
@@ -168,11 +174,14 @@ final class ProductTextWriter
             return new ProductTextDraft((int) $product->id, [], []);
         }
 
+        if ($limitUsd !== null && bccomp(self::highestCost($call), $limitUsd, 6) > 0) {
+            throw new AiCallFailed(AiFailure::AgreedCostExceeded);
+        }
         $result = $this->gateway->run($call);
         $facts = $this->facts($workspace, $view);
         $names = [$view->name, (string) $view->brand, (string) $product->category?->name, ...array_map(static fn ($value): string => $value->text, array_values($view->values))];
         $sources = [...$names, ...array_merge(...array_map(static fn (array $fact): array => array_values($fact), array_values($facts)))];
-        $numbers = new NumberCheck($facts, $this->catalog->fields($workspace), $names);
+        $numbers = new NumberCheck($facts, $this->definitions($workspace), $names);
         $texts = $rejected = $doubts = [];
 
         foreach ($ordered as $code => $languages) {
@@ -198,7 +207,26 @@ final class ProductTextWriter
             }
         }
 
-        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd, $doubts);
+        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd, $doubts, $this->dataHash($workspace, $product, $view));
+    }
+
+    /** The most this request may cost. */
+    public static function highestCost(AiCall $call): string
+    {
+        return AiCost::of($call->model, $call->estimatedInputTokens(), $call->maxOutputTokens);
+    }
+
+    /** Changes together with anything a text is written from. The language of the interface does not matter. */
+    public function dataHash(Workspace $workspace, Product $product, ?NameProduct $view = null): string
+    {
+        $view ??= $this->view($workspace, $product);
+        $names = array_filter(array_map(static fn ($value): string => $value->text, $view->values)) ?: [$view->name];
+        ksort($names);
+
+        return hash('sha256', json_encode(
+            [$names, $view->brand, $product->category?->name, self::values($view)],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
+        ));
     }
 
     /**
@@ -211,6 +239,10 @@ final class ProductTextWriter
         return DB::transaction(function () use ($workspace, $draft, $actor): int {
             $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($draft->productId)->lockForUpdate()->firstOrFail();
             $changes = [];
+            // Somebody has corrected the product while the model was working.
+            if ($this->dataHash($workspace, $product) !== $draft->dataHash) {
+                return 0;
+            }
 
             foreach ($draft->texts as $code => $texts) {
                 $field = LocalizedProductField::from($code);
@@ -242,6 +274,19 @@ final class ProductTextWriter
     public function facts(Workspace $workspace, NameProduct $view): array
     {
         $fields = $this->catalog->fields($workspace);
+        $texts = self::values($view);
+        $color = isset($texts['color']) ? FieldDefinition::query()->whereNull('workspace_id')->where('code', 'color')->first()?->localizedLabel() : null;
+        $facts = [];
+        foreach ($texts as $code => $text) {
+            $facts[$code] = ['name' => isset($fields[$code]) ? $fields[$code]->localizedLabel() : ($color ?? $code), 'value' => $text];
+        }
+
+        return $facts;
+    }
+
+    /** @return array<string, string> by code */
+    private static function values(NameProduct $view): array
+    {
         $texts = array_map(static fn ($field): string => $field->text, $view->fields);
         // Characteristics that differ between variants are given with all their values.
         foreach ($view->axes + $view->differing as $code => $values) {
@@ -252,13 +297,16 @@ final class ProductTextWriter
         }
         $texts = array_filter($texts, filled(...));
         ksort($texts);
-        $color = isset($texts['color']) ? FieldDefinition::query()->whereNull('workspace_id')->where('code', 'color')->first()?->localizedLabel() : null;
-        $facts = [];
-        foreach ($texts as $code => $text) {
-            $facts[$code] = ['name' => isset($fields[$code]) ? $fields[$code]->localizedLabel() : ($color ?? $code), 'value' => $text];
-        }
 
-        return $facts;
+        return $texts;
+    }
+
+    /** @return array<string, FieldDefinition> by code, also those hidden from buyers: a number of a text may be said to be one of them */
+    private function definitions(Workspace $workspace): array
+    {
+        return $this->catalog->fields($workspace) + FieldDefinition::query()
+            ->where(static fn ($query) => $query->whereNull('workspace_id')->orWhere('workspace_id', $workspace->id))
+            ->where('status', AttributeStatus::Active)->whereIn('data_type', AttributeDataType::measurable())->get()->keyBy('code')->all();
     }
 
     /**

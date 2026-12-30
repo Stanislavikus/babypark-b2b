@@ -11,8 +11,10 @@ use App\Models\Brand;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductActiveOptionalGroup;
 use App\Models\ProductFieldValue;
 use App\Models\ProductLocalizedValueProvenance;
+use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductVariant;
 use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
@@ -87,6 +89,14 @@ final class NameCatalog
             $chosen->pluck('id')->unique()->values()->all(),
         );
         $variants = ProductVariant::query()->whereIn('product_id', $keys)->orderBy('id')->get(['id', 'product_id', 'sku', 'barcode_ean'])->groupBy('product_id');
+        // A value left from another type stays stored, but nobody sees it on the card, so no name, text or answer may say it.
+        foreach ($this->placements($workspace, $keys, $this->fields($workspace, withYesNo: true), [FieldObjectType::Product, FieldObjectType::ProductVariant]) as $productId => $placed) {
+            $placed += $choices->get($productId, collect())->pluck('fieldDefinition.code', 'fieldDefinition.code')->all();
+            $fields[$productId] = array_intersect_key($fields[$productId] ?? [], $placed);
+            foreach ($variants->get($productId, []) as $variant) {
+                $variantFields[$variant->id] = array_intersect_key($variantFields[$variant->id] ?? [], $placed);
+            }
+        }
         $sources = $this->sources($keys);
         $locales = $this->locales->enabled($workspace);
         $provenance = ProductLocalizedValueProvenance::query()
@@ -369,5 +379,44 @@ final class NameCatalog
         $bindings = FieldBinding::query()->whereHas('fieldDefinition', static fn ($query) => $query->where('code', $code))->pluck('id')->all();
 
         return $bindings === [] ? collect() : $read($bindings);
+    }
+
+    /**
+     * Fields the products have by their types, without the groups that are switched off for them. A product whose type has no fields
+     * yet is not in the answer.
+     *
+     * @param  list<int>  $productIds
+     * @param  array<string, FieldDefinition>  $fields
+     * @param  list<FieldObjectType>  $of  fields of the whole product, of variants or both
+     * @return array<int, array<string, string>> product => code => placement
+     */
+    public function placements(Workspace $workspace, array $productIds, array $fields, array $of = [FieldObjectType::Product]): array
+    {
+        $codes = array_column($fields, 'code', 'id');
+        $types = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productIds)->pluck('product_type_id', 'id');
+        $placements = ProductTypeFieldPlacement::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->whereIn('product_type_id', $types->filter()->unique()->values())
+            ->with(['fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(), 'groupPlacement' => static fn ($query) => $query->withoutGlobalScopes()])
+            ->orderBy('sort_order')->orderBy('id')->get()
+            ->filter(static fn (ProductTypeFieldPlacement $placement): bool => $placement->fieldBinding instanceof FieldBinding
+                && in_array($placement->fieldBinding->object_type, $of, true) && isset($codes[$placement->fieldBinding->field_definition_id]))
+            ->groupBy('product_type_id');
+        $switches = ProductActiveOptionalGroup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $productIds)->get()
+            ->mapWithKeys(static fn (ProductActiveOptionalGroup $group): array => [$group->product_id.'|'.$group->product_type_group_placement_id => (bool) $group->is_active]);
+
+        $result = [];
+        foreach ($types as $productId => $type) {
+            if ($placements->has($type)) {
+                $result[$productId] = [];
+            }
+            foreach ($placements->get($type, []) as $placement) {
+                $group = $placement->groupPlacement;
+                if ($group !== null && (! $group->is_optional || ($switches[$productId.'|'.$group->id] ?? (bool) $group->default_active))) {
+                    $result[$productId][$codes[$placement->fieldBinding->field_definition_id]] ??= (string) $placement->id;
+                }
+            }
+        }
+
+        return $result;
     }
 }
