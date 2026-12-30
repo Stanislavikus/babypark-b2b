@@ -129,9 +129,13 @@ final class ProductFacts
         $switches = ProductActiveOptionalGroup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $productIds)->get()
             ->mapWithKeys(static fn (ProductActiveOptionalGroup $group): array => [$group->product_id.'|'.$group->product_type_group_placement_id => (bool) $group->is_active]);
 
+        $foreign = $this->catalog->foreignCodes($workspace, $types->filter()->map(strval(...))->all());
         $result = [];
         foreach ($types as $productId => $type) {
             foreach ($placements->get($type, []) as $placement) {
+                if (isset($foreign[$type][$codes[$placement->fieldBinding->field_definition_id]])) {
+                    continue;
+                }
                 $group = $placement->groupPlacement;
                 if ($group !== null && (! $group->is_optional || ($switches[$productId.'|'.$group->id] ?? (bool) $group->default_active))) {
                     $result[$productId][$codes[$placement->fieldBinding->field_definition_id]] ??= (string) $placement->id;

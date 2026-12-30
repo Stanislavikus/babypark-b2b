@@ -1,0 +1,399 @@
+<?php
+
+namespace Tests\Feature\Connectors;
+
+use App\Enums\ConnectorDiscoveryRunStatus;
+use App\Enums\ConnectorDiscoveryRunTrigger;
+use App\Enums\ConnectorSchemaFieldDisposition;
+use App\Enums\FieldObjectType;
+use App\Enums\SyncConfigurationOperationalState;
+use App\Enums\SyncDataDomain;
+use App\Enums\SyncSemanticOperation;
+use App\Enums\UserRole;
+use App\Jobs\Connectors\ConnectorDiscoveryRunJob;
+use App\Models\AdobeProductAttributeLineage;
+use App\Models\AdobeProductAttributeOptionLineage;
+use App\Models\AdobeProductAttributeSet;
+use App\Models\AdobeProductAttributeSetMembership;
+use App\Models\AdobeProductTypeAttributeSetDefault;
+use App\Models\Category;
+use App\Models\ConnectorAccount;
+use App\Models\ConnectorCategoryMapping;
+use App\Models\ConnectorDiscoveryRun;
+use App\Models\ConnectorSchemaFieldClassification;
+use App\Models\ConnectorSchemaSnapshotField;
+use App\Models\FieldBinding;
+use App\Models\Product;
+use App\Models\ProductFieldValue;
+use App\Models\ProductType;
+use App\Models\ProductTypeFieldPlacement;
+use App\Models\ProductVariantAxis;
+use App\Models\SyncConfiguration;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Ai\BuyerVoice\ProductFacts;
+use App\Services\Ai\Names\NameCatalog;
+use App\Services\Connectors\AdobeProductAttributeSetFieldMaterializer;
+use App\Services\Connectors\ConnectedAttributeSetsRefresher;
+use App\Services\Connectors\ConnectorDiscoverySourceResolver;
+use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\ProductStructure\BasicProductStructureReconciler;
+use App\Services\ProductStructure\ForeignFields;
+use App\Services\ProductStructure\ProductTypeByCategory;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\WorkspaceRbacPermissionSeeder;
+use Database\Seeders\WorkspaceSeeder;
+use Filament\Facades\Filament;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\ConfiguresSyncSupportProfiles;
+use Tests\Concerns\CreatesConnectorAccountFixtures;
+use Tests\Concerns\InteractsWithFieldMappingFixtures;
+use Tests\Concerns\InteractsWithWorkspaceRbac;
+use Tests\TestCase;
+
+final class ProductTypeByCategoryTest extends TestCase
+{
+    use ConfiguresSyncSupportProfiles;
+    use CreatesConnectorAccountFixtures;
+    use InteractsWithFieldMappingFixtures;
+    use InteractsWithWorkspaceRbac;
+    use RefreshDatabase;
+
+    private Workspace $workspace;
+
+    private User $actor;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(WorkspaceSeeder::class);
+        $this->seed(ConnectorFoundationSeeder::class);
+        $this->seed(WorkspaceRbacPermissionSeeder::class);
+        $this->seedFieldDefinitions();
+        $this->configureAdobeProductsExportSyncSupportProfile([[SyncDataDomain::Products, SyncSemanticOperation::Export]]);
+
+        $this->workspace = $this->defaultWorkspace();
+        $this->actor = $this->createStaffUser(UserRole::Admin);
+        $this->grantExactWorkspacePermissions($this->workspace, $this->actor, [
+            WorkspacePermissions::VIEW_SYNC_MAPPINGS,
+            WorkspacePermissions::MANAGE_SYNC_MAPPINGS,
+            WorkspacePermissions::VIEW_CONNECTOR_ACCOUNTS,
+        ]);
+
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    private ConnectorAccount $account;
+
+    private SyncConfiguration $configuration;
+
+    /** @return list<array{0: string, 1: string}> two trades */
+    public static function trades(): array
+    {
+        return ['children' => ['Дитячі коляски', 'Автокрісла'], 'furniture' => ['Дивани', 'Проєктори']];
+    }
+
+    /** @return array{0: AdobeProductAttributeSet, 1: AdobeProductAttributeSet} */
+    private function twoSets(string $first = 'Дитячі коляски', string $second = 'Автокрісла'): array
+    {
+        $this->account = $this->createConnectorAccount();
+        $this->configuration = $this->exportConfiguration($this->account);
+        $sets = [$this->attributeSet($this->account, 10, $first), $this->attributeSet($this->account, 11, $second)];
+        $this->structure($this->account, $this->attributes($sets));
+        foreach ($sets as $set) {
+            app(AdobeProductAttributeSetFieldMaterializer::class)->materialize($this->account, $this->configuration, $set->id);
+        }
+
+        return [$sets[0]->refresh(), $sets[1]->refresh()];
+    }
+
+    private function attributes(array $sets): array
+    {
+        return [
+            'c_max' => ['text', 'Найбільша вага, кг', $sets],
+            'c_first' => ['boolean', 'Лише перший', [$sets[0]]],
+            'c_second' => ['boolean', 'Лише другий', [$sets[1]]],
+        ];
+    }
+
+    private function category(string $name, ?AdobeProductAttributeSet $set = null): Category
+    {
+        $category = Category::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'name' => $name, 'slug' => Str::random(8), 'is_active' => true]);
+        if ($set !== null) {
+            $this->map($category, $set);
+        }
+
+        return $category;
+    }
+
+    private function map(Category $category, AdobeProductAttributeSet $set): ConnectorCategoryMapping
+    {
+        return ConnectorCategoryMapping::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $set->connector_account_id,
+            'category_id' => $category->id, 'external_category_id' => (string) random_int(1, 1_000_000), 'adobe_product_attribute_set_id' => $set->id]);
+    }
+
+    private function product(?Category $category, array $more = []): Product
+    {
+        return Product::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'sku' => Str::random(10), 'name' => 'Товар', 'category_id' => $category?->id, 'is_active' => true] + $more);
+    }
+
+    private function typeOf(Product $product): array
+    {
+        $product = Product::withoutWorkspaceScope()->findOrFail($product->id);
+
+        return [(string) $product->product_type_id, $product->product_type_source];
+    }
+
+    private function basic(): string
+    {
+        return (string) app(BasicProductStructureReconciler::class)->ensureWorkspace((string) $this->workspace->id)->id;
+    }
+
+    private function binding(string $code): FieldBinding
+    {
+        return FieldBinding::withoutWorkspaceScope()->whereHas('fieldDefinition', fn ($query) => $query->withoutGlobalScopes()->where('code', $code))->with('fieldDefinition')->firstOrFail();
+    }
+
+    private function codesOf(AdobeProductAttributeSet $set): array
+    {
+        return ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $set->refresh()->product_type_id)
+            ->with('fieldBinding.fieldDefinition')->get()->pluck('fieldBinding.fieldDefinition.code')->filter(fn ($code) => str_starts_with($code, 'mg_'))->sort()->values()->all();
+    }
+
+    #[Test]
+    #[DataProvider('trades')]
+    public function a_product_gets_the_type_of_its_category_and_follows_it(string $first, string $second): void
+    {
+        [$one, $two] = $this->twoSets($first, $second);
+        $a = $this->category('A', $one);
+        $sameType = $this->category('A2', $one);
+        $b = $this->category('B', $two);
+        $unknown = $this->category('C');
+
+        $product = $this->product($a);
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($this->product($sameType)));
+
+        $product->update(['category_id' => $b->id]);
+        $this->assertSame([$two->product_type_id, 'category'], $this->typeOf($product));
+
+        $product->update(['category_id' => $unknown->id]);
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
+        $this->assertSame([$this->basic(), null], $this->typeOf($this->product(null)));
+    }
+
+    #[Test]
+    public function a_category_that_may_mean_several_types_waits_for_a_person(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $category = $this->category('A', $one);
+        // The second type of the shop shares the same set.
+        AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $this->account->id,
+            'product_type_id' => $two->product_type_id, 'adobe_product_attribute_set_id' => $one->id]);
+
+        $product = $this->product($category);
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
+        $this->assertSame(1, app(ProductTypeByCategory::class)->assign((string) $this->workspace->id)['several_types']);
+    }
+
+    #[Test]
+    public function what_a_person_has_chosen_is_kept(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $a = $this->category('A', $one);
+        $b = $this->category('B', $two);
+        $product = $this->product($a);
+        $product->forceFill(['product_type_id' => $two->product_type_id])->save();
+        $this->assertSame([$two->product_type_id, 'manual'], $this->typeOf($product));
+
+        // Even the default type, when a person chose it, and even with a model loaded without these columns.
+        $basic = $this->product($a);
+        $basic->forceFill(['product_type_id' => $this->basic()])->save();
+        Product::withoutWorkspaceScope()->select(['id', 'workspace_id', 'category_id'])->findOrFail($basic->id)->update(['category_id' => $b->id]);
+        app(ProductTypeByCategory::class)->assign((string) $this->workspace->id);
+
+        $this->assertSame([$two->product_type_id, 'manual'], $this->typeOf($product));
+        $this->assertSame([$this->basic(), 'manual'], $this->typeOf($basic));
+    }
+
+    #[Test]
+    public function products_that_wait_get_their_type_when_the_category_is_mapped(): void
+    {
+        [$one] = $this->twoSets();
+        $category = $this->category('A');
+        $product = $this->product($category);
+        $withChoice = $this->product($category);
+        ProductVariantAxis::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $withChoice->id,
+            'field_binding_id' => $this->binding('color')->id, 'position' => 1]);
+        $this->map($category, $one);
+
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+        $this->assertSame([$this->basic(), null], $this->typeOf($withChoice));
+    }
+
+    #[Test]
+    public function the_command_shows_numbers_and_writes_only_when_told(): void
+    {
+        [$one] = $this->twoSets();
+        $product = $this->product($this->category('A', $one));
+        // A product from before this rule.
+        Product::withoutWorkspaceScope()->whereKey($product->id)->update(['product_type_id' => $this->basic(), 'product_type_source' => null]);
+
+        $this->artisan('products:assign-types')->expectsOutputToContain('assigned          1')->assertSuccessful();
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
+        $this->artisan('products:assign-types', ['--apply' => true])->assertSuccessful();
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+    }
+
+    #[Test]
+    #[DataProvider('trades')]
+    public function values_of_another_type_are_stored_but_no_fact_about_the_product(string $first, string $second): void
+    {
+        [$one, $two] = $this->twoSets($first, $second);
+        $product = $this->product($this->category('A', $one));
+        foreach (['mg_c_max' => '22', 'mg_c_first' => true, 'mg_c_second' => true] as $code => $value) {
+            app(GovernedDynamicFieldValueWriter::class)->setIfCurrentValue((string) $this->workspace->id, FieldObjectType::Product, $product->id, (string) $this->binding($code)->id, null, $value);
+        }
+        $facts = fn (): array => array_values(array_filter(array_keys(app(ProductFacts::class)->of($this->workspace, [$product->id])[$product->id]), fn ($code) => str_starts_with($code, 'mg_')));
+        $names = function () use ($product): array {
+            $catalog = app(NameCatalog::class);
+            $codes = array_keys($catalog->products($this->workspace, 1, [$product->id], array_keys($catalog->fields($this->workspace, withYesNo: true)))[0]->fields);
+
+            return array_values(array_filter($codes, fn ($code) => str_starts_with($code, 'mg_')));
+        };
+
+        $this->assertEqualsCanonicalizing(['mg_c_first', 'mg_c_max'], $facts());
+        $this->assertEqualsCanonicalizing(['mg_c_first', 'mg_c_max'], $names());
+
+        $product->forceFill(['product_type_id' => $two->product_type_id])->save();
+        $this->assertEqualsCanonicalizing(['mg_c_max', 'mg_c_second'], $facts());
+        $this->assertEqualsCanonicalizing(['mg_c_max', 'mg_c_second'], $names());
+
+        // While the type is unknown nothing of any category is used, asked or offered.
+        $product->forceFill(['product_type_id' => $this->basic()])->save();
+        $this->assertSame([], $facts());
+        $this->assertSame([], $names());
+        $this->assertSame(3, ProductFieldValue::withoutWorkspaceScope()->where('product_id', $product->id)->count());
+    }
+
+    #[Test]
+    public function a_connected_set_keeps_its_fields_up_to_date_without_the_button(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $type = $one->product_type_id;
+        $two->forceFill(['product_type_id' => null])->save();
+        $one->update(['name' => 'Коляски 2027']);
+        $this->structure($this->account, ['c_new' => ['select', 'Новий', [$one, $two]]] + $this->attributes([$one, $two]));
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->where('adobe_product_attribute_set_id', $one->id)
+            ->whereIn('adobe_product_attribute_lineage_id', AdobeProductAttributeLineage::withoutWorkspaceScope()->where('last_external_field_key', 'c_first')->select('id'))
+            ->update(['missing_since' => now()]);
+        $revision = fn (): int => (int) ProductType::withoutWorkspaceScope()->findOrFail($type)->structure_revision;
+        $before = $revision();
+        $types = ProductType::withoutWorkspaceScope()->count();
+
+        app(ConnectedAttributeSetsRefresher::class)->refresh($this->account);
+
+        $this->assertSame(['mg_c_max', 'mg_c_new'], $this->codesOf($one));
+        $this->assertSame($type, $one->refresh()->product_type_id);
+        $this->assertSame($types, ProductType::withoutWorkspaceScope()->count());
+        $this->assertNull($two->refresh()->product_type_id);
+        $this->assertSame($before + 1, $revision());
+
+        $configuration = $this->configuration->refresh()->configuration_revision;
+        app(ConnectedAttributeSetsRefresher::class)->refresh($this->account);
+        $this->assertSame($before + 1, $revision());
+        $this->assertSame($configuration, $this->configuration->refresh()->configuration_revision);
+    }
+
+    #[Test]
+    public function a_new_attribute_of_a_connected_set_is_read_once_in_nobodys_name(): void
+    {
+        Queue::fake();
+        [$one] = $this->twoSets();
+        $refresher = app(ConnectedAttributeSetsRefresher::class);
+        ConnectorDiscoveryRun::withoutWorkspaceScope()->where('connector_account_id', $this->account->id)
+            ->update(['status' => ConnectorDiscoveryRunStatus::Succeeded, 'created_at' => now()->addMinute()]);
+        $runs = fn (): int => ConnectorDiscoveryRun::withoutWorkspaceScope()->where('trigger', ConnectorDiscoveryRunTrigger::Scheduled)->count();
+
+        $refresher->readNewAttributes($this->account);
+        $this->assertSame(0, $runs());
+
+        $this->travel(5)->minutes();
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()->where('adobe_product_attribute_set_id', $one->id)->limit(1)->update(['first_seen_at' => now()]);
+        $this->travel(1)->minutes();
+        $refresher->readNewAttributes($this->account);
+        $refresher->readNewAttributes($this->account);
+
+        $this->assertSame(1, $runs());
+        $this->assertNull(ConnectorDiscoveryRun::withoutWorkspaceScope()->where('trigger', ConnectorDiscoveryRunTrigger::Scheduled)->sole()->initiated_by_user_id);
+        Queue::assertPushed(ConnectorDiscoveryRunJob::class, 1);
+    }
+
+    #[Test]
+    public function another_company_is_never_touched(): void
+    {
+        [$one] = $this->twoSets();
+        $category = $this->category('A', $one);
+        $other = Workspace::query()->create(['name' => 'Other', 'is_default' => false]);
+
+        $this->assertSame([], app(ProductTypeByCategory::class)->candidates((string) $other->id, (int) $category->id));
+        $this->assertSame(0, array_sum(app(ProductTypeByCategory::class)->assign((string) $other->id)));
+        $this->assertSame([], app(ForeignFields::class)->of((string) $other->id, [(string) $one->product_type_id]));
+    }
+
+    private function structure(ConnectorAccount $account, array $attributes): void
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $scope = ['workspace_id' => $account->workspace_id, 'connector_account_id' => $account->id, 'connector_schema_source_id' => $source->id];
+        $seen = ['first_seen_at' => now(), 'last_seen_at' => now()];
+        $snapshot = $this->publishAuthoritativeSnapshot($account, array_keys($attributes));
+        foreach ($attributes as $key => [$input, $label, $sets]) {
+            $field = ConnectorSchemaSnapshotField::withoutWorkspaceScope()->where('snapshot_id', $snapshot->id)->where('external_field_key', $key)->firstOrFail();
+            $field->forceFill(['external_label' => $label, 'is_required' => false, 'normalized_payload' => (object) ['provider_metadata' => (object) ['frontend_input' => $input, 'backend_type' => $input === 'price' || $input === 'weight' ? 'decimal' : 'varchar']]])->save();
+            ConnectorSchemaFieldClassification::withoutWorkspaceScope()->updateOrCreate($scope + ['external_field_key' => $key], [
+                'latest_snapshot_field_id' => $field->id, 'disposition' => ConnectorSchemaFieldDisposition::WorkspaceCustom, 'behavior_class' => 't', 'behavior_signature' => ['provider' => 'adobe_commerce'],
+                'mapping_strategy' => 't', 'classifier_version' => 't', 'reason_code' => 't', 'classified_canonical_hash' => $field->canonical_hash, 'computed_at' => now()]);
+            $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->firstOrCreate($scope + ['provider_attribute_id' => abs(crc32($key))], ['last_external_field_key' => $key] + $seen);
+            foreach ($sets as $set) {
+                AdobeProductAttributeSetMembership::withoutWorkspaceScope()->firstOrCreate($scope + ['adobe_product_attribute_lineage_id' => $lineage->id, 'adobe_product_attribute_set_id' => $set->id], $seen);
+            }
+            if ($input === 'select') {
+                AdobeProductAttributeOptionLineage::withoutWorkspaceScope()->firstOrCreate($scope + ['adobe_product_attribute_lineage_id' => $lineage->id, 'provider_option_id' => '10'], ['default_label' => 'Надувні', 'labels_by_store' => []] + $seen);
+            }
+        }
+    }
+
+    private function exportConfiguration(ConnectorAccount $account): SyncConfiguration
+    {
+        return SyncConfiguration::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->workspace->id,
+            'connector_account_id' => $account->id,
+            'data_domain' => SyncDataDomain::Products,
+            'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Export->value],
+            'operational_state' => SyncConfigurationOperationalState::Enabled,
+            'configuration_revision' => 'materializer-revision-'.Str::random(4),
+        ]);
+    }
+
+    private function attributeSet(ConnectorAccount $account, int $providerId, string $name): AdobeProductAttributeSet
+    {
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+
+        return AdobeProductAttributeSet::withoutWorkspaceScope()->create([
+            'workspace_id' => $account->workspace_id,
+            'connector_account_id' => $account->id,
+            'connector_schema_source_id' => $source->id,
+            'provider_attribute_set_id' => $providerId,
+            'name' => $name,
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+}

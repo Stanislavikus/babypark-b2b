@@ -6,6 +6,7 @@ use App\Casts\LocalizedTextMap;
 use App\Enums\ProductLifecycleStatus;
 use App\Services\Localization\ProductLocalizedContentObserver;
 use App\Services\ProductStructure\BasicProductStructureReconciler;
+use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Support\Catalog\Exceptions\ProductMediaException;
 use App\Support\Workspace\BelongsToWorkspace;
 use App\Support\Workspace\WorkspaceContext;
@@ -77,7 +78,12 @@ class Product extends Model
                 );
             }
 
+            $byCategory = app(ProductTypeByCategory::class);
             if ($product->getAttribute('product_type_id') !== null) {
+                if ($byCategory->available()) {
+                    $product->setAttribute('product_type_source', $product->getAttribute('product_type_source') ?? ProductTypeByCategory::BY_PERSON);
+                }
+
                 return;
             }
 
@@ -88,6 +94,14 @@ class Product extends Model
 
             $workspaceId = (string) ($product->getAttribute('workspace_id') ?? app(WorkspaceContext::class)->id());
             $product->setAttribute('product_type_id', $reconciler->ensureWorkspace($workspaceId)->id);
+
+            if ($product->category_id !== null && $byCategory->available()) {
+                $type = $byCategory->resolve($workspaceId, (int) $product->category_id);
+                if ($type !== null) {
+                    $product->setAttribute('product_type_id', $type);
+                    $product->setAttribute('product_type_source', ProductTypeByCategory::BY_CATEGORY);
+                }
+            }
         });
 
         static::updating(function (Product $product): void {
@@ -103,6 +117,14 @@ class Product extends Model
                         ? ProductLifecycleStatus::Active
                         : ProductLifecycleStatus::Archived,
                 );
+            }
+
+            if ($product->isDirty('product_type_id') && ! $product->isDirty('product_type_source')) {
+                if (app(ProductTypeByCategory::class)->available()) {
+                    $product->setAttribute('product_type_source', ProductTypeByCategory::BY_PERSON);
+                }
+            } elseif ($product->isDirty('category_id') && app(ProductTypeByCategory::class)->available()) {
+                app(ProductTypeByCategory::class)->follow($product);
             }
 
             if ($product->isDirty('images') && Schema::hasTable('product_media')) {

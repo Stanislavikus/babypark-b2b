@@ -20,17 +20,19 @@ use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
+use App\Models\FieldOptionMapping;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
+use App\Models\ProductVariantAxis;
 use App\Models\SyncConfiguration;
+use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\FieldOptionMappingMutationService;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 final class AdobeProductAttributeSetFieldMaterializer
 {
@@ -40,6 +42,7 @@ final class AdobeProductAttributeSetFieldMaterializer
         private readonly AdobeMagentoAttributeSetMaterializationPolicy $policy,
         private readonly FieldMappingMutationService $fieldMappingMutationService,
         private readonly FieldOptionMappingMutationService $optionMappingMutationService,
+        private readonly ProductTypeByCategory $types,
     ) {}
 
     public function materialize(
@@ -102,7 +105,7 @@ final class AdobeProductAttributeSetFieldMaterializer
                         );
                     }
 
-                    if ($target['option_pairs'] !== []) {
+                    if ($target['option_pairs'] !== [] && ! $this->hasPairs($configuration, $attributeSet, $target)) {
                         $mapping = FieldMapping::withoutWorkspaceScope()
                             ->where('sync_configuration_id', $configuration->id)
                             ->where('field_binding_id', $target['field_binding_id'])
@@ -122,8 +125,25 @@ final class AdobeProductAttributeSetFieldMaterializer
                 }
             }
 
+            $this->types->assignForSets((string) $account->workspace_id, [(string) $attributeSet->id]);
+
             return $result;
         }, 3);
+    }
+
+    /** @param array{field_binding_id: string, external_field_key: string, option_pairs: list<array{internal_option_key: string, external_option_value: string}>} $target */
+    private function hasPairs(SyncConfiguration $configuration, AdobeProductAttributeSet $attributeSet, array $target): bool
+    {
+        $stored = FieldOptionMapping::withoutWorkspaceScope()
+            ->whereIn('field_mapping_id', FieldMapping::withoutWorkspaceScope()->select('id')
+                ->where('sync_configuration_id', $configuration->id)
+                ->where('field_binding_id', $target['field_binding_id'])
+                ->where('adobe_product_attribute_set_id', $attributeSet->id)
+                ->where('external_field_key', $target['external_field_key']))
+            ->pluck('external_option_value', 'internal_option_key')->map(strval(...))->all();
+
+        // The order does not matter, the pairs do.
+        return $stored == array_column($target['option_pairs'], 'external_option_value', 'internal_option_key');
     }
 
     /**
@@ -404,7 +424,11 @@ final class AdobeProductAttributeSetFieldMaterializer
 
         $productType = ProductType::withoutWorkspaceScope()
             ->where('workspace_id', $account->workspace_id)
-            ->where('code', $this->productTypeCode($attributeSet))
+            ->when(
+                $attributeSet->product_type_id !== null,
+                static fn ($query) => $query->whereKey($attributeSet->product_type_id),
+                fn ($query) => $query->where('code', $this->productTypeCode($attributeSet)),
+            )
             ->first();
 
         if ($productType === null) {
@@ -423,6 +447,7 @@ final class AdobeProductAttributeSetFieldMaterializer
 
         if ($persist && $productType instanceof ProductType) {
             $groupPlacement = $this->ensureDefaultGroupPlacement($account, $productType, $attributeSet);
+            $structureChanged = $this->removeLeftAttributes($productType, $attributeSet, array_keys($bindingsForPlacement));
             foreach ($bindingsForPlacement as $row) {
                 $binding = $row['binding'] ?? null;
                 if (! $binding instanceof FieldBinding) {
@@ -436,6 +461,7 @@ final class AdobeProductAttributeSetFieldMaterializer
 
                 if ($placement === null) {
                     $placementsCreated++;
+                    $structureChanged = true;
                     ProductTypeFieldPlacement::withoutWorkspaceScope()->create([
                         'workspace_id' => $account->workspace_id,
                         'product_type_id' => $productType->id,
@@ -447,7 +473,14 @@ final class AdobeProductAttributeSetFieldMaterializer
                 } elseif (! $placement->required_for_completeness && $row['required']) {
                     $placement->required_for_completeness = true;
                     $placement->save();
+                    $structureChanged = true;
                 }
+            }
+            if ($structureChanged && $productTypesCreated === 0) {
+                $productType->increment('structure_revision');
+            }
+            if ((string) $attributeSet->product_type_id !== (string) $productType->id) {
+                $attributeSet->forceFill(['product_type_id' => $productType->id])->save();
             }
 
             $this->ensureMagentoGroupShells($account, $attributeSet);
@@ -495,10 +528,34 @@ final class AdobeProductAttributeSetFieldMaterializer
 
     private function productTypeCode(AdobeProductAttributeSet $attributeSet): string
     {
-        $slug = Str::slug((string) $attributeSet->name, '_');
-        $slug = $slug !== '' ? $slug : 'set_'.$attributeSet->provider_attribute_set_id;
+        return ProductTypeByCategory::codeForSet((string) $attributeSet->name, (string) $attributeSet->provider_attribute_set_id);
+    }
 
-        return 'mg_type_'.$slug;
+    /**
+     * An attribute the store has taken out of the set leaves the type too. Its field and values stay. Only fields made from
+     * attributes are touched, and only when the store was seen without them.
+     *
+     * @param  list<int|string>  $kept  bindings the set still has
+     */
+    private function removeLeftAttributes(ProductType $productType, AdobeProductAttributeSet $attributeSet, array $kept): bool
+    {
+        $keys = AdobeProductAttributeLineage::withoutWorkspaceScope()
+            ->whereIn('id', AdobeProductAttributeSetMembership::withoutWorkspaceScope()->select('adobe_product_attribute_lineage_id')
+                ->where('adobe_product_attribute_set_id', $attributeSet->id)->whereNotNull('missing_since'))
+            ->pluck('last_external_field_key');
+        if ($keys->isEmpty()) {
+            return false;
+        }
+
+        $bindings = FieldBinding::withoutWorkspaceScope()->where('workspace_id', $productType->workspace_id)
+            ->whereNotIn('id', array_map(strval(...), $kept))
+            ->whereHas('fieldDefinition', fn ($query) => $query->withoutGlobalScopes()->where('workspace_id', $productType->workspace_id)
+                ->whereIn('code', $keys->map(fn ($key): string => $this->policy->internalFieldCode((string) $key))))
+            ->whereNotIn('id', ProductVariantAxis::withoutWorkspaceScope()->select('field_binding_id')->where('workspace_id', $productType->workspace_id))
+            ->pluck('id');
+
+        return ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $productType->id)
+            ->whereIn('field_binding_id', $bindings)->delete() > 0;
     }
 
     private function ensureDefaultGroupPlacement(

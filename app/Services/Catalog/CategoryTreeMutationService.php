@@ -8,6 +8,7 @@ use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -261,6 +262,10 @@ final class CategoryTreeMutationService
 
                 if ($updatedProducts !== $products->count()) {
                     throw CategoryTreeMutationException::staleDeleteImpact();
+                }
+
+                if ($destination !== null) {
+                    app(ProductTypeByCategory::class)->assign((string) $lockedWorkspace->id, [(int) $destination->id]);
                 }
             }
 
