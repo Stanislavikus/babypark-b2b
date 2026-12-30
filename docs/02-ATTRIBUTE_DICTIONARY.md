@@ -308,6 +308,31 @@ shop compares, how suppliers write them, and the words by which a label tells wh
   and «Гарантія, год» name nothing.
 - Units of different measures are never converted, nor months to days.
 
+### Automation of units and tolerances: approved, not built
+
+Approved by the owner on 2026-12-30 (ADR-016). A person works only with exceptions and answers once for a characteristic. None of this holds
+up the collection of reviews, and none of it is a second table or screen.
+
+**Where the unit comes from**, the first that answers wins:
+
+1. the decision of a person (built);
+2. the unit in the structure of a connected system, when it states one reliably;
+3. the code and the name of the characteristic (built, and the platform's own columns);
+4. a decision confirmed earlier for the same kind of characteristic;
+5. a proposal of AI from the category, the name and examples of values.
+
+The fourth and the fifth are shown as a proposal, and a person confirms it. AI goes through `AiGateway` and needs the owner's permission for
+paid requests. Today, when the name tells only what is measured («Ширина шасі»), the likely units are offered as buttons.
+
+**The dictionary** stays one for the whole platform. A shop will be able to add its own spellings, seen by that shop only.
+
+**Conversion and tolerance are two things.** 7 kg and 7000 g are one value. Whether 7 kg and 7.1 kg are, the tolerance says. 7 kg and 70 cm
+can never be compared.
+
+**Tolerance is inherited**: platform, shop, group of categories, characteristic; the nearest one set wins, and 0% is the start everywhere.
+Later the platform may propose a tolerance from confirmed decisions. A characteristic about safety always needs an exact match, whatever is
+inherited; the mark of safety will be proposed automatically.
+
 ### Attribute Code Specifications
 
 
