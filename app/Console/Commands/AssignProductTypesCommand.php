@@ -10,6 +10,7 @@ final class AssignProductTypesCommand extends Command
 {
     protected $signature = 'products:assign-types {--apply : Write; without it only the numbers are shown}
         {--differing : Show products whose type, set before or by a person, is not the one of their category}
+        {--not-confirmed : Show products that get no type because their name does not confirm their category}
         {--follow= : Ids of products from that list, separated by commas, that follow their category from now on; written with --apply}';
 
     protected $description = 'Give products of the current company the type their category leads to. A type chosen by a person is never changed.';
@@ -21,6 +22,14 @@ final class AssignProductTypesCommand extends Command
             $rows = $types->differing($workspaceId);
             $this->table(['id', 'sku', 'name', 'category', 'type now', 'type of the category'], $rows);
             $this->line('differing '.count($rows));
+
+            return self::SUCCESS;
+        }
+
+        if ($this->option('not-confirmed')) {
+            $rows = $types->notConfirmed($workspaceId);
+            $this->table(['id', 'sku', 'name', 'category', 'category by the name'], $rows);
+            $this->line('not confirmed '.count($rows));
 
             return self::SUCCESS;
         }

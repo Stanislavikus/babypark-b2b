@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Connectors;
 
+use App\Enums\AiProcessVersionStatus;
 use App\Enums\ConnectorDiscoveryRunStatus;
 use App\Enums\ConnectorDiscoveryRunTrigger;
 use App\Enums\ConnectorSchemaFieldDisposition;
@@ -16,12 +17,14 @@ use App\Models\AdobeProductAttributeOptionLineage;
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductAttributeSetMembership;
 use App\Models\AdobeProductTypeAttributeSetDefault;
+use App\Models\AiProcessVersion;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\ConnectorDiscoveryRun;
 use App\Models\ConnectorSchemaFieldClassification;
 use App\Models\ConnectorSchemaSnapshotField;
+use App\Models\DataSource;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
@@ -31,11 +34,13 @@ use App\Models\ProductFieldValue;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductVariantAxis;
+use App\Models\SourceRecord;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\ProductFacts;
 use App\Services\Ai\Names\NameCatalog;
+use App\Services\Ai\Names\NameSettings;
 use App\Services\Catalog\CategoryDeleteImpactService;
 use App\Services\Catalog\CategoryTreeMutationService;
 use App\Services\Connectors\AdobeProductAttributeSetFieldMaterializer;
@@ -146,7 +151,7 @@ final class ProductTypeByCategoryTest extends TestCase
 
     private function product(?Category $category, array $more = []): Product
     {
-        return Product::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'sku' => Str::random(10), 'name' => 'Товар', 'category_id' => $category?->id, 'is_active' => true] + $more);
+        return Product::withoutWorkspaceScope()->create($more + ['workspace_id' => $this->workspace->id, 'sku' => Str::random(10), 'name' => 'Товар', 'category_id' => $category?->id, 'is_active' => true]);
     }
 
     private function typeOf(Product $product): array
@@ -170,6 +175,104 @@ final class ProductTypeByCategoryTest extends TestCase
     {
         return ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $set->refresh()->product_type_id)
             ->with('fieldBinding.fieldDefinition')->get()->pluck('fieldBinding.fieldDefinition.code')->filter(fn ($code) => str_starts_with($code, 'mg_'))->sort()->values()->all();
+    }
+
+    /** @param array<string, Category|null> $types word of the dictionary => its category */
+    private function dictionary(array $types): void
+    {
+        AiProcessVersion::query()->where('process', NameSettings::process())->delete();
+        $rows = [];
+        foreach ($types as $word => $category) {
+            $rows[] = [...NameSettings::newWord($word), 'words' => ['uk' => $word, 'ru' => $word, 'en' => $word, 'de' => $word], 'category' => $category?->id];
+        }
+        AiProcessVersion::query()->create(['workspace_id' => $this->workspace->id, 'process' => NameSettings::process(), 'version' => 1,
+            'status' => AiProcessVersionStatus::Active, 'settings' => ['types' => $rows]]);
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: string, 3: string}> two trades */
+    public static function goods(): array
+    {
+        return ['children' => ['Коляска', 'Автокрісло', 'Телескоп', 'Дощовик'], 'furniture' => ['Диван', 'Проєктор', 'Килим', 'Чохол']];
+    }
+
+    #[Test]
+    #[DataProvider('goods')]
+    public function a_wrong_category_gives_no_foreign_characteristics(string $first, string $second, string $unknown, string $unlinked): void
+    {
+        [$setOne, $setTwo] = $this->twoSets();
+        [$one, $two, $free] = [$this->category('Перша', $setOne), $this->category('Друга', $setTwo), $this->category('Без словника', $setTwo)];
+        $child = $this->category('Підкатегорія', $setOne);
+        $child->update(['parent_id' => $one->id]);
+        $this->dictionary([$first => $one, $second => $two, $unlinked => null]);
+        [$typeOne, $typeTwo] = [(string) $setOne->refresh()->product_type_id, (string) $setTwo->refresh()->product_type_id];
+
+        $cases = [
+            'confirmed' => [$one, "$first Brand X1", $typeOne],
+            'confirmed by the category above' => [$child, "$first Brand X1", $typeOne],
+            'another category' => [$one, "$second Brand X1", null],
+            'a word nobody knows' => [$one, "$unknown Brand X1", null],
+            'a type without a category' => [$one, "$unlinked Brand X1", null],
+            'a category without links' => [$free, "$unknown Brand X1", $typeTwo],
+            'a category without links against the name' => [$free, "$first Brand X1", null],
+        ];
+        $products = [];
+        foreach ($cases as $case => [$category, $name, $type]) {
+            $products[$case] = $this->product($category, ['name' => $name]);
+            $this->assertSame([$type ?? $this->basic(), $type === null ? null : 'category'], $this->typeOf($products[$case]), $case);
+        }
+
+        // The same answer when the types are given to the products that wait, and when a product is moved.
+        Product::withoutWorkspaceScope()->whereKey(collect($products)->pluck('id'))->update(['product_type_id' => $this->basic(), 'product_type_source' => null]);
+        $result = app(ProductTypeByCategory::class)->assign((string) $this->workspace->id);
+        $this->assertSame([3, 4], [$result['assigned'], $result['not_confirmed']]);
+        foreach ($cases as $case => [, , $type]) {
+            $this->assertSame([$type ?? $this->basic(), $type === null ? null : 'category'], $this->typeOf($products[$case]), $case);
+        }
+        $this->assertCount(4, app(ProductTypeByCategory::class)->notConfirmed((string) $this->workspace->id));
+        $products['another category']->refresh()->update(['category_id' => $two->id]);
+        $this->assertSame([$typeTwo, 'category'], $this->typeOf($products['another category']));
+        $products['confirmed']->refresh()->update(['category_id' => $two->id]);
+        $this->assertSame([$this->basic(), null], $this->typeOf($products['confirmed']));
+    }
+
+    #[Test]
+    public function a_type_is_taken_back_when_the_dictionary_starts_to_speak_against_the_category(): void
+    {
+        [$setOne, $setTwo] = $this->twoSets();
+        [$one, $two] = [$this->category('Перша', $setOne), $this->category('Друга', $setTwo)];
+        $wrong = $this->product($one, ['name' => 'Телескоп Z1']);
+        $chosen = $this->product($one, ['name' => 'Телескоп Z2']);
+        $chosen->refresh()->forceFill(['product_type_id' => $setOne->refresh()->product_type_id, 'product_type_source' => 'manual'])->save();
+        // A person has said that the category is right.
+        $believed = $this->product($one, ['name' => 'Телескоп Z3']);
+        $believed->refresh()->update(['category_confirmed' => true]);
+        $this->assertSame((string) $setOne->product_type_id, $this->typeOf($wrong)[0]);
+
+        $this->dictionary(['Коляска' => $one, 'Телескоп' => $two]);
+        $result = app(ProductTypeByCategory::class)->assign((string) $this->workspace->id);
+
+        $this->assertSame([1, 1], [$result['taken_back'], $result['not_confirmed']]);
+        $this->assertSame([$this->basic(), null], $this->typeOf($wrong));
+        $this->assertSame([(string) $setOne->product_type_id, 'manual'], $this->typeOf($chosen));
+        $this->assertSame([(string) $setOne->product_type_id, 'category'], $this->typeOf($believed));
+        $believed->refresh()->update(['category_id' => $two->id]);
+        $this->assertFalse($believed->refresh()->category_confirmed);
+    }
+
+    #[Test]
+    public function the_name_of_the_supplier_decides_and_not_the_one_the_platform_has_written(): void
+    {
+        [$setOne] = $this->twoSets();
+        $one = $this->category('Перша', $setOne);
+        $this->dictionary(['Коляска' => $one]);
+        $product = $this->product($one, ['name' => 'Товар тестовий X1']);
+        $this->assertSame($this->basic(), $this->typeOf($product)[0]);
+        $source = DataSource::factory()->create(['workspace_id' => $this->workspace->id]);
+        SourceRecord::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'data_source_id' => $source->id, 'product_id' => $product->id,
+            'external_model' => 'product.template', 'external_id' => '1', 'source_snapshot' => ['origin_supplier_name' => 'Коляска X1'], 'first_seen_at' => now(), 'last_seen_at' => now()]);
+
+        app(ProductTypeByCategory::class)->assign((string) $this->workspace->id);
+        $this->assertSame((string) $setOne->refresh()->product_type_id, $this->typeOf($product)[0]);
     }
 
     #[Test]

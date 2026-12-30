@@ -4,6 +4,7 @@ namespace App\Services\ProductStructure;
 
 use App\Models\AdobeProductAttributeSet;
 use App\Models\AdobeProductTypeAttributeSetDefault;
+use App\Models\Category;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\ProductActiveOptionalGroup;
@@ -11,13 +12,15 @@ use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
 use App\Models\ProductVariantAxis;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
  * The type of a product follows its category (ADR-116). A person has linked the category to an attribute set of a store, and the
- * set to a type. Only a category that leads to exactly one type decides; what a person has chosen is never changed.
+ * set to a type. Only a category that leads to exactly one type decides, and only for a product whose name does not speak against
+ * the category (`CategoryByName`); what a person has chosen is never changed.
  */
 final class ProductTypeByCategory
 {
@@ -73,6 +76,15 @@ final class ProductTypeByCategory
         return count($candidates) === 1 ? $candidates[0] : null;
     }
 
+    /** The type of one product, null when its category decides nothing or its name does not confirm the category. */
+    public function typeFor(Product $product): ?string
+    {
+        $workspaceId = (string) $product->workspace_id;
+        $type = $this->resolve($workspaceId, $product->category_id === null ? null : (int) $product->category_id);
+
+        return $type !== null && CategoryByName::in($workspaceId)->unconfirmed(collect([$product]), (int) $product->category_id) === [] ? $type : null;
+    }
+
     /** Called before a product with another category is saved. */
     public function follow(Product $product): void
     {
@@ -86,7 +98,7 @@ final class ProductTypeByCategory
             return;
         }
 
-        $target = $this->resolve($workspaceId, $product->category_id === null ? null : (int) $product->category_id);
+        $target = $this->typeFor($product);
         $type = $target ?? (string) $default;
         if ($type !== (string) $stored->product_type_id) {
             if ($this->wouldLoseChoices([(int) $product->id], $type) !== []) {
@@ -103,16 +115,17 @@ final class ProductTypeByCategory
      * decides is taken back, as a new product of this category would not get it either.
      *
      * @param  list<int|null>|null  $categoryIds  all categories when null; null in the list means products without a category
-     * @return array{assigned: int, taken_back: int, no_category: int, no_type: int, several_types: int, declared_choices: int}
+     * @return array{assigned: int, taken_back: int, no_category: int, no_type: int, several_types: int, not_confirmed: int, declared_choices: int}
      */
     public function assign(string $workspaceId, ?array $categoryIds = null, bool $write = true): array
     {
-        $result = ['assigned' => 0, 'taken_back' => 0, 'no_category' => 0, 'no_type' => 0, 'several_types' => 0, 'declared_choices' => 0];
+        $result = ['assigned' => 0, 'taken_back' => 0, 'no_category' => 0, 'no_type' => 0, 'several_types' => 0, 'not_confirmed' => 0, 'declared_choices' => 0];
         $default = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->where('is_default', true)->value('id');
         if ($default === null || ! $this->available()) {
             return $result;
         }
 
+        $names = CategoryByName::in($workspaceId);
         $waiting = static fn () => Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
             ->when($categoryIds !== null, static fn ($query) => $query->where(static fn ($query) => $query->whereIn('category_id', array_filter($categoryIds, is_int(...)))
                 ->when(in_array(null, $categoryIds, true), static fn ($query) => $query->orWhereNull('category_id'))))
@@ -124,25 +137,73 @@ final class ProductTypeByCategory
                 $result[$categoryId === null ? 'no_category' : ($candidates === [] ? 'no_type' : 'several_types')] += $waiting()->where('category_id', $categoryId)->count();
             }
 
-            $type = count($candidates) === 1 ? $candidates[0] : (string) $default;
-            [$counter, $source] = count($candidates) === 1 ? ['assigned', self::BY_CATEGORY] : ['taken_back', null];
-            $ids = $waiting()->where('category_id', $categoryId)->where('product_type_id', '!=', $type)->pluck('id')->map(intval(...));
+            $type = count($candidates) === 1 ? $candidates[0] : null;
+            $ids = $waiting()->where('category_id', $categoryId)
+                ->when($type === null, static fn ($query) => $query->where('product_type_id', '!=', $default))->pluck('id')->map(intval(...));
             foreach ($ids->chunk(self::CHUNK) as $chunk) {
-                $blocked = $this->wouldLoseChoices($chunk->values()->all(), $type);
-                $free = array_values(array_diff($chunk->all(), $blocked));
-                $result['declared_choices'] += count($blocked);
-                $result[$counter] += ! $write ? count($free) : DB::transaction(function () use ($waiting, $free, $categoryId, $type, $source): int {
-                    // Somebody may have chosen a type or moved the product since it was read.
-                    $locked = $waiting()->where('category_id', $categoryId)->whereKey($free)->orderBy('id')->lockForUpdate()->pluck('id')->map(intval(...))->all();
-                    $this->forgetGroups($locked, $type);
-
-                    return Product::withoutWorkspaceScope()->whereKey($locked)
-                        ->update(['product_type_id' => $type, 'product_type_source' => $source]);
-                });
+                $products = Product::withoutWorkspaceScope()->whereKey($chunk->all())->get([...CategoryByName::COLUMNS, 'product_type_id']);
+                $doubtful = $type === null ? $products->modelKeys() : array_keys($names->unconfirmed($products, (int) $categoryId));
+                $result['not_confirmed'] += $type === null ? 0 : count($doubtful);
+                foreach ([['assigned', $type, self::BY_CATEGORY, $products->except($doubtful)], ['taken_back', (string) $default, null, $products->only($doubtful)]] as [$counter, $target, $source, $group]) {
+                    $changed = $group->where('product_type_id', '!=', $target)->modelKeys();
+                    if ($changed !== []) {
+                        [$count, $blocked] = $this->move(static fn () => $waiting()->where('category_id', $categoryId), $changed, $target, $source, $write);
+                        $result[$counter] += $count;
+                        $result['declared_choices'] += $blocked;
+                    }
+                }
             }
         }
 
         return $result;
+    }
+
+    /**
+     * Products that wait for a type because their name does not confirm the category.
+     *
+     * @return list<array{id: int, sku: string, name: string, category: string, by_name: string}>
+     */
+    public function notConfirmed(string $workspaceId): array
+    {
+        $names = CategoryByName::in($workspaceId);
+        $categories = Category::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->pluck('name', 'id');
+        $result = [];
+        foreach ($categories as $categoryId => $category) {
+            if ($this->resolve($workspaceId, (int) $categoryId) === null) {
+                continue;
+            }
+            Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->where('category_id', $categoryId)
+                ->where(static fn ($query) => $query->whereNull('product_type_source')->orWhere('product_type_source', self::BY_CATEGORY))
+                ->select(CategoryByName::COLUMNS)
+                ->chunkById(self::CHUNK, static function ($products) use ($names, $categories, $categoryId, $category, &$result): void {
+                    foreach ($names->unconfirmed($products, (int) $categoryId) as $id => $found) {
+                        $product = $products->find($id);
+                        $result[] = ['id' => $id, 'sku' => (string) $product->sku, 'name' => (string) $product->name,
+                            'category' => (string) $category, 'by_name' => $found === null ? '' : (string) $categories[$found]];
+                    }
+                });
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  \Closure(): Builder<Product>  $waiting
+     * @param  list<int>  $ids
+     * @return array{0: int, 1: int} moved, and kept because of the declared choices of a buyer
+     */
+    private function move(\Closure $waiting, array $ids, string $type, ?string $source, bool $write): array
+    {
+        $blocked = $this->wouldLoseChoices($ids, $type);
+        $free = array_values(array_diff($ids, $blocked));
+
+        return [! $write || $free === [] ? count($free) : DB::transaction(function () use ($waiting, $free, $type, $source): int {
+            // Somebody may have chosen a type or moved the product since it was read.
+            $locked = $waiting()->whereKey($free)->orderBy('id')->lockForUpdate()->pluck('id')->map(intval(...))->all();
+            $this->forgetGroups($locked, $type);
+
+            return Product::withoutWorkspaceScope()->whereKey($locked)->update(['product_type_id' => $type, 'product_type_source' => $source]);
+        }), count($blocked)];
     }
 
     /**

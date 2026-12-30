@@ -24,6 +24,7 @@ use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\BrandManager;
 use App\Services\Localization\Exceptions\LocalizedValueException;
 use App\Services\Localization\ProductLocalizedValueWriter;
+use App\Services\ProductStructure\CategoryByName;
 use App\Support\Workspace\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -104,6 +105,7 @@ final class ProductPreparationService
         ));
         // What a doubtful name states is doubtful too.
         $fields = $this->fields->plan($workspace, array_values(array_filter($results, $this->isCertain(...))));
+        $byName = CategoryByName::in((string) $workspace->id);
         $plans = [];
 
         foreach ($results as $result) {
@@ -114,7 +116,7 @@ final class ProductPreparationService
 
             $product = $products[(int) $result->product->key];
             $filled = array_keys($done->get($product->id)?->changes ?? []);
-            $category = $result->facts->type['category'] ?? null;
+            $category = $byName->categoryOf($result->facts, $product->brand_id === null ? null : (string) $product->brand_id);
             $brand = $result->facts->brand;
 
             $plans[] = new PreparationPlan(

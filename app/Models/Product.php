@@ -60,6 +60,7 @@ class Product extends Model
         'url',
         'is_active',
         'lifecycle_status',
+        'category_confirmed',
         'synced_at',
     ];
 
@@ -99,7 +100,8 @@ class Product extends Model
             $product->setAttribute('product_type_id', $reconciler->ensureWorkspace($workspaceId)->id);
 
             if ($product->category_id !== null && $byCategory->available()) {
-                $type = $byCategory->resolve($workspaceId, (int) $product->category_id);
+                $product->setAttribute('workspace_id', $workspaceId);
+                $type = $byCategory->typeFor($product);
                 if ($type !== null) {
                     $product->setAttribute('product_type_id', $type);
                     $product->setAttribute('product_type_source', ProductTypeByCategory::BY_CATEGORY);
@@ -122,11 +124,16 @@ class Product extends Model
                 );
             }
 
+            // The word of a person was about the former category.
+            if ($product->isDirty('category_id') && ! $product->isDirty('category_confirmed') && $product->category_confirmed) {
+                $product->setAttribute('category_confirmed', false);
+            }
+
             if ($product->isDirty('product_type_id') && ! $product->isDirty('product_type_source')) {
                 if (app(ProductTypeByCategory::class)->available()) {
                     $product->setAttribute('product_type_source', ProductTypeByCategory::BY_PERSON);
                 }
-            } elseif ($product->isDirty('category_id') && app(ProductTypeByCategory::class)->available()) {
+            } elseif ($product->isDirty(['category_id', 'category_confirmed']) && app(ProductTypeByCategory::class)->available()) {
                 app(ProductTypeByCategory::class)->follow($product);
             }
 
@@ -141,6 +148,7 @@ class Product extends Model
         return [
             'images' => 'array',
             'is_active' => 'boolean',
+            'category_confirmed' => 'boolean',
             'lifecycle_status' => ProductLifecycleStatus::class,
             'synced_at' => 'datetime',
             'min_order_quantity' => 'integer',
