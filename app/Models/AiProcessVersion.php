@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\AiProcessVersionStatus;
+use App\Jobs\Catalog\AssignProductTypesJob;
+use App\Services\Ai\Names\NameSettings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +22,18 @@ class AiProcessVersion extends Model
     protected $fillable = [
         'workspace_id', 'process', 'version', 'status', 'settings', 'created_by', 'published_by', 'published_at',
     ];
+
+    protected static function booted(): void
+    {
+        // The names dictionary says which category a type of goods belongs to, and the type of a product follows its category.
+        self::saved(static function (self $version): void {
+            if ($version->process === NameSettings::PROCESS && $version->status === AiProcessVersionStatus::Active) {
+                foreach ($version->workspace_id === null ? Workspace::query()->pluck('id') : [$version->workspace_id] as $workspaceId) {
+                    AssignProductTypesJob::dispatch((string) $workspaceId);
+                }
+            }
+        });
+    }
 
     protected function casts(): array
     {

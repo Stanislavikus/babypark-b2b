@@ -115,6 +115,39 @@ final class ProcessVersions
         });
     }
 
+    /**
+     * One answer of a person goes in force at once, in a version of its own. An unfinished draft gets the same answer and stays a draft.
+     *
+     * @param  callable(array<string, mixed>): array<string, mixed>  $change
+     */
+    public function amend(User $user, Workspace $workspace, callable $change): void
+    {
+        $this->authorize($user, $workspace);
+
+        $this->locked($workspace, function (Collection $versions) use ($user, $workspace, $change): void {
+            $base = $this->base($workspace);
+            $own = fn (?AiProcessVersion $version): array => array_filter(
+                $this->allowed($workspace, $this->settings::normalize($change([...$base, ...$this->allowed($workspace, $version->settings ?? [])]))),
+                static fn (mixed $value, string $key): bool => $value !== $base[$key],
+                ARRAY_FILTER_USE_BOTH,
+            );
+            $active = $versions->firstWhere('status', AiProcessVersionStatus::Active);
+            $active?->update(['status' => AiProcessVersionStatus::Archived]);
+            AiProcessVersion::query()->create([
+                'workspace_id' => $workspace->id,
+                'process' => $this->settings::process(),
+                'version' => (int) $versions->max('version') + 1,
+                'status' => AiProcessVersionStatus::Active,
+                'settings' => $own($active),
+                'created_by' => $user->id,
+                'published_by' => $user->id,
+                'published_at' => now(),
+            ]);
+            $draft = $versions->firstWhere('status', AiProcessVersionStatus::Draft);
+            $draft?->update(['settings' => $own($draft)]);
+        });
+    }
+
     public function discardDraft(User $user, ?Workspace $workspace): void
     {
         $this->authorize($user, $workspace);

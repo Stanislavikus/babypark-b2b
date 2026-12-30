@@ -86,7 +86,8 @@ final class ConnectorCategoryMappingMutationService
             ->where('workspace_id', $workspace->id)
             ->where('connector_account_id', $account->id)
             ->where('category_id', $masterCategoryId)
-            ->delete();
+            ->first()
+            ?->delete();
     }
 
     /**

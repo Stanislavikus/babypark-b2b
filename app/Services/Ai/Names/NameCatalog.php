@@ -20,6 +20,7 @@ use App\Models\VariantFieldValue;
 use App\Models\Workspace;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\TranslationStateResolver;
+use App\Services\ProductStructure\ForeignFields;
 use App\Services\Sync\FieldDefinitionOptionCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -37,6 +38,7 @@ final class NameCatalog
         private readonly ContentLocaleResolver $locales,
         private readonly FieldDefinitionOptionCatalog $options,
         private readonly TranslationStateResolver $states,
+        private readonly ForeignFields $foreign,
     ) {}
 
     /**
@@ -74,7 +76,7 @@ final class NameCatalog
             ->with('brand:id,name')
             ->latest('id')
             ->limit($limit)
-            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations']);
+            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations', 'product_type_id']);
         $keys = $products->modelKeys();
         $models = $this->values('model', static fn (array $bindings): Collection => ProductFieldValue::query()
             ->whereIn('field_binding_id', $bindings)->whereIn('product_id', $keys)->pluck('value_text', 'product_id'));
@@ -87,6 +89,18 @@ final class NameCatalog
             $chosen->pluck('id')->unique()->values()->all(),
         );
         $variants = ProductVariant::query()->whereIn('product_id', $keys)->orderBy('id')->get(['id', 'product_id', 'sku', 'barcode_ean'])->groupBy('product_id');
+        // What belongs to other types only, «ISOFIX» of a stroller, is no fact about this product, except a declared choice.
+        $foreign = $this->foreignCodes($workspace, $products->pluck('product_type_id', 'id')->filter()->map(strval(...))->all());
+        foreach ($products as $product) {
+            $codes = array_diff_key($foreign[$product->product_type_id] ?? [], $choices->get($product->id, collect())->keyBy('fieldDefinition.code')->all());
+            if ($codes === []) {
+                continue;
+            }
+            $fields[$product->id] = array_diff_key($fields[$product->id] ?? [], $codes);
+            foreach ($variants->get($product->id, []) as $variant) {
+                $variantFields[$variant->id] = array_diff_key($variantFields[$variant->id] ?? [], $codes);
+            }
+        }
         $sources = $this->sources($keys);
         $locales = $this->locales->enabled($workspace);
         $provenance = ProductLocalizedValueProvenance::query()
@@ -112,6 +126,20 @@ final class NameCatalog
             $colors,
             $choices->get($product->id, collect())->pluck('fieldDefinition.code')->all(),
         ))->values()->all();
+    }
+
+    /**
+     * Codes of fields that belong to other product types only.
+     *
+     * @param  array<int, string>  $types  by product
+     * @return array<string, array<string, true>> by type
+     */
+    public function foreignCodes(Workspace $workspace, array $types): array
+    {
+        $foreign = $this->foreign->of((string) $workspace->id, array_values(array_unique($types)));
+        $codes = FieldDefinition::withoutWorkspaceScope()->whereKey(array_keys(array_replace([], ...array_values($foreign))))->pluck('code', 'id')->all();
+
+        return array_map(static fn (array $ids): array => array_fill_keys(array_intersect_key($codes, $ids), true), $foreign);
     }
 
     /**
