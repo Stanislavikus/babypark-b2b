@@ -502,4 +502,26 @@ final class AttributeConsensusTest extends TestCase
         $this->assertFalse($matcher->agree($field, 'c', 'd'));
         $this->assertFalse($matcher->agree($field, 'c', 'e'));
     }
+
+    #[Test]
+    #[DataProvider('namesOfNothing')]
+    public function a_value_that_means_nothing_is_stated_only_by_a_denial(string $name): void
+    {
+        $field = new AttributeField('x', 'Регулювання ручки', 'select', options: ['1' => 'Телескопічне', '2' => $name]);
+        $objection = static fn (string $line): ?string => (new EvidenceReader)->objection($field, '2', $line, "Опис\n{$line}\nКолір: чорний");
+
+        $this->assertNull($objection('Регулювання висоти ручки: Ні'));
+        $this->assertNull($objection('Handle adjustment: No'));
+        $this->assertNull($objection('Ручка без регулювання'));
+        $this->assertNotNull($objection('Регулювання ручки: телескопічне'));
+        $this->assertNotNull($objection('Регулювання ручки: так'));
+    }
+
+    /** @return iterable<array{string}> */
+    public static function namesOfNothing(): iterable
+    {
+        yield from array_map(static fn (string $name): array => [$name], [
+            'None', 'Немає', 'Отсутствует', 'Відсутнє', 'Без регулювання', 'Немає регулювання', 'Не регулюється', 'No adjustment', 'Not adjustable', 'Keine', 'Brak regulacji',
+        ]);
+    }
 }

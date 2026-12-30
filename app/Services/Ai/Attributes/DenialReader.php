@@ -83,9 +83,9 @@ final class DenialReader
         $quote = substr($line, $from, $to - $from);
         $isDeniedAhead = preg_match('/(?<![\p{L}:=|])(?<![:=|]\s)(?:'.self::words()['ahead'].')[^\S\n]+(?:\p{L}+[^\S\n]+)?$/iu', substr($line, 0, $from)) === 1;
         $isDeniedAfter = preg_match('/^[^\S\n]*[:=(–—-]?[^\S\n]*(?:'.EvidenceReader::word('no').'|'.self::words()['denies'].'|'.self::words()['absent'].')(?![\p{L}\d])/iu', substr($line, $to)) === 1;
-        if (self::has('denial', $value)) {
-            // «Без капюшона» is stated by a denial only.
-            return ! ($isDeniedAhead || $isDeniedAfter || self::has('denial', $quote) || self::has('absent', $quote));
+        if (self::has('denial', $value) || self::has('absent', $value) || preg_match('/^(?:'.EvidenceReader::word('no').')(?!\p{L})/iu', trim($value)) === 1) {
+            // «Без капюшона», «Відсутнє», «Немає капюшона» are stated by a denial only.
+            return ! ($isDeniedAhead || $isDeniedAfter || self::has('denial', $quote) || self::has('absent', $quote) || self::answer($quote)[0] === false);
         }
         if ($isListDenied || $isDeniedAhead || $isDeniedAfter) {
             return true;
