@@ -38,8 +38,8 @@ class ReviewProductTexts extends Page implements HasTable
 
     protected static string $resource = ProductResource::class;
 
-    /** @var array<string, true>|null shown texts whose product has changed since */
-    private ?array $outdated = null;
+    /** @var array<string, string>|null why shown texts cannot be accepted any more */
+    private ?array $obstacles = null;
 
     protected string $view = 'filament.resources.product-resource.pages.review-product-texts';
 
@@ -181,9 +181,9 @@ class ReviewProductTexts extends Page implements HasTable
         if ($proposal->state !== TextProposalState::Proposed) {
             return $proposal->reason;
         }
-        $this->outdated ??= array_fill_keys($this->work()->outdated(self::workspace(), collect($this->getTableRecords()->items())), true);
+        $this->obstacles ??= $this->work()->obstacles(self::workspace(), collect($this->getTableRecords()->items()));
 
-        return isset($this->outdated[$proposal->id]) ? 'outdated' : $proposal->reason;
+        return $this->obstacles[$proposal->id] ?? $proposal->reason;
     }
 
     /** What a person takes knowingly, not together with the checked ones. */
@@ -211,7 +211,7 @@ class ReviewProductTexts extends Page implements HasTable
 
     private function report(string $message, int $done, int $asked): void
     {
-        $this->outdated = null;
+        $this->obstacles = null;
         Notification::make()->title(__('ai.texts.notifications.'.$message, ['count' => $done]))
             ->body($done < $asked ? __('ai.texts.notifications.left', ['count' => $asked - $done]) : null)
             ->status($done < $asked ? 'warning' : 'success')->send();

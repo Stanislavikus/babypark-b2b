@@ -124,6 +124,8 @@ final class NumberCheckTest extends TestCase
         $this->assertNull($check->problem('Потужність 800 Вт, пікова потужність 1500 Вт', 'uk'));
         $this->assertSame(NumberCheck::OTHER_FACT, $check->problem('Пікова потужність 800 Вт', 'uk'));
         $this->assertNull($check->problem('Має 5 швидкостей', 'uk'));
+        $table = $this->check(['kind' => ['лофт', ['uk' => 'Стиль'], null]], ['Стіл Nordo 140', 'Nordo', 'Столи'], ['step' => ['', ['uk' => 'Крок замовлення'], 'none']]);
+        $this->assertNull($table->problem('Стіл Nordo 140 у стилі лофт', 'uk'), 'A characteristic of words does not compete for the number of the model.');
         $only = $this->check(['peak' => ['1500', ['uk' => 'Пікова потужність'], 'w']], ['Блендер Volta', 'Volta', 'Блендери']);
         $this->assertSame(NumberCheck::OTHER_FACT, $only->problem('Потужність 1500 Вт', 'uk'));
         $this->assertSame(NumberCheck::WRONG_UNIT, $check->problem('Кількість швидкостей 5 Вт', 'uk'));

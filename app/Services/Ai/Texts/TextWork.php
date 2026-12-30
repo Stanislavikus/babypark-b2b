@@ -19,6 +19,7 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Localization\ChannelTexts;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ final class TextWork
         private readonly TextRules $rules,
         private readonly ChannelTexts $channelTexts,
         private readonly ProductLocalizedValueWriter $values,
+        private readonly ContentLocaleResolver $locales,
     ) {}
 
     /**
@@ -150,7 +152,7 @@ final class TextWork
     public function accept(Workspace $workspace, User $user, array $proposalIds): int
     {
         return $this->decide($workspace, $proposalIds, TextProposalState::Proposed, function (ProductTextProposal $proposal, Product $product) use ($workspace, $user): bool {
-            if ($this->current($product, $proposal) !== $proposal->before || $this->outdated($workspace, [$proposal]) !== []) {
+            if ($this->current($product, $proposal) !== $proposal->before || $this->obstacles($workspace, [$proposal]) !== []) {
                 return false;
             }
             $this->write($product, $proposal, (string) $proposal->text, LocalizedValueOrigin::AiAccepted, $user);
@@ -170,32 +172,46 @@ final class TextWork
     {
         $found = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->when($among !== null, static fn ($query) => $query->whereIn('id', $among))
-            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->get(['id', 'product_id', 'data_hash', 'state']);
+            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->get(['id', 'product_id', 'connector_account_id', 'locale', 'data_hash', 'state']);
 
-        return array_values(array_diff($found->modelKeys(), $this->outdated($workspace, $found)));
+        return array_values(array_diff($found->modelKeys(), array_keys($this->obstacles($workspace, $found))));
     }
 
     /**
-     * Texts that wait for a decision while the name, brand, category or characteristics they were written from are different by now.
+     * Why a waiting text cannot be accepted any more: the data it was written from is different by now, or the shop has switched off
+     * its language or the own texts of its channel.
      *
      * @param  iterable<ProductTextProposal>  $proposals
      * @param  array<int, NameProduct>  $views  read already
-     * @return list<string>
+     * @return array<string, 'outdated'|'language_off'|'channel_off'> by proposal
      */
-    public function outdated(Workspace $workspace, iterable $proposals, array $views = []): array
+    public function obstacles(Workspace $workspace, iterable $proposals, array $views = []): array
     {
         $waiting = collect($proposals)->where('state', TextProposalState::Proposed)->groupBy('product_id');
-        $outdated = [];
+        $obstacles = [];
+        $languages = $this->locales->enabled($workspace);
+        $channels = $waiting->flatten(1)->contains(static fn (ProductTextProposal $proposal): bool => $proposal->connector_account_id !== null) ? $this->rules->channelsWithOwnTexts($workspace) : [];
+        $fields = $waiting->isEmpty() ? [] : $this->writer->namedFields($workspace);
         foreach ($waiting->keys()->chunk(self::MAX_PRODUCTS) as $ids) {
             $missing = array_values(array_diff($ids->map(intval(...))->all(), array_keys($views)));
             $known = $views + ($missing === [] ? [] : $this->writer->views($workspace, $missing));
             foreach (Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIntegerInRaw('id', $ids)->with('category')->get() as $product) {
-                $hash = isset($known[$product->id]) ? $this->writer->dataHash($workspace, $product, $known[$product->id]) : null;
-                array_push($outdated, ...$waiting[$product->id]->where('data_hash', '!==', $hash)->pluck('id')->all());
+                $hash = isset($known[$product->id]) ? $this->writer->dataHash($workspace, $product, $known[$product->id], $fields) : null;
+                foreach ($waiting[$product->id] as $proposal) {
+                    $obstacle = match (true) {
+                        $proposal->data_hash !== $hash => 'outdated',
+                        ! in_array($proposal->locale, $languages, true) => 'language_off',
+                        $proposal->connector_account_id !== null && ! isset($channels[$proposal->connector_account_id]) => 'channel_off',
+                        default => null,
+                    };
+                    if ($obstacle !== null) {
+                        $obstacles[$proposal->id] = $obstacle;
+                    }
+                }
             }
         }
 
-        return $outdated;
+        return $obstacles;
     }
 
     public function decline(Workspace $workspace, User $user, array $proposalIds): int
@@ -210,8 +226,8 @@ final class TextWork
     /** Puts back what was there before, unless somebody has changed the accepted text since. */
     public function undo(Workspace $workspace, User $user, array $proposalIds): int
     {
-        return $this->decide($workspace, $proposalIds, TextProposalState::Accepted, function (ProductTextProposal $proposal, Product $product) use ($user): bool {
-            if ($this->current($product, $proposal) !== $proposal->text) {
+        return $this->decide($workspace, $proposalIds, TextProposalState::Accepted, function (ProductTextProposal $proposal, Product $product) use ($workspace, $user): bool {
+            if ($this->current($product, $proposal) !== $proposal->text || ! $this->locales->isEnabled($workspace, $proposal->locale)) {
                 return false;
             }
             $this->write($product, $proposal, (string) $proposal->before, $proposal->before_origin ?? LocalizedValueOrigin::Manual, $user);
@@ -236,8 +252,8 @@ final class TextWork
             : (string) (array_column($this->rules->settings($workspace)['channels'], 'wishes', 'id')[$launch->channelId] ?? '');
         $waiting = ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
             ->whereIntegerInRaw('product_id', $products->modelKeys())->where('state', TextProposalState::Proposed)
-            ->where('connector_account_id', $launch->channelId)->get(['id', 'product_id', 'field', 'locale', 'state', 'data_hash']);
-        $waiting = $waiting->except($this->outdated($workspace, $waiting, $views))->groupBy('product_id');
+            ->where('connector_account_id', $launch->channelId)->get(['id', 'product_id', 'connector_account_id', 'field', 'locale', 'state', 'data_hash']);
+        $waiting = $waiting->except(array_keys($this->obstacles($workspace, $waiting, $views), 'outdated', true))->groupBy('product_id');
         $orders = [];
 
         foreach ($products as $product) {

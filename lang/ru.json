@@ -2264,6 +2264,8 @@
     "ai.texts.reasons.wrong_unit": "Проверьте число: в данных товара у него другая единица или её нет",
     "ai.texts.reasons.other_fact": "Проверьте, стоит ли число у своей характеристики",
     "ai.texts.reasons.outdated": "Данные товара изменились после написания. Отклоните этот текст или закажите новый",
+    "ai.texts.reasons.channel_off": "Отдельные тексты для этого канала отключены",
+    "ai.texts.reasons.language_off": "Язык отключён в магазине",
     "ai.texts.reasons.repeated_brand": "Бренд назван дважды",
     "ai.texts.reasons.foreign_word": "В тексте есть слово на другом языке",
     "ai.texts.origin.none": "Пусто",

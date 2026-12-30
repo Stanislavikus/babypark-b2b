@@ -36,14 +36,25 @@ final class ProductTextActions
 {
     public static function one(Product $product): Action
     {
-        return self::common(Action::make('write_texts'), static fn (): array => [(int) $product->getKey()], $product)
-            ->label(__('ai.texts.actions.write_one'));
+        $ids = [(int) $product->getKey()];
+
+        return self::common(Action::make('write_texts'))
+            ->label(__('ai.texts.actions.write_one'))
+            ->fillForm(static fn (): array => self::defaults($ids, $product))
+            ->schema(static fn (): array => self::schema($ids, false))
+            ->action(static fn (array $data, Action $action) => self::start($ids, $data, $action));
     }
 
     public static function bulk(): BulkAction
     {
-        return self::common(BulkAction::make('write_texts'), static fn (Collection $records): array => array_map(intval(...), $records->modelKeys()))
+        // Only a bulk action may ask for `$records`: on the card of a product it is an error.
+        $ids = static fn (Collection $records): array => array_map(intval(...), $records->modelKeys());
+
+        return self::common(BulkAction::make('write_texts'))
             ->label(__('ai.texts.actions.write_many'))
+            ->fillForm(static fn (Collection $records): array => self::defaults($ids($records), null))
+            ->schema(static fn (Collection $records): array => self::schema($ids($records), true))
+            ->action(static fn (Collection $records, array $data, Action $action) => self::start($ids($records), $data, $action))
             ->deselectRecordsAfterCompletion();
     }
 
@@ -51,10 +62,9 @@ final class ProductTextActions
      * @template T of Action
      *
      * @param  T  $action
-     * @param  callable(): list<int>  $ids
      * @return T
      */
-    private static function common(Action $action, callable $ids, ?Product $product = null): Action
+    private static function common(Action $action): Action
     {
         return $action
             ->icon('heroicon-o-sparkles')
@@ -63,12 +73,7 @@ final class ProductTextActions
             ->modalWidth(Width::Large)
             ->modalHeading(__('ai.texts.launch.title'))
             ->modalDescription(__('ai.texts.launch.about'))
-            ->modalSubmitActionLabel(__('ai.texts.launch.start'))
-            ->fillForm(static fn (?Collection $records = null): array => self::defaults($product === null ? $ids($records ?? new Collection) : $ids(), $product))
-            ->schema(static fn (?Collection $records = null): array => self::schema($product === null ? $ids($records ?? new Collection) : $ids(), $product === null))
-            ->action(static function (array $data, Action $action, ?Collection $records = null) use ($ids, $product): void {
-                self::start($product === null ? $ids($records ?? new Collection) : $ids(), $data, $action);
-            });
+            ->modalSubmitActionLabel(__('ai.texts.launch.start'));
     }
 
     /**

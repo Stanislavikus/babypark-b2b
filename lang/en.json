@@ -2283,6 +2283,8 @@
     "ai.texts.reasons.wrong_unit": "Check the number: in the product data it has another unit or none",
     "ai.texts.reasons.other_fact": "Check that the number stands with its own characteristic",
     "ai.texts.reasons.outdated": "The data of the product has changed since. Decline this text or order a new one",
+    "ai.texts.reasons.channel_off": "Own texts of this channel are switched off",
+    "ai.texts.reasons.language_off": "The language is switched off in the shop",
     "ai.texts.reasons.repeated_brand": "The brand is named twice",
     "ai.texts.reasons.foreign_word": "The text has a word in another language",
     "ai.texts.origin.none": "Empty",

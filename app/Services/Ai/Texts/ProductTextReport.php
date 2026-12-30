@@ -20,8 +20,8 @@ final readonly class ProductTextReport
      * @param  list<string>  $languages
      * @param  array<string, string>  $channels  '' is the common text of all channels
      * @param  array<string, TextRule>  $rules
-     * @param  array<string, array<string, array<string, array{text: ?string, origin: ?string, proposal: ?ProductTextProposal, isOutdated: bool, accepted: ?ProductTextProposal}>>>  $texts
-     *                                                                                                                                                                                       by channel, language, field
+     * @param  array<string, array<string, array<string, array{text: ?string, origin: ?string, proposal: ?ProductTextProposal, obstacle: ?string, accepted: ?ProductTextProposal}>>>  $texts
+     *                                                                                                                                                                                        by channel, language, field
      * @param  list<array{name: string, value: string}>  $facts
      */
     private function __construct(
@@ -49,7 +49,7 @@ final readonly class ProductTextReport
             ->whereIn('state', [TextProposalState::Proposed, TextProposalState::LeftOut, TextProposalState::Accepted])->oldest()->get()
             ->groupBy(static fn (ProductTextProposal $row): string => $row->connector_account_id.'.'.$row->field->value.'.'.$row->locale);
         $view = $writer->views($workspace, [(int) $product->id])[$product->id] ?? null;
-        $outdated = app(TextWork::class)->outdated($workspace, $proposals->flatten(1), $view === null ? [] : [(int) $product->id => $view]);
+        $obstacles = app(TextWork::class)->obstacles($workspace, $proposals->flatten(1), $view === null ? [] : [(int) $product->id => $view]);
         $texts = [];
 
         foreach (array_keys($channels) as $channel) {
@@ -64,8 +64,8 @@ final readonly class ProductTextReport
                         'origin' => $text === null ? null : $row?->origin->value,
                         'proposal' => $proposal = $found->where('state', TextProposalState::Proposed)->last()
                             ?? ($text === null ? $found->where('state', TextProposalState::LeftOut)->last() : null),
-                        // Written from data that has changed since.
-                        'isOutdated' => $proposal !== null && in_array($proposal->id, $outdated, true),
+                        // Why it cannot be accepted any more.
+                        'obstacle' => $proposal === null ? null : ($obstacles[$proposal->id] ?? null),
                         // Only the text that is still there can be taken back.
                         'accepted' => $found->where('state', TextProposalState::Accepted)->where('text', $text)->last(),
                     ];

@@ -113,7 +113,8 @@ final class NumberCheck
         $own = $others = [];
         foreach ($this->facts as $fact) {
             $isOwn = false;
-            $units = $fact['numbers'] === [] ? [$fact['unit'], ...$fact['likely']] : [];
+            // A value of words, «лофт», is no other number.
+            $units = $fact['numbers'] === [] && ! $fact['isText'] ? [$fact['unit'], ...$fact['likely']] : [];
             foreach ($fact['numbers'] as $stated) {
                 $unit = $stated['unit'] ?? $fact['unit'];
                 $units = [...$units, $unit, ...($unit === null ? $fact['likely'] : [])];

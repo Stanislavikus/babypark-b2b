@@ -2448,6 +2448,8 @@
     "ai.texts.reasons.wrong_unit": "Перевірте число: у даних товару воно має іншу одиницю або не має жодної",
     "ai.texts.reasons.other_fact": "Перевірте, чи число стоїть біля своєї характеристики",
     "ai.texts.reasons.outdated": "Дані товару змінилися після написання. Відхиліть цей текст або замовте новий",
+    "ai.texts.reasons.channel_off": "Окремі тексти для цього каналу вимкнено",
+    "ai.texts.reasons.language_off": "Мову вимкнено в магазині",
     "ai.texts.reasons.repeated_brand": "Бренд названо двічі",
     "ai.texts.reasons.foreign_word": "У тексті є слово іншою мовою",
     "ai.texts.origin.none": "Порожньо",

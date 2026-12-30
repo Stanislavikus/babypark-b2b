@@ -216,15 +216,33 @@ final class ProductTextWriter
         return AiCost::of($call->model, $call->estimatedInputTokens(), $call->maxOutputTokens);
     }
 
-    /** Changes together with anything a text is written from. The language of the interface does not matter. */
-    public function dataHash(Workspace $workspace, Product $product, ?NameProduct $view = null): string
+    /** @return array<string, array{0: array<string, string>, 1: ?string}> code => names in every language and the unit: «22» means something else under another name */
+    public function namedFields(Workspace $workspace): array
+    {
+        return array_map(static function (FieldDefinition $field): array {
+            $labels = array_filter((array) $field->localized_labels, filled(...));
+            ksort($labels);
+
+            return [$labels, $field->measureUnit()];
+        }, $this->catalog->fields($workspace));
+    }
+
+    /**
+     * Changes together with anything a text is written from. The language of the interface does not matter.
+     *
+     * @param  ?array<string, array{0: array<string, string>, 1: ?string}>  $fields  read already
+     */
+    public function dataHash(Workspace $workspace, Product $product, ?NameProduct $view = null, ?array $fields = null): string
     {
         $view ??= $this->view($workspace, $product);
         $names = array_filter(array_map(static fn ($value): string => $value->text, $view->values)) ?: [$view->name];
         ksort($names);
+        $values = self::values($view);
+        $fields = array_intersect_key($fields ?? $this->namedFields($workspace), $values);
+        ksort($fields);
 
         return hash('sha256', json_encode(
-            [$names, $view->brand, $product->category?->name, self::values($view)],
+            [$names, $view->brand, $product->category?->name, $values, $fields],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
         ));
     }

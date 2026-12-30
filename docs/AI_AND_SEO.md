@@ -214,9 +214,10 @@ Mock-ups accepted by the owner on 2026-12-27 (ADR-048, ADR-049, ADR-053, ADR-054
 - **The window is an agreement.** The start is refused when more texts or a higher cost are needed by then than the window has
   shown. The run keeps its texts by product, field and language and the sum (`ordered`, `agreed_usd`): what is needed only later is
   not written, and a request that does not fit into the rest of the sum is not sent. A shown sum is rounded up to a cent.
-- **A text is as old as its data.** Every proposal keeps a hash of the names, brand, category and characteristics it was written
-  from. After a change of them, also one made while the model was writing, it cannot be accepted, neither alone nor with others. It
-  says why, and a new one may be ordered; nothing is ordered and paid for by itself.
+- **A text is as old as its data.** Every proposal keeps a hash of the names, brand, category and characteristics (value, name and
+  unit) it was written from. After a change of them, also one made while the model was writing, it cannot be accepted, neither alone nor with others. It
+  says why, and a new one may be ordered; nothing is ordered and paid for by itself. The same holds when the
+  shop has switched off the language or the own texts of the channel.
 - **Decision** (`ReviewProductTexts` or the card): a proposed text reaches the product only when a person accepts it, and only while the text it would
   replace is still the same. "Accept all checked" takes texts for empty fields only, and only those of the list as it is filtered.
   Accepting chosen texts first says how many replace a text or have a remark. An accepted text can be taken back as long

@@ -3,6 +3,10 @@
 namespace Tests\Feature\Ai;
 
 use App\Enums\AiFailure;
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\AttributeStatus;
+use App\Enums\AttributeStorageType;
 use App\Enums\ContentRule;
 use App\Enums\FieldObjectType;
 use App\Enums\LocalizedProductField;
@@ -21,11 +25,14 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\ProductChannelText;
 use App\Models\ProductContentSetting;
+use App\Models\ProductFieldValue;
 use App\Models\ProductTextProposal;
 use App\Models\ProductTextRun;
+use App\Models\ProductVariant;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Services\Ai\Process\ProcessVersions;
@@ -36,6 +43,7 @@ use App\Services\Ai\Texts\TextSettings;
 use App\Services\Ai\Texts\TextWork;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
 use App\Services\Localization\ChannelTexts;
+use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\Sync\ProductCheckSignatureService;
 use App\Support\Sync\Preview\ProductExecutionAggregateBuilder;
@@ -47,6 +55,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 /** A furniture shop on purpose: nothing here may depend on the trade of the first client. */
@@ -419,6 +428,84 @@ final class ProductTextWorkTest extends AiTestCase
         $this->assertSame(3, $this->work->accept($this->workspace, $this->editor, $this->work->checked($this->workspace)));
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function everythingATextIsWrittenFrom(): array
+    {
+        return array_map(static fn (string $what): array => [$what], array_combine($all = [
+            'name', 'name in another language', 'brand', 'name of the brand', 'category', 'name of the category',
+            'text', 'emptied', 'added', 'number', 'select', 'name of the option', 'color of a variant', 'name of the field', 'unit of the field',
+        ], $all));
+    }
+
+    #[Test]
+    #[DataProvider('everythingATextIsWrittenFrom')]
+    public function every_field_a_text_is_written_from_holds_it_back(string $what): void
+    {
+        $own = fn (string $code, AttributeDataType $type, array $more = []): FieldDefinition => tap(FieldDefinition::query()->create([
+            'workspace_id' => $this->workspace->id, 'code' => $code, 'scope' => AttributeScope::WorkspaceCustom, 'data_type' => $type,
+            'localized_labels' => ['uk' => 'Поле '.$code], 'status' => AttributeStatus::Active, ...$more,
+        ]), fn (FieldDefinition $field) => FieldBinding::query()->create([
+            'workspace_id' => $this->workspace->id, 'field_definition_id' => $field->id, 'object_type' => FieldObjectType::Product,
+            'storage_type' => AttributeStorageType::Dynamic, 'field_group' => 'main', 'visibility_settings' => ['b2b' => true], 'status' => AttributeStatus::Active,
+        ]));
+        $weight = $own('c_weight', AttributeDataType::Decimal, ['unit' => 'kg']);
+        $options = static fn (string $name): array => ['options' => [['code' => 'a', 'labels' => ['uk' => $name]], ['code' => 'b', 'labels' => ['uk' => 'Б']]]];
+        $kind = $own('c_kind', AttributeDataType::Select, ['validation_rules' => $options('А')]);
+        $this->setValue($this->product, 'c_weight', '7');
+        $this->setValue($this->product, 'c_kind', 'a');
+        $variant = ProductVariant::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $this->product->id, 'sku' => 'T-1-1', 'is_default' => true]);
+        $this->aiModel();
+        $this->answer();
+        $this->write($this->launch());
+        $this->assertCount(3, $ids = $this->work->checked($this->workspace));
+        $this->product->touch();
+        $this->assertCount(3, $this->work->checked($this->workspace), 'Saving without a change holds nothing back.');
+
+        $values = app(ProductLocalizedValueWriter::class);
+        match ($what) {
+            'name' => $values->set($this->product, LocalizedProductField::Name, 'uk', 'Стіл Nordo Oak 160', LocalizedValueOrigin::Manual),
+            'name in another language' => $values->set($this->product, LocalizedProductField::Name, 'ru', 'Стол Nordo Oak', LocalizedValueOrigin::Manual),
+            'brand' => $this->product->forceFill(['brand_id' => null])->save(),
+            'name of the brand' => $this->brand->update(['name' => 'Nordo Home']),
+            'category' => $this->product->forceFill(['category_id' => $this->category->parent_id])->save(),
+            'name of the category' => $this->category->update(['name' => 'Обідні столи']),
+            'text' => $this->setValue($this->product, 'style', 'кантрі'),
+            'emptied' => ProductFieldValue::query()->where('product_id', $this->product->id)->firstOrFail()->delete(),
+            'added' => $this->setValue($this->product, 'country_of_origin', 'Україна'),
+            'number' => $this->setValue($this->product, 'c_weight', '9'),
+            'select' => $this->setValue($this->product, 'c_kind', 'b'),
+            'name of the option' => $kind->update(['validation_rules' => $options('Інша')]),
+            'color of a variant' => app(GovernedDynamicFieldValueWriter::class)->set((string) $this->workspace->id, FieldObjectType::ProductVariant, $variant->id, FieldBinding::withoutWorkspaceScope()
+                ->where('object_type', FieldObjectType::ProductVariant)->whereHas('fieldDefinition', static fn ($query) => $query->where('code', 'color'))->sole()->id, 'blue'),
+            'name of the field' => $weight->update(['localized_labels' => ['uk' => 'Найбільше навантаження']]),
+            'unit of the field' => $weight->update(['unit' => 'g']),
+        };
+
+        $this->assertSame([], app(TextWork::class)->checked($this->workspace));
+        $this->assertSame(0, app(TextWork::class)->accept($this->workspace, $this->editor, $ids));
+        $this->assertNull($this->product->refresh()->description);
+    }
+
+    #[Test]
+    public function a_language_or_channel_switched_off_holds_its_texts_back(): void
+    {
+        $this->aiModel();
+        $this->answer();
+        $account = $this->channel();
+        $this->write(new TextLaunch(['meta_title'], ['uk', 'ru']));
+        $this->write($this->launch(['meta_title'], (string) $account->id));
+        $ids = ProductTextProposal::query()->pluck('id')->all();
+        $this->assertCount(3, $ids);
+
+        $this->publish(['channels' => [['id' => $account->id, 'own_texts' => false, 'wishes' => '']]]);
+        $this->workspace->forceFill(['content_locales' => ['uk']])->save();
+        app()->forgetInstance(ContentLocaleResolver::class);
+        $work = app(TextWork::class);
+        $this->assertEqualsCanonicalizing(['language_off', 'channel_off'], array_values($work->obstacles($this->workspace->refresh(), ProductTextProposal::query()->get())));
+        $this->assertSame(1, $work->accept($this->workspace, $this->editor, $ids), 'The others are still taken.');
+        $this->assertSame(0, ProductChannelText::query()->count());
+    }
+
     #[Test]
     public function data_changed_while_the_model_is_writing_counts_too(): void
     {
@@ -478,6 +565,20 @@ final class ProductTextWorkTest extends AiTestCase
 
         Http::assertNothingSent();
         $this->assertSame(AiFailure::AgreedCostExceeded, $run->refresh()->failure);
+    }
+
+    #[Test]
+    public function the_card_starts_the_work_for_its_product(): void
+    {
+        $this->aiModel();
+        Queue::fake();
+        $this->actingAs($this->editor);
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])
+            ->callAction(TestAction::make('write_texts')->schemaComponent('product_text_actions'), ['rules' => ['meta_title'], 'languages' => ['uk']])
+            ->assertHasNoFormErrors()->assertNotified(__('ai.texts.started', ['count' => 1]));
+        Queue::assertPushedOn('connectors', WriteProductTextsJob::class);
+        $this->assertSame([$this->product->id], ProductTextRun::query()->sole()->pending_ids);
     }
 
     #[Test]
