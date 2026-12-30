@@ -35,12 +35,9 @@ final class AttributeConsensus
     /** The words stand in the extract of a search result; the page itself was not read. */
     public const string EXTRACT = 'extract';
 
-    /** Part of the triples of words of a quote that must stand on the page: a model may drop a word of a long line. */
-    private const float SAME_WORDS = 0.8;
-
     private static ?Rules $suffixes = null;
 
-    public function __construct(private readonly ValueMatcher $matcher) {}
+    public function __construct(private readonly ValueMatcher $matcher, private readonly EvidenceReader $reader = new EvidenceReader) {}
 
     /**
      * @param  list<AttributeField>  $fields
@@ -257,7 +254,7 @@ final class AttributeConsensus
 
     /**
      * Why an observation counts or does not. A model can name a page it never read, quote words that are not there, or
-     * give a number the quote does not carry; none of that is evidence.
+     * give a value the page does not state at that place; none of that is evidence.
      *
      * @param  array{url: string, quote: string}  $observation
      * @param  array<string, string>  $pages
@@ -265,33 +262,9 @@ final class AttributeConsensus
      */
     private function proof(AttributeField $field, string $value, array $observation, array $pages, array $extracts): string
     {
+        $isRead = isset($pages[$observation['url']]);
         $text = $pages[$observation['url']] ?? $extracts[$observation['url']] ?? '';
-        $quote = ValueMatcher::words($observation['quote']);
 
-        return match (true) {
-            $text === '' => 'page_not_read',
-            $quote === '' => 'no_quote',
-            ! self::stands($quote, $text) => 'quote_not_on_page',
-            // Zero is mostly said in words («from birth»): whether they mean it is a question for the second model.
-            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($field, $value, $observation['quote']) => 'value_not_in_quote',
-            default => isset($pages[$observation['url']]) ? self::VERIFIED : self::EXTRACT,
-        };
-    }
-
-    /** @param string $quote only its words */
-    private static function stands(string $quote, string $text): bool
-    {
-        $text = ' '.ValueMatcher::words($text).' ';
-        if (str_contains($text, " {$quote} ")) {
-            return true;
-        }
-        $words = explode(' ', $quote);
-        $triples = max(0, count($words) - 2);
-        $found = 0;
-        for ($first = 0; $first < $triples; $first++) {
-            $found += (int) str_contains($text, ' '.implode(' ', array_slice($words, $first, 3)).' ');
-        }
-
-        return $triples > 1 && $found >= self::SAME_WORDS * $triples;
+        return $text === '' ? 'page_not_read' : ($this->reader->objection($field, $value, $observation['quote'], $text) ?? ($isRead ? self::VERIFIED : self::EXTRACT));
     }
 }

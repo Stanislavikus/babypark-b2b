@@ -5,6 +5,7 @@ namespace Tests\Unit\Ai;
 use App\Services\Ai\Attributes\AttributeConsensus;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
+use App\Services\Ai\Attributes\EvidenceReader;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -128,8 +129,8 @@ final class AttributeConsensusTest extends TestCase
     {
         yield 'the quote is on the page and carries the number' => ['7', 'Weight: 7 kg', 'Weight: 7 kg', 'verified'];
         yield 'thousands in the quote' => ['22999', 'Ціна 22 999,00 грн', 'Ціна 22 999,00 грн', 'verified'];
-        yield 'thousands with a comma' => ['1800', 'Capacity: 1,800 mAh', 'Capacity: 1,800 mAh', 'verified'];
-        yield 'thousands with a dot' => ['1800', 'Ємність 1.800 мАг', 'Ємність 1.800 мАг', 'verified'];
+        yield 'thousands with a comma' => ['1800', 'Capacity: 1,800 mAh', 'Capacity: 1,800 mAh', 'value_not_in_quote'];
+        yield 'thousands with a dot' => ['1800', 'Ємність 1.800 мАг', 'Ємність 1.800 мАг', 'value_not_in_quote'];
         yield 'a decimal written the same way' => ['1.8', 'Вага 1,800 кг', 'Вага 1,800 кг', 'verified'];
         yield 'a fraction sign' => ['1.5', 'Width 1½ in', 'Width 1½ in', 'verified'];
         yield 'the model read 17 where the page says 7' => ['17', 'Weight: 7 kg', 'Weight: 7 kg', 'value_not_in_quote'];
@@ -257,6 +258,50 @@ final class AttributeConsensusTest extends TestCase
         yield 'years' => ['Вік, міс.', '36', 'до 3 років', true];
         yield 'months in Italian' => ['Вік, років', '1.25', 'fino a 15 mesi', true];
         yield 'kilograms in French' => ['Ширина, см', '7', '7 kilogrammes', false];
+        yield 'thousands' => ['Потужність, Вт', '1250', 'Потужність 1 250 Вт', true];
+        yield 'the end of thousands' => ['Потужність, Вт', '250', 'Потужність 1 250 Вт', false];
+        yield 'the start of thousands' => ['Потужність, Вт', '1', "Потужність 1\u{00A0}250 Вт", false];
+        yield 'thousands with an apostrophe' => ['Power, W', '250', "Power 1'250 W", false];
+        yield 'thousands of a charge' => ['Ємність акумулятора, мАг', '5', '5 000 мАг', false];
+        yield 'thousands in words' => ['Ємність акумулятора, мАг', '20000', '20 тис. мАг', true];
+        yield 'thousands in words, only the number' => ['Ємність акумулятора, мАг', '20', '20 тис. мАг', false];
+        yield 'three sizes are no thousands' => ['Ширина, см', '60', '60 100 50 см', false];
+        yield 'below zero' => ['Мінімальна температура, °C', '-20', 'Температура −20 °C', true];
+        yield 'below zero, the sign is lost' => ['Мінімальна температура, °C', '20', 'Температура -20 °C', false];
+        yield 'below zero in words' => ['Мінімальна температура, °C', '-20', 'до мінус 20 °C', true];
+        yield 'a range from below zero' => ['Мінімальна температура, °C', '-20', 'від -20...+50 °C', true];
+        yield 'the other end of it' => ['Максимальна температура, °C', '50', '-20...+50 °C', true];
+        yield 'the other end is not below zero' => ['Максимальна температура, °C', '-50', '-20 – 50 °C', false];
+        yield 'a dash of a range is no minus' => ['Максимальна температура, °C', '25', '5-25 °C', true];
+        yield 'a dash or a minus' => ['Температура, °C', '20', 'Температура - 20 °C', false];
+        yield 'a dash before a weight' => ['Вага, кг', '7', 'Вага -7 кг', true];
+        yield 'a deviation' => ['Температура, °C', '5', '20 ± 5 °C', false];
+        yield 'zero that is written' => ['Вік, міс.', '0', 'від 0 до 36 міс.', true];
+        yield 'zero from birth' => ['Вік, міс.', '0', 'від народження', true];
+        yield 'zero of another number' => ['Вага, кг', '0', 'Вага товару 15 кг', false];
+        yield 'zero of nothing' => ['Вага, кг', '0', 'Вага товару невідома', false];
+        yield 'a weight from birth' => ['Вага, кг', '0', 'від народження', false];
+        yield 'a decimal comma or thousands' => ['Power, W', '1.25', 'Power 1,250 W', false];
+        yield 'the page writes decimals with a point' => ['Power, W', '1250', 'Weight 7.5 kg, power 1,250 W', true];
+        yield 'the page writes decimals with a comma' => ['Gewicht, kg', '1.25', 'Breite 7,5 cm, Gewicht 1,250 kg', true];
+        yield 'two units of one value' => ['Вага, кг', '5.2', 'вага 5 кг 200 г', true];
+        yield 'a part of two units' => ['Вага, кг', '5', 'вага 5 кг 200 г', false];
+        yield 'a year and a half' => ['Вік, міс.', '18', 'від 1 року і 6 місяців', true];
+        yield 'a part of a year and a half' => ['Вік, міс.', '6', 'від 1 року і 6 місяців', false];
+        yield 'a fraction of an inch' => ['Діагональ, дюйм', '0.5', 'труба 1/2 дюйма', true];
+        yield 'a part of a fraction' => ['Діагональ, дюйм', '2', 'труба 1/2 дюйма', false];
+        yield 'a whole and a fraction' => ['Діагональ, дюйм', '1.5', '1 1/2 inch', true];
+        yield 'pieces are no power' => ['Потужність, Вт', '2', '2 x 500 Вт', false];
+        yield 'a number of toys is no weight' => ['Вага, кг', '7', '7 іграшок у комплекті', false];
+        yield 'money is no weight' => ['Вага, кг', '7', 'Ціна $7', false];
+        yield 'a model is no weight' => ['Вага, кг', '185', 'Коляска M185', false];
+        yield 'a square metre is no two' => ['Площа, м²', '2', 'площа 5 м2', false];
+        yield 'an hour of the day' => ['Вага, кг', '30', 'о 10:30', false];
+        yield 'another measure with a stroke' => ['Вага, кг', '0.5', '0,5 кг/м', false];
+        yield 'two units with a stroke' => ['Вага, кг', '15', '15 кг/33 lb', true];
+        yield 'a unit in brackets' => ['Вага, кг', '7', 'Вага 7 (кг)', true];
+        yield 'less than one without zero' => ['Weight, kg', '0.5', 'Weight .5 kg', true];
+        yield 'less than one read as five' => ['Weight, kg', '5', 'Weight .5 kg', false];
         yield 'both units side by side' => ['Вага, кг', '15', 'вага 15 кг, 33 фунти', true];
         yield 'inches for a name without a unit' => ['Розмір колеса', '12', 'wheels 12"', true];
         yield 'inches are no centimetres' => ['Width (cm)', '24', 'width 24 inches', false];
@@ -274,7 +319,49 @@ final class AttributeConsensusTest extends TestCase
     {
         $field = new AttributeField('x', $label, 'decimal', unit: MeasureUnits::fromLabels(['uk' => $label]));
 
-        $this->assertSame($isProof, (new ValueMatcher)->numberIsIn($field, $number, $quote));
+        $this->assertSame($isProof, (new EvidenceReader)->objection($field, $number, $quote, $quote) === null);
+    }
+
+    /** @return iterable<string, array{string, string, string, string, ?string}> type, value, quote, page, objection */
+    public static function changedQuotes(): iterable
+    {
+        $long = 'Вага виробу без упаковки з усіма аксесуарами та чохлом становить %s';
+        yield 'a changed number in a long quote' => ['decimal', '7', sprintf($long, '7 кг'), sprintf($long, '8 кг'), 'quote_not_on_page'];
+        yield 'a dropped word in a long quote' => ['decimal', '7', 'Вага виробу з усіма аксесуарами та чохлом становить 7 кг', sprintf('Вага виробу разом з усіма аксесуарами та чохлом становить %s', '7 кг'), null];
+        yield 'words of two places' => ['decimal', '7', 'Вага коляски для прогулянок містом 7 кг', "Вага коляски для прогулянок містом: 9 кг\nСумка 7 кг", 'quote_not_on_page'];
+        yield 'the start of thousands is cut off' => ['decimal', '250', 'Навантаження 250 кг', 'Навантаження 1 250 кг', 'quote_not_on_page'];
+        yield 'only the end of a number' => ['decimal', '250', '250 кг', 'Навантаження 1 250 кг', 'value_not_in_quote'];
+        yield 'the unit is cut off' => ['decimal', '7', 'Ширина 7', 'Ширина 7 см', 'value_not_in_quote'];
+        yield 'the unit stands before' => ['decimal', '7', '7000', 'Weight (g): 7000', null];
+        yield 'a decimal point is lost' => ['decimal', '75', 'Вага 75 кг', 'Вага 7.5 кг', 'quote_not_on_page'];
+        yield 'a changed decimal sign' => ['decimal', '7', 'Вага 7', 'Вага 7,5 кг', 'value_not_in_quote'];
+        yield 'an option' => ['select', '1', 'Захист від бічних ударів', 'Захист від бічних ударів', null];
+        yield 'a denial after the quote' => ['select', '1', 'Захист від бічних ударів', 'Захист від бічних ударів: Ні', 'denied_on_page'];
+        yield 'a denial before the quote' => ['select', '1', 'бічного захисту', 'крісло без бічного захисту', 'denied_on_page'];
+        yield 'a denial inside the quote is dropped' => ['select', '1', 'сидіння цієї коляски можна легко повернути обличчям', 'сидіння цієї коляски не можна легко повернути обличчям', 'denied_on_page'];
+        yield 'the option says no itself' => ['select', '2', 'Захист від бічних ударів', 'Захист від бічних ударів: Ні', null];
+        yield 'a denial of the next sentence' => ['select', '1', 'Захист від бічних ударів', "Захист від бічних ударів.\nНе прати", null];
+        yield 'a text with numbers of the page' => ['text', '60 x 50 см', 'Розмір 60 x 50 см', 'Розмір 60 x 50 см', null];
+        yield 'a text with another number' => ['text', '60 x 80 см', 'Розмір 60 x 50 см', 'Розмір 60 x 50 см', 'value_not_in_quote'];
+        yield 'yes or no' => ['boolean', '1', 'rain cover', 'rain cover not included', 'denied_on_page'];
+    }
+
+    #[Test]
+    #[DataProvider('changedQuotes')]
+    public function a_value_is_read_from_the_page_and_not_from_the_quote(string $type, string $value, string $quote, string $page, ?string $objection): void
+    {
+        $field = new AttributeField('x', 'Вага, кг', $type, options: $type === 'select' ? ['1' => 'Так', '2' => 'Ні'] : [], unit: $type === 'decimal' ? 'kg' : null);
+
+        $this->assertSame($objection, (new EvidenceReader)->objection($field, $value, $quote, $page));
+    }
+
+    #[Test]
+    public function yes_and_no_are_the_same_in_every_language(): void
+    {
+        $field = new AttributeField('x', 'X', 'boolean');
+
+        $this->assertSame(['1', '1', '0', null], array_map(static fn (string $value): ?string => (new ValueMatcher)->match($field, $value), ['Так', 'yes', 'Nein', 'maybe']));
+        $this->assertSame('-20', (new ValueMatcher)->match(new AttributeField('x', 'X', 'decimal'), '−20'));
     }
 
     #[Test]

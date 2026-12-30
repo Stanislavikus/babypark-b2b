@@ -2,7 +2,6 @@
 
 namespace App\Services\Ai\Attributes;
 
-use App\Support\Fields\MeasureUnits;
 use Locale;
 use ResourceBundle;
 
@@ -14,12 +13,6 @@ use ResourceBundle;
 final class ValueMatcher
 {
     private const float ROUNDING = 0.03;
-
-    /** What stands between the numbers of one size or range, which share the unit written once: «60 x 50 cm», «9 до 18 кг». */
-    private const string TOGETHER = '/^\s*(?:[×xх*\/–—-]|до|to|bis|do)\s*$/iu';
-
-    /** Weight and age are rounded when they are brought from one system to another: 50 lb is 22.7 kg. */
-    private const float CONVERTED = 0.012;
 
     /** @var array<string, string>|null normalised name of a country in any language => its code */
     private static ?array $countries = null;
@@ -33,6 +26,14 @@ final class ValueMatcher
         }
         if ($field->options !== []) {
             return $this->option($field, $value);
+        }
+
+        if ($field->type === 'boolean') {
+            return match (true) {
+                EvidenceReader::is('yes', $value) => '1',
+                EvidenceReader::is('no', $value) => '0',
+                default => null,
+            };
         }
 
         return $field->isNumber() ? $this->number($value) : self::plain($value);
@@ -95,108 +96,11 @@ final class ValueMatcher
         return null;
     }
 
-    /**
-     * Whether a quote carries the number of the field: as written, or in another unit of the same measure (7 kg and 7000 g,
-     * 3 years and 36 months, 50 lbs and 22.7 kg). A number in a unit of something else proves nothing: 7 kg is neither 70 cm
-     * nor 70 kg. A number without any unit counts only as written. Units and factors are those of MeasureUnits.
-     */
-    public function numberIsIn(AttributeField $field, string $number, string $quote): bool
-    {
-        $wanted = (float) $number;
-        // A field without a unit takes the usual ones of what its name measures: a screen in inches, a weight in no pounds.
-        $units = $field->unit !== null ? [$field->unit] : MeasureUnits::suggestions([$field->label]);
-
-        foreach ($this->numbersIn($quote, $units) as [$readings, $written]) {
-            foreach ($readings as $stated) {
-                if (($written === null || $units === []) && self::same($stated, $wanted)) {
-                    return true;
-                }
-                foreach ($written === null ? [] : $units as $unit) {
-                    $own = array_values(array_intersect($written, [$unit, ...MeasureUnits::comparable($unit)]));
-                    // A spelling with two meanings inside one measure is not read.
-                    $converted = count($own) === 1 ? MeasureUnits::convert($stated, $own[0], $unit) : null;
-                    if ($converted !== null && (self::same($converted, $wanted)
-                        || (! self::isDecimalStep($own[0], $unit) && abs($converted - $wanted) <= self::CONVERTED * abs($wanted)))) {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The numbers of a text with the units written at them, after the number or in the words before it («Weight (kg): 7»).
-     *
-     * @param  list<string>  $units  units of the field
-     * @return list<array{list<float>, list<string>|null}> readings of the number, units its word may mean; null without a unit
-     */
-    private function numbersIn(string $text, array $units): array
-    {
-        // "1½" is 1.5.
-        $text = (string) preg_replace_callback('/(\d*)([¼½¾])/u', static fn (array $m): string => (string) ((float) $m[1] + ['¼' => 0.25, '½' => 0.5, '¾' => 0.75][$m[2]]), $text);
-        preg_match_all('/\d+(?:[\s\x{00A0}\x{202F}.,]\d+)*/u', $text, $found, PREG_OFFSET_CAPTURE);
-        $tokens = $found[0];
-        $result = [];
-        $next = null;
-        for ($i = count($tokens) - 1; $i >= 0; $i--) {
-            [$token, $at] = $tokens[$i];
-            $end = $at + strlen($token);
-            $isJoined = isset($tokens[$i + 1]) && preg_match(self::TOGETHER, substr($text, $end, $tokens[$i + 1][1] - $end)) === 1;
-            $next = $isJoined ? $next : MeasureUnits::after(substr($text, $end), $units);
-            $result[$i] = [$this->readings($token), $next];
-        }
-        ksort($result);
-
-        // «Size, mm: 650 x 500»: the unit before the first number belongs to the numbers after it that have none.
-        $before = null;
-        foreach ($tokens as $i => [$token, $at]) {
-            $start = $i === 0 ? 0 : $tokens[$i - 1][1] + strlen($tokens[$i - 1][0]);
-            $between = substr($text, $start, $at - $start);
-            if ($i === 0 || preg_match(self::TOGETHER, $between) !== 1) {
-                $before = MeasureUnits::fromLabels([$between]);
-            }
-            $result[$i][1] ??= $before === null ? null : [$before];
-        }
-
-        return $result;
-    }
-
-    /** @return list<float> "1 250" may be one number or two, "1,800" may be 1800 or 1.8: every reading is tried */
-    private function readings(string $token): array
-    {
-        $readings = [];
-        foreach ([$token, ...preg_split('/[\s\x{00A0}\x{202F}]+/u', $token)] as $part) {
-            $read = $this->number((string) $part);
-            if ($read !== null) {
-                $readings[] = (float) $read;
-            }
-            if (preg_match('/^\d{1,3}(?:[.,]\d{3})+$/', (string) $part) === 1) {
-                $readings[] = (float) preg_replace('/[.,]/', '', (string) $part);
-            }
-        }
-
-        return $readings;
-    }
-
-    private static function same(float $one, float $other): bool
-    {
-        return abs($one - $other) <= 1e-9 * max(1.0, abs($other));
-    }
-
-    /** Grams and kilograms: nothing is rounded between them. */
-    private static function isDecimalStep(string $from, string $to): bool
-    {
-        $factor = (float) MeasureUnits::convert(1.0, $from, $to);
-
-        return $factor > 0 && abs(log10($factor) - round(log10($factor))) < 1e-9;
-    }
-
     /** "22 999,50", "1.250,5", "12.1 кг" is not a number: units belong to the field, not to the value. */
     private function number(string $value): ?string
     {
         $compact = (string) preg_replace('/[\s\x{00A0}\x{202F}]/u', '', $value);
+        $compact = (string) preg_replace(['/^[−–—]/u', '/^\+/'], ['-', ''], $compact);
         if (preg_match('/^-?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?$/', $compact) === 1 && preg_match('/^-?\d+[.,]\d{3}$/', $compact) !== 1) {
             // Groups of three digits: the last separator is the decimal one only when fewer than three digits follow it.
             $decimals = preg_match('/[.,](\d{1,2})$/', $compact, $found) === 1 ? '.'.$found[1] : '';
