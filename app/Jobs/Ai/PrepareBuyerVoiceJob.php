@@ -28,10 +28,17 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     /** Has a default, so a job put into the queue by the previous version of the code still runs. */
     private string $step = BuyerVoiceStep::All->value;
 
-    /** @param list<int> $productIds */
-    public function __construct(private readonly string $workspaceId, private readonly array $productIds, private readonly int $run = 1, BuyerVoiceStep $step = BuyerVoiceStep::All)
+    /** @var array{keys: array<int, string>, analyses: list<string>, answers: list<int>}|null */
+    private ?array $agreed = null;
+
+    /**
+     * @param  list<int>  $productIds
+     * @param  array{keys: array<int, string>, analyses: list<string>, answers: list<int>}|null  $agreed  what the person has agreed to pay for
+     */
+    public function __construct(private readonly string $workspaceId, private readonly array $productIds, private readonly int $run = 1, BuyerVoiceStep $step = BuyerVoiceStep::All, ?array $agreed = null)
     {
         $this->step = $step->value;
+        $this->agreed = $agreed;
         // The queue with a long time limit: a model may think for two minutes.
         $this->onConnection('database_connectors')->onQueue('connectors');
     }
@@ -40,15 +47,15 @@ final class PrepareBuyerVoiceJob implements ShouldQueue
     {
         $workspace = Workspace::query()->find($this->workspaceId);
         $step = BuyerVoiceStep::from($this->step);
-        ['waiting' => $waiting, 'has_more' => $hasMore] = $workspace === null ? ['waiting' => [], 'has_more' => false] : $work->advance($workspace, $this->productIds, $step);
+        ['waiting' => $waiting, 'has_more' => $hasMore] = $workspace === null ? ['waiting' => [], 'has_more' => false] : $work->advance($workspace, $this->productIds, $step, $this->agreed);
 
         if ($hasMore) {
             // To the end of the queue: work of other people that came in the meantime goes first.
-            self::dispatch($this->workspaceId, $waiting, $this->run, $step);
+            self::dispatch($this->workspaceId, $waiting, $this->run, $step, $this->agreed);
         } elseif ($waiting !== [] && $this->run >= self::MAX_RUNS) {
             $work->giveUp($workspace, $waiting, AiFailure::Overloaded);
         } elseif ($waiting !== []) {
-            self::dispatch($this->workspaceId, $waiting, $this->run + 1, $step)->delay(min(300, 20 * $this->run));
+            self::dispatch($this->workspaceId, $waiting, $this->run + 1, $step, $this->agreed)->delay(min(300, 20 * $this->run));
         }
     }
 

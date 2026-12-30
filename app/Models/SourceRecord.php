@@ -4,12 +4,15 @@ namespace App\Models;
 
 use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
+use App\Services\Ai\BuyerVoice\BuyerVoiceCardObserver;
 use App\Support\Workspace\BelongsToWorkspace;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+#[ObservedBy(BuyerVoiceCardObserver::class)]
 final class SourceRecord extends Model
 {
     use BelongsToWorkspace;

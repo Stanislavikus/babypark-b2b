@@ -10,6 +10,9 @@ final class WordList
     /** @var array<string, array<string, mixed>> normalized word => row */
     private array $rows = [];
 
+    /** @var array<string, array<string, array<string, mixed>>> normalized word => every row that has it, by id */
+    private array $all = [];
+
     private string $pattern = '';
 
     /** @param list<array<string, mixed>> $rows */
@@ -21,6 +24,7 @@ final class WordList
                     $word = Phrase::normalize($word);
                     if ($word !== '') {
                         $this->rows[$word] ??= $row;
+                        $this->all[$word][$row['id']] = $row;
                     }
                 }
             }
@@ -34,6 +38,12 @@ final class WordList
     public function row(string $word): ?array
     {
         return $this->rows[Phrase::normalize($word)] ?? null;
+    }
+
+    /** @return array<string, array<string, mixed>> all rows with this word, whatever their order in the dictionary */
+    public function all(string $word): array
+    {
+        return $this->all[Phrase::normalize($word)] ?? [];
     }
 
     /**
