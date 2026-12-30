@@ -107,6 +107,42 @@ final class MeasureUnits
         return array_slice(array_filter($units, self::isCommon(...)) ?: $units, 0, 6);
     }
 
+    /**
+     * The units the word right after a number may mean, in any language: «7 кг», «12″», «5 ft». Null when no unit stands there.
+     * A letter or «in» before another word is a preposition («7 в комплекті», «2 in 1»), unless it is a unit of the field.
+     *
+     * @param  list<string>  $expected  units of the field
+     * @return list<string>|null
+     */
+    public static function after(string $text, array $expected = []): ?array
+    {
+        if (preg_match('/^[\s\x{00A0}\x{202F}]*-?[\s\x{00A0}\x{202F}]*([\p{L}°℃℉″”"\'%‰][\p{L}°″”"\'%²³·⋅∙\/]*\.?(?:[ \x{00A0}]?[\p{L}²³]+)?)(.*)/us', $text, $match) !== 1) {
+            return null;
+        }
+        $families = array_map(static fn (string $unit): string => self::table()[$unit]['family'], $expected);
+        $first = (string) preg_replace('/[ \x{00A0}].*$/us', '', $match[1]);
+        foreach (array_unique([$match[1], $first, explode('/', $first)[0]]) as $word) {
+            $found = [];
+            foreach (self::LANGUAGES as $language) {
+                $found = [...$found, ...self::units(self::spelling($word), $language, static fn (): bool => true)];
+            }
+            $found = array_values(array_unique($found));
+            if ($found === []) {
+                continue;
+            }
+            $isPreposition = (mb_strlen($word) === 1 && preg_match('/\p{L}/u', $word) === 1) || mb_strtolower($word) === 'in';
+            $isExpected = array_filter($found, static fn (string $unit): bool => in_array(self::table()[$unit]['family'], $families, true)) !== [];
+            $rest = substr($text, (int) strpos($text, $word) + strlen($word));
+            if ($isPreposition && preg_match('/^\s+[\p{L}\d]/u', $rest) === 1 && (! $isExpected || mb_strtolower($word) === 'in')) {
+                return null;
+            }
+
+            return $found;
+        }
+
+        return null;
+    }
+
     /** By how many percent of the larger two numbers in one unit differ. The noise of floating point is no difference. */
     public static function differencePercent(float $one, float $other): float
     {

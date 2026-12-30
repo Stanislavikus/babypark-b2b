@@ -6,6 +6,7 @@ use App\Services\Ai\Attributes\AttributeConsensus;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\ValueMatcher;
+use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -126,7 +127,6 @@ final class AttributeConsensusTest extends TestCase
     public static function proofs(): iterable
     {
         yield 'the quote is on the page and carries the number' => ['7', 'Weight: 7 kg', 'Weight: 7 kg', 'verified'];
-        yield 'another unit of the same measure' => ['7', 'Вага 7000 г', 'Вага 7000 г', 'verified'];
         yield 'thousands in the quote' => ['22999', 'Ціна 22 999,00 грн', 'Ціна 22 999,00 грн', 'verified'];
         yield 'thousands with a comma' => ['1800', 'Capacity: 1,800 mAh', 'Capacity: 1,800 mAh', 'verified'];
         yield 'thousands with a dot' => ['1800', 'Ємність 1.800 мАг', 'Ємність 1.800 мАг', 'verified'];
@@ -135,9 +135,6 @@ final class AttributeConsensusTest extends TestCase
         yield 'the model read 17 where the page says 7' => ['17', 'Weight: 7 kg', 'Weight: 7 kg', 'value_not_in_quote'];
         yield 'words without the number' => ['2', 'для двох', 'для двох', 'value_not_in_quote'];
         yield 'zero said in words' => ['0', 'від народження', 'від народження', 'verified'];
-        yield 'years for months' => ['36', 'до 3 років', 'до 3 років', 'verified'];
-        yield 'pounds for kilograms' => ['22.7', 'up to 50 lbs', 'up to 50 lbs', 'verified'];
-        yield 'pounds taken for kilograms' => ['50', 'up to 50 lbs', 'up to 50 lbs', 'value_not_in_quote'];
         yield 'both units side by side' => ['22', '22 kg / 50 pounds', '22 kg / 50 pounds', 'verified'];
         yield 'a line with one word dropped' => ['7', 'the whole frame with its seat and wheels weighs only 7 kg', 'the whole folding frame with its seat and wheels weighs only 7 kg', 'verified'];
         yield 'the quote is not on the page' => ['7', 'Weight: 7 kg', 'Weight: 9 kg', 'quote_not_on_page'];
@@ -235,17 +232,61 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame([AttributeFinding::CONFIRMED, '15'], $verdict($seen, [], ['https://four.example/x' => 'nothing here'] + self::pages($many)));
     }
 
-    #[Test]
-    public function the_name_of_the_field_says_which_unit_a_number_may_stand_in(): void
+    /** @return iterable<string, array{string, string, string, bool}> the name of the field, the number, the quote, whether it proves it */
+    public static function quotes(): iterable
     {
-        $matcher = new ValueMatcher;
+        yield 'as written' => ['Вага, кг', '7', 'Вага 7 кг', true];
+        yield 'grams' => ['Вага, кг', '7', 'Вага 7000 г', true];
+        yield 'another measure' => ['Вага, кг', '7', 'ширина 70 см', false];
+        yield 'another measure, same number' => ['Вага, кг', '7', 'ширина 7 см', false];
+        yield 'ten times as much' => ['Вага, кг', '7', 'навантаження 70 кг', false];
+        yield 'millimetres for kilograms' => ['Вага, кг', '7', 'довжина 7000 мм', false];
+        yield 'no unit at all' => ['Вага, кг', '7', 'Вага: 7', true];
+        yield 'no unit and ten times as much' => ['Вага, кг', '7', 'Вага: 70', false];
+        yield 'unit before the number' => ['Вага, кг', '7', 'Weight (g): 7000', true];
+        yield 'another unit before the number' => ['Вага, кг', '7', 'Weight (g): 7', false];
+        yield 'one unit for a size' => ['Ширина, см', '65', '650 x 500 x 300 мм', true];
+        yield 'one unit before a size' => ['Ширина, см', '50', 'Розмір, мм: 650 x 500 x 300', true];
+        yield 'a size in another unit' => ['Ширина, см', '65', '65 x 50 x 30 мм', false];
+        yield 'a range' => ['Вага, кг', '9', 'від 9 до 18 кг', true];
+        yield 'pounds are rounded' => ['Вага, кг', '22.7', 'up to 50 lbs', true];
+        yield 'pounds are no kilograms' => ['Вага, кг', '50', 'up to 50 lbs', false];
+        yield 'pounds asked for' => ['Max weight, lb', '50', 'up to 50 lb', true];
+        yield 'grams are not rounded' => ['Вага, кг', '7', '7050 г', false];
+        yield 'years' => ['Вік, міс.', '36', 'до 3 років', true];
+        yield 'both units side by side' => ['Вага, кг', '15', 'вага 15 кг, 33 фунти', true];
+        yield 'inches for a name without a unit' => ['Розмір колеса', '12', 'wheels 12"', true];
+        yield 'inches are no centimetres' => ['Width (cm)', '24', 'width 24 inches', false];
+        yield 'inches brought to centimetres' => ['Width (cm)', '61', 'width 24 inches', true];
+        yield 'a preposition' => ['Кількість режимів', '2', '2 in 1', true];
+        yield 'a preposition of one letter' => ['Кількість коліс', '4', '4 в комплекті', true];
+        yield 'power of another trade' => ['Потужність, Вт', '1500', '1,5 кВт', true];
+        yield 'voltage is no power' => ['Потужність, Вт', '220', '220 В', false];
+        yield 'a charge' => ['Ємність акумулятора, мАг', '5000', '5 Ah', true];
+    }
 
-        $this->assertTrue($matcher->numberIsIn('50', 'up to 50 lb', 'Max weight, lb'));
-        $this->assertTrue($matcher->numberIsIn('12', 'wheels 12"', 'Wheel size'));
-        $this->assertFalse($matcher->numberIsIn('24', 'width 24 inches', 'Width (cm)'));
-        $this->assertTrue($matcher->numberIsIn('61', 'width 24 inches', 'Width (cm)'));
-        $this->assertTrue($matcher->numberIsIn('2', 'system 2 in 1', 'Width (cm)'));
-        $this->assertTrue($matcher->numberIsIn('15', 'вага 15 кг, 33 фунти', 'Вага'));
+    #[Test]
+    #[DataProvider('quotes')]
+    public function a_quote_proves_a_number_only_in_a_unit_of_the_same_measure(string $label, string $number, string $quote, bool $isProof): void
+    {
+        $field = new AttributeField('x', $label, 'decimal', unit: MeasureUnits::fromLabels(['uk' => $label]));
+
+        $this->assertSame($isProof, (new ValueMatcher)->numberIsIn($field, $number, $quote));
+    }
+
+    #[Test]
+    public function the_tolerance_of_the_field_makes_close_numbers_one_value(): void
+    {
+        $seen = [self::seen('a', '7', 'https://one.example/x'), self::seen('a', '7.1', 'https://two.example/x')];
+        $finding = static function (float $tolerance) use ($seen): AttributeFinding {
+            $fields = [new AttributeField('a', 'A', 'decimal', tolerance: $tolerance)];
+            $consensus = new AttributeConsensus(new ValueMatcher);
+
+            return $consensus->withChoice($fields, $consensus->decide($fields, $seen, self::pages($seen)), ['a' => '7'])['a'];
+        };
+
+        $this->assertSame([AttributeFinding::CONFIRMED, '7', 'two_sites'], [$finding(2.0)->status, $finding(2.0)->value, $finding(2.0)->level->value]);
+        $this->assertSame([AttributeFinding::CONFLICT, null, 'disputed'], [$finding(1.0)->status, $finding(1.0)->value, $finding(1.0)->level->value]);
     }
 
     #[Test]

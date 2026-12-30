@@ -6,12 +6,13 @@ use App\Models\AiModel;
 use App\Models\Workspace;
 use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
+use App\Support\Fields\MeasureUnits;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
 /** Takes the characteristics from the texts of pages. Reports what a page states; what that is worth is decided by code. */
 final class PageReading
 {
-    private const string VERSION = 'attribute-reading-1';
+    private const string VERSION = 'attribute-reading-2';
 
     private const int PAGE_BYTES = 30_000;
 
@@ -29,7 +30,7 @@ final class PageReading
     private const string RULES = <<<'TEXT'
 
         Rules for `values`:
-        - `value`: for a field with `options` exactly one of the options, chosen by meaning whatever the language of the page; when the page states something that fits no option, its words as they are. For a number only the number, in the unit the name of the field states, converted when needed. Words that mean a number are that number ("from birth" is age 0).
+        - `value`: for a field with `options` exactly one of the options, chosen by meaning whatever the language of the page; when the page states something that fits no option, its words as they are. For a number only the number, in the `unit` of the field, or when it has none in the unit its name states, converted when needed; `quote` keeps the unit the page writes. Words that mean a number are that number ("from birth" is age 0).
         - `page` is the number of the page that states it and `quote` a fragment of up to 20 words copied from that page letter by letter: the very words or the number that state the value, not only the name of the field.
         - Only this product counts: the same brand and the same model. Another generation or version (a different number, an added or missing word such as Plus, Pro, Lux, 2) is a different product; another colour is the same one.
         - The value is about the whole product as it is sold, in the configuration the product name describes. When the product has several parts or modes with their own limits, a "from" field is the lowest start and a "to" field the highest end over all of them; a weight or a size is of the product itself, not of its package, a part or an accessory.
@@ -117,7 +118,7 @@ final class PageReading
                 'product' => $subject->toPrompt(),
                 // The whole list of options is always given, however long: a list the model does not see cannot be matched.
                 'fields' => array_map(static fn (AttributeField $field): array => array_filter([
-                    'field' => $field->code, 'name' => $field->label, 'type' => $field->type,
+                    'field' => $field->code, 'name' => $field->label, 'type' => $field->type, 'unit' => $field->unit === null ? null : MeasureUnits::symbol($field->unit, 'en'),
                     'meaning' => $passports[$field->code]->meaning,
                     'result_of_a_laboratory' => $passports[$field->code]->evidence === AttributeEvidence::Test,
                     'options' => array_values($field->options),

@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Support\Fields\MeasureUnits;
 use Pdp\Domain;
 use Pdp\Rules;
 use Throwable;
@@ -140,6 +141,10 @@ final class AttributeConsensus
         if ($own === null) {
             return EvidenceLevel::None;
         }
+        $stated = self::together($field, $candidates);
+        if (count($stated) === 1 && $own['sites'] !== []) {
+            $own = [...$stated[0], 'value' => $own['value']];
+        }
         $against = $this->against($field, $candidates, $own);
 
         return match (true) {
@@ -181,7 +186,7 @@ final class AttributeConsensus
      */
     private static function judge(AttributeField $field, array $candidates, string $policy): array
     {
-        $stated = array_values(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []));
+        $stated = self::together($field, $candidates);
         $enough = array_values(array_filter($stated, static fn (array $candidate): bool => match ($policy) {
             self::PRIMARY_OR_TWO => $candidate['maker'] || count($candidate['sites']) >= 2,
             self::TWO => count($candidate['sites']) >= 2,
@@ -198,15 +203,35 @@ final class AttributeConsensus
     }
 
     /**
-     * Different proven numbers: none of them is taken, however close they are and whoever states them. A field has no
-     * tolerance of its own yet, so it is zero.
+     * Different proven numbers: none of them is taken, whoever states them. How close they may be is the tolerance of the
+     * field, zero unless a person has set another.
      *
-     * @param  list<array{sites: list<string>}>  $candidates
+     * @param  list<array{value: string, sites: list<string>}>  $candidates
      */
     private static function numbersDiffer(AttributeField $field, array $candidates): bool
     {
-        return $field->isNumber() && $field->options === []
-            && count(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== [])) > 1;
+        if (! $field->isNumber() || $field->options !== []) {
+            return false;
+        }
+        $numbers = array_map(floatval(...), array_column(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []), 'value'));
+
+        return count($numbers) > 1 && MeasureUnits::differencePercent(min($numbers), max($numbers)) > $field->tolerance;
+    }
+
+    /**
+     * Numbers within the tolerance of the field are one value, stated by all their sites; the best supported one is kept.
+     *
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
+     * @return list<array{value: string, sites: list<string>, maker: bool}>
+     */
+    private static function together(AttributeField $field, array $candidates): array
+    {
+        $stated = array_values(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []));
+        if (count($stated) < 2 || ! $field->isNumber() || $field->options !== [] || self::numbersDiffer($field, $stated)) {
+            return $stated;
+        }
+
+        return [[...$stated[0], 'sites' => array_values(array_unique(array_merge(...array_column($stated, 'sites')))), 'maker' => in_array(true, array_column($stated, 'maker'), true)]];
     }
 
     /**
@@ -248,7 +273,7 @@ final class AttributeConsensus
             $quote === '' => 'no_quote',
             ! self::stands($quote, $text) => 'quote_not_on_page',
             // Zero is mostly said in words («from birth»): whether they mean it is a question for the second model.
-            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($value, $observation['quote'], $field->label) => 'value_not_in_quote',
+            $field->isNumber() && $field->options === [] && (float) $value !== 0.0 && ! $this->matcher->numberIsIn($field, $value, $observation['quote']) => 'value_not_in_quote',
             default => isset($pages[$observation['url']]) ? self::VERIFIED : self::EXTRACT,
         };
     }

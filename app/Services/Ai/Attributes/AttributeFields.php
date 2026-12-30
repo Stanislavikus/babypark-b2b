@@ -36,6 +36,8 @@ final class AttributeFields
                     type: $definition->data_type->value,
                     required: (bool) $placement->required_for_completeness,
                     options: $options,
+                    unit: $definition->measureUnit(),
+                    tolerance: $definition->automaticTolerancePercent(),
                 );
             })
             ->values()

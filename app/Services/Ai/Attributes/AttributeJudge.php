@@ -6,6 +6,7 @@ use App\Models\AiModel;
 use App\Models\Workspace;
 use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
+use App\Support\Fields\MeasureUnits;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
 /**
@@ -14,7 +15,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  */
 final class AttributeJudge
 {
-    private const string VERSION = 'attribute-judge-1';
+    private const string VERSION = 'attribute-judge-2';
 
     /** Items of one request: together with the instructions they stay under the limit of the gateway. */
     private const int PORTION_BYTES = 90_000;
@@ -56,7 +57,7 @@ final class AttributeJudge
                 continue;
             }
             $offered[$field->code] = array_column($candidates, 'value');
-            $item = ['field' => $field->code, 'name' => $field->label, 'meaning' => $passports[$field->code]->meaning, 'offered' => array_map(
+            $item = [...array_filter(['field' => $field->code, 'name' => $field->label, 'unit' => $field->unit === null ? null : MeasureUnits::symbol($field->unit, 'en')]), 'meaning' => $passports[$field->code]->meaning, 'offered' => array_map(
                 static fn (int $number, array $candidate): array => ['choice' => $number, 'value' => $candidate['shown'], 'independent_sites' => count($candidate['sites']), 'evidence' => self::evidence($candidate['sources'], $texts)],
                 array_keys($candidates), $candidates,
             )];
