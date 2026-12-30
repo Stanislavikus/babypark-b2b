@@ -488,7 +488,8 @@ Owner decision of 2026-12-27 (ADR-122). Code: `Services/Ai/Attributes`, the comm
 nothing into products.
 
 1. **What to look for** comes from the platform only: the characteristics of the product type (CAT-004, CAT-005) with their kind
-   and the whole list of allowed values. Nothing in code names a trade, a brand or a category.
+   and the whole list of allowed values. Nothing in code names a trade, a brand or a category. A field, its place or its group
+   in the archive is not searched, nor is a list without values, and every field is searched once.
 2. **Passports of the fields** are asked once per product type: what the field means and with what it must not be confused, how
    shops call it, where it can be proven. A price, a date, a label of a picture or a technical flag belongs to the shop and is
    not searched.
