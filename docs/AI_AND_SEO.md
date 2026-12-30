@@ -463,7 +463,7 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
    where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
    safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
-2. **Code first, a model second** (changed by ADR-116 and ADR-122). Ready tables of a page (variants with their articles, structured product data, tables of
+2. **Code first, a model second** (changed by ADR-125 and ADR-122). Ready tables of a page (variants with their articles, structured product data, tables of
    characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
 3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
    colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
@@ -507,7 +507,7 @@ brand sites.
 
 ### The model searches by itself [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-116). It replaced rule 2 above and the source of the level "Exact". In the trials the model
+Owner decision of 2026-12-26 (ADR-125). It replaced rule 2 above and the source of the level "Exact". In the trials the model
 with the tools of its provider missed pages, returned no text to check for a part of them and cost several times more, so on
 2026-12-27 the search and the reading were replaced (ADR-122, next section). What stays in force: only the characteristics of
 the product type with their allowed values are looked for, nothing found is dropped, and what is missing is searched again.
