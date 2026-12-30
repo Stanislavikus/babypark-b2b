@@ -41,7 +41,7 @@ final class SavedReviews
     public function settle(Workspace $workspace, bool $onlyAside = false, bool $withLost = false): array
     {
         $of = static fn (string $model): Builder => $model::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('model_key')
-            ->when($onlyAside && ! $withLost, static fn (Builder $query): Builder => $query->where('model_key', 'like', self::ASIDE.'%'));
+            ->unless(! $onlyAside || $withLost, static fn (Builder $query): Builder => $query->where('model_key', 'like', self::ASIDE.'%'));
         $keys = $of(BuyerVoiceLookup::class)->distinct()->pluck('model_key')->merge($of(BuyerVoiceInsight::class)->distinct()->pluck('model_key'));
         if (! $onlyAside || $withLost) {
             $keys = $keys->merge($of(BuyerVoiceQuestions::class)->distinct()->pluck('model_key'));
