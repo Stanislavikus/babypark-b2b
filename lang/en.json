@@ -2483,7 +2483,7 @@
     "categories_page.title": "Product categories",
     "categories_page.subtitle": "The category follows from the product name and the brand. No AI is needed.",
     "categories_page.state": "Proposes categories, changes them after your consent",
-    "categories_page.right": "Right category: :count of :total (:percent%)",
+    "categories_page.right": "Category confirmed: :count of :total (:percent%)",
     "categories_page.waiting": "To accept: :proposals. Need your answer: :questions",
     "categories_page.open_categories": "Categories of the shop",
     "categories_page.open_dictionary": "Names dictionary",

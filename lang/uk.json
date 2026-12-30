@@ -2648,7 +2648,7 @@
     "categories_page.title": "Категорії товарів",
     "categories_page.subtitle": "Система визначає категорію за назвою товару та брендом. ШІ тут не потрібен.",
     "categories_page.state": "Пропонує категорії, змінює після згоди",
-    "categories_page.right": "Правильна категорія: :count із :total (:percent%)",
+    "categories_page.right": "Категорію підтверджено: :count із :total (:percent%)",
     "categories_page.waiting": "Можна прийняти: :proposals. Потрібна ваша відповідь: :questions",
     "categories_page.open_categories": "Категорії магазину",
     "categories_page.open_dictionary": "Словник назв",

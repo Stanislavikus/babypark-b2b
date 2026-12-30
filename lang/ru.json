@@ -2464,7 +2464,7 @@
     "categories_page.title": "Категории товаров",
     "categories_page.subtitle": "Система определяет категорию по названию товара и бренду. ИИ здесь не нужен.",
     "categories_page.state": "Предлагает категории, меняет после согласия",
-    "categories_page.right": "Правильная категория: :count из :total (:percent%)",
+    "categories_page.right": "Категория подтверждена: :count из :total (:percent%)",
     "categories_page.waiting": "Можно принять: :proposals. Нужен ваш ответ: :questions",
     "categories_page.open_categories": "Категории магазина",
     "categories_page.open_dictionary": "Словарь названий",
