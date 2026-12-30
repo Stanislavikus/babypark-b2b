@@ -87,7 +87,7 @@ final class EvidenceReader
         return null;
     }
 
-    /** The words for «yes» or «no» in all languages, as a piece of a regular expression. */
+    /** The words for «yes» or «no» in all languages, as a piece of a regular expression; a page writes 0 and 1 for other things too. */
     public static function word(string $answer): string
     {
         return self::words()[$answer];
@@ -96,7 +96,7 @@ final class EvidenceReader
     /** Whether a text is the word «yes» or «no» in any language. */
     public static function is(string $answer, string $text): bool
     {
-        return preg_match('/^(?:'.self::words()[$answer].')$/iu', trim($text)) === 1;
+        return trim($text) === ($answer === 'yes' ? '1' : '0') || preg_match('/^(?:'.self::words()[$answer].')$/iu', trim($text)) === 1;
     }
 
     /**

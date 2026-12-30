@@ -47,9 +47,9 @@ final class DenialReader
             if (self::has('unknown', $text)) {
                 return false;
             }
-            $clauses = self::clauses($text);
+            $clauses = self::touched(self::clauses($text), $from - $start, $to - $start);
             $own = array_filter($clauses, static fn (array $clause): bool => self::names($label, $clause[1]));
-            $own = $own === [] ? self::touched($clauses, $from - $start, $to - $start) : $own;
+            $own = $own === [] ? $clauses : $own;
             $answers = array_map(static fn (array $clause): array => self::answer($clause[1]), $own);
             $given = array_unique(array_column(array_filter($answers, static fn (array $answer): bool => $answer[0] !== null), 0));
             if ($given !== []) {
@@ -65,7 +65,7 @@ final class DenialReader
                 // «Without a cover, bag» denies the bag too; «a cover, bag, without a net» does not.
                 $end = max(array_map(static fn (array $clause): int => $clause[0] + strlen($clause[1]), $own));
 
-                return ! $isListDenied && ! $isAbsent && ! self::has('denial', substr($text, 0, $end)) && self::answer($text)[0] !== false;
+                return ! $isListDenied && ! $isAbsent && ! self::has('denial', self::afterContrast(substr($text, 0, $end))) && self::answer($text)[0] !== false;
             }
 
             // «Rain cover, without a net» denies the net only; «Rain cover, net: not included» denies both.
@@ -158,7 +158,7 @@ final class DenialReader
     {
         [$yes, $no, $yesSigns, $noSigns] = [EvidenceReader::word('yes'), EvidenceReader::word('no'), self::words()['yes_signs'], self::words()['no_signs']];
         // «Дощовик: ні», «Дощовик - так», «Дощовик ні», «Чи є дощовик? Ні», «Дощовик ✓»
-        if (preg_match('/^(.*?)(?:[:=?|\t]\s*|\s[–—-]\s*)(?:(?<yes>'.$yes.')|(?<no>'.$no.'))(?![\p{L}\d])(?!\s*[:=])/ius', $clause, $match, PREG_UNMATCHED_AS_NULL) !== 1
+        if (preg_match('/^(.*?)(?:[:=?|\t]\s*|\s[–—-]\s*)(?:(?<yes>'.$yes.')|(?<no>'.$no.'|0(?=[\s.;!]*$)))(?![\p{L}\d])(?!\s*[:=])/ius', $clause, $match, PREG_UNMATCHED_AS_NULL) !== 1
             && preg_match('/^(.*[\p{L}\d)].*?)\s(?:(?<yes>'.$yes.')|(?<no>'.$no.'))[\s.;!|]*$/ius', $clause, $match, PREG_UNMATCHED_AS_NULL) !== 1
             && preg_match('/^(.*[\p{L})].*?)[\s:=|]+(?:(?<yes>'.$yesSigns.')|(?<no>'.$noSigns.'))[\s.;!|]*$/ius', $clause, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
             return [null, ''];
@@ -191,6 +191,19 @@ final class DenialReader
         }
 
         return [self::mask($line), $isListDenied];
+    }
+
+    /** «Стійка без опори, а бампер зручний»: what stands before the contrast is about something else. */
+    private static function afterContrast(string $text): string
+    {
+        $clauses = self::clauses($text);
+        for ($i = count($clauses) - 1; $i > 0; $i--) {
+            if (preg_match('/^\s*(?:'.self::words()['contrast'].')\s/iu', $clauses[$i][1]) === 1) {
+                return substr($text, $clauses[$i][0]);
+            }
+        }
+
+        return $text;
     }
 
     /** Takes out what only looks like a denial: «не більше 15 кг», «not only». The length stays. */

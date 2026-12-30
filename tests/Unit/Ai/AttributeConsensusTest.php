@@ -407,6 +407,10 @@ final class AttributeConsensusTest extends TestCase
         yield 'a denial that comes later in the sentence' => ['Знімний чохол', 'Так', 'Чохол можна зняти', 'Чохол можна зняти, не розбираючи ремені', true];
         yield 'an answer about another characteristic before' => ['Матеріал', 'Шкіра', 'Матеріал: шкіра', "Чохол: ні\nМатеріал: шкіра", true];
         yield 'the same on one line' => ['Матеріал', 'Шкіра', 'Матеріал: шкіра', 'Чохол: ні Матеріал: шкіра Гарантія: немає', true];
+        yield 'a contrast' => ['Бампер', 'Так', 'бампер служить ручкою', 'Стійка без опори, а бампер служить ручкою', true];
+        yield 'zero as an answer' => ['Дощовик', 'Так', 'Дощовик', 'Дощовик: 0', false];
+        yield 'a zero that is no answer' => ['Матеріал', 'Шкіра', 'шкіра', 'Крісло шкіра (0-36 кг)', true];
+        yield 'a counter under the name' => ['Матеріал', 'Шкіра', 'Крісло шкіра', "Крісло шкіра\n0\nКошик", true];
         yield 'both answers to choose from' => ['Дощовик', 'Так', 'Дощовик: так / ні', 'Дощовик: так / ні', false];
         yield 'nobody knows, yes' => ['Дощовик', 'Так', 'Дощовик: не вказано', 'Дощовик: не вказано', false];
         yield 'nobody knows, no' => ['Дощовик', 'Ні', 'Дощовик: не вказано', 'Дощовик: не вказано', false];

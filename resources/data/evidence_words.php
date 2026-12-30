@@ -50,6 +50,6 @@ return [
     // Words between a number and its unit.
     'scales' => [1000 => 'тис|тыс|thousand|tsd|tys|mille|mila|mil', 1000000 => 'млн|million\p{L}*|mln|mio'],
 
-    'yes' => 'yes|true|1|так|да|є|есть|ja|tak|oui|sì|sí|si|sim|ano|da|igen|evet',
-    'no' => 'no|none|false|0|ні|нет|немає|nein|nie|non|nee|não|ne|nu|nem|hayır',
+    'yes' => 'yes|true|так|да|є|есть|ja|tak|oui|sì|sí|si|sim|ano|da|igen|evet',
+    'no' => 'no|none|false|ні|нет|немає|nein|nie|non|nee|não|ne|nu|nem|hayır',
 ];
