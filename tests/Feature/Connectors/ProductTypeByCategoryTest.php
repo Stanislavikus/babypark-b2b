@@ -23,6 +23,8 @@ use App\Models\ConnectorDiscoveryRun;
 use App\Models\ConnectorSchemaFieldClassification;
 use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
+use App\Models\FieldMapping;
+use App\Models\FieldOptionMapping;
 use App\Models\Product;
 use App\Models\ProductFieldValue;
 use App\Models\ProductType;
@@ -193,13 +195,61 @@ final class ProductTypeByCategoryTest extends TestCase
     {
         [$one, $two] = $this->twoSets();
         $category = $this->category('A', $one);
+        // It had its type while only one was possible; a choice of a person is another matter.
+        $product = $this->product($category);
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+        $chosen = $this->product($category, []);
+        $chosen->forceFill(['product_type_id' => $two->product_type_id])->save();
         // The second type of the shop shares the same set.
         AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $this->account->id,
             'product_type_id' => $two->product_type_id, 'adobe_product_attribute_set_id' => $one->id]);
 
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
         $product = $this->product($category);
         $this->assertSame([$this->basic(), null], $this->typeOf($product));
-        $this->assertSame(1, app(ProductTypeByCategory::class)->assign((string) $this->workspace->id)['several_types']);
+        $this->assertSame(2, app(ProductTypeByCategory::class)->assign((string) $this->workspace->id)['several_types']);
+        $this->assertSame([$two->product_type_id, 'manual'], $this->typeOf($chosen));
+
+        AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->sole()->delete();
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+        ConnectorCategoryMapping::withoutWorkspaceScope()->sole()->delete();
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
+    }
+
+    #[Test]
+    public function the_refresh_adds_what_is_new_and_keeps_the_corrections_of_a_person(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $attributes = ['c_list' => ['select', 'Список', [$one, $two]], 'c_other' => ['text', 'Інше', [$one]]] + $this->attributes([$one, $two]);
+        $this->structure($this->account, $attributes);
+        $lineage = AdobeProductAttributeLineage::withoutWorkspaceScope()->where('last_external_field_key', 'c_list')->sole();
+        $option = fn (string $id, string $label) => AdobeProductAttributeOptionLineage::withoutWorkspaceScope()->create([
+            'workspace_id' => $lineage->workspace_id, 'connector_account_id' => $lineage->connector_account_id, 'connector_schema_source_id' => $lineage->connector_schema_source_id,
+            'adobe_product_attribute_lineage_id' => $lineage->id, 'provider_option_id' => $id, 'default_label' => $label, 'labels_by_store' => [], 'first_seen_at' => now(), 'last_seen_at' => now()]);
+        $option('20', 'Литі');
+        $refresher = app(ConnectedAttributeSetsRefresher::class);
+        $refresher->refresh($this->account);
+
+        $list = $this->binding('mg_c_list');
+        $mapping = fn (string $code, AdobeProductAttributeSet $set) => FieldMapping::withoutWorkspaceScope()->where('field_binding_id', $this->binding($code)->id)->where('adobe_product_attribute_set_id', $set->id)->first();
+        $pairs = fn (AdobeProductAttributeSet $set): array => FieldOptionMapping::withoutWorkspaceScope()->where('field_mapping_id', $mapping('mg_c_list', $set)->id)->orderBy('internal_option_key')->pluck('external_option_value', 'internal_option_key')->all();
+        $this->assertSame([10 => '10', 20 => '20'], $pairs($one));
+
+        // A person corrects a pair and the name of an option, removes one pair and one link.
+        FieldOptionMapping::withoutWorkspaceScope()->where('field_mapping_id', $mapping('mg_c_list', $one)->id)->where('internal_option_key', '10')->update(['external_option_value' => '20']);
+        FieldOptionMapping::withoutWorkspaceScope()->where('field_mapping_id', $mapping('mg_c_list', $one)->id)->where('internal_option_key', '20')->delete();
+        $rules = $list->fieldDefinition->validation_rules;
+        $rules['options'][0]['labels']['uk'] = 'Виправлено';
+        $list->fieldDefinition->update(['validation_rules' => $rules]);
+        $mapping('mg_c_other', $one)->delete();
+        $option('30', 'Гелеві');
+        $refresher->refresh($this->account);
+
+        $this->assertSame([10 => '20', 30 => '30'], $pairs($one));
+        $this->assertSame([10 => '10', 20 => '20', 30 => '30'], $pairs($two));
+        $this->assertSame(['Виправлено', 'Литі', 'Гелеві'], array_column(array_column($this->binding('mg_c_list')->fieldDefinition->validation_rules['options'], 'labels'), 'uk'));
+        $this->assertNull($mapping('mg_c_other', $one));
+        $this->assertContains('mg_c_other', $this->codesOf($one));
     }
 
     #[Test]
@@ -333,6 +383,68 @@ final class ProductTypeByCategoryTest extends TestCase
         $this->assertSame(1, $runs());
         $this->assertNull(ConnectorDiscoveryRun::withoutWorkspaceScope()->where('trigger', ConnectorDiscoveryRunTrigger::Scheduled)->sole()->initiated_by_user_id);
         Queue::assertPushed(ConnectorDiscoveryRunJob::class, 1);
+    }
+
+    /** Every stored value the type of a product depends on, changed one at a time while the product exists. */
+    #[Test]
+    public function every_value_the_type_depends_on_is_followed_when_it_changes(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $a = $this->category('A', $one);
+        $b = $this->category('B', $two);
+        $product = $this->product($a);
+        $refresher = app(ConnectedAttributeSetsRefresher::class);
+        $first = [$one->product_type_id, 'category'];
+        $second = [$two->product_type_id, 'category'];
+        $waits = [$this->basic(), null];
+        $this->assertSame($first, $this->typeOf($product));
+
+        $product->update(['name' => 'Інша назва', 'sku' => 'OTHER']);
+        $this->assertSame($first, $this->typeOf($product), 'other fields of the product decide nothing');
+
+        $product->update(['category_id' => null]);
+        $this->assertSame($waits, $this->typeOf($product), 'category removed');
+        $product->update(['category_id' => $a->id]);
+        $this->assertSame($first, $this->typeOf($product), 'category given');
+
+        $mapping = ConnectorCategoryMapping::withoutWorkspaceScope()->where('category_id', $a->id)->sole();
+        $mapping->update(['adobe_product_attribute_set_id' => $two->id]);
+        $this->assertSame($second, $this->typeOf($product), 'set of the category changed');
+        $mapping->update(['adobe_product_attribute_set_id' => null]);
+        $this->assertSame($waits, $this->typeOf($product), 'set of the category removed');
+        $mapping->update(['adobe_product_attribute_set_id' => $one->id, 'external_category_id' => '777']);
+        $this->assertSame($first, $this->typeOf($product), 'set of the category given back');
+
+        $one->update(['name' => 'Нова назва']);
+        $refresher->refresh($this->account);
+        $this->assertSame($first, $this->typeOf($product), 'set renamed in the store');
+
+        $one->update(['missing_since' => now()]);
+        $refresher->refresh($this->account);
+        $this->assertSame($waits, $this->typeOf($product), 'set gone from the store');
+        $one->update(['missing_since' => null]);
+        $refresher->refresh($this->account);
+        $this->assertSame($first, $this->typeOf($product), 'set is back');
+
+        $type = ProductType::withoutWorkspaceScope()->findOrFail($one->product_type_id);
+        $type->update(['status' => 'archived']);
+        $refresher->refresh($this->account);
+        $this->assertSame($waits, $this->typeOf($product), 'type switched off');
+        $type->update(['status' => 'active']);
+        $refresher->refresh($this->account);
+        $this->assertSame($first, $this->typeOf($product), 'type switched on');
+
+        $default = AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $this->account->id,
+            'product_type_id' => $two->product_type_id, 'adobe_product_attribute_set_id' => $one->id]);
+        $this->assertSame($waits, $this->typeOf($product), 'a second type shares the set');
+        $default->update(['adobe_product_attribute_set_id' => $two->id]);
+        $this->assertSame($first, $this->typeOf($product), 'the second type moved to another set');
+
+        $product->forceFill(['product_type_id' => $two->product_type_id])->save();
+        $product->update(['category_id' => $b->id]);
+        $product->update(['category_id' => null]);
+        $refresher->refresh($this->account);
+        $this->assertSame([$two->product_type_id, 'manual'], $this->typeOf($product), 'a person decided');
     }
 
     #[Test]

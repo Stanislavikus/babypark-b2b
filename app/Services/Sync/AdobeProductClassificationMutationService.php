@@ -85,7 +85,8 @@ final class AdobeProductClassificationMutationService
                 ->where('workspace_id', $lockedWorkspace->id)
                 ->where('connector_account_id', $account->id)
                 ->where('product_type_id', $lockedType->id)
-                ->delete();
+                ->first()
+                ?->delete();
         });
     }
 

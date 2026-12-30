@@ -95,14 +95,15 @@ final class ProductTypeByCategory
     }
 
     /**
-     * Gives their type to products that wait for it, after a category got its set or a set got its type.
+     * Gives their type to products that wait for it, after the links of a category or a set changed. A type the category no longer
+     * decides is taken back, as a new product of this category would not get it either.
      *
      * @param  list<int>|null  $categoryIds  all categories when null
-     * @return array{assigned: int, no_category: int, no_type: int, several_types: int, declared_choices: int}
+     * @return array{assigned: int, taken_back: int, no_category: int, no_type: int, several_types: int, declared_choices: int}
      */
     public function assign(string $workspaceId, ?array $categoryIds = null, bool $write = true): array
     {
-        $result = ['assigned' => 0, 'no_category' => 0, 'no_type' => 0, 'several_types' => 0, 'declared_choices' => 0];
+        $result = ['assigned' => 0, 'taken_back' => 0, 'no_category' => 0, 'no_type' => 0, 'several_types' => 0, 'declared_choices' => 0];
         $default = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->where('is_default', true)->value('id');
         if ($default === null || ! $this->available()) {
             return $result;
@@ -118,23 +119,22 @@ final class ProductTypeByCategory
             $candidates = $this->candidates($workspaceId, (int) $categoryId);
             if (count($candidates) !== 1) {
                 $result[$candidates === [] ? 'no_type' : 'several_types'] += $waiting()->where('category_id', $categoryId)->count();
-
-                continue;
             }
 
-            $type = $candidates[0];
+            $type = count($candidates) === 1 ? $candidates[0] : (string) $default;
+            [$counter, $source] = count($candidates) === 1 ? ['assigned', self::BY_CATEGORY] : ['taken_back', null];
             $ids = $waiting()->where('category_id', $categoryId)->where('product_type_id', '!=', $type)->pluck('id')->map(intval(...));
             foreach ($ids->chunk(self::CHUNK) as $chunk) {
                 $blocked = $this->withAxes($chunk->values()->all());
                 $free = array_values(array_diff($chunk->all(), $blocked));
                 $result['declared_choices'] += count($blocked);
-                $result['assigned'] += ! $write ? count($free) : DB::transaction(function () use ($waiting, $free, $categoryId, $type): int {
+                $result[$counter] += ! $write ? count($free) : DB::transaction(function () use ($waiting, $free, $categoryId, $type, $source): int {
                     // Somebody may have chosen a type or moved the product since it was read.
                     $locked = $waiting()->where('category_id', $categoryId)->whereKey($free)->orderBy('id')->lockForUpdate()->pluck('id')->map(intval(...))->all();
                     $this->forgetGroups($locked, $type);
 
                     return Product::withoutWorkspaceScope()->whereKey($locked)
-                        ->update(['product_type_id' => $type, 'product_type_source' => self::BY_CATEGORY]);
+                        ->update(['product_type_id' => $type, 'product_type_source' => $source]);
                 });
             }
         }

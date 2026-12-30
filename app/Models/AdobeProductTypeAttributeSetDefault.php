@@ -23,6 +23,10 @@ final class AdobeProductTypeAttributeSetDefault extends Model
     protected static function booted(): void
     {
         self::saved(static fn (self $default) => app(ProductTypeByCategory::class)
+            ->assignForSets((string) $default->workspace_id, array_values(array_filter([
+                (string) $default->adobe_product_attribute_set_id, (string) $default->getOriginal('adobe_product_attribute_set_id'),
+            ]))));
+        self::deleted(static fn (self $default) => app(ProductTypeByCategory::class)
             ->assignForSets((string) $default->workspace_id, [(string) $default->adobe_product_attribute_set_id]));
     }
 

@@ -45,11 +45,33 @@ final class AdobeProductAttributeSetFieldMaterializer
         private readonly ProductTypeByCategory $types,
     ) {}
 
+    /**
+     * What a connected set already has: the fields of its type and the options of all fields made from attributes.
+     *
+     * @return array{bindings: array<string, true>, options: array<string, array<string, true>>} options by field definition
+     */
+    public function known(string $adobeProductAttributeSetId): array
+    {
+        $set = AdobeProductAttributeSet::withoutWorkspaceScope()->findOrFail($adobeProductAttributeSetId);
+        $bindings = ProductTypeFieldPlacement::withoutWorkspaceScope()->where('product_type_id', $set->product_type_id)->pluck('field_binding_id');
+        $options = FieldDefinition::withoutWorkspaceScope()->where('workspace_id', $set->workspace_id)
+            ->whereIn('data_type', [AttributeDataType::Select, AttributeDataType::MultiSelect])->get(['id', 'validation_rules'])
+            ->mapWithKeys(static fn (FieldDefinition $definition): array => [(string) $definition->id => array_fill_keys(array_column($definition->validation_rules['options'] ?? [], 'code'), true)])
+            ->all();
+
+        return ['bindings' => array_fill_keys($bindings->map(strval(...))->all(), true), 'options' => $options];
+    }
+
+    /**
+     * @param  array{bindings: array<string, true>, options: array<string, array<string, true>>}|null  $known  given when the platform
+     *                                                                                                         works by itself: only what is new is added, nothing a person may have corrected is replaced
+     */
     public function materialize(
         ConnectorAccount $account,
         SyncConfiguration $configuration,
         string $adobeProductAttributeSetId,
         bool $dryRun = false,
+        ?array $known = null,
     ): AdobeProductAttributeSetMaterializationResult {
         $snapshot = $this->snapshotResolver->resolveSnapshot($account);
         if ($snapshot === null) {
@@ -74,17 +96,23 @@ final class AdobeProductAttributeSetFieldMaterializer
             return $this->toResult($context);
         }
 
-        return DB::transaction(function () use ($account, $configuration, $attributeSet, $snapshot): AdobeProductAttributeSetMaterializationResult {
-            $context = $this->buildMaterializationContext($account, $configuration, $attributeSet, $snapshot->id, persist: true);
+        return DB::transaction(function () use ($account, $configuration, $attributeSet, $snapshot, $known): AdobeProductAttributeSetMaterializationResult {
+            $context = $this->buildMaterializationContext($account, $configuration, $attributeSet, $snapshot->id, persist: true, known: $known);
             $result = $this->toResult($context);
 
             foreach ($context['mapping_targets'] as $target) {
+                $isKnown = isset($known['bindings'][$target['field_binding_id']]);
                 try {
                     $existing = FieldMapping::withoutWorkspaceScope()
                         ->where('sync_configuration_id', $configuration->id)
                         ->where('field_binding_id', $target['field_binding_id'])
                         ->where('adobe_product_attribute_set_id', $attributeSet->id)
                         ->first();
+
+                    // A link a person has removed or pointed at another attribute is theirs.
+                    if ($isKnown && (string) $existing?->external_field_key !== $target['external_field_key']) {
+                        continue;
+                    }
 
                     if ($existing === null) {
                         $this->fieldMappingMutationService->confirm(
@@ -103,6 +131,10 @@ final class AdobeProductAttributeSetFieldMaterializer
                             newExternalFieldKey: $target['external_field_key'],
                             adobeProductAttributeSetId: $attributeSet->id,
                         );
+                    }
+
+                    if ($isKnown) {
+                        $target['option_pairs'] = $this->withNewPairs($existing, $target['option_pairs'], $known['options']);
                     }
 
                     if ($target['option_pairs'] !== [] && ! $this->hasPairs($configuration, $attributeSet, $target)) {
@@ -131,6 +163,23 @@ final class AdobeProductAttributeSetFieldMaterializer
         }, 3);
     }
 
+    /**
+     * The stored pairs with those of options that have appeared in the store since.
+     *
+     * @param  list<array{internal_option_key: string, external_option_value: string}>  $pairs
+     * @param  array<string, array<string, true>>  $knownOptions  by field definition
+     * @return list<array{internal_option_key: string, external_option_value: string}>
+     */
+    private function withNewPairs(FieldMapping $mapping, array $pairs, array $knownOptions): array
+    {
+        $stored = FieldOptionMapping::withoutWorkspaceScope()->where('field_mapping_id', $mapping->id)->get(['internal_option_key', 'external_option_value'])
+            ->map(static fn (FieldOptionMapping $pair): array => ['internal_option_key' => (string) $pair->internal_option_key, 'external_option_value' => (string) $pair->external_option_value])->all();
+        $definition = (string) FieldBinding::withoutWorkspaceScope()->whereKey($mapping->field_binding_id)->value('field_definition_id');
+        $skip = ($knownOptions[$definition] ?? []) + array_fill_keys(array_column($stored, 'internal_option_key'), true);
+
+        return [...$stored, ...array_values(array_filter($pairs, static fn (array $pair): bool => ! isset($skip[$pair['internal_option_key']])))];
+    }
+
     /** @param array{field_binding_id: string, external_field_key: string, option_pairs: list<array{internal_option_key: string, external_option_value: string}>} $target */
     private function hasPairs(SyncConfiguration $configuration, AdobeProductAttributeSet $attributeSet, array $target): bool
     {
@@ -155,6 +204,7 @@ final class AdobeProductAttributeSetFieldMaterializer
         AdobeProductAttributeSet $attributeSet,
         string $snapshotId,
         bool $persist,
+        ?array $known = null,
     ): array {
         $source = $this->sourceResolver->resolve($account);
         $scope = [
@@ -327,7 +377,7 @@ final class AdobeProductAttributeSetFieldMaterializer
             } else {
                 $definitionsExisting++;
                 if ($persist) {
-                    $this->refreshValidationRulesIfNeeded($definition, $account, $source->id, $lineage, $field, $typeResolution['data_type']);
+                    $this->refreshValidationRulesIfNeeded($definition, $account, $source->id, $lineage, $field, $typeResolution['data_type'], onlyAdd: $known !== null);
                 }
             }
 
@@ -470,7 +520,7 @@ final class AdobeProductAttributeSetFieldMaterializer
                         'sort_order' => (int) $row['sort_order'],
                         'required_for_completeness' => (bool) $row['required'],
                     ]);
-                } elseif (! $placement->required_for_completeness && $row['required']) {
+                } elseif ($known === null && ! $placement->required_for_completeness && $row['required']) {
                     $placement->required_for_completeness = true;
                     $placement->save();
                     $structureChanged = true;
@@ -729,10 +779,22 @@ final class AdobeProductAttributeSetFieldMaterializer
         AdobeProductAttributeLineage $lineage,
         ConnectorSchemaSnapshotField $field,
         AttributeDataType $dataType,
+        bool $onlyAdd = false,
     ): void {
         $rules = $this->validationRules($account, $sourceId, $lineage, $field, $dataType);
         if ($rules === null) {
             return;
+        }
+
+        if ($onlyAdd) {
+            // Names of options may have been corrected by a person, and a value may still be stored for an option that has gone.
+            $stored = $definition->validation_rules ?? [];
+            $codes = array_column($stored['options'] ?? [], 'code');
+            $new = array_filter($rules['options'], static fn (array $option): bool => ! in_array($option['code'], $codes, true));
+            $rules = ['options' => [...($stored['options'] ?? []), ...array_values($new)]] + $stored;
+            if ($new === []) {
+                return;
+            }
         }
 
         if ($definition->validation_rules !== $rules) {

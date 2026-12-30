@@ -24,10 +24,11 @@ final class ConnectorCategoryMapping extends Model
     protected static function booted(): void
     {
         self::saved(static function (self $mapping): void {
-            if ($mapping->adobe_product_attribute_set_id !== null && ($mapping->wasRecentlyCreated || $mapping->wasChanged('adobe_product_attribute_set_id'))) {
+            if ($mapping->wasRecentlyCreated || $mapping->wasChanged('adobe_product_attribute_set_id')) {
                 app(ProductTypeByCategory::class)->assign((string) $mapping->workspace_id, [(int) $mapping->category_id]);
             }
         });
+        self::deleted(static fn (self $mapping) => app(ProductTypeByCategory::class)->assign((string) $mapping->workspace_id, [(int) $mapping->category_id]));
     }
 
     public function workspace(): BelongsTo
