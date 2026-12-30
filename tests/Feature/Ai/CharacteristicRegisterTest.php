@@ -13,8 +13,9 @@ use App\Enums\SyncDataDomain;
 use App\Enums\SyncSemanticOperation;
 use App\Filament\Pages\Ai\ManageCharacteristics;
 use App\Jobs\Ai\ResearchCharacteristicsJob;
-use App\Models\AdobeProductAttributeLineage;
 use App\Models\AttributeGroup;
+use App\Models\ConnectorSchemaFieldClassification;
+use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\DataSource;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -38,16 +39,20 @@ use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
 use App\Services\ProductStructure\ProductCompletenessService;
 use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\CanonicalActiveFieldSeeder;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\InteractsWithFieldMappingFixtures;
 
 /** A tool shop on purpose: nothing here may depend on the trade of the first client. */
 final class CharacteristicRegisterTest extends AiTestCase
 {
+    use InteractsWithFieldMappingFixtures;
+
     private User $actor;
 
     private ProductType $type;
@@ -233,14 +238,17 @@ final class CharacteristicRegisterTest extends AiTestCase
     public function what_the_store_fills_itself_and_what_the_platform_keeps_already_is_no_question(): void
     {
         $this->field('mg_updated_at', AttributeDataType::Date, true);
+        $this->field('mg_thumbnail_label', AttributeDataType::Text, false);
         $this->field('mg_vendor', AttributeDataType::Text, true);
         $this->field('mg_torque', AttributeDataType::Decimal, true);
-        $this->seed(ConnectorFoundationSeeder::class);
+        $this->seed([ConnectorFoundationSeeder::class, CanonicalActiveFieldSeeder::class]);
         $account = $this->createConnectorAccount($this->workspace);
         $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
-        foreach (['updated_at', 'vendor', 'torque'] as $number => $key) {
-            AdobeProductAttributeLineage::query()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'connector_schema_source_id' => $source->id,
-                'provider_attribute_id' => $number + 1, 'last_external_field_key' => $key, 'first_seen_at' => now(), 'last_seen_at' => now()]);
+        $snapshot = $this->publishAuthoritativeSnapshot($account, ['updated_at', 'thumbnail_label', 'vendor', 'torque']);
+        foreach (['updated_at' => 'system_or_dedicated_owner', 'thumbnail_label' => 'system_or_dedicated_owner', 'vendor' => 'workspace_custom', 'torque' => 'workspace_custom'] as $key => $disposition) {
+            ConnectorSchemaFieldClassification::query()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'connector_schema_source_id' => $source->id,
+                'external_field_key' => $key, 'latest_snapshot_field_id' => ConnectorSchemaSnapshotField::query()->where('snapshot_id', $snapshot->id)->where('external_field_key', $key)->value('id'), 'behavior_class' => 'x', 'behavior_signature' => [],
+                'disposition' => $disposition, 'mapping_strategy' => 'x', 'classifier_version' => 'x', 'reason_code' => 'x', 'classified_canonical_hash' => str_repeat('a', 64), 'computed_at' => now()]);
         }
         $configuration = SyncConfiguration::query()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'data_domain' => SyncDataDomain::Products, 'external_context' => [],
             'enabled_operations' => [SyncSemanticOperation::Export->value], 'operational_state' => SyncConfigurationOperationalState::Enabled, 'configuration_revision' => 'r1']);
