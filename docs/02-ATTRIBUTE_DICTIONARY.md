@@ -272,6 +272,67 @@ the definition):
   Smart Import Layer" in `03-DOMAIN_MODEL.md`), scoped per `field_binding_id`,
   not as an array column on the definition record itself.
 
+### Unit and tolerance of a number
+
+ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decimal has three properties:
+
+- **`unit`**: an id of `App\Support\Fields\MeasureUnits`, the only table of units. Empty means the unit the label names at its end
+  («Вага, кг»), when it names exactly one, then the one in the code of the field (`c_width_cm`); the platform's own columns (`width_mm`,
+  `net_weight`) have a fixed one. A unit chosen by a person wins; `none` means that a person has decided that there is no unit. Values are
+  stored as before, as a bare number in the unit of the field. Choosing a unit converts nothing, so when numbers are already stored a
+  person confirms that they are in it, the first time too.
+- **`tolerance_percent`**: by how much two proven numbers may differ and still be one value. 0 unless a person sets it.
+- **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
+  the model enforces this, not only the form.
+
+Read them with `measureUnit()` and `automaticTolerancePercent()`, never from the columns. They are columns and not keys of
+`validation_rules`: a number with any validation rule is refused by the writer of values, and a refresh of the structure of a channel
+rewrites the rules of a field.
+
+Only a person's doubt is asked about: a field whose label says nothing about its unit and is no count («Кількість коліс»). The screen is
+«Поля товару», tabs «Числові», «Без одиниці» and «Безпека»: the list, and beside it the unit, where it comes from, an example of two
+sources and, under «Розширені налаштування», the tolerance and safety. «Матриця полів» is a read-only register and has no units.
+
+**Data, not code.** Factors and names in every language are those of Unicode CLDR, which ICU carries inside PHP (`MeasureConversion` reads
+them; nothing is downloaded, PHP needs the full data of ICU). `resources/data/measure_units.php` adds what CLDR does not have: which units a
+shop compares, how suppliers write them, and the words by which a label tells what is measured. A new spelling is one word there.
+
+**Doubt gives no unit, never a wrong one.**
+
+- Case is kept: «MHz» is not «mHz», «mA» is not «MA». Another case is accepted only where it carries no meaning («KG», «mhz»). «Mb» is written
+  for megabits and for megabytes, so it names nothing.
+- A unit must be one of what the label measures: «Вага, см», «Ширина, кг» and «Кількість коліс, кг» have none, also when the code of the field
+  or another language names one. `quantities` in the data file say in which measures the words of a label are measured. Two units give none
+  («Вага, кг (lbs)»); a letter beside a unit is a size («Висота, см (L)» is centimetres).
+- A word with two meanings is settled by the rest of the label: «Вес, г.» is grams, «Возраст, г.» years, «Час роботи, год» hours. «Параметр, г.»
+  and «Гарантія, год» name nothing.
+- Units of different measures are never converted, nor months to days.
+
+### Automation of units and tolerances: approved, not built
+
+Approved by the owner on 2026-12-30 (ADR-016). A person works only with exceptions and answers once for a characteristic. None of this holds
+up the collection of reviews, and none of it is a second table or screen.
+
+**Where the unit comes from**, the first that answers wins:
+
+1. the decision of a person (built);
+2. the unit in the structure of a connected system, when it states one reliably;
+3. the code and the name of the characteristic (built, and the platform's own columns);
+4. a decision confirmed earlier for the same kind of characteristic;
+5. a proposal of AI from the category, the name and examples of values.
+
+The fourth and the fifth are shown as a proposal, and a person confirms it. AI goes through `AiGateway` and needs the owner's permission for
+paid requests. Today, when the name tells only what is measured («Ширина шасі»), the likely units are offered as buttons.
+
+**The dictionary** stays one for the whole platform. A shop will be able to add its own spellings, seen by that shop only.
+
+**Conversion and tolerance are two things.** 7 kg and 7000 g are one value. Whether 7 kg and 7.1 kg are, the tolerance says. 7 kg and 70 cm
+can never be compared.
+
+**Tolerance is inherited**: platform, shop, group of categories, characteristic; the nearest one set wins, and 0% is the start everywhere.
+Later the platform may propose a tolerance from confirmed decisions. A characteristic about safety always needs an exact match, whatever is
+inherited; the mark of safety will be proposed automatically.
+
 ### Attribute Code Specifications
 
 

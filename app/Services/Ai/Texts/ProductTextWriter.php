@@ -169,33 +169,36 @@ final class ProductTextWriter
         }
 
         $result = $this->gateway->run($call);
-        $sources = [
-            $view->name, (string) $view->brand, (string) $product->category?->name,
-            ...array_map(static fn ($value): string => $value->text, array_values($view->values)),
-            ...array_merge(...array_map(static fn (array $fact): array => array_values($fact), array_values($this->facts($workspace, $view)))),
-        ];
-        $texts = $rejected = [];
+        $facts = $this->facts($workspace, $view);
+        $names = [$view->name, (string) $view->brand, (string) $product->category?->name, ...array_map(static fn ($value): string => $value->text, array_values($view->values))];
+        $sources = [...$names, ...array_merge(...array_map(static fn (array $fact): array => array_values($fact), array_values($facts)))];
+        $numbers = new NumberCheck($facts, $this->catalog->fields($workspace), $names);
+        $texts = $rejected = $doubts = [];
 
         foreach ($ordered as $code => $languages) {
             foreach ($languages as $locale) {
                 [$plain, $text] = self::read($code, (array) ($result->data[$locale] ?? []));
+                $problem = $numbers->problem($plain, $locale);
                 $reason = match (true) {
                     $text === '' => 'empty',
                     ($limit = FieldLimits::hard($code)) !== null && mb_strlen($text) > $limit => 'too_long',
-                    ! self::numbersAreFrom($plain, $sources) => 'unknown_number',
+                    $problem === NumberCheck::UNKNOWN => $problem,
                     $code === LocalizedProductField::MetaTitle->value && self::timesNamed($text, $view->brand) > max(1, self::timesNamed($view->name, $view->brand)) => 'repeated_brand',
                     ! self::isInOneScript($plain, $locale, $sources) => 'foreign_word',
                     default => null,
                 };
                 if ($reason === null) {
                     $texts[$code][$locale] = $text;
+                    if ($problem !== null) {
+                        $doubts[$code][$locale] = $problem;
+                    }
                 } else {
                     $rejected[] = ['field' => $code, 'locale' => $locale, 'reason' => $reason];
                 }
             }
         }
 
-        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd);
+        return new ProductTextDraft((int) $product->id, $texts, $rejected, $result->costUsd, $doubts);
     }
 
     /**
@@ -212,8 +215,8 @@ final class ProductTextWriter
             foreach ($draft->texts as $code => $texts) {
                 $field = LocalizedProductField::from($code);
                 foreach ($texts as $locale => $text) {
-                    // Somebody may have written it while the model was working.
-                    if (filled($product->{$field->translationsColumn()}[$locale] ?? null)) {
+                    // Somebody may have written it while the model was working. A doubt is for a person who sees the text.
+                    if (isset($draft->doubts[$code][$locale]) || filled($product->{$field->translationsColumn()}[$locale] ?? null)) {
                         continue;
                     }
                     $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $actor->id);
@@ -350,21 +353,5 @@ final class ProductTextWriter
         preg_match_all($foreign, mb_strtolower(implode(' ; ', $sources)), $known);
 
         return array_diff($words[0], $known[0]) === [];
-    }
-
-    /**
-     * Every number of a text must stand in the data the model got.
-     *
-     * @param  list<string>  $sources
-     */
-    private static function numbersAreFrom(string $text, array $sources): bool
-    {
-        $numbers = static function (string $text): array {
-            preg_match_all('/\d+(?:[.,]\d+)?/', $text, $found);
-
-            return array_map(static fn (string $number): string => str_contains($number = str_replace(',', '.', $number), '.') ? rtrim(rtrim($number, '0'), '.') : $number, $found[0]);
-        };
-
-        return array_diff($numbers($text), $numbers(implode(' ; ', $sources))) === [];
     }
 }

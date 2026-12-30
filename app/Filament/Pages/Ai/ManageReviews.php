@@ -147,7 +147,7 @@ class ManageReviews extends BuyerVoicePage
                 $gone[] = [
                     'text' => $statement['texts'][$this->locale()] ?? reset($statement['texts']),
                     'why' => $statement['status'] === BuyerVoiceStatus::Few
-                        ? __('ai.reviews.why.few', ['count' => $statement['count'], 'least' => $edited->settings->minRepeats])
+                        ? __('ai.reviews.why.few', ['count' => $statement['voices'], 'least' => $edited->settings->minRepeats])
                         : $statement['status']->label(),
                 ];
             }

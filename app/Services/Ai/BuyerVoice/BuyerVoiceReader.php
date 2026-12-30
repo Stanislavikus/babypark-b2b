@@ -40,7 +40,8 @@ final class BuyerVoiceReader
         $decisions = $this->decisions($workspace);
         $summaries = [];
         $insights = BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('themes')
-            ->when($modelKeys !== null, static fn ($query) => $query->whereIn('model_key', array_map(strval(...), $modelKeys)))->orderBy('model_key')->get();
+            ->when($modelKeys !== null, static fn ($query) => $query->whereIn('model_key', array_map(strval(...), $modelKeys)))
+            ->where('model_key', 'not like', SavedReviews::ASIDE.'%')->orderBy('model_key')->get();
         foreach ($insights as $insight) {
             $summaries[$insight->model_key] = ReviewSummary::of($insight, $settings, $decisions);
         }
@@ -67,8 +68,10 @@ final class BuyerVoiceReader
             ->when($productIds !== null, static fn ($query) => $query->whereIn('product_id', $productIds))->orderBy('product_id')->get();
         foreach ($works->chunk(self::PORTION) as $portion) {
             $facts = $this->facts->of($workspace, $portion->pluck('product_id')->map(intval(...))->values()->all());
+            // Some questions are answered by the experience of buyers, seen through the rules of the reviews.
+            $summaries = $this->summaries($workspace, ReviewSettings::inForce($workspace), $portion->pluck('model_key')->filter()->unique()->values()->all());
             foreach ($portion as $work) {
-                $result[(int) $work->product_id] = ProductQuestions::of($work, $settings, $facts[(int) $work->product_id] ?? [], $decisions, $languages);
+                $result[(int) $work->product_id] = ProductQuestions::of($work, $settings, $facts[(int) $work->product_id] ?? [], $decisions, $languages, $summaries[$work->model_key] ?? null);
             }
         }
 

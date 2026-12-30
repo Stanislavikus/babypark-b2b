@@ -79,6 +79,9 @@
                             <div class="space-y-2 rounded-lg border border-primary-300 bg-primary-50 p-3 dark:border-primary-700 dark:bg-gray-900">
                                 <p class="font-medium">{{ __($proposal->before === null ? 'ai.texts.card.offered' : 'ai.texts.card.offered_instead') }}</p>
                                 <div class="prose prose-sm max-w-none dark:prose-invert">{{ $rule === ContentRule::Description ? str($proposal->text)->sanitizeHtml()->toHtmlString() : $proposal->text }}</div>
+                                @if ($proposal->reason !== null)
+                                    <p class="text-warning-700 dark:text-warning-400">{{ __('ai.texts.reasons.' . $proposal->reason) }}</p>
+                                @endif
                                 @if ($page !== null)
                                     <div class="flex gap-2">
                                         {{ ($page->acceptTextAction)(['proposal' => $proposal->id, 'replaces' => $proposal->before !== null]) }}

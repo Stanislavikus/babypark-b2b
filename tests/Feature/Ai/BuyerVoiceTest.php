@@ -10,6 +10,7 @@ use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceSearch;
 use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceStatus;
+use App\Enums\BuyerVoiceStep;
 use App\Enums\FieldObjectType;
 use App\Enums\LocalizedValueOrigin;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
@@ -19,6 +20,7 @@ use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\AiConnection;
 use App\Models\AiUsageEntry;
 use App\Models\Brand;
+use App\Models\BuyerVoiceDecision;
 use App\Models\BuyerVoiceInsight;
 use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
@@ -30,17 +32,24 @@ use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCollector;
 use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
+use App\Services\Ai\BuyerVoice\BuyerVoicePlan;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReader;
 use App\Services\Ai\BuyerVoice\BuyerVoiceReport;
 use App\Services\Ai\BuyerVoice\BuyerVoiceTexts;
 use App\Services\Ai\BuyerVoice\BuyerVoiceWork;
+use App\Services\Ai\BuyerVoice\ContentScript;
 use App\Services\Ai\BuyerVoice\ProductQuestions;
+use App\Services\Ai\BuyerVoice\ReviewSettings;
 use App\Services\Ai\BuyerVoice\ReviewSummary;
 use App\Services\Ai\BuyerVoice\ReviewText;
+use App\Services\Ai\BuyerVoice\ShoppingAnswer;
+use App\Services\Ai\BuyerVoice\TitleMatch;
 use App\Services\Ai\BuyerVoice\VoiceMarket;
 use App\Services\Ai\BuyerVoice\VoiceModel;
 use App\Services\Ai\DataCall;
 use App\Services\Ai\DataEndpoint;
+use App\Services\Ai\Names\NameProduct;
+use App\Services\Ai\Names\NameSettings;
 use App\Services\Fields\CreateFieldData;
 use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
@@ -53,6 +62,7 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -77,6 +87,9 @@ final class BuyerVoiceTest extends AiTestCase
 
     /** @var array<string, mixed> what the model answers about the questions */
     private array $answers = [];
+
+    /** @var array<int, array<string, mixed>> what the second look says about a question in another way, by its place */
+    private array $checks = [];
 
     /** What a person does while the model is thinking about the questions. */
     private ?Closure $meanwhile = null;
@@ -174,7 +187,7 @@ final class BuyerVoiceTest extends AiTestCase
     #[Test]
     public function reviews_already_ordered_under_another_model_are_waited_for(): void
     {
-        $this->fakeServices([['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
+        $this->fakeServices([['title' => 'Makita DHP 486', 'gid' => 'g-2', 'reviews_count' => 7], ['title' => 'Makita DHP 486 Z', 'gid' => 'g-2', 'reviews_count' => 7]]);
         $this->advance();
         $this->advance();
         $same = VoiceModel::of('Makita', 'DHP486 Z');
@@ -279,6 +292,222 @@ final class BuyerVoiceTest extends AiTestCase
     }
 
     #[Test]
+    #[DataProvider('neighbours')]
+    public function a_title_is_ours_only_when_every_word_is_explained(string $brand, string $model, string $title, ?bool $expected, ?string $name = null): void
+    {
+        $this->assertSame($expected, self::titles_of_a_shop()->of(VoiceModel::of($brand, $model, null, $name, ['8885020503784', 'AZ-17']), $title));
+    }
+
+    /** @return iterable<string, array{0: string, 1: string, 2: string, 3: bool|null, 4?: string|null}> */
+    public static function neighbours(): iterable
+    {
+        yield 'the same' => ['Anex', 'Air-Z', 'Anex AirZ', true];
+        yield 'our type and model' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', true, 'Коляска Anex Air-Z'];
+        yield 'a title without a type' => ['Anex', 'Air-Z', 'Anex Air-Z', true, 'Коляска Anex Air-Z'];
+        yield 'a colour' => ['Anex', 'Air-Z', 'Anex Air-Z Black', true];
+        yield 'our own numbers' => ['Anex', 'Air-Z', 'Anex Air-Z AZ-17 (8885020503784)', true];
+        yield 'one piece' => ['Medivon', 'Gun Tytan Pro', 'Medivon Gun Tytan Pro 1 кс', true];
+
+        foreach (['Plus', '+', 'Adventure', '(Adventure)', '- Adventure', 'Престиж', 'Преміум Плюс', '/ Air-Z Plus', '2.0', 'Black 2025', 'чорна Plus', 'Black Plus', '– Plus Black', '«Plus»', '*Plus*', '«Air-Z Plus»', 'G2',
+            '3 in 1', '- дощовик', '– дощовик', 'Rain Cover', '(2328524)', 'AZ-18'] as $addition) {
+            yield 'an addition nobody explained: '.$addition => ['Anex', 'Air-Z', 'Anex Air-Z '.$addition, in_array($addition, ['G2', 'Black 2025'], true) ? false : null, 'Коляска Anex Air-Z'];
+        }
+        foreach (['Дощовик Anex Air-Z', 'Rain Cover Anex Air-Z', 'Pro Anex Air-Z', 'Anex Pro Air-Z', 'Коляска Anex Air-Z з дощовиком'] as $title) {
+            yield 'in front of it: '.$title => ['Anex', 'Air-Z', $title, $title === 'Pro Anex Air-Z' ? false : null, 'Коляска Anex Air-Z'];
+        }
+        yield 'a kind of goods the dictionary does not know' => ['Makita', 'DHP 486', 'Makita DHP 486', true, 'Акумуляторний дриль Makita DHP 486'];
+        yield 'another kind of goods' => ['Makita', 'DHP 486', 'Чохол Makita DHP 486', null, 'Дриль Makita DHP 486'];
+        yield 'goods for our model' => ['Anex', 'Air-Z', 'Сумка для Anex Air-Z', false, 'Коляска Anex Air-Z'];
+        yield 'our accessory is not the model' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Дощовик для Anex Air-Z'];
+        yield 'our accessory' => ['Anex', 'Air-Z', 'Дощовик для Anex Air-Z', true, 'Дощовик для Anex Air-Z'];
+
+        yield 'our own name has the word' => ['Anex', 'Air-Z', 'Anex Air-Z Adventure', true, 'Коляска Anex Air-Z Adventure'];
+        yield 'our own name says more' => ['Anex', 'Air-Z', 'Anex Air-Z', null, 'Коляска Anex Air-Z Plus'];
+        yield 'and says it all' => ['Anex', 'Air-Z', 'Anex Air-Z Plus Adventure', null, 'Коляска Anex Air-Z Plus'];
+        yield 'every word of a version' => ['Apple', 'iPhone 15', 'Apple iPhone 15 Pro Max', null, 'Apple iPhone 15 Pro'];
+        yield 'a part of a version' => ['Apple', 'iPhone 15', 'Apple iPhone 15 Pro', null, 'Apple iPhone 15 Pro Max'];
+        yield 'the whole version' => ['Apple', 'iPhone 15', 'Apple iPhone 15 Pro Max', true, 'Apple iPhone 15 Pro Max'];
+        yield 'the version in the field' => ['Apple', 'iPhone 15 Pro Max', 'Apple iPhone 15 Pro Max', true, 'Apple iPhone 15 Pro Max'];
+        yield 'another memory' => ['Samsung', 'Galaxy S24', 'Samsung Galaxy S24 256GB', null, 'Samsung Galaxy S24 128GB'];
+        yield 'a shorter model' => ['Anex', 'Air-Z Plus', 'Anex Air-Z', null];
+        yield 'a laptop of the next year' => ['Lenovo', 'ThinkPad T14', 'Lenovo ThinkPad T14 G2 Core i7-1165G7', false];
+        yield 'a longer number' => ['Overmax', 'Camspot 4', 'Overmax Camspot 4.7', null];
+        yield 'a next number' => ['Medivon', 'Travel', 'Medivon Travel 3', null];
+        yield 'a tool with a letter' => ['Makita', 'DHP486', 'Makita DHP486Z', null];
+        yield 'a set of a tool' => ['Bosch', 'GSR 12V-15', 'Bosch GSR 12V-15 FC', null];
+        yield 'the tool itself' => ['Bosch', 'GSR 12V-15', 'Bosch GSR 12V-15', true];
+        yield 'words of an advertisement' => ['Overmax', 'Multipic 5.2', 'Overmax Multipic 5.2 купити. Акції та знижки!', null];
+        yield 'another brand' => ['Anex', 'Air-Z', 'Cybex Air-Z', false];
+    }
+
+    #[Test]
+    public function different_goods_with_one_short_model_are_never_joined_in_any_order(): void
+    {
+        $match = self::titles_of_a_shop();
+        $key = static fn (string $name, string $model = 'Air-Z', array $colors = []): string => $match->model(new NameProduct('1', $name, 'Anex', $model, $colors), 'Anex', $model, null)->key;
+
+        $this->assertNotSame($key('Anex Air-Z'), $key('Anex Air-Z Plus'));
+        $this->assertSame($key('Anex Air-Z Plus', 'Air-Z Plus'), $key('Anex Air-Z Plus'), 'A short field says no less than the name.');
+        $this->assertNotSame($key('Коляска Anex Air-Z'), $key('Дощовик Anex Air-Z'));
+        $this->assertSame($key('Anex Air-Z'), $key('Anex Air-Z Black'));
+        $this->assertSame($key('Коляска Anex Air-Z, чорна'), $key('Коляска Anex Air-Z, колір Elvie'));
+        $this->assertSame($key('Anex Air-Z'), $key('Anex Air-Z Elvie', colors: ['Elvie']), 'A colour of the card is a colour.');
+
+        $products = array_map(fn (string $name): Product => $this->card($name), ['Коляска Makita DHP 486', 'Коляска Makita DHP 486 Plus', 'Коляска Makita DHP 486 Black']);
+        $ids = array_map(static fn (Product $product): int => $product->id, $products);
+        foreach ([$ids, array_reverse($ids)] as $order) {
+            ['models' => $models, 'products' => $keys] = $this->collector()->models($this->workspace, 50, $order);
+            $this->assertCount(2, $models);
+            $this->assertSame($keys[$ids[0]], $keys[$ids[2]]);
+            $this->assertNotSame($keys[$ids[0]], $keys[$ids[1]]);
+        }
+    }
+
+    #[Test]
+    public function a_model_shared_by_goods_of_two_types_is_bought_only_when_the_title_names_ours(): void
+    {
+        $match = self::titles_of_a_shop();
+        $model = VoiceModel::of('Anex', 'Air-Z', null, 'Коляска Anex Air-Z');
+
+        $this->assertNull($match->of($model, 'Anex Air-Z', needsType: true));
+        $this->assertTrue($match->of($model, 'Коляска Anex Air-Z', needsType: true));
+
+        // Our card is a rain cover, and the answer shows that the model itself is a stroller.
+        $cover = VoiceModel::of('Anex', 'Air-Z', null, 'Дощовик Anex Air-Z');
+        $answer = self::ready([['title' => 'Anex Air-Z', 'gid' => 'g-1', 'reviews_count' => 9], ['title' => 'Коляска Anex Air-Z', 'gid' => 'g-2', 'reviews_count' => 90]]);
+        $this->assertFalse(ShoppingAnswer::product($answer, $cover, BuyerVoiceSearch::Name, $match)['is_sure']);
+        $this->assertSame('g-2', ShoppingAnswer::product($answer, $model, BuyerVoiceSearch::Name, $match)['id']);
+    }
+
+    #[Test]
+    public function other_goods_of_our_shop_with_the_same_model_stop_the_order(): void
+    {
+        $this->fakeServices([['title' => 'Makita DHP 486', 'gid' => 'g-1', 'reviews_count' => 900]]);
+        $products = [$this->card('Дриль Makita DHP 486'), $this->card('Чохол Makita DHP 486')];
+        $this->work($products);
+
+        $this->assertSame(0, BuyerVoiceLookup::withoutWorkspaceScope()->whereNotNull('found_id')->count());
+        Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'));
+    }
+
+    /** Dictionary of a shop that knows two types of goods. */
+    private static function titles_of_a_shop(): TitleMatch
+    {
+        $type = static fn (string $id, string $word): array => ['id' => $id, 'words' => array_fill_keys(NameSettings::languages(), $word), 'also' => ''];
+
+        return new TitleMatch([...NameSettings::defaults(), 'types' => [$type('stroller', 'коляска'), $type('cover', 'дощовик')]]);
+    }
+
+    #[Test]
+    #[DataProvider('searches')]
+    public function the_proven_model_wins_over_a_neighbour_with_more_reviews(BuyerVoiceSearch $by): void
+    {
+        $match = new TitleMatch(NameSettings::defaults());
+        $answer = static fn (string ...$titles): array => self::ready(array_map(static fn (string $title, int $place): array => ['title' => $title, 'gid' => 'g-'.$place, 'reviews_count' => 10 ** ($place + 1)], $titles, array_keys($titles)));
+        $short = VoiceModel::of('Anex', 'Air-Z');
+        $long = VoiceModel::of('Anex', 'Air-Z Plus');
+
+        $this->assertSame('Anex Air-Z', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Plus'), $short, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Plus', ShoppingAnswer::product($answer('Anex Air-Z Plus', 'Anex Air-Z'), $long, $by, $match)['title']);
+        $this->assertSame('Anex Air-Z Black', ShoppingAnswer::product($answer('Anex Air-Z', 'Anex Air-Z Black', 'Anex Air-Z Plus'), $short, $by, $match)['title'], 'Among colours of our model the most reviews win.');
+        foreach ([['Anex Air-Z Plus'], ['Anex Air-Z Adventure', 'Bosch X1 Adventure'], ['Anex Air-Z Rain Cover', 'Cybex Rain Cover'], ['Anex Air-Z (Adventure)']] as $doubtful) {
+            $this->assertFalse(ShoppingAnswer::product($answer(...$doubtful), $short, $by, $match)['is_sure'], $doubtful[0]);
+            $this->assertSame('Anex Air-Z', ShoppingAnswer::product($answer('Anex Air-Z', ...$doubtful), $short, $by, $match)['title'], 'Whatever else the answer holds.');
+        }
+    }
+
+    /** @return list<array{BuyerVoiceSearch}> */
+    public static function searches(): array
+    {
+        return [[BuyerVoiceSearch::Name], [BuyerVoiceSearch::Barcode]];
+    }
+
+    #[Test]
+    public function reviews_of_a_model_that_is_not_proven_are_not_ordered_and_its_title_is_shown(): void
+    {
+        $this->fakeServices([['title' => 'Makita DHP 486 Pro', 'gid' => 'g-9', 'reviews_count' => 900]]);
+        $product = $this->drill('T-1');
+        $this->work([$product]);
+
+        $this->assertSame([BuyerVoiceState::NotFound, null], [$this->lookup()->state, $this->lookup()->found_id]);
+        Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), 'reviews/task_post'));
+        $this->assertSame('similar', BuyerVoiceReport::of($this->workspace, $product->id)->emptyReason());
+        $this->actingAs($this->staff([WorkspacePermissions::MANAGE_PRODUCTS]));
+        Livewire::test(BuyerSummaryPanel::class, ['productId' => $product->id])->assertSee('Makita DHP 486 Pro');
+    }
+
+    #[Test]
+    public function what_is_shown_as_free_asks_no_model_and_old_answers_have_a_price(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
+        $this->work([$product]);
+        $cost = fn (): string => BuyerVoicePlan::of($this->workspace, [$product->id])->costOfCollected;
+        $this->assertSame(0.0, (float) $cost());
+
+        $row = static fn (): BuyerVoiceQuestions => BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $row()->update(['facts_hash' => 'before PR 405']);
+        $this->assertGreaterThan(0, (float) $cost(), 'The price follows the same rule as the work.');
+        $row()->update(['facts_hash' => null]);
+        $this->assertGreaterThan(0, (float) $cost());
+
+        // Agreed as free, and only then something has changed.
+        $calls = $this->modelCalls();
+        $sent = count(Http::recorded());
+        foreach ([BuyerVoiceStep::Free, BuyerVoiceStep::Collect] as $step) {
+            Queue::fake();
+            app(BuyerVoiceWork::class)->start($this->workspace, [$product->id], step: $step);
+            Queue::pushed(PrepareBuyerVoiceJob::class)->sole()->handle(app(BuyerVoiceWork::class));
+            $this->assertFalse($row()->is_waiting);
+        }
+        $this->assertSame([$calls, $sent], [$this->modelCalls(), count(Http::recorded())]);
+
+        // Changed in the middle of the work itself, after everything has been looked at.
+        $this->work([$product]);
+        $this->assertSame(0.0, (float) $cost());
+        [$calls, $items] = [$this->modelCalls(), $row()->items];
+        $isAsked = false;
+        BuyerVoiceQuestions::retrieved(static function (BuyerVoiceQuestions $read) use (&$isAsked): void {
+            $own = [['key' => 'q-1', 'question' => ['uk' => 'Яка вага?', 'en' => 'What weight?'], 'answer' => []]];
+            if (! $isAsked) {
+                $isAsked = true;
+                BuyerVoiceQuestions::withoutEvents(static fn () => BuyerVoiceQuestions::withoutWorkspaceScope()->whereKey($read->id)->sole()->update(['edits' => ['own' => $own]]));
+            }
+            $read->edits = ['own' => $own];
+        });
+        app(BuyerVoiceWork::class)->advance($this->workspace, [$product->id], BuyerVoiceStep::Free);
+        $this->assertTrue($isAsked);
+        $this->assertSame($calls, $this->modelCalls(), 'Free stays free.');
+        $this->assertEquals([$items, false, null], [$row()->items, $row()->is_waiting, $row()->failure]);
+        $this->assertGreaterThan(0, (float) $cost(), 'The question waits for a new confirmation with its price.');
+        BuyerVoiceQuestions::flushEventListeners();
+
+        $this->work([$product]);
+        $this->assertGreaterThan($calls, $this->modelCalls());
+        $this->assertSame(0.0, (float) $cost());
+
+        $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
+        $this->assertGreaterThan(0, (float) $cost(), 'A new language has a price.');
+        $this->workspace->update(['content_locales' => ['uk', 'en']]);
+        BuyerVoiceInsight::withoutWorkspaceScope()->sole()->update(['failure' => AiFailure::Overloaded]);
+        $this->assertGreaterThan(0, (float) $cost(), 'So has a repeat of what has failed.');
+    }
+
+    #[Test]
+    public function only_the_analysis_never_searches(): void
+    {
+        $product = $this->drill('T-1');
+        $this->fakeServices();
+        Queue::fake();
+        app(BuyerVoiceWork::class)->start($this->workspace, [$product->id], step: BuyerVoiceStep::Analyse);
+        Queue::pushed(PrepareBuyerVoiceJob::class)->sole()->handle(app(BuyerVoiceWork::class));
+
+        Http::assertNothingSent();
+        $this->assertFalse(BuyerVoiceQuestions::withoutWorkspaceScope()->sole()->is_waiting);
+    }
+
+    #[Test]
     public function another_workspace_shares_neither_the_search_nor_the_reviews(): void
     {
         $this->fakeServices();
@@ -377,7 +606,205 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fill($product, 'material', 'Сталь');
         $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
         $this->work([$product]);
-        $this->assertSame(3, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
+        $this->assertSame(5, $this->modelCalls(), 'A changed characteristic changes the answer without a model.');
+    }
+
+    #[Test]
+    public function a_unit_in_the_name_of_a_characteristic_is_enough_for_an_answer(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $product = $this->drill('T-1');
+        foreach (['c_weight' => 'Вага, кг', 'c_length' => 'Довжина, см', 'c_net' => 'Швидкість (макс)', 'c_age' => 'Вік, міс'] as $code => $label) {
+            app(FieldDefinitionMutationService::class)->create($this->owner, $this->workspace, new CreateFieldData(
+                AttributeScope::WorkspaceCustom, $code, ['uk' => $label, 'en' => 'en '.$label], AttributeDataType::Decimal, FieldAssignmentLevel::Product, 'characteristics', null, true,
+            ));
+            $this->fill($product, $code, '7');
+        }
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Легкий', 'Скільки важить?')]], ['items' => [
+            // The model says that there is no unit, although the name of the characteristic has it.
+            ['is_measure' => true, 'sentence' => ['uk' => 'Дриль важить {c_weight} кг.', 'en' => 'The drill weighs {c_weight} kg.']] + self::item('Скільки важить?', ['c_weight']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Довжина дриля {c_length}.', 'en' => 'The drill is {c_length} long.']] + self::item('Яка довжина?', ['c_length']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Не швидше {c_net}.', 'en' => 'Up to {c_net}.']] + self::item('Яка найбільша швидкість?', ['c_net']),
+            ['is_measure' => true, 'sentence' => ['uk' => 'Від {c_age} місяців.', 'en' => 'From {c_age} months.']] + self::item('З якого віку?', ['c_age']),
+        ]]);
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $answers = array_column($questions->having(BuyerVoiceStatus::Shown), 'answer');
+        $this->assertSame(['Дриль важить 7 кг.', 'Довжина, см: 7.', 'Від 7 місяців.'], array_column($answers, 'uk'), 'A sentence without the unit gives way to the name of the characteristic, which has it.');
+        $this->assertSame(['The drill weighs 7 kg.', 'en Довжина, см: 7.', 'From 7 months.'], array_column($answers, 'en'), '«Long» after a number is no unit.');
+        $this->assertSame([__('buyer_voice.no_unit', ['field' => 'Швидкість (макс)'])], array_column($questions->having(BuyerVoiceStatus::Missing), 'missing'), 'Not every word in brackets is a unit.');
+    }
+
+    #[Test]
+    public function a_characteristic_about_the_same_thing_is_not_an_answer(): void
+    {
+        $product = $this->drill('T-1');
+        (new FieldDefinitionSeeder)->run();
+        $this->fill($product, 'material', 'Сталь');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Міцний', 'Чи міцний корпус?'), self::theme(true, [2], 'Для металу', 'Чи свердлить метал?'), self::theme(true, [3], 'Сталь', 'З чого корпус?')]], ['items' => [
+            self::item('Чи міцний корпус?', ['material']),
+            ['numbers' => [2]] + self::item('Чи свердлить метал?', ['material']),
+            ['numbers' => [3]] + self::item('З чого корпус?', ['material']),
+            ['numbers' => [3]] + self::item('Чи не іржавіє корпус?', ['material']),
+        ]]);
+        // The second look disagrees with the first one, and has nothing to say about the last question.
+        $this->checks = [
+            ['source' => 'experience', 'settles' => false, 'missing' => ''],
+            ['source' => 'maker', 'settles' => false, 'missing' => 'Призначення'],
+            [],
+            ['number' => 99],
+        ];
+        $this->work([$product]);
+
+        $questions = $this->questions($product);
+        $this->assertSame(['З чого корпус?'], array_map(static fn (array $item): string => $item['question']['uk'], $questions->having(BuyerVoiceStatus::Shown)));
+        $this->app->setLocale('uk');
+        $this->assertSame(
+            ['Про це замало згадок у відгуках: 0.', 'Потрібне підтвердження виробника: Призначення.', 'Напишіть відповідь самі: характеристики для неї немає.'],
+            array_map($questions->reason(...), $questions->having(BuyerVoiceStatus::Missing)),
+        );
+    }
+
+    #[Test]
+    public function what_only_a_user_knows_is_answered_by_reviews_under_their_rules(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [
+            self::theme(true, [1, 2, 3, 4], 'Батарея тримає весь день', 'Чи надовго вистачає батареї?'),
+            self::theme(false, [5, 6, 7], 'Батарея швидко сідає на морозі', 'Чи надовго вистачає батареї?'),
+            self::theme(true, [8], 'Тихий', 'Чи гучно працює?'),
+        ]];
+        $this->fakeWork($analysis, ['items' => [
+            ['numbers' => [1, 2], 'source' => 'experience'] + self::item('Чи надовго вистачає батареї?', []),
+            ['numbers' => [3], 'source' => 'experience'] + self::item('Чи гучно працює?', []),
+            ['numbers' => [1], 'source' => 'experience', 'is_safety' => true, 'topic' => 'heat'] + self::item('Чи безпечна батарея?', []),
+        ]]);
+        $this->checks = array_fill(0, 3, ['settles' => true]);
+        $this->work([$product]);
+
+        $shown = $this->questions($product)->having(BuyerVoiceStatus::Shown);
+        $this->assertSame(['Чи надовго вистачає батареї?'], array_map(static fn (array $item): string => $item['question']['uk'], $shown), 'One voice is not an answer, and buyers do not vouch for safety.');
+        $this->assertSame('За відгуками з інших магазинів: батарея тримає весь день (згадок: 4); батарея швидко сідає на морозі (згадок: 3).', $shown[0]['answer']['uk']);
+
+        $complaint = array_find($this->summary()->statements, static fn (array $statement): bool => ! $statement['is_like']);
+        app(BuyerVoiceDecisions::class)->decideStatement($this->workspace, 'makita|dhp 486#дриль', $complaint, false, $this->owner);
+        $this->assertSame([], $this->questions($product)->having(BuyerVoiceStatus::Shown), 'Praise alone would hide the fault.');
+
+        BuyerVoiceDecision::withoutWorkspaceScope()->delete();
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $insight->update(['themes' => array_map(static fn (array $theme): array => ['against' => $theme['is_like'] ? ['Сів за годину', 'Слабка'] : []] + $theme, $insight->themes)]);
+        $this->assertSame('За відгуками з інших магазинів: батарея тримає весь день (думки розділилися: 4 за, 2 проти); батарея швидко сідає на морозі (згадок: 3).',
+            $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk']);
+
+        $insight->update(['doubt' => BuyerVoiceDoubt::OneShop]);
+        $missing = $this->questions($product)->having(BuyerVoiceStatus::Missing);
+        $this->assertSame(__('buyer_voice.needs_other_reviews'), $this->questions($product)->reason($missing[0]), 'Four voices are not too few: they are not believed.');
+    }
+
+    /** @param array{int, int, int} $praise  for, against and both ways */
+    #[Test]
+    #[DataProvider('disagreements')]
+    public function praise_and_complaints_are_disputed_by_the_same_rule(array $praise, string $short): void
+    {
+        [$for, $against, $mixed] = $praise;
+        $voices = static fn (int $count, string $words): array => $count === 0 ? [] : array_map(static fn (int $number): string => $words.' '.$number, range(1, $count));
+        $statement = static fn (bool $isLike, string $text, int $for, int $against): array => [
+            'is_like' => $isLike, 'texts' => ['uk' => $text], 'short' => ['uk' => mb_strtolower($text)], 'about' => ['uk' => 'рівень шуму'], 'question' => '', 'is_safety' => false, 'topic' => null,
+            'reviews' => array_keys($voices($for, 'за')), 'quotes' => $voices($for, 'за'), 'against' => $voices($against, 'проти'), 'mixed' => $voices($mixed, 'і так, і так'),
+        ];
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486', 'themes' => [$statement(true, 'Працює тихо', $for, $against), $statement(false, 'Сильно шумить', $against, $for)]]);
+
+        $this->assertSame($short, ReviewSummary::of($insight, ReviewSettings::inForce($this->workspace), collect())->short('uk'));
+    }
+
+    /** @return array<string, array{array{int, int, int}, string}> */
+    public static function disagreements(): array
+    {
+        return [
+            'few complain' => [[15, 4, 0], 'Покупці найчастіше відзначають: працює тихо.'],
+            'few praise' => [[4, 15, 0], 'Покупці згадують такі недоліки: сильно шумить.'],
+            'more praise' => [[12, 4, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'more complain' => [[4, 12, 0], 'Думки покупців розділилися: рівень шуму.'],
+            'many say both' => [[9, 0, 3], 'Думки покупців розділилися: рівень шуму.'],
+        ];
+    }
+
+    #[Test]
+    public function a_review_that_says_both_ways_is_taken_for_neither_side(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Зображення чітке', '')]];
+        $analysis['themes'][0]['evidence'][] = ['review' => 3, 'quote' => 'Review 3', 'is_opposite' => true];
+        $analysis['themes'][0]['evidence'][] = ['review' => 4, 'quote' => 'Review 4', 'is_opposite' => true];
+        $this->fakeWork($analysis, ['items' => []]);
+        $this->work([$product]);
+
+        $statement = $this->summary()->statements[0];
+        $this->assertSame([2, 1, 1], [$statement['count'], count($statement['against']), count($statement['mixed'])]);
+        $this->assertSame(BuyerVoiceStatus::Shown, $statement['status'], 'Three buyers speak of it.');
+        $this->assertSame(' (думки розділилися: 2 за, 1 проти, 1 частково)', $this->summary()->mentions($statement, 'uk'));
+    }
+
+    #[Test]
+    public function a_value_left_in_another_language_is_not_an_answer(): void
+    {
+        $product = $this->drill('T-1');
+        (new FieldDefinitionSeeder)->run();
+        $this->fill($product, 'material', 'Stainless');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1], 'Міцний', 'З чого корпус?')]], ['items' => [self::item('З чого корпус?', ['material'])]]);
+        $this->checks = [['names' => []]];
+        $this->work([$product]);
+        $this->assertStringContainsString(__('buyer_voice.no_translation', ['field' => 'Матеріал']), $this->questions($product)->having(BuyerVoiceStatus::Missing)[0]['missing']);
+
+        $this->fill($product, 'material', 'Сталь');
+        $this->assertSame('Матеріал: Сталь.', $this->questions($product)->having(BuyerVoiceStatus::Shown)[0]['answer']['uk'], 'Nobody has to be asked again.');
+
+        // A name is recognised together with its value.
+        $work = BuyerVoiceQuestions::withoutWorkspaceScope()->sole();
+        $work->update(['items' => [['names' => ['material' => 'Alcantara']] + $work->items[0]]]);
+        $this->fill($product, 'material', 'Alcantara');
+        $this->assertCount(1, $this->questions($product)->having(BuyerVoiceStatus::Shown));
+        $this->fill($product, 'material', 'Leather');
+        $this->assertCount(0, $this->questions($product)->having(BuyerVoiceStatus::Shown));
+    }
+
+    #[Test]
+    public function letters_tell_a_foreign_value_from_a_mark(): void
+    {
+        foreach (['Сталь', 'ABS', 'IP65', 'USB-C', '2000 mAh', '16 GB', 'Сталь Inox', '12'] as $fits) {
+            $this->assertTrue(ContentScript::fits($fits, 'uk'), $fits);
+        }
+        foreach (['Air-Filled', 'Yes', 'EVA/Plastic', 'Rear Wheel Foot'] as $foreign) {
+            $this->assertFalse(ContentScript::fits($foreign, 'uk'), $foreign);
+            $this->assertTrue(ContentScript::fits($foreign, 'en'), $foreign);
+        }
+        $this->assertFalse(ContentScript::fits('Сталь', 'de'));
+    }
+
+    #[Test]
+    public function reviews_on_the_site_of_the_maker_are_not_independent(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $sites = ['makita.example', 'www.shop.makita.example', 'makita-tools.example', 'market.example'];
+        $reviews = array_map(static fn (int $number): array => ['review_text' => 'Review '.$number, 'provided_by' => $sites[$number % 4]], range(1, 12));
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [2, 3, 6, 4, 5], 'Потужний', '')]], ['items' => []], $reviews);
+        $this->work([$product]);
+        $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
+        $this->assertSame([6, 2, [1, 2, 5]], [$insight->reviews, $insight->shops, $insight->themes[0]['reviews']], 'A shop with a similar name is another shop.');
+
+        // All of them from the maker: nothing is left to ask a model about.
+        $insight->delete();
+        BuyerVoiceRecord::withoutWorkspaceScope()->update(['source_name' => 'makita.example']);
+        $calls = $this->modelCalls();
+        $this->work([$product]);
+        $this->assertSame([0, 'few_reviews', $calls], [BuyerVoiceInsight::withoutWorkspaceScope()->sole()->reviews, $this->summary()->obstacle(), $this->modelCalls()]);
     }
 
     #[Test]
@@ -595,11 +1022,26 @@ final class BuyerVoiceTest extends AiTestCase
         $product = $this->drill('T-1');
         $this->aiModel();
         $analysis = ['ignored' => [], 'themes' => [self::theme(true, [1, 2, 30], 'Потужний', '')]];
+        $analysis['themes'][0]['evidence'][] = ['review' => 40, 'quote' => 'Review 40', 'is_opposite' => true];
         $this->fakeWork($analysis, ['items' => []], self::reviews(40));
         $this->work([$product]);
 
-        $this->assertSame([0, 1, 29], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews'], 'A long list is compared in portions.');
-        $this->assertSame(3, $this->modelCalls(), 'One reading and two portions.');
+        $theme = BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0];
+        $this->assertSame([0, 1, 29], $theme['reviews'], 'A long list is compared in portions.');
+        $this->assertSame(['Review 40'], $theme['against'], 'The reverse is kept and is not counted for it.');
+        $this->assertSame(6, $this->modelCalls(), 'One reading and five portions.');
+    }
+
+    #[Test]
+    public function a_portion_too_long_for_the_model_is_asked_again_in_parts(): void
+    {
+        $product = $this->drill('T-1');
+        $this->aiModel();
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 8, 12], 'Потужний', '')]], ['items' => []], tooMany: 7);
+        $this->work([$product]);
+
+        $this->assertSame([0, 7, 11], BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes[0]['reviews']);
+        $this->assertSame(5, $this->modelCalls(), 'One reading, eight reviews without an answer, then three portions of four.');
     }
 
     #[Test]
@@ -613,7 +1055,7 @@ final class BuyerVoiceTest extends AiTestCase
         $insight = BuyerVoiceInsight::withoutWorkspaceScope()->sole();
         $this->assertNull($insight->themes);
         $this->assertSame(AiFailure::InvalidOutput, $insight->failure);
-        $this->assertSame(3, $this->modelCalls(), 'The missing review was asked about once more.');
+        $this->assertSame(4, $this->modelCalls(), 'The missing review was asked about once more.');
     }
 
     #[Test]
@@ -677,14 +1119,14 @@ final class BuyerVoiceTest extends AiTestCase
         $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', 'Який момент?')]], ['items' => [self::item('Який момент?', [], 'Момент')]]);
 
         $this->work($products);
-        $this->assertSame(4, $this->modelCalls(), 'One analysis of the model with its check and answers for each product.');
+        $this->assertSame(7, $this->modelCalls(), 'One analysis of the model with its check, and answers with their check for each product.');
 
         $this->work($products);
-        $this->assertSame(4, $this->modelCalls());
+        $this->assertSame(7, $this->modelCalls());
         $this->workspace->update(['content_locales' => ['uk', 'en', 'de']]);
         $this->work([$products[0]]);
-        $this->assertSame(7, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
-        $this->assertSame(['makita|dhp 486', 'makita|dhp 486'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
+        $this->assertSame(12, $this->modelCalls(), 'A new language needs new texts; the reviews are not bought again.');
+        $this->assertSame(['makita|dhp 486#дриль', 'makita|dhp 486#дриль'], BuyerVoiceQuestions::withoutWorkspaceScope()->pluck('model_key')->all());
     }
 
     #[Test]
@@ -700,7 +1142,37 @@ final class BuyerVoiceTest extends AiTestCase
         $this->work([$product]);
 
         $this->assertSame('doubtful', BuyerVoiceReport::of($this->workspace, $product->id)->obstacle());
-        $this->assertSame(2, $this->modelCalls(), 'Without questions nothing is asked about the product.');
+        $this->assertSame(3, $this->modelCalls(), 'Without questions nothing is asked about the product.');
+    }
+
+    #[Test]
+    public function reviews_are_collected_without_ai_and_analysed_later_without_paying_for_them_again(): void
+    {
+        $products = [$this->drill('T-1', 'blue'), $this->drill('T-2', 'green')];
+        $this->fakeWork(['ignored' => [], 'themes' => [self::theme(true, [1, 2, 3], 'Потужний', '')]], ['items' => []]);
+        Queue::fake();
+        $ids = array_column($products, 'id');
+        $this->assertSame(2, app(BuyerVoiceWork::class)->start($this->workspace, $ids, step: BuyerVoiceStep::Collect), 'No AI model is allowed here, and none is needed.');
+        for ($run = 0; $run < 6 && Queue::pushed(PrepareBuyerVoiceJob::class)->isNotEmpty(); $run++) {
+            $job = Queue::pushed(PrepareBuyerVoiceJob::class)->sole();
+            Queue::fake();
+            $job->handle(app(BuyerVoiceWork::class));
+        }
+
+        $this->assertSame(0, $this->modelCalls());
+        $this->assertSame([0, 0], [BuyerVoiceInsight::withoutWorkspaceScope()->count(), BuyerVoiceQuestions::withoutWorkspaceScope()->where('is_waiting', true)->orWhereNotNull('failure')->count()]);
+        $this->assertCount(1, $this->collector()->lookups($this->workspace), 'Two colours of one model are paid for once.');
+        $this->assertSame('not_analysed', BuyerVoiceReport::of($this->workspace, $products[1]->id)->emptyReason());
+        $spent = AiUsageEntry::withoutWorkspaceScope()->count();
+
+        $this->aiModel();
+        $this->work($products);
+        $this->assertNotNull(BuyerVoiceInsight::withoutWorkspaceScope()->sole()->themes);
+        $this->assertSame($spent + $this->modelCalls(), AiUsageEntry::withoutWorkspaceScope()->count(), 'Only the model is paid now.');
+
+        BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 0]);
+        app(BuyerVoiceWork::class)->start($this->workspace, $ids, step: BuyerVoiceStep::Collect);
+        $this->assertSame(1, BuyerVoiceInsight::withoutWorkspaceScope()->count(), 'Collecting never throws an analysis away.');
     }
 
     #[Test]
@@ -741,7 +1213,7 @@ final class BuyerVoiceTest extends AiTestCase
             $this->assertCount($ids === [] ? 0 : 1, $next, 'Steps of our own do not use up the runs left for the search service.');
         }
 
-        $this->assertSame([2, 1, 1], $calls, 'The model, then each product.');
+        $this->assertSame([3, 2, 2], $calls, 'The model, then each product.');
         $this->assertSame(0, BuyerVoiceQuestions::withoutWorkspaceScope()->whereNotNull('failure')->count());
     }
 
@@ -897,7 +1369,7 @@ final class BuyerVoiceTest extends AiTestCase
 
     private function summary(): ReviewSummary
     {
-        return app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486');
+        return app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486#дриль');
     }
 
     private function questions(Product $product): ProductQuestions
@@ -943,6 +1415,16 @@ final class BuyerVoiceTest extends AiTestCase
         return Product::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'sku' => $sku, 'name' => trim('Дриль Makita DHP 486 '.$color)]);
     }
 
+    private function card(string $name): Product
+    {
+        $product = $this->drill(Str::random(8));
+        $product->update(['name' => $name]);
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->fill($product, 'model', 'DHP 486');
+
+        return $product;
+    }
+
     /** @param list<Product> $products */
     private function work(array $products, ?User $actor = null): void
     {
@@ -969,7 +1451,7 @@ final class BuyerVoiceTest extends AiTestCase
     /** @return array<string, mixed> */
     private static function item(string $question, array $facts, string $missing = ''): array
     {
-        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'same_as' => 0, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
+        return ['numbers' => [1], 'question' => ['uk' => $question, 'en' => 'en '.$question], 'source' => 'fact', 'facts' => $facts, 'is_measure' => false, 'missing' => $missing, 'same_as' => 0, 'is_safety' => false, 'sentence' => self::NO_TEXT, 'negative' => self::NO_TEXT, 'topic' => ''];
     }
 
     /**
@@ -979,13 +1461,14 @@ final class BuyerVoiceTest extends AiTestCase
      * @param  list<int>|null  $confirmed  numbers of reviews the check finds sufficient, null for all
      * @param  list<int>  $skipped  numbers of reviews the check never answers for
      */
-    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0, array $skipped = []): void
+    private function fakeWork(array $analysis, array $answers, ?array $reviews = null, ?array $confirmed = null, bool $isSafety = false, int $seconds = 0, array $skipped = [], int $tooMany = PHP_INT_MAX): void
     {
         $says = [];
         foreach ($analysis['themes'] as $place => $theme) {
-            foreach ($theme['evidence'] as ['review' => $number, 'quote' => $quote]) {
+            foreach ($theme['evidence'] as $evidence) {
+                ['review' => $number, 'quote' => $quote] = $evidence;
                 if ($confirmed === null || in_array($number, $confirmed, true)) {
-                    $says[$number][] = ['statement' => $place + 1, 'quote' => $quote];
+                    $says[$number][] = ['statement' => $place + 1, 'is_opposite' => $evidence['is_opposite'] ?? false, 'quote' => $quote];
                 }
             }
         }
@@ -995,20 +1478,28 @@ final class BuyerVoiceTest extends AiTestCase
                 'number' => $place + 1,
                 'texts' => ['uk' => $theme['statement'], 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
                 'short' => ['uk' => mb_strtolower($theme['statement']), 'en' => 'en '.$theme['statement'], 'de' => 'de '.$theme['statement']],
+                'about' => ['uk' => 'якість', 'en' => 'quality', 'de' => 'Qualität'],
                 'is_safety' => $isSafety,
                 'topic' => $isSafety ? 'body' : '',
             ], $analysis['themes'], array_keys($analysis['themes'])),
         ];
         $this->answers = $answers;
-        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds) {
+        Http::fake([self::ANTHROPIC => function (Request $request) use ($analysis, $checked, $seconds, $tooMany) {
             $this->travel($seconds)->seconds();
-            if (! str_contains($request->body(), 'You read reviews') && ! str_contains($request->body(), 'You check statements')) {
+            if (str_contains($request->body(), 'You prepare questions')) {
                 $this->meanwhile?->__invoke();
+            }
+
+            if (str_contains($request->body(), 'You check statements') && preg_match_all('/Review \d+/', $request->body()) >= $tooMany) {
+                return Http::response(['content' => [], 'stop_reason' => 'max_tokens'] + $this->anthropicAnswer());
             }
 
             return Http::response($this->anthropicAnswer(json_encode(match (true) {
                 str_contains($request->body(), 'You read reviews') => $analysis,
                 str_contains($request->body(), 'You check statements') => $checked,
+                str_contains($request->body(), 'You check which source') => ['items' => array_map(fn (array $item, int $place): array => ($this->checks[$place] ?? []) + [
+                    'number' => $place + 1, 'source' => $item['source'], 'settles' => $item['facts'] !== [], 'missing' => $item['missing'], 'names' => $item['facts'],
+                ], $this->answers['items'], array_keys($this->answers['items']))],
                 default => $this->answers,
             }, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
         }]);

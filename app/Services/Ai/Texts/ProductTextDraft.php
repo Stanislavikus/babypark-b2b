@@ -7,7 +7,8 @@ final readonly class ProductTextDraft
 {
     /**
      * @param  array<string, array<string, string>>  $texts  field => language => text that passed the checks
+     * @param  array<string, array<string, string>>  $doubts  field => language => why a person has to look at a text that is in `texts`
      * @param  list<array{field: string, locale: string, reason: string}>  $rejected
      */
-    public function __construct(public int $productId, public array $texts, public array $rejected, public string $costUsd = '0') {}
+    public function __construct(public int $productId, public array $texts, public array $rejected, public string $costUsd = '0', public array $doubts = []) {}
 }

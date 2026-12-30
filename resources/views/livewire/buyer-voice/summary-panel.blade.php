@@ -30,7 +30,7 @@
         <p class="text-base">{{ $short }}</p>
     @elseif ($summary === null || $summary->obstacle() !== null)
         @if (! $report->isWaiting())
-            <p class="{{ $muted }}">{{ $report->obstacleText() ?? ($report->emptyReason() === null ? '' : __('buyer_voice.empty.'.$report->emptyReason())) }}</p>
+            <p class="{{ $muted }}">{{ $report->obstacleText() ?? ($report->emptyReason() === null ? '' : __('buyer_voice.empty.'.$report->emptyReason(), ['titles' => '«'.implode('», «', $report->similar).'»'])) }}</p>
         @endif
     @endif
 
@@ -66,7 +66,7 @@
                         @foreach ($items as $item)
                             <li wire:key="chip-{{ $item['key'] }}" class="flex max-w-full items-center gap-1 rounded-lg border bg-white py-1 pl-2.5 pr-1 dark:bg-gray-800 {{ $open === $item['key'] ? 'border-primary-500' : 'border-gray-300 dark:border-gray-600' }}">
                                 <button type="button" class="py-1 text-left font-medium" wire:click="toggle('{{ $item['key'] }}')" aria-expanded="{{ $open === $item['key'] ? 'true' : 'false' }}" title="{{ __('buyer_voice.panel.edit') }}">
-                                    {{ $chip($item) }} <span class="font-normal text-gray-500 dark:text-gray-400">{{ $item['count'] }}</span>
+                                    {{ $chip($item) }} <span class="font-normal text-gray-500 dark:text-gray-400">{{ $item['count'] }}{{ $item['is_disputed'] ? ', '.__('buyer_voice.panel.against', ['count' => count($item['against'])]).($item['mixed'] === [] ? '' : ', '.__('buyer_voice.panel.mixed', ['count' => count($item['mixed'])])) : '' }}</span>
                                 </button>
                                 <x-filament::icon-button icon="heroicon-m-x-mark" color="gray" size="xs" :label="__('buyer_voice.panel.hide').': '.$chip($item)" wire:click="decide('{{ $item['key'] }}', false)" />
                             </li>
@@ -98,6 +98,11 @@
                                     @foreach (array_slice(array_unique($item['quotes']), 0, 5) as $quote)
                                         <li>«{{ $quote }}»</li>
                                     @endforeach
+                                    @foreach (['against', 'mixed'] as $side)
+                                        @foreach (array_slice(array_unique($item[$side]), 0, 5) as $quote)
+                                            <li>{{ __('buyer_voice.panel.'.$side, ['count' => '']) }}«{{ $quote }}»</li>
+                                        @endforeach
+                                    @endforeach
                                 </ul>
                                 <div class="flex flex-wrap gap-4">
                                     <button type="button" class="{{ $link }}" wire:click="edit('{{ $item['key'] }}')">{{ __('buyer_voice.panel.change') }}</button>
@@ -120,7 +125,7 @@
                     @foreach ($aside as $item)
                         <li class="flex flex-wrap items-center gap-x-3" wire:key="aside-{{ $item['key'] }}">
                             <span>{{ $in($item['texts']) }}</span>
-                            <span class="{{ $muted }}">{{ $item['status'] === BuyerVoiceStatus::Few ? __('buyer_voice.panel.few', ['count' => $item['count']]) : ($item['status'] === BuyerVoiceStatus::Hidden ? '' : $item['status']->label()) }}</span>
+                            <span class="{{ $muted }}">{{ $item['status'] === BuyerVoiceStatus::Few ? __('buyer_voice.panel.few', ['count' => $item['voices']]) : ($item['status'] === BuyerVoiceStatus::Hidden ? '' : $item['status']->label()) }}</span>
                             @if ($item['status'] === BuyerVoiceStatus::Hidden)
                                 <button type="button" class="{{ $link }}" wire:click="{{ $item['is_decided'] && ! $item['is_edited'] ? 'forget' : 'decide' }}('{{ $item['key'] }}'{{ $item['is_decided'] && ! $item['is_edited'] ? '' : ', true' }})">{{ __('buyer_voice.panel.back') }}</button>
                             @endif

@@ -1,4 +1,5 @@
 @use('App\Enums\AiProcessVersionStatus')
+@use('App\Enums\BuyerVoiceSource')
 @use('App\Enums\BuyerVoiceStatus')
 @use('App\Filament\Resources\ProductResource')
 <x-filament-panels::page>
@@ -140,7 +141,8 @@
                                         <p class="{{ $muted }}">
                                             {{ match (true) {
                                                 $item['status'] === BuyerVoiceStatus::Skipped => __('ai.questions.skipped'),
-                                                $item['status'] === BuyerVoiceStatus::Missing => __('ai.questions.missing', ['field' => $item['missing'] ?: '…']),
+                                                $item['status'] === BuyerVoiceStatus::Missing => $edited->reason($item),
+                                                $item['source'] === BuyerVoiceSource::Experience => __('buyer_voice.panel.answer_said'),
                                                 $item['facts'] !== [] => __('buyer_voice.answer_from', ['fields' => implode(', ', $item['facts'])]),
                                                 default => '',
                                             } }}

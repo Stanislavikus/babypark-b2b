@@ -1028,11 +1028,14 @@ seeding must not proceed automatically just because options now exist.
   Measurement value object.
 - Weight connector mappings remain blocked until this GAP is resolved.
 
-**Next task:** Design the measurement storage contract: value/unit physical
-storage, supported unit codes, canonical conversion policy, packaging level
-and migration of existing values.
+**Resolved on 2026-12-29 (ADR-016):** the unit belongs to the field and not to
+each value; supported units and conversion are in `MeasureUnits`, see
+[unit and tolerance](02-ATTRIBUTE_DICTIONARY.md#unit-and-tolerance-of-a-number).
+`net_weight` and `gross_weight` are kilograms. Existing values are not changed.
 
-**Status:** Open, blocking dependency for weight-related connector mappings.
+**Next task:** The packaging level and the conversion to the unit of a channel.
+
+**Status:** Partly resolved, blocking dependency for weight-related connector mappings.
 It does not block mappings for unrelated fields.
 
 ---

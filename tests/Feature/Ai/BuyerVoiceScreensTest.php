@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Ai;
 
+use App\Enums\AiFailure;
 use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\BuyerVoiceDoubt;
 use App\Enums\BuyerVoiceMode;
+use App\Enums\BuyerVoiceSearch;
+use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceStatus;
 use App\Enums\BuyerVoiceTopic;
 use App\Enums\FieldObjectType;
@@ -15,12 +18,14 @@ use App\Filament\Pages\Ai\ManageReviews;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Jobs\Ai\PrepareBuyerVoiceJob;
 use App\Livewire\BuyerVoice\BuyerFaqPanel;
 use App\Livewire\BuyerVoice\BuyerSummaryPanel;
 use App\Models\AiProcessVersion;
 use App\Models\Brand;
 use App\Models\BuyerVoiceDecision;
 use App\Models\BuyerVoiceInsight;
+use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\FieldBinding;
 use App\Models\Product;
@@ -111,7 +116,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
             ->assertNotified(__('buyer_voice.trial.notifications.decided'));
 
         $this->assertSame(1, BuyerVoiceDecision::withoutWorkspaceScope()->count());
-        foreach (['makita|dhp 486', 'makita|dtw 190'] as $model) {
+        foreach (['makita|dhp 486#дриль', 'makita|dtw 190#дриль'] as $model) {
             $this->assertCount(1, $this->summary([], $model)->having(BuyerVoiceStatus::Hidden));
             $this->assertSame('only_praise', $this->summary([], $model)->obstacle());
         }
@@ -397,7 +402,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $this->assertCount(1, BuyerVoiceDecisions::unseen($this->questions($product)));
 
         // One mistake in twenty statements is five percent.
-        $key = $this->summary([], 'makita|m 1')->having(BuyerVoiceStatus::Shown)[0]['key'];
+        $key = $this->summary([], 'makita|m 1#дриль')->having(BuyerVoiceStatus::Shown)[0]['key'];
         Livewire::actingAs($this->seller)->test(BuyerSummaryPanel::class, ['productId' => $products[0]->id])->call('reportError', $key);
         $this->assertFalse(BuyerVoiceTrial::isAutomatic($this->workspace, ReviewSettings::PROCESS));
         $page()->assertSee(__('buyer_voice.trial.state.stopped'));
@@ -423,7 +428,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $page = Livewire::actingAs($this->seller)->test(ManageReviews::class)->assertSee('Легкий')->set('data.min_repeats', 4);
 
         $page->assertSee(__('ai.reviews.why.few', ['count' => 3, 'least' => 4]))->set('tab', 'test')->assertSee(__('ai.reviews.compare.title'));
-        $this->assertSame(['Потужний', 'Легкий', 'Гучний'], array_column(array_column(app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486')->having(BuyerVoiceStatus::Shown), 'texts'), 'uk'), 'A draft changes nothing in force.');
+        $this->assertSame(['Потужний', 'Легкий', 'Гучний'], array_column(array_column(app(BuyerVoiceReader::class)->summary($this->workspace, 'makita|dhp 486#дриль')->having(BuyerVoiceStatus::Shown), 'texts'), 'uk'), 'A draft changes nothing in force.');
         $page->set('data.min_repeats', 2)->callAction('saveDraft')->assertHasFormErrors(['min_repeats']);
     }
 
@@ -489,6 +494,81 @@ final class BuyerVoiceScreensTest extends AiTestCase
     }
 
     #[Test]
+    public function a_list_is_collected_analysed_and_accepted_in_separate_steps(): void
+    {
+        Queue::fake();
+        $this->budget('10');
+        $analysed = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $new = $this->product('DTW 190');
+        $collected = $this->product('DGA 504');
+        BuyerVoiceLookup::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dga 504', 'brand' => 'Makita', 'model' => 'DGA 504', 'country' => 'UA', 'search_by' => BuyerVoiceSearch::Name, 'state' => BuyerVoiceState::Done, 'found_id' => '504', 'found_title' => 'Makita DGA 504']);
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $collected->id, 'model_key' => 'makita|dga 504']);
+        $refused = $this->product('HR 2470');
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $refused->id, 'model_key' => 'makita|hr 2470', 'failure' => AiFailure::PlatformLimitExceeded]);
+
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class);
+        foreach (['none' => [$new, $refused], 'collected' => [$collected], 'analysed' => [$analysed]] as $state => $products) {
+            $list->filterTable('buyer_voice', $state)->assertCanSeeTableRecords($products)->assertCountTableRecords(count($products));
+        }
+        $list->filterTable('buyer_voice', null)->filterTable('availability', 'in_stock')->assertCountTableRecords(0);
+        $list->filterTable('availability', null)
+            ->callTableBulkAction('write_texts', [$new], ['rules' => ['buyer_voice'], 'what' => 'collect'])->assertHasNoTableBulkActionErrors();
+        $this->assertCount(1, Queue::pushed(PrepareBuyerVoiceJob::class));
+        $list->filterTable('buyer_voice', 'waiting')->assertCanSeeTableRecords([$new])->assertCountTableRecords(1)->filterTable('buyer_voice', null);
+
+        $this->assertSame('', (string) ($analysed->fresh()->buyer_summary_translations['uk'] ?? ''));
+        $list->callTableBulkAction('buyer_voice_accept', [$analysed, $new]);
+        $this->assertStringContainsString('отужний', $analysed->fresh()->buyer_summary_translations['uk']);
+        $this->assertEmpty($new->fresh()->buyer_summary_translations);
+    }
+
+    #[Test]
+    public function other_cards_of_the_model_are_named_before_the_texts_go_into_them(): void
+    {
+        $this->budget('10');
+        $blue = $this->collected([self::theme('Потужний', 5), self::theme('Гучний', 3, isLike: false)]);
+        $colour = fn (string $name): Product => Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => $name, 'name' => $name]);
+        $green = $colour('Дриль зелений');
+        $own = $colour('Дриль зі своїм текстом');
+        foreach ([$green, $own] as $product) {
+            BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'model_key' => 'makita|dhp 486#дриль']);
+        }
+        app(BuyerVoiceTexts::class)->edit($own, [], ['buyer_summary' => ['uk' => '<p>Мій</p>', 'en' => '<p>Mine</p>']], $this->seller);
+
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('buyer_voice_accept', [$blue]);
+        $list->assertMountedActionModalSee([__('buyer_voice.accept_many.cards', ['cards' => 2, 'chosen' => 1]), 'Дриль зелений'])->assertMountedActionModalDontSee('Дриль зі своїм текстом');
+
+        // A new colour has appeared while the window was open.
+        $late = $colour('Дриль сірий');
+        BuyerVoiceQuestions::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $late->id, 'model_key' => 'makita|dhp 486#дриль']);
+        $list->callMountedTableBulkAction();
+        $this->assertEmpty($blue->fresh()->buyer_summary_translations, 'What the person has not seen is not written.');
+
+        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('buyer_voice_accept', [$blue])->assertNotified(__('buyer_voice.accept_many.done', ['count' => 3]));
+        foreach ([$blue, $green, $late] as $product) {
+            $this->assertStringContainsString('отужний', $product->fresh()->buyer_summary_translations['uk']);
+        }
+        $this->assertSame('<p>Мій</p>', $own->fresh()->buyer_summary_translations['uk']);
+    }
+
+    #[Test]
+    public function a_start_that_costs_more_than_was_shown_is_asked_again(): void
+    {
+        Queue::fake();
+        $this->budget('10');
+        $this->aiModel();
+        $product = $this->collected([self::theme('Потужний', 5)]);
+        BuyerVoiceLookup::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486#дриль', 'brand' => 'Makita', 'model' => 'DHP 486', 'country' => 'UA', 'search_by' => BuyerVoiceSearch::Name, 'state' => BuyerVoiceState::Done, 'found_id' => '486', 'found_title' => 'Makita DHP 486']);
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('write_texts', [$product])->fillForm(['rules' => ['buyer_voice']]);
+        BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 'older']);
+        $list->callMountedTableBulkAction()->assertNotified(__('buyer_voice.launch.changed'));
+        Queue::assertNothingPushed();
+
+        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('write_texts', [$product], ['rules' => ['buyer_voice']]);
+        Queue::assertPushed(PrepareBuyerVoiceJob::class);
+    }
+
+    #[Test]
     public function every_text_of_these_screens_is_translated(): void
     {
         $keys = [];
@@ -517,7 +597,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
     }
 
     /** @param array<string, mixed> $settings */
-    private function summary(array $settings, string $model = 'makita|dhp 486'): ReviewSummary
+    private function summary(array $settings, string $model = 'makita|dhp 486#дриль'): ReviewSummary
     {
         return app(BuyerVoiceReader::class)->summary($this->workspace, $model, ReviewSettings::from($settings));
     }
@@ -565,7 +645,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
     private function collected(array $themes, string $model = 'DHP 486', array $items = []): Product
     {
         $product = $this->product($model);
-        $key = 'makita|'.mb_strtolower($model);
+        $key = 'makita|'.mb_strtolower($model).'#дриль';
         BuyerVoiceInsight::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'model_key' => $key, 'version' => BuyerVoiceAnalyst::VERSION, 'themes' => $themes, 'reviews' => 20, 'shops' => 4]);
         BuyerVoiceQuestions::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'model_key' => $key, 'items' => $items]);
 

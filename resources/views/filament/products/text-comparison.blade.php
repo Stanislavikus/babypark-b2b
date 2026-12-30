@@ -5,6 +5,9 @@
             <h3 class="mb-2 font-medium">{{ __('ai.texts.review.' . $side) }}</h3>
             @if (filled($text))
                 <div class="prose prose-sm max-w-none dark:prose-invert">{{ str($text)->sanitizeHtml()->toHtmlString() }}</div>
+                @if ($side === 'proposed' && $proposal->reason !== null)
+                    <p class="mt-2 text-warning-700 dark:text-warning-400">{{ __('ai.texts.reasons.' . $proposal->reason) }}</p>
+                @endif
             @else
                 <p class="text-gray-500 dark:text-gray-400">
                     {{ $side === 'proposed' && $proposal->reason !== null ? __('ai.texts.reasons.' . $proposal->reason) : __('ai.texts.origin.none') }}

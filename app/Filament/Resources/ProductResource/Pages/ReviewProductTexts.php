@@ -108,6 +108,8 @@ class ReviewProductTexts extends Page implements HasTable
                 TextColumn::make('text')
                     ->label(__('ai.texts.review.proposed'))
                     ->state(static fn (ProductTextProposal $record): HtmlString => self::text($record->text, $record->reason === null ? '' : __('ai.texts.reasons.'.$record->reason)))
+                    ->description(static fn (ProductTextProposal $record): ?HtmlString => filled($record->text) && $record->reason !== null
+                        ? new HtmlString('<span class="text-warning-700 dark:text-warning-400">'.e(__('ai.texts.reasons.'.$record->reason)).'</span>') : null)
                     ->width('40%')
                     ->wrap(),
                 TextColumn::make('state')

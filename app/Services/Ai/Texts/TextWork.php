@@ -152,7 +152,7 @@ final class TextWork
     public function checked(Workspace $workspace): array
     {
         return ProductTextProposal::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
-            ->where('state', TextProposalState::Proposed)->whereNull('before')->pluck('id')->all();
+            ->where('state', TextProposalState::Proposed)->whereNull('before')->whereNull('reason')->pluck('id')->all();
     }
 
     public function decline(Workspace $workspace, User $user, array $proposalIds): int
@@ -228,7 +228,7 @@ final class TextWork
                     $run->proposals()->create([
                         ...$common, 'field' => $field, 'locale' => $locale, 'text' => $text, 'before' => $before[$locale] ?? null,
                         'before_origin' => isset($before[$locale]) ? $this->origin($product, $field, $locale, $run->connector_account_id) : null,
-                        'state' => TextProposalState::Proposed,
+                        'state' => TextProposalState::Proposed, 'reason' => $draft->doubts[$code][$locale] ?? null,
                     ]);
                 }
             }

@@ -8,6 +8,7 @@ use App\Filament\Resources\ProductResource;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Ai\BuyerVoice\BuyerVoicePlan;
 use App\Services\Ai\Texts\TextLaunch;
 use App\Services\Ai\Texts\TextRules;
 use App\Services\Ai\Texts\TextWork;
@@ -23,6 +24,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Width;
 use Illuminate\Support\Collection;
 use Illuminate\Support\HtmlString;
@@ -60,15 +62,18 @@ final class ProductTextActions
             ->modalHeading(__('ai.texts.launch.title'))
             ->modalDescription(__('ai.texts.launch.about'))
             ->modalSubmitActionLabel(__('ai.texts.launch.start'))
-            ->fillForm(static fn (): array => self::defaults($product))
+            ->fillForm(static fn (?Collection $records = null): array => self::defaults($product === null ? $ids($records ?? new Collection) : $ids(), $product))
             ->schema(static fn (?Collection $records = null): array => self::schema($product === null ? $ids($records ?? new Collection) : $ids(), $product === null))
-            ->action(static function (array $data, ?Collection $records = null) use ($ids, $product): void {
-                self::start($product === null ? $ids($records ?? new Collection) : $ids(), $data);
+            ->action(static function (array $data, Action $action, ?Collection $records = null) use ($ids, $product): void {
+                self::start($product === null ? $ids($records ?? new Collection) : $ids(), $data, $action);
             });
     }
 
-    /** @return array<string, mixed> */
-    private static function defaults(?Product $product): array
+    /**
+     * @param  list<int>  $ids
+     * @return array<string, mixed>
+     */
+    private static function defaults(array $ids, ?Product $product): array
     {
         $rules = app(TextRules::class);
         $settings = $rules->settings(self::workspace());
@@ -84,6 +89,7 @@ final class ProductTextActions
             'with_filled' => false,
             // For one product a person sees the rules and chooses them; for many the settings of each one decide.
             'by_rules' => $product === null,
+            ...self::reviews($ids, $product === null),
         ];
     }
 
@@ -96,6 +102,13 @@ final class ProductTextActions
         $channels = app(TextRules::class)->channelsWithOwnTexts(self::workspace());
         $listed = array_values(array_filter(ContentRule::cases(), static fn (ContentRule $rule): bool => $rule->isLaunched()));
 
+        // The window shows the prices of now, so they are what the person agrees to.
+        $agree = static function (Get $get, Set $set) use ($ids, $many): void {
+            foreach (self::reviews($ids, $many && $get('by_rules')) as $name => $value) {
+                $set($name, $value);
+            }
+        };
+
         return [
             CheckboxList::make('rules')
                 ->label(__('ai.texts.launch.rules'))
@@ -103,7 +116,8 @@ final class ProductTextActions
                 ->descriptions(self::hints($listed))
                 ->disableOptionWhen(static fn (string $value): bool => ! ContentRule::from($value)->isReady())
                 ->required()
-                ->live(),
+                ->live()
+                ->afterStateUpdated($agree),
             CheckboxList::make('languages')
                 ->label(__('ai.texts.launch.languages'))
                 ->options(self::languages())
@@ -121,7 +135,8 @@ final class ProductTextActions
                 ->label(__('ai.texts.launch.by_rules'))
                 ->helperText(new HtmlString(e(__('ai.texts.launch.by_rules_hint')).' '.self::settingsLink()))
                 ->visible($many)
-                ->live(),
+                ->live()
+                ->afterStateUpdated($agree),
             Toggle::make('with_filled')
                 ->label(__('ai.texts.launch.with_filled'))
                 ->helperText(__('ai.texts.launch.with_filled_hint'))
@@ -199,7 +214,7 @@ final class ProductTextActions
      * @param  list<int>  $ids
      * @param  array<string, mixed>  $data
      */
-    private static function start(array $ids, array $data): void
+    private static function start(array $ids, array $data, Action $action): void
     {
         $user = auth()->user();
         abort_unless($user instanceof User && BuyerVoiceActions::isAllowed(), 403);
@@ -207,7 +222,7 @@ final class ProductTextActions
         $work = app(TextWork::class);
 
         if ($launch->has(ContentRule::BuyerVoice)) {
-            BuyerVoiceActions::start(self::forBuyers($ids, $launch->byRules), $data);
+            BuyerVoiceActions::start(self::forBuyers($ids, $launch->byRules), $data, $action);
         }
         if (array_intersect($launch->rules, ContentRule::textValues()) === []) {
             return;
@@ -223,6 +238,15 @@ final class ProductTextActions
             ->body(__('ai.texts.started_hint'))
             ->actions([Action::make('review')->label(__('ai.texts.actions.review'))->url(ProductResource::getUrl('texts'))])
             ->send();
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array{agreed: string, what: string}
+     */
+    private static function reviews(array $ids, bool $byRules): array
+    {
+        return BuyerVoiceActions::answers(BuyerVoicePlan::of(self::workspace(), self::forBuyers($ids, $byRules)));
     }
 
     /**

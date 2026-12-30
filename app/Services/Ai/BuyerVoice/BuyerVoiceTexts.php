@@ -69,6 +69,60 @@ final class BuyerVoiceTexts
     }
 
     /**
+     * Cards that change when the ready texts of the chosen products are put into them. The summary belongs to the model, so other
+     * colours of it get it too; questions belong to one product.
+     *
+     * @param  list<int>  $productIds
+     * @return array<int, list<LocalizedProductField>> fields by product, only where something really changes
+     */
+    public function preview(Workspace $workspace, array $productIds, User $actor): array
+    {
+        $changes = [];
+        foreach ($this->targets($workspace, $productIds) as $id => $fields) {
+            $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->find($id);
+            $work = $product === null ? null : $this->work($workspace, $id);
+            $found = $work === null ? [] : $this->changes($workspace, $product, $work, static fn (LocalizedProductField $field): ?string => in_array($field, $fields, true) ? 'all' : null, $actor);
+            if ($found !== []) {
+                $changes[$id] = array_values(array_filter($fields, static fn (LocalizedProductField $field): bool => in_array($field, array_column($found, 0), true)));
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * Puts the ready texts into exactly these cards.
+     *
+     * @param  array<int, list<LocalizedProductField>>  $cards  what `preview` has shown to the person
+     * @return int number of changed cards
+     */
+    public function acceptMany(Workspace $workspace, array $cards, User $actor): int
+    {
+        $changed = 0;
+        foreach ($cards as $id => $fields) {
+            $changed += (int) ($this->write($workspace, $id, static fn (LocalizedProductField $field): ?string => in_array($field, $fields, true) ? 'all' : null, $actor) > 0);
+        }
+
+        return $changed;
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @return array<int, list<LocalizedProductField>>
+     */
+    private function targets(Workspace $workspace, array $productIds): array
+    {
+        $rows = BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id);
+        $chosen = (clone $rows)->whereIn('product_id', $productIds)->pluck('model_key', 'product_id');
+        $targets = $chosen->map(static fn (): array => self::FIELDS)->all();
+        foreach ($rows->whereIn('model_key', $chosen->filter()->unique()->all())->pluck('product_id') as $id) {
+            $targets[(int) $id] ??= [LocalizedProductField::BuyerSummary];
+        }
+
+        return $targets;
+    }
+
+    /**
      * Products whose characteristics or rules have changed.
      *
      * @return int number of products looked through
@@ -103,32 +157,47 @@ final class BuyerVoiceTexts
             }
             // Whoever has put the text into the card stands behind its later renewals.
             $work->started_by ??= $actor?->id;
-            $origins = $this->origins($product);
-            $changed = 0;
-            foreach (self::FIELDS as $field) {
-                $scopeOfField = $scope($field);
-                $texts = $scopeOfField === null ? null : $this->texts($workspace, $work, $field, $scopeOfField === 'all');
-                foreach ($texts ?? [] as $locale => $text) {
-                    $now = $product->{$field->translationsColumn()}[$locale] ?? '';
-                    $key = $field->value.'.'.$locale;
-                    $isOfPerson = in_array($key, $work->emptied ?? [], true) || ($now !== '' && $origins[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted);
-                    if ($text === $now || ($now === '' && $scopeOfField !== 'all') || ($isOfPerson && ! ($replaces && $text !== ''))) {
-                        continue;
-                    }
-                    $author = $actor ?? $work->starter;
-                    if ($author === null && $text !== '') {
-                        continue;
-                    }
-                    $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $author?->id);
-                    $work->emptied = array_values(array_diff($work->emptied ?? [], [$key])) ?: null;
-                    $changed++;
-                }
+            $changes = $this->changes($workspace, $product, $work, $scope, $actor, $replaces);
+            if ($scope(LocalizedProductField::Faq) === 'all' && ($questions = $this->reader->question($workspace, $productId)) !== null) {
+                $work->edits = [...$work->edits ?? [], 'accepted' => $questions->publishable()];
+            }
+            foreach ($changes as [$field, $locale, $text, $author]) {
+                $this->writer->set($product, $field, $locale, $text, LocalizedValueOrigin::AiAccepted, actorId: $author?->id);
+                $work->emptied = array_values(array_diff($work->emptied ?? [], [$field->value.'.'.$locale])) ?: null;
             }
 
             $work->save();
 
-            return $changed;
+            return count($changes);
         });
+    }
+
+    /**
+     * Texts that differ from those in the card and may be written. Saves nothing.
+     *
+     * @param  Closure(LocalizedProductField): (string|null)  $scope
+     * @return list<array{LocalizedProductField, string, string, User|null}> field, language, text and who stands behind it
+     */
+    private function changes(Workspace $workspace, Product $product, BuyerVoiceQuestions $work, Closure $scope, ?User $actor = null, bool $replaces = false): array
+    {
+        $origins = $this->origins($product);
+        $changes = [];
+        foreach (self::FIELDS as $field) {
+            $scopeOfField = $scope($field);
+            foreach (($scopeOfField === null ? null : $this->texts($workspace, $work, $field, $scopeOfField === 'all')) ?? [] as $locale => $text) {
+                $now = $product->{$field->translationsColumn()}[$locale] ?? '';
+                $isOfPerson = in_array($field->value.'.'.$locale, $work->emptied ?? [], true) || ($now !== '' && $origins[$field->value][$locale] !== LocalizedValueOrigin::AiAccepted);
+                if ($text === $now || ($now === '' && $scopeOfField !== 'all') || ($isOfPerson && ! ($replaces && $text !== ''))) {
+                    continue;
+                }
+                $author = $actor ?? $work->starter;
+                if ($author !== null || $text === '') {
+                    $changes[] = [$field, $locale, $text, $author];
+                }
+            }
+        }
+
+        return $changes;
     }
 
     /** @return array<string, string>|null text by language, null when the field has to stay as it is */
@@ -139,10 +208,6 @@ final class BuyerVoiceTexts
             $questions = $this->reader->question($workspace, (int) $work->product_id);
             if ($questions === null) {
                 return null;
-            }
-            if ($isAll) {
-                $accepted = $questions->publishable();
-                $work->update(['edits' => [...$work->edits ?? [], 'accepted' => $accepted]]);
             }
 
             return array_combine($locales, array_map(static fn (string $locale): string => $questions->html($locale, $isAll ? null : $work->edits['accepted'] ?? []), $locales));

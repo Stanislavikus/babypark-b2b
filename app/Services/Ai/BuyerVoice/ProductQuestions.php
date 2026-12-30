@@ -2,10 +2,13 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
+use App\Enums\BuyerVoiceSource;
 use App\Enums\BuyerVoiceStatus;
 use App\Models\BuyerVoiceDecision;
 use App\Models\BuyerVoiceQuestions;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Lang;
+use Illuminate\Support\Str;
 
 /**
  * Questions of buyers for one product with answers put together from its characteristics of this moment. The model has chosen
@@ -14,7 +17,7 @@ use Illuminate\Support\Collection;
  */
 final readonly class ProductQuestions
 {
-    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, written: list<string>, outdated: list<string>, shown: list<string>, resembles: array<string, string>|null, wording: string, values: array<string, string>, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
+    /** @param list<array{key: string, question: array<string, string>, answer: array<string, string>, automatic: array<string, string>, written: list<string>, outdated: list<string>, shown: list<string>, resembles: array<string, string>|null, wording: string, values: array<string, string>, source: BuyerVoiceSource|null, mentions: int, is_doubted: bool, facts: list<string>, codes: list<string>, missing: string, empty: list<string>, is_safety: bool, topic: string|null, is_own: bool, is_edited: bool, is_decided: bool, status: BuyerVoiceStatus}> $items */
     private function __construct(public BuyerVoiceQuestions $work, public QuestionSettings $settings, public array $items) {}
 
     /**
@@ -22,7 +25,7 @@ final readonly class ProductQuestions
      * @param  Collection<int, BuyerVoiceDecision>  $decisions  of the shop
      * @param  list<string>  $languages
      */
-    public static function of(BuyerVoiceQuestions $work, QuestionSettings $settings, array $facts, Collection $decisions, array $languages): self
+    public static function of(BuyerVoiceQuestions $work, QuestionSettings $settings, array $facts, Collection $decisions, array $languages, ?ReviewSummary $reviews = null): self
     {
         $edits = $work->edits ?? [];
         $hidden = $decisions->where('process', QuestionSettings::PROCESS)->where('model_key', '')->where('is_shown', false)->pluck('subject')->all();
@@ -34,8 +37,16 @@ final readonly class ProductQuestions
             $isKnown = $item['codes'] !== [] && count($chosen) === count($item['codes']);
             $empty = $isKnown ? array_keys(array_filter($chosen, static fn (array $fact): bool => $fact['value'] === '')) : [];
             $labels = array_column($chosen, 'label');
-            $lacksUnit = $isKnown && $empty === [] && ($item['is_measure'] || array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit']));
-            $answer = ! $isKnown || $empty !== [] || $lacksUnit ? [] : self::answer($item, $chosen, $settings->fullSentence, $languages);
+            $source = BuyerVoiceSource::tryFrom($item['source'] ?? '') ?? BuyerVoiceSource::Fact;
+            $said = $source === BuyerVoiceSource::Experience ? self::said($item['statements'] ?? [], $reviews) : [];
+            // The name of the characteristic is read by code: a model sometimes overlooks the unit in it.
+            $lacksUnit = $isKnown && $empty === [] && (array_any($chosen, static fn (array $fact): bool => $fact['lacks_unit'])
+                || ($item['is_measure'] && ! array_all($chosen, static fn (array $fact): bool => $fact['unit'] !== '')));
+            $answer = match (true) {
+                $source === BuyerVoiceSource::Experience => self::experience($said, $reviews, $languages),
+                ! $isKnown, $empty !== [], $lacksUnit => [],
+                default => self::answer($item, self::readable($chosen, $item['names'] ?? []), $settings->fullSentence, $languages),
+            };
             $change = $edits['items'][$key] ?? [];
             $automatic = $answer;
             // Every language is written, confirmed and given back on its own.
@@ -77,6 +88,10 @@ final readonly class ProductQuestions
                 'resembles' => $resembles,
                 'wording' => self::wordingOf($item),
                 'values' => $values,
+                'source' => $source,
+                'mentions' => max([0, ...array_column($said, 'voices')]),
+                // The number of mentions is not what stands in the way.
+                'is_doubted' => $said !== [] && ! $reviews->isTrusted(),
                 'facts' => $labels,
                 'codes' => $item['codes'],
                 'missing' => match (true) {
@@ -113,6 +128,9 @@ final readonly class ProductQuestions
                 'resembles' => null,
                 'wording' => '',
                 'values' => [],
+                'source' => null,
+                'mentions' => 0,
+                'is_doubted' => false,
                 'facts' => [],
                 'codes' => [],
                 'missing' => $isAnswered ? '' : __('buyer_voice.own_waits'),
@@ -145,7 +163,7 @@ final readonly class ProductQuestions
         $texts = [$item['question'], $item['sentence'] ?? [], $item['negative'] ?? []];
         array_walk($texts, static fn (array &$text): bool => ksort($text));
 
-        return hash('sha256', json_encode($texts, JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([...$texts, ...$item['statements'] ?? []], JSON_THROW_ON_ERROR));
     }
 
     /** @return list<string> keys of the questions buyers may read in at least one language */
@@ -191,6 +209,79 @@ final readonly class ProductQuestions
         return implode('', array_map(static fn (array $item): string => '<h3>'.e($item['question'][$locale]).'</h3><p>'.e($item['answer'][$locale]).'</p>', $items));
     }
 
+    /** Why there is no answer, in words of the person who works with the card. */
+    public function reason(array $item): string
+    {
+        return match (true) {
+            $item['is_own'] => $item['missing'],
+            $item['is_doubted'] => __('buyer_voice.needs_other_reviews'),
+            $item['source'] === BuyerVoiceSource::Experience => __('buyer_voice.needs_reviews', ['count' => $item['mentions']]),
+            $item['source'] === BuyerVoiceSource::Maker && $item['missing'] !== '' => __('buyer_voice.needs_maker', ['field' => $item['missing']]),
+            $item['missing'] === '' => __('buyer_voice.needs_person'),
+            default => __('buyer_voice.panel.no_field', ['field' => $item['missing']]),
+        };
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @return list<array<string, mixed>> statements of buyers about the question, the most repeated first
+     */
+    private static function said(array $keys, ?ReviewSummary $reviews): array
+    {
+        return array_values(array_filter($reviews->statements ?? [], static fn (array $statement): bool => in_array($statement['key'], $keys, true)));
+    }
+
+    /**
+     * What buyers say about it, by the same rules as the summary. A complaint that is not shown leaves no answer at all: praise
+     * alone would mislead.
+     *
+     * @param  list<array<string, mixed>>  $said
+     * @param  list<string>  $languages
+     * @return array<string, string>
+     */
+    private static function experience(array $said, ?ReviewSummary $reviews, array $languages): array
+    {
+        $shown = array_filter($said, static fn (array $statement): bool => $statement['status'] === BuyerVoiceStatus::Shown);
+        if ($shown === [] || ! $reviews->isTrusted() || array_any($said, static fn (array $statement): bool => ! $statement['is_like']
+            && $statement['status'] !== BuyerVoiceStatus::Shown && $statement['voices'] >= ReviewSettings::LEAST['min_repeats'])) {
+            return [];
+        }
+        $answer = [];
+        foreach ($languages as $language) {
+            if (Lang::hasForLocale('buyer_texts.experience', $language) && array_all($shown, static fn (array $statement): bool => filled($statement['texts'][$language] ?? null))) {
+                $answer[$language] = __('buyer_texts.experience', ['items' => implode('; ', array_map(static fn (array $statement): string => rtrim(self::inside($statement['texts'][$language]), '. ')
+                    .$reviews->mentions($statement, $language), $shown))], $language);
+            }
+        }
+
+        return $answer;
+    }
+
+    /** A sentence after a colon. A foreign name and an abbreviation keep their capital letters. */
+    private static function inside(string $text): string
+    {
+        return preg_match('/^(?:\p{Latin}|\p{Lu}{2})/u', $text) === 1 ? $text : Str::lcfirst($text);
+    }
+
+    /**
+     * Leaves out values that were never translated: «Air-Filled» in a Ukrainian text. A name such as «Bluetooth» stays when it
+     * was recognised as one; a value that has changed since is looked at as a new one.
+     *
+     * @param  array<string, array<string, mixed>>  $facts
+     * @param  array<string, string>  $names  code => value
+     * @return array<string, array<string, mixed>>
+     */
+    private static function readable(array $facts, array $names): array
+    {
+        foreach ($facts as $code => $fact) {
+            if (! $fact['is_yes_no'] && ($names[$code] ?? null) !== $fact['value']) {
+                $facts[$code]['texts'] = array_filter($fact['texts'], static fn (string $text, string $language): bool => ContentScript::fits($text, $language), ARRAY_FILTER_USE_BOTH);
+            }
+        }
+
+        return $facts;
+    }
+
     /**
      * @param  array<string, mixed>  $item
      * @param  array<string, array<string, mixed>>  $facts  filled ones
@@ -207,7 +298,11 @@ final readonly class ProductQuestions
             }
             $first = reset($facts);
             $sentence = $first['is_yes_no'] && ! $first['is_yes'] ? $item['negative'][$language] ?? '' : $item['sentence'][$language] ?? '';
-            if ($asSentence && $sentence !== '') {
+            // The unit stands in the name of the characteristic only, and the sentence has left it out.
+            $hasUnits = array_all($facts, static fn (array $fact, string $code): bool => $fact['unit'] === '' || ! is_numeric($fact['value'])
+                // A whole word of the language may have another ending: «ab 6 Monaten».
+                || preg_match('/\{'.preg_quote($code, '/').'\}\s*(?:'.$fact['unit'].')(?:(?!\p{L})|(?<=\p{L}{4})\p{L}{1,2}(?!\p{L}))/iu', $sentence) === 1);
+            if ($asSentence && $sentence !== '' && $hasUnits) {
                 $answer[$language] = strtr($sentence, array_combine(array_map(static fn (string $code): string => '{'.$code.'}', array_keys($values)), $values));
             } elseif (array_all($facts, static fn (array $fact): bool => isset($fact['labels'][$language]))) {
                 $answer[$language] = implode('. ', array_map(static fn (array $fact): string => $fact['labels'][$language].': '.$fact['texts'][$language], $facts)).'.';

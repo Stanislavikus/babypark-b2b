@@ -8,6 +8,11 @@ return [
     'short_likes' => 'What buyers praise most: :items.',
     'short_complaints' => 'Drawbacks they mention: :items.',
     'short_only_complaints' => 'Buyers mention these drawbacks: :items.',
+    'experience' => 'According to reviews from other shops: :items.',
     'and' => 'and',
     'mentions' => '(mentions: :count)',
+    'disputed' => '(opinions differ)',
+    'disputed_counts' => '(opinions differ: :count for, :against against)',
+    'disputed_mixed' => '(opinions differ: :count for, :against against, :mixed partly)',
+    'short_disputed' => 'Buyers disagree about: :items.',
 ];

@@ -224,6 +224,26 @@ final class ProductTextWorkTest extends AiTestCase
     }
 
     #[Test]
+    public function a_text_with_a_doubtful_number_waits_for_a_person(): void
+    {
+        $this->aiModel();
+        $this->answer(['description_points' => ['Смуга 4 см']]);
+        $this->write($this->launch());
+
+        $doubtful = ProductTextProposal::query()->whereNotNull('reason')->sole();
+        $this->assertSame([TextProposalState::Proposed, 'wrong_unit'], [$doubtful->state, $doubtful->reason]);
+        $this->assertStringContainsString('4 см', $doubtful->text);
+        $this->assertNotContains($doubtful->id, $this->work->checked($this->workspace), 'Not taken together with the checked ones.');
+        $this->actingAs($this->editor);
+        Livewire::test(ReviewProductTexts::class)->assertSee(__('ai.texts.reasons.wrong_unit'));
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])->assertSee(__('ai.texts.reasons.wrong_unit'));
+
+        // A person who has looked may still take it.
+        $this->assertSame(1, $this->work->accept($this->workspace, $this->editor, [$doubtful->id]));
+        $this->assertSame($doubtful->text, $this->product->refresh()->description_translations['uk']);
+    }
+
+    #[Test]
     public function a_written_text_is_replaced_only_one_by_one(): void
     {
         $this->aiModel();

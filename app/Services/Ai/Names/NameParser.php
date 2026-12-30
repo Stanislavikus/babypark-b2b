@@ -59,9 +59,9 @@ final class NameParser
 
     /**
      * @param  list<array<string, mixed>>  $rows
-     * @return array<string, array<string, list<string>>>
+     * @return array<string, array<string, list<string>>> pattern of all spellings of a unit => its forms by language
      */
-    private static function units(array $rows): array
+    public static function units(array $rows): array
     {
         $units = [];
         foreach ($rows as $row) {

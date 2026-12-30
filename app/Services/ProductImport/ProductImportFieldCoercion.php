@@ -3,27 +3,17 @@
 namespace App\Services\ProductImport;
 
 use App\Enums\AttributeDataType;
+use App\Support\Fields\MeasureUnits;
 
 final class ProductImportFieldCoercion
 {
-    /** @var array<string, string> Canonical storage units (registry + ProductResource labels). */
-    public const STORAGE_UNITS_BY_CODE = [
-        'net_weight' => 'kg',
-        'gross_weight' => 'kg',
-        'width_mm' => 'mm',
-        'height_mm' => 'mm',
-        'depth_mm' => 'mm',
-        'volume_m3' => 'm3',
-    ];
-
-    /** @var array<string, array{0: float, 1: string}> */
-    public const UNIT_PRESETS = [
-        'none' => [1.0, ''],
-        'g_to_kg' => [0.001, 'kg'],
-        'mm_to_cm' => [0.1, 'cm'],
-        'cm_to_mm' => [10.0, 'mm'],
-        'cm_to_m' => [0.01, 'm'],
-        'cm3_to_m3' => [0.000001, 'm3'],
+    /** @var array<string, array{0: string, 1: string}> from which unit to which one */
+    private const UNIT_PRESETS = [
+        'g_to_kg' => ['g', 'kg'],
+        'mm_to_cm' => ['mm', 'cm'],
+        'cm_to_mm' => ['cm', 'mm'],
+        'cm_to_m' => ['cm', 'm'],
+        'cm3_to_m3' => ['cm3', 'm3'],
     ];
 
     /** @var list<AttributeDataType> */
@@ -38,7 +28,7 @@ final class ProductImportFieldCoercion
 
     public static function storageUnitForCode(string $code): ?string
     {
-        return self::STORAGE_UNITS_BY_CODE[$code] ?? null;
+        return MeasureUnits::OF_COLUMNS[$code] ?? null;
     }
 
     /**
@@ -46,7 +36,9 @@ final class ProductImportFieldCoercion
      */
     public static function conversion(string $unit): array
     {
-        return self::UNIT_PRESETS[$unit] ?? self::UNIT_PRESETS['none'];
+        [$from, $to] = self::UNIT_PRESETS[$unit] ?? ['', ''];
+
+        return [MeasureUnits::convert(1.0, $from, $to) ?? 1.0, $to];
     }
 
     public static function isUnitPresetCompatible(string $fieldCode, string $unitPreset): bool
