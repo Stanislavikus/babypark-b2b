@@ -21,6 +21,7 @@ final readonly class VoiceModel
      * @param  list<string>  $colors  colours of our product
      * @param  string|null  $type  type of goods in the dictionary of the shop
      * @param  string  $goods  the type and words of the kind of goods in front of the brand
+     * @param  string|null  $prepared  our own name of the product when it differs from the one of the supplier
      */
     private function __construct(
         public string $brand,
@@ -35,14 +36,16 @@ final readonly class VoiceModel
         public array $colors,
         public ?string $type = null,
         public string $goods = '',
+        public ?string $prepared = null,
     ) {}
 
     /**
      * @param  string|null  $name  name of the product: tells an accessory of a model from the model itself
      * @param  list<string>  $codes
      * @param  list<string>  $colors
+     * @param  string|null  $prepared  our own name of the product when it differs from the one of the supplier
      */
-    public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null, array $codes = [], array $colors = []): ?self
+    public static function of(?string $brand, ?string $model, ?string $barcode = null, ?string $name = null, array $codes = [], array $colors = [], ?string $prepared = null): ?self
     {
         $brand = trim((string) $brand);
         $model = trim((string) $model);
@@ -51,13 +54,13 @@ final readonly class VoiceModel
         if ($brandKey === '' || $modelKey === '' || mb_strlen($brandKey.$modelKey) > 160) {
             return null;
         }
-        $isAccessory = $name !== null && preg_match('/(?<!\p{L})(?:для|for|für|dla|pour|para|per|voor)(?!\p{L}).*'.preg_quote(self::normalize($brand), '/').'/u', self::normalize($name)) === 1;
+        $isAccessory = array_any(array_filter([$name, $prepared], filled(...)), static fn (string $name): bool => preg_match('/(?<!\p{L})(?:для|for|für|dla|pour|para|per|voor)(?!\p{L}).*'.preg_quote(self::normalize($brand), '/').'/u', self::normalize($name)) === 1);
 
         // Reviews of the model itself must not be shown at its bag or cover.
         $key = str_replace('.', ' ', $brandKey.'|'.$modelKey).($isAccessory ? '#'.$barcode : '');
         $model = mb_substr($model, 0, 160);
 
-        return new self(mb_substr($brand, 0, 120), $model, $model, $key, $key, $barcode, $isAccessory, $name, $codes, $colors);
+        return new self(mb_substr($brand, 0, 120), $model, $model, $key, $key, $barcode, $isAccessory, $name, $codes, $colors, prepared: $prepared);
     }
 
     /**
@@ -78,7 +81,7 @@ final readonly class VoiceModel
 
         return mb_strlen($full) > 160 || mb_strlen($key) > 191
             ? null
-            : new self($this->brand, $this->model, $full, $key, $this->shortKey, $this->barcode, $this->isAccessory, $this->name, $this->codes, $this->colors, $type, $goods);
+            : new self($this->brand, $this->model, $full, $key, $this->shortKey, $this->barcode, $this->isAccessory, $this->name, $this->codes, $this->colors, $type, $goods, $this->prepared);
     }
 
     /** Another card of the same model: its colours and numbers are ours as well, whichever card comes first. */
@@ -86,7 +89,7 @@ final readonly class VoiceModel
     {
         return new self(
             $this->brand, $this->model, $this->full, $this->key, $this->shortKey, $this->barcode ?? $other->barcode, $this->isAccessory, $this->name,
-            array_values(array_unique([...$this->codes, ...$other->codes])), array_values(array_unique([...$this->colors, ...$other->colors])), $this->type, $this->goods,
+            array_values(array_unique([...$this->codes, ...$other->codes])), array_values(array_unique([...$this->colors, ...$other->colors])), $this->type, $this->goods, $this->prepared,
         );
     }
 

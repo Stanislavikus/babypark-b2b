@@ -368,7 +368,8 @@ names (AI-003), and one rule holds for every trade:
 - One product of the search service has a title in every country, and all of them are read together, those without the brand too. One has to
   prove our model, none may name other goods, another generation or a word that nothing explains. One more title can only prove or refuse
   and never takes a refusal back: «Plus» and «Pro» are not two translations. A translation is known when it stands in the dictionary.
-- What our goods are is taken from the name of the supplier, and when it is silent, from our prepared name.
+- The name of the supplier and our own are both read, and nothing that either of them says is lost: «Anex Air-Z» of the supplier is
+  «Коляска Anex Air-Z Plus» on our card. When the two name different goods, no reviews are looked for.
 - The whole brand is compared, so the size of the catalogue and the order of its cards change nothing. The same rule follows a search by
   barcode and decides about reviews saved before.
 

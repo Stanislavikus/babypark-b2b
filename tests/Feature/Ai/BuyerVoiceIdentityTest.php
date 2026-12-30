@@ -164,6 +164,39 @@ final class BuyerVoiceIdentityTest extends AiTestCase
         $this->assertFalse($match->owns($model('Прилад Medivon Lift'), ['Medivon Lift', 'Fotel Medivon Lift']), 'Our card does not say it.');
     }
 
+    /** @param list<string> $titles */
+    #[Test]
+    #[DataProvider('twoNames')]
+    public function nothing_our_card_says_is_lost_behind_a_short_name_of_the_supplier(string $supplier, string $prepared, array $titles, bool $expected): void
+    {
+        $match = new TitleMatch(self::settings());
+        foreach ([[$supplier, $prepared], [$prepared, $supplier]] as [$source, $name]) {
+            $ours = $match->model(new NameProduct('1', $name, 'Anex', 'Air-Z', source: $source), 'Anex', 'Air-Z', null);
+            $this->assertSame($expected, $ours !== null && $match->owns($ours, $titles), $source.' / '.$name);
+            $plain = $match->model(new NameProduct('2', 'Коляска Anex Air-Z', 'Anex', 'Air-Z'), 'Anex', 'Air-Z', null);
+            $this->assertSame($expected && $titles === ['Коляска Anex Air-Z'], $ours?->key === $plain->key);
+        }
+    }
+
+    /** @return iterable<string, array{string, string, list<string>, bool}> */
+    public static function twoNames(): iterable
+    {
+        $plain = ['Коляска Anex Air-Z'];
+        yield 'a version' => ['Коляска Anex Air-Z', 'Коляска Anex Air-Z Plus', $plain, false];
+        yield 'a version and the type' => ['Anex Air-Z', 'Коляска Anex Air-Z Plus', $plain, false];
+        yield 'the version itself' => ['Anex Air-Z', 'Коляска Anex Air-Z Plus', ['Коляска Anex Air-Z Plus'], true];
+        yield 'only the type' => ['Anex Air-Z', 'Коляска Anex Air-Z', $plain, true];
+        yield 'an accessory' => ['Anex Air-Z', 'Дощовик Anex Air-Z', $plain, false];
+        yield 'an accessory with «for»' => ['Anex Air-Z', 'Дощовик для Anex Air-Z', $plain, false];
+        yield 'an accessory nobody knows' => ['Anex Air-Z', 'Підстаканник Anex Air-Z', ['Anex Air-Z'], false];
+        yield 'a set' => ['Коляска Anex Air-Z', 'Коляска Anex Air-Z 3 в 1', $plain, false];
+        yield 'a number' => ['Коляска Anex Air-Z', 'Коляска Anex Air-Z 2', $plain, false];
+        yield 'other goods: nobody knows which' => ['Коляска Anex Air-Z', 'Дощовик Anex Air-Z', $plain, false];
+        yield 'other goods, and a title of the second' => ['Коляска Anex Air-Z', 'Дощовик Anex Air-Z', ['Дощовик Anex Air-Z'], false];
+        yield 'each says its own' => ['Коляска Anex Air-Z Plus', 'Коляска Anex Air-Z 2025', ['Коляска Anex Air-Z Plus'], false];
+        yield 'a shade as a noun' => ['Коляска Anex Air-Z Anthracite', 'Коляска Anex Air-Z, антрацит', ['Коляска Anex Air-Z Anthracite'], true];
+    }
+
     /** Whatever a shop adds to a title, in any place of it, the title no longer proves our model; and our own card with more words is another model. */
     #[Test]
     public function anything_added_to_a_title_is_noticed(): void
