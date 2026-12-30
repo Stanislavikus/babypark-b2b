@@ -382,7 +382,7 @@ class ManageAi extends Page
     protected function processes(): array
     {
         return [
-            'data' => null, 'name' => ManageNames::class, 'category' => ManageCategories::class, 'specs' => null, 'keywords' => ManageKeywords::class,
+            'data' => null, 'name' => ManageNames::class, 'category' => ManageCategories::class, 'specs' => ManageCharacteristics::class, 'keywords' => ManageKeywords::class,
             'questions' => ManageQuestions::class, 'reviews' => ManageReviews::class, 'content' => null, 'facts' => null,
         ];
     }

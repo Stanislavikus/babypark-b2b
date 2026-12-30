@@ -160,7 +160,7 @@ final readonly class NameSettings implements ProcessSettings
     /**
      * The found word is kept as a spelling too, so the shown name can be changed without losing recognition.
      *
-     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, same: list<string>, note: string, base: string, kind: string, field: string, category: int|null}
+     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, same: list<string>, note: string, base: string, kind: string, field: string, category: int|null, without: list<string>}
      */
     public static function newWord(string $word = ''): array
     {
@@ -176,6 +176,7 @@ final readonly class NameSettings implements ProcessSettings
             'kind' => AiNameWordKind::Translate->value,
             'field' => '',
             'category' => null,
+            'without' => [],
         ];
     }
 
@@ -263,6 +264,8 @@ final readonly class NameSettings implements ProcessSettings
                 // A category of the shop itself; whose it is gets checked when it is used.
                 $category = filter_var($row['category'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 $result[$id]['category'] = $category === false ? null : $category;
+                // Characteristics that make no sense for these goods: a carrycot has no wheels.
+                $result[$id]['without'] = array_values(array_unique(array_filter((array) ($row['without'] ?? []), is_string(...))));
             } elseif ($dictionary === 'values') {
                 $result[$id]['kind'] = (AiNameWordKind::tryFrom(is_string($row['kind'] ?? null) ? $row['kind'] : '') ?? AiNameWordKind::Translate)->value;
                 $field = is_string($row['field'] ?? null) ? $row['field'] : '';

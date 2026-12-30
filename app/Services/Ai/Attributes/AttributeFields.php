@@ -6,11 +6,14 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeStatus;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
+use App\Services\ProductStructure\NoCharacteristics;
 
 /** The characteristics of a product type, read from the field matrix: nobody composes this list by hand. */
 final class AttributeFields
 {
     public const string GROUP = 'characteristics';
+
+    public function __construct(private readonly NoCharacteristics $none) {}
 
     /**
      * Only what the card of a product shows as well: nothing from the archive, every characteristic once, also when it is placed
@@ -22,6 +25,7 @@ final class AttributeFields
      */
     public function of(ProductType $type, ?string $locale = null): array
     {
+        $none = $this->none->codes((string) $type->workspace_id);
         $isUndecided = $type->is_default && ProductType::query()->where('is_default', false)->where('status', 'active')->exists();
 
         return ProductTypeFieldPlacement::query()
@@ -57,6 +61,7 @@ final class AttributeFields
                 );
             })
             ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))
+            ->reject(static fn (AttributeField $field): bool => isset($none[$field->code]))
             ->unique('code')
             ->values()
             ->all();

@@ -11,6 +11,7 @@ use App\Services\Ai\AiModelChoice;
 use App\Services\Ai\Attributes\AttributeFields;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\AttributeSubject;
+use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\ResearchMemory;
 use App\Support\Workspace\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -27,11 +28,12 @@ final class ResearchAttributesCommand extends Command
         {--model= : Model that sorts and reads the pages; without it the usual model of the shop}
         {--judge= : Second model, best of another provider; without it the first one decides too}
         {--json= : Also save the full result to this file}
+        {--save : Keep the results with their sources for the page of characteristics; cards of products do not change}
         {--pay : Send the paid requests; without it only the highest cost is shown}';
 
-    protected $description = 'Search the internet for the characteristics of products and show every value with its sources and how well it is proven. Writes nothing into products.';
+    protected $description = 'Search the internet for the characteristics of products and show every value with its sources and how well it is proven. Changes no card of a product.';
 
-    public function handle(AttributeResearch $research, AttributeFields $fields, WorkspaceContext $context): int
+    public function handle(AttributeResearch $research, AttributeFields $fields, WorkspaceContext $context, CharacteristicRegister $register): int
     {
         $workspace = $context->current();
         $model = $this->option('model') === null ? AiModelChoice::for($workspace) : self::model($workspace, $this->option('model'));
@@ -48,25 +50,27 @@ final class ResearchAttributesCommand extends Command
         }
 
         $subjects = [];
+        if ($this->argument('ids') !== []) {
+            $register->applyRules($workspace, array_map(intval(...), $this->argument('ids')));
+        }
         foreach (Product::query()->whereKey(array_map(intval(...), $this->argument('ids')))->with(['brand', 'category', 'productType'])->get() as $product) {
             $subjects[] = [
-                new AttributeSubject($product->name, $product->brand?->name, $product->barcode_ean, null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id),
-                $product->productType,
+                AttributeSubject::ofProduct($product),
+                $register->toSearch($workspace, $product),
             ];
         }
         if ($this->option('name') !== null) {
             $subjects[] = [
                 new AttributeSubject($this->option('name'), $this->option('brand'), $this->option('barcode'), $this->option('code')),
-                ProductType::query()->where('code', $this->option('type'))->first(),
+                ($type = ProductType::query()->where('code', $this->option('type'))->first()) === null ? [] : $fields->of($type),
             ];
         }
 
         $total = '0';
         $saved = [];
 
-        foreach ($subjects as [$subject, $type]) {
+        foreach ($subjects as [$subject, $list]) {
             $this->line($subject->name);
-            $list = $type === null ? [] : $fields->of($type);
             if ($list === []) {
                 $this->warn('  no product type with characteristics: nothing to look for');
 
@@ -83,6 +87,9 @@ final class ResearchAttributesCommand extends Command
             $report = $research->run($workspace, $subject, $list, $model, $judge);
             $total = bcadd($total, $report->costUsd, 6);
             $saved[] = $report->toArray();
+            if ($this->option('save') && $subject->productId !== null) {
+                $register->save($workspace, $subject->productId, $report);
+            }
 
             foreach ($report->rounds as $round) {
                 $this->line(sprintf('  round %d: %d searches, %d pages opened, %d of %d characteristics stated', $round['round'], $round['searches'], $round['pages_opened'], $round['answered'], count($report->findings)));

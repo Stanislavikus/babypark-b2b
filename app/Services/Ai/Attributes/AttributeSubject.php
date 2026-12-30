@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Models\Product;
+use App\Models\SourceRecord;
 use App\Support\Fields\Gs1Gtin;
 
 /** What is known about the product before the search. A code is given only when the supplier or the manufacturer gave it. */
@@ -17,6 +19,16 @@ final readonly class AttributeSubject
         public ?string $brandId = null,
         public ?int $categoryId = null,
     ) {}
+
+    public static function ofProduct(Product $product): self
+    {
+        // The article of the supplier is known to other shops, the number of our own card is not.
+        $snapshot = SourceRecord::withoutWorkspaceScope()->where('workspace_id', $product->workspace_id)->where('product_id', $product->id)->whereNull('parent_external_id')
+            ->orderBy('first_seen_at')->orderBy('id')->first(['id', 'source_snapshot'])?->source_snapshot;
+        $code = ((array) $snapshot)['origin_supplier_code'] ?? null;
+
+        return new self($product->name, $product->brand?->name, $product->barcode_ean, is_string($code) && filled($code) ? $code : null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id);
+    }
 
     /**
      * The name as sources of other countries write it: the words in Latin letters and the numbers of the first part of the
