@@ -365,8 +365,10 @@ names (AI-003), and one rule holds for every trade:
   «♀» are read and not dropped.
 - A different colour is the same model only when the data of our card has a colour. Otherwise the colour is a part of the name, as with a
   whisky or a perfume.
-- One product of the search service has a title in every country, and all of them are read together. One has to prove our model, none may name
-  other goods or another generation. Words nobody explained are forgiven only when they differ from country to country, as translations do.
+- One product of the search service has a title in every country, and all of them are read together, those without the brand too. One has to
+  prove our model, none may name other goods, another generation or a word that nothing explains. One more title can only prove or refuse
+  and never takes a refusal back: «Plus» and «Pro» are not two translations. A translation is known when it stands in the dictionary.
+- What our goods are is taken from the name of the supplier, and when it is silent, from our prepared name.
 - The whole brand is compared, so the size of the catalogue and the order of its cards change nothing. The same rule follows a search by
   barcode and decides about reviews saved before.
 
@@ -386,9 +388,10 @@ together. A new word in the dictionary may change the model of a card: the next 
 set aside with their analysis, decisions and the questions made from them: they do not count as collected, no analysis, summary or card
 uses them, and nothing of them is deleted. Own questions of a person stay in the card. They come back by themselves when a word added to
 the dictionary proves the title, or when a person confirms whose they are (`buyer-voice:aside` lists them and takes the confirmation).
-Nothing is paid for either way.
+Nothing is paid for either way. `buyer-voice:aside --all` proves everything again, what is set aside too; what a person has confirmed stays.
 
-Known limits. When neither our card nor a title says what the goods are, an accessory named like its model cannot be told from it. A shop that
+Known limits. When neither our card nor a title says what the goods are, an accessory named like its model cannot be told from it. When only
+the titles say it, the reviews wait until our card says it too. A shop that
 writes colours only into names pays for each colour apart. An unknown word on our own card («Petrol Blue» missing in the dictionary of
 colours) leads to a refusal, not to an error.
 

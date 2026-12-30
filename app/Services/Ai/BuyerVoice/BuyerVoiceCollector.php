@@ -476,8 +476,10 @@ final class BuyerVoiceCollector
             return false;
         }
         $offers = ShoppingAnswer::offers($answer);
-        // Kept whole for the brand, so a word added to the dictionary later needs no new search.
-        $lookup->update(['offers' => array_values(array_filter($offers, static fn (array $offer): bool => $model->mentionsBrand($offer['title'])))]);
+        // Kept whole for the brand, so a word added to the dictionary later needs no new search. A title without the brand may name another version of the same product.
+        $ofBrand = array_filter($offers, static fn (array $offer): bool => $model->mentionsBrand($offer['title']));
+        $ids = array_flip(array_filter(array_column($ofBrand, 'id'), is_string(...)));
+        $lookup->update(['offers' => array_values(array_filter($offers, static fn (array $offer): bool => $model->mentionsBrand($offer['title']) || isset($ids[$offer['id'] ?? ''])))]);
         $product = $this->choose($workspace, $model, $lookup->search_by, $offers);
         if ($product !== null && ! $product['is_sure']) {
             // Only its title is kept, so a person sees what was refused. Nothing is ordered.

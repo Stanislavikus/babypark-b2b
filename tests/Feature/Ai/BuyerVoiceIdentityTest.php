@@ -122,10 +122,46 @@ final class BuyerVoiceIdentityTest extends AiTestCase
         yield 'numbers: 1-2 is not 12' => ['Trek', 'FX 1-2', 'Велосипед Trek FX 1-2', ['Велосипед Trek FX 12'], false];
 
         yield 'a card that does not say what it is' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift 1 кс'], true];
-        yield 'and other countries say it in their languages' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Masażer Medivon Lift', 'Medivon Lift Massagegerät'], true];
+        yield 'and other countries say more than it does' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Masażer Medivon Lift', 'Medivon Lift Massagegerät'], false];
+        yield 'covers of it in two languages' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Etui Medivon Lift', 'Medivon Lift Hülle'], false];
+        yield 'two versions are not two translations' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', ['Коляска Anex Air-Z', 'Коляска Anex Air-Z Plus', 'Коляска Anex Air-Z Pro'], false];
+        yield 'a version beside a translation' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', ['Коляска Anex Air-Z', 'Коляска Anex Air-Z Plus', 'Stroller Anex Air-Z'], false];
+        yield 'a version in a title without the brand' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', ['Коляска Anex Air-Z', 'Коляска Air-Z Plus'], false];
+        yield 'words of the dictionary in every country' => ['Anex', 'Air-Z', 'Коляска Anex Air-Z', ['Anex Air-Z', 'Wózek Anex Air-Z', 'Коляска Air-Z'], true];
         yield 'one unknown word may be a version' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Medivon Lift Adventure'], false];
         yield 'a version among translations' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Masażer Medivon Lift Plus', 'Medivon Lift Plus Massagegerät'], false];
         yield 'a number among translations' => ['Medivon', 'Lift', 'Medivon Lift', ['Medivon Lift', 'Masażer Medivon Lift', 'Medivon Lift X200 Massagegerät'], false];
+    }
+
+    /** One more title may refuse a product or prove one that had only bare titles. It never takes a refusal back. */
+    #[Test]
+    public function one_more_title_never_takes_a_refusal_back(): void
+    {
+        $match = new TitleMatch(self::settings());
+        $clean = ['Коляска Anex Air-Z', 'Anex Air-Z', 'Wózek Anex Air-Z', 'Air-Z'];
+        $doubtful = ['Коляска Anex Air-Z Plus', 'Anex Air-Z Pro', 'Stroller Anex Air-Z', 'Anex Air-Z G2', 'Дощовик Anex Air-Z', 'Коляска Air-Z Max', 'Коляска Anex Air-Z 2 шт', 'Anex Air-Z Kinderwagen'];
+        $titles = [...$clean, ...$doubtful];
+        foreach (['Коляска Anex Air-Z', 'Anex Air-Z'] as $name) {
+            $ours = $match->model(new NameProduct('1', $name, 'Anex', 'Air-Z'), 'Anex', 'Air-Z', null);
+            for ($set = 1; $set < 2 ** count($titles); $set++) {
+                $of = array_values(array_filter($titles, static fn (int $place): bool => ($set >> $place & 1) === 1, ARRAY_FILTER_USE_KEY));
+                if ($match->owns($ours, $of)) {
+                    $this->assertSame([], array_values(array_intersect($of, $doubtful)), $name.': '.implode(' | ', $of));
+                }
+            }
+            $this->assertTrue($match->owns($ours, [$name]));
+        }
+    }
+
+    #[Test]
+    public function what_the_goods_are_may_stand_only_in_our_prepared_name(): void
+    {
+        $match = new TitleMatch(self::settings());
+        $model = static fn (string $name): VoiceModel => $match->model(new NameProduct('1', $name, 'Medivon', 'Lift', source: 'Medivon Lift'), 'Medivon', 'Lift', null);
+
+        $this->assertTrue($match->owns($model('Крісло Medivon Lift'), ['Medivon Lift', 'Fotel Medivon Lift']));
+        $this->assertFalse($match->owns($model('Крісло Medivon Lift'), ['Medivon Lift', 'Чохол Medivon Lift']));
+        $this->assertFalse($match->owns($model('Прилад Medivon Lift'), ['Medivon Lift', 'Fotel Medivon Lift']), 'Our card does not say it.');
     }
 
     /** Whatever a shop adds to a title, in any place of it, the title no longer proves our model; and our own card with more words is another model. */
@@ -235,6 +271,27 @@ final class BuyerVoiceIdentityTest extends AiTestCase
         $key = $collector->models($this->workspace, 1, [$id])['products'][$id];
         $this->assertSame([$review->id], $collector->reviews($this->workspace, $key)->pluck('id')->all());
         Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function the_whole_check_reads_reviews_set_aside_too(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish(self::settings());
+        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Trek']);
+        foreach (['FX 2', 'FX 4'] as $model) {
+            $this->product(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'name' => 'Велосипед Trek '.$model], $model);
+        }
+        $done = static fn (string $title): array => ['brand' => 'Trek', 'state' => BuyerVoiceState::Done, 'found_id' => 'g-'.$title, 'found_title' => $title];
+        $this->lookup('?trek|fx 2#bike', [], $done('Велосипед Trek FX 2'));
+        $this->lookup('trek|fx 4#bike', [], $done('Велосипед Trek FX 4 Disc'));
+        $this->lookup('?trek|fx 4#bike', [], $done('Велосипед Trek FX 4 Carbon'));
+
+        $this->artisan('buyer-voice:aside', ['--all' => true])->assertSuccessful();
+
+        $this->assertSame([
+            'Велосипед Trek FX 2' => 'trek|fx 2#bike', 'Велосипед Trek FX 4 Carbon' => '?trek|fx 4#bike', 'Велосипед Trek FX 4 Disc' => '??trek|fx 4#bike',
+        ], BuyerVoiceLookup::query()->orderBy('found_title')->pluck('model_key', 'found_title')->all());
     }
 
     /** @return iterable<string, array{string}> */

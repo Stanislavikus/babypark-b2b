@@ -32,7 +32,7 @@ final class SavedReviews
     public function __construct(private readonly BuyerVoiceCollector $collector) {}
 
     /**
-     * Gives every saved model to its owner.
+     * Gives every saved model to its owner, those set aside before too.
      *
      * @param  bool  $onlyAside  look again only at what is set aside: a word may have been added to the dictionary since
      * @param  bool  $withLost  and at models no card has any more: a type added to the dictionary changes how a card is read, and its reviews go with it
@@ -41,7 +41,7 @@ final class SavedReviews
     public function settle(Workspace $workspace, bool $onlyAside = false, bool $withLost = false): array
     {
         $of = static fn (string $model): Builder => $model::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('model_key')
-            ->unless($onlyAside && $withLost, static fn (Builder $query): Builder => $query->where('model_key', $onlyAside ? 'like' : 'not like', self::ASIDE.'%'));
+            ->when($onlyAside && ! $withLost, static fn (Builder $query): Builder => $query->where('model_key', 'like', self::ASIDE.'%'));
         $keys = $of(BuyerVoiceLookup::class)->distinct()->pluck('model_key')->merge($of(BuyerVoiceInsight::class)->distinct()->pluck('model_key'));
         if (! $onlyAside || $withLost) {
             $keys = $keys->merge($of(BuyerVoiceQuestions::class)->distinct()->pluck('model_key'));
@@ -75,6 +75,7 @@ final class SavedReviews
             return false;
         }
         DB::transaction(function () use ($workspace, $key, $model): void {
+            $this->bought($workspace, $key)->each(static fn (BuyerVoiceLookup $lookup) => $lookup->update(['is_confirmed' => true]));
             $this->move($workspace, $key, $model->key);
             BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $model->key)
                 ->where('doubt', BuyerVoiceDoubt::OtherVersion)->update(['doubt' => null]);
@@ -104,11 +105,14 @@ final class SavedReviews
         if ($bought->isEmpty() && ! $hasInsight) {
             // Searches without a result belong to whoever was searched for.
             $owner = count($candidates) === 1 ? array_key_first($candidates) : $key;
+        } elseif (! $isAside && $bought->isNotEmpty() && $bought->every('is_confirmed', true)) {
+            // A person has said whose they are, and no rule takes it back.
+            $owner = isset($candidates[$key]) || count($candidates) !== 1 ? $key : array_key_first($candidates);
         } else {
             $proven = $bought->isEmpty() ? [] : array_keys(array_filter($candidates, fn (VoiceModel $model): bool => $this->isProven($workspace, $model, $bought)));
             $owner = count($proven) === 1 ? $proven[0] : null;
         }
-        $target = $owner ?? ($isAside ? $key : self::ASIDE.$key);
+        $target = $owner ?? ($isAside ? $key : $this->asideKey($workspace, $key));
         $this->move($workspace, $key, $target);
 
         // Every card works on under its own model. What was made from reviews of others is put away with them.
@@ -116,7 +120,7 @@ final class SavedReviews
         foreach ($rows as $row) {
             $row->model_key = isset($models[$row->product_id]) ? $models[$row->product_id]->key : null;
             if (($bought->isNotEmpty() || $hasInsight) && $row->model_key !== $owner && $row->items !== null) {
-                $row->edits = [...$row->edits ?? [], 'aside' => ['key' => self::ASIDE.$key, 'items' => $row->items, 'facts_hash' => $row->facts_hash]];
+                $row->edits = [...$row->edits ?? [], 'aside' => ['key' => $target, 'items' => $row->items, 'facts_hash' => $row->facts_hash]];
                 $row->items = $row->facts_hash = null;
             }
             $row->save();
@@ -132,6 +136,17 @@ final class SavedReviews
             'cards' => array_map(static fn (VoiceModel $model): string => (string) $model->name, $cards),
             'owner' => $owner,
         ];
+    }
+
+    /** Reviews of two purchases may be set aside for one model. The second ones get a place of their own and are not left with the card. */
+    private function asideKey(Workspace $workspace, string $key): string
+    {
+        $aside = self::ASIDE.$key;
+        while ($this->bought($workspace, $aside)->isNotEmpty() && mb_strlen($aside) < 191) {
+            $aside = self::ASIDE.$aside;
+        }
+
+        return $aside;
     }
 
     /** Every product the reviews came from has to be proven. */

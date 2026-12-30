@@ -38,6 +38,10 @@ final class TitleMatch
     public function model(NameProduct $product, ?string $brand, ?string $model, ?string $barcode): ?VoiceModel
     {
         $name = $product->original() ?? $product->name;
+        // A supplier may write «Medivon Lift» and our prepared name «Масажер Medivon Lift»: what the goods are is known.
+        if ($name !== $product->name && $this->parser->parse($name, new NameProduct('', $name))->type === null) {
+            $name = trim(($this->parser->parse($product->name, new NameProduct('', $product->name))->type['found'] ?? '').' '.$name);
+        }
         // An unknown word is a colour when the card says so: «колір Elvie».
         $short = VoiceModel::of($brand, $model, $barcode, $name, $product->codes, [...$product->colors, ...self::namedColors($product->name)]);
         if ($short === null) {
@@ -62,31 +66,26 @@ final class TitleMatch
     }
 
     /**
-     * One product of the service has a title in every country. One of them has to prove it, and none may name other goods or another
-     * version: the same laptop is a plain «T14» in one country and a «T14 G2» in another.
+     * One product of the service has a title in every country. One of them has to prove it, and none may say more than we know: other
+     * goods, another version, or a word that nothing explains. The same laptop is a plain «T14» in one country and a «T14 G2» in another.
      *
-     * Unexplained words are forgiven only when they are translations. A version is written alike everywhere, and what the goods are
-     * is said in the language of each country: «Massagepistole», «masażer», «pistola per massaggi».
+     * One more title can therefore only prove or refuse, and never takes a refusal back: «Plus» and «Pro» are not two translations.
      *
      * @param  list<string>  $titles
      */
     public function owns(VoiceModel $model, array $titles, bool $needsType = false): bool
     {
         $isProven = false;
-        $foreign = [];
         foreach (array_unique($titles) as $title) {
-            ['verdict' => $verdict, 'foreign' => $words] = $this->compare($model, $title, $needsType);
-            if ($verdict === TitleVerdict::Goods || $verdict === TitleVerdict::Other) {
+            // The product is of our brand by its other titles: «Air-Z Plus» without the brand is no less a doubt.
+            $verdict = $this->verdict($model, $model->mentionsBrand($title) ? $title : $model->brand.' '.$title, $needsType);
+            if (! in_array($verdict, [TitleVerdict::Ours, TitleVerdict::Less], true)) {
                 return false;
             }
-            $isProven = $isProven || $verdict === TitleVerdict::Ours;
-            if ($verdict === TitleVerdict::Words) {
-                $foreign[implode(' ', $words)] = $words;
-            }
+            $isProven = $isProven || ($verdict === TitleVerdict::Ours && $model->mentionsBrand($title));
         }
-        $words = array_merge(...array_values($foreign));
 
-        return $isProven && ($foreign === [] || (count($foreign) > 1 && count($words) === count(array_unique($words)) && preg_match('/\d/', implode('', $words)) !== 1));
+        return $isProven;
     }
 
     public function verdict(VoiceModel $model, string $title, bool $needsType = false): TitleVerdict

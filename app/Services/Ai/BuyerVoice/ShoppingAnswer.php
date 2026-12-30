@@ -69,7 +69,7 @@ final class ShoppingAnswer
             if ($offer['id'] !== null) {
                 $reviews[$offer['id']] = max($offer['reviews'], $reviews[$offer['id']] ?? 0);
             }
-            if ($offer['id'] !== null && $model->mentionsBrand($offer['title'])) {
+            if ($offer['id'] !== null) {
                 $titles[$offer['id']][] = $offer['title'];
             }
         }

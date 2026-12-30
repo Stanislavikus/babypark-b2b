@@ -12,13 +12,15 @@ return new class extends Migration
         Schema::table('buyer_voice_lookups', function (Blueprint $table): void {
             // Text and not JSON: it is searched for the number of a product.
             $table->mediumText('offers')->nullable()->after('found_reviews');
+            // A person has said whose reviews they are.
+            $table->boolean('is_confirmed')->default(false)->after('offers');
         });
     }
 
     public function down(): void
     {
         Schema::table('buyer_voice_lookups', function (Blueprint $table): void {
-            $table->dropColumn('offers');
+            $table->dropColumn(['offers', 'is_confirmed']);
         });
     }
 };
