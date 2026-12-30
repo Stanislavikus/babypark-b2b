@@ -5,6 +5,7 @@ namespace App\Services\Ai\BuyerVoice;
 use App\Enums\BuyerVoiceState;
 use App\Enums\BuyerVoiceStep;
 use App\Models\Workspace;
+use App\Services\Ai\AiCost;
 
 /** What the preparation of products would ask and the most it may cost. Asks nothing itself. */
 final readonly class BuyerVoicePlan
@@ -83,6 +84,6 @@ final readonly class BuyerVoicePlan
     /** Rounded up, so the shop never pays more than it was told. */
     public static function dollars(string $cost): string
     {
-        return number_format(ceil((float) $cost * 100) / 100, 2, '.', '');
+        return AiCost::shown($cost);
     }
 }

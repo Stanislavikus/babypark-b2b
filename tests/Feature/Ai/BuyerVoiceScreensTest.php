@@ -29,6 +29,7 @@ use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\FieldBinding;
 use App\Models\Product;
+use App\Models\ProductContentSetting;
 use App\Models\User;
 use App\Services\Ai\BuyerVoice\BuyerVoiceAnalyst;
 use App\Services\Ai\BuyerVoice\BuyerVoiceDecisions;
@@ -376,9 +377,11 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $this->assertTrue(BuyerVoiceTrial::isAutomatic($this->workspace, ReviewSettings::PROCESS));
         $this->assertFalse(BuyerVoiceTrial::isAutomatic($this->workspace, QuestionSettings::PROCESS), 'The two processes are switched on apart.');
 
+        ProductContentSetting::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $products[4]->id, 'rules' => ['buyer_summary' => 'off']]);
         BuyerVoiceQuestions::withoutWorkspaceScope()->update(['started_by' => $this->seller->id]);
         $this->artisan('buyer-voice:refresh')->assertSuccessful();
         $this->assertStringContainsString('Потужний', $products[3]->fresh()->buyer_summary_translations['uk']);
+        $this->assertEmpty($products[4]->fresh()->buyer_summary_translations['uk'] ?? null, 'Switched off for this product.');
 
         // Other rules show a statement nobody has checked, so the check has to go on before texts do.
         $this->assertSame(10, BuyerVoiceTrial::ofReviews(ReviewSettings::inForce($this->workspace), app(BuyerVoiceReader::class)->summaries($this->workspace, ReviewSettings::inForce($this->workspace)))->checked);
@@ -480,7 +483,8 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $product = $this->collected([self::theme('Потужний', 5)]);
         $new = $this->product('DTW 190');
         Livewire::actingAs($this->seller)->test(ListProducts::class)
-            ->mountTableBulkAction('buyer_voice', [$product, $new])
+            ->mountTableBulkAction('write_texts', [$product, $new])
+            ->fillForm(['rules' => ['buyer_voice']])
             ->assertMountedActionModalSee([__('buyer_voice.launch.models'), __('buyer_voice.launch.cost_hint')]);
         Queue::assertNothingPushed();
 
@@ -508,7 +512,7 @@ final class BuyerVoiceScreensTest extends AiTestCase
         }
         $list->filterTable('buyer_voice', null)->filterTable('availability', 'in_stock')->assertCountTableRecords(0);
         $list->filterTable('availability', null)
-            ->callTableBulkAction('buyer_voice', [$new], ['what' => 'collect'])->assertHasNoTableBulkActionErrors();
+            ->callTableBulkAction('write_texts', [$new], ['rules' => ['buyer_voice'], 'what' => 'collect'])->assertHasNoTableBulkActionErrors();
         $this->assertCount(1, Queue::pushed(PrepareBuyerVoiceJob::class));
         $list->filterTable('buyer_voice', 'waiting')->assertCanSeeTableRecords([$new])->assertCountTableRecords(1)->filterTable('buyer_voice', null);
 
@@ -555,12 +559,12 @@ final class BuyerVoiceScreensTest extends AiTestCase
         $this->aiModel();
         $product = $this->collected([self::theme('Потужний', 5)]);
         BuyerVoiceLookup::query()->create(['workspace_id' => $this->workspace->id, 'model_key' => 'makita|dhp 486#дриль', 'brand' => 'Makita', 'model' => 'DHP 486', 'country' => 'UA', 'search_by' => BuyerVoiceSearch::Name, 'state' => BuyerVoiceState::Done, 'found_id' => '486', 'found_title' => 'Makita DHP 486']);
-        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('buyer_voice', [$product]);
+        $list = Livewire::actingAs($this->seller)->test(ListProducts::class)->mountTableBulkAction('write_texts', [$product])->fillForm(['rules' => ['buyer_voice']]);
         BuyerVoiceInsight::withoutWorkspaceScope()->update(['version' => 'older']);
         $list->callMountedTableBulkAction()->assertNotified(__('buyer_voice.launch.changed'));
         Queue::assertNothingPushed();
 
-        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('buyer_voice', [$product]);
+        Livewire::actingAs($this->seller)->test(ListProducts::class)->callTableBulkAction('write_texts', [$product], ['rules' => ['buyer_voice']]);
         Queue::assertPushed(PrepareBuyerVoiceJob::class);
     }
 

@@ -65,6 +65,11 @@ final class WriteProductTextsCommand extends Command
             foreach ($draft->rejected as $item) {
                 $this->warn("  left out {$item['field']} {$item['locale']}: {$item['reason']}");
             }
+            foreach ($draft->doubts as $field => $reasons) {
+                foreach ($reasons as $locale => $reason) {
+                    $this->warn("  not written, look at it: {$field} {$locale}: {$reason}");
+                }
+            }
             if ($actor !== null) {
                 $this->info('  written: '.$writer->apply($workspace, $draft, $actor));
             }

@@ -138,7 +138,7 @@ class SyncPreviewRunJob implements ShouldQueue
         $signatures = $reuse->signaturesFor($this->workspaceId, $this->connectorAccountId, $productIds, $snapshot, $capability, $runContext);
         $productIds = $reuse->keepUnchanged($run, $productIds, $signatures);
 
-        $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot);
+        $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot, $this->connectorAccountId);
         $returnedProductIds = array_map(
             static fn ($aggregate): string => $aggregate->productId,
             $aggregates,

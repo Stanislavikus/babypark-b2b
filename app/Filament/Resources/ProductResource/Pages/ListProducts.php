@@ -96,6 +96,13 @@ class ListProducts extends ListRecords
                     'create',
                     ProductResource::listContextParameters(),
                 )),
+            Action::make('review_texts')
+                ->label(__('ai.texts.actions.review'))
+                ->icon('heroicon-o-sparkles')
+                ->color('gray')
+                ->url(fn (): string => ProductResource::getUrl('texts'))
+                ->badge(fn (): ?string => ReviewProductTexts::waiting())
+                ->visible(fn (): bool => ReviewProductTexts::canAccess()),
             Action::make('import_products')
                 ->label(__('product_import.action'))
                 ->icon('heroicon-o-arrow-up-tray')

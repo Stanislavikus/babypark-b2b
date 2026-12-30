@@ -18,13 +18,13 @@ use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
-use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\RichEditor;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\View;
@@ -32,9 +32,9 @@ use Filament\Support\Enums\Width;
 use Filament\Tables\Filters\SelectFilter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Livewire\Component;
+use Livewire\Component as LivewireComponent;
 
-/** Reviews of buyers for one product and for the chosen ones. Both start the same work. */
+/** Reviews of buyers for one product, and the ready texts of many. Many products are started in ProductTextActions, with the same window. */
 final class BuyerVoiceActions
 {
     /** Other cards named in the window; the rest is a number. */
@@ -44,16 +44,21 @@ final class BuyerVoiceActions
     {
         $work = BuyerVoiceQuestions::query()->where('product_id', $product->getKey())->first();
 
-        return self::launch(
-            Action::make('buyer_voice')
-                ->label(__($work === null ? 'buyer_voice.actions.find' : 'buyer_voice.actions.again'))
-                ->color('gray')
-                ->disabled((bool) $work?->is_waiting),
-            static fn (): array => [(int) $product->getKey()],
-        )->action(static function (array $data, Component $livewire, Action $action) use ($product): void {
-            self::start([(int) $product->getKey()], $data, $action);
-            $livewire->dispatch('buyer-voice-changed');
-        });
+        return Action::make('buyer_voice')
+            ->label(__($work === null ? 'buyer_voice.actions.find' : 'buyer_voice.actions.again'))
+            ->color('gray')
+            ->disabled((bool) $work?->is_waiting)
+            ->icon('heroicon-o-chat-bubble-left-right')
+            ->visible(self::isAllowed(...))
+            ->modalWidth(Width::Large)
+            ->modalHeading(__('buyer_voice.launch.title'))
+            ->modalDescription(self::about(...))
+            ->modalSubmitActionLabel(__('buyer_voice.launch.start'))
+            ->schema(static fn (): array => self::choice([(int) $product->getKey()]))
+            ->action(static function (array $data, LivewireComponent $livewire, Action $action) use ($product): void {
+                self::start([(int) $product->getKey()], $data, $action);
+                $livewire->dispatch('buyer-voice-changed');
+            });
     }
 
     /** The whole summary in the words of a person, in every language of the shop. Questions are changed one by one in their list. */
@@ -86,7 +91,7 @@ final class BuyerVoiceActions
                     app(ContentLocaleResolver::class)->enabled((string) $product->workspace_id),
                 )),
             ])
-            ->action(static function (array $data, Component $livewire) use ($product): void {
+            ->action(static function (array $data, LivewireComponent $livewire) use ($product): void {
                 abort_unless(self::isAllowed(), 403);
                 $summary = LocalizedProductField::BuyerSummary->value;
                 app(BuyerVoiceTexts::class)->edit($product, json_decode((string) $data['before'], true) ?: [], [$summary => $data[$summary] ?? []], auth()->user());
@@ -94,18 +99,6 @@ final class BuyerVoiceActions
 
                 Notification::make()->title(__('buyer_voice.texts.saved'))->success()->send();
             });
-    }
-
-    public static function bulk(): BulkAction
-    {
-        $chosen = static fn (Collection $records): array => array_map(intval(...), $records->modelKeys());
-
-        return self::launch(
-            BulkAction::make('buyer_voice')->label(__('buyer_voice.launch.title')),
-            static fn (BulkAction $action): array => $chosen($action->getSelectedRecords()),
-        )
-            ->deselectRecordsAfterCompletion()
-            ->action(static fn (Collection $records, array $data, BulkAction $action) => self::start($chosen($records), $data, $action));
     }
 
     /** The third step on its own: ready texts of many products go into their cards. Nothing is paid and nothing leaves the platform. */
@@ -199,67 +192,72 @@ final class BuyerVoiceActions
             });
     }
 
-    /**
-     * The window before the start: what is new, what is paid for already and the most it may cost.
-     *
-     * @template T of Action
-     *
-     * @param  T  $action
-     * @param  Closure(BulkAction): list<int>  $products
-     * @return T
-     */
-    private static function launch(Action $action, Closure $products): Action
+    public static function about(): string
     {
-        $plan = static fn (Action $action): BuyerVoicePlan => BuyerVoicePlan::of(app(WorkspaceContext::class)->current(), $products($action));
+        return __(ReviewSettings::inForce(app(WorkspaceContext::class)->current())->outside ? 'buyer_voice.launch.about' : 'buyer_voice.obstacle.outside_off');
+    }
 
-        return $action
-            ->icon('heroicon-o-chat-bubble-left-right')
-            ->visible(self::isAllowed(...))
-            ->modalWidth(Width::Large)
-            ->modalHeading(__('buyer_voice.launch.title'))
-            ->modalDescription(static fn (): string => ReviewSettings::inForce(app(WorkspaceContext::class)->current())->outside ? __('buyer_voice.launch.about') : __('buyer_voice.obstacle.outside_off'))
-            ->modalSubmitActionLabel(__('buyer_voice.launch.start'))
-            ->schema(static function (Action $action) use ($plan): array {
-                $plan = $plan($action);
+    /**
+     * What stands in the window before the start: what is new, what is paid for already and the most it may cost.
+     *
+     * @param  list<int>  $productIds
+     * @return list<Component>
+     */
+    public static function choice(array $productIds): array
+    {
+        $plan = BuyerVoicePlan::of(app(WorkspaceContext::class)->current(), $productIds);
+        $answers = self::answers($plan);
 
-                return [
-                    View::make('filament.products.buyer-voice-plan')->viewData(['plan' => $plan]),
-                    // The prices this person has seen: a start that would cost more is asked again.
-                    Hidden::make('agreed')->default(json_encode([
-                        'signature' => $plan->signature,
-                        'costs' => array_map($plan->costOf(...), [BuyerVoiceStep::Collect->value => BuyerVoiceStep::Collect, BuyerVoiceStep::Analyse->value => BuyerVoiceStep::Analyse, BuyerVoiceStep::All->value => BuyerVoiceStep::All]),
-                    ], JSON_THROW_ON_ERROR)),
-                    Radio::make('what')->hiddenLabel()->required()
-                        ->options(array_filter([
-                            'collect' => __('buyer_voice.launch.only_collect', ['count' => $plan->models - $plan->collected]),
-                            'collected' => $plan->collected === 0 ? null : __('buyer_voice.launch.only_collected', ['count' => $plan->collected]),
-                            'all' => __('buyer_voice.launch.all', ['count' => $plan->models]),
-                        ]))
-                        ->descriptions(array_map(
-                            static fn (?string $cost): string => match (true) {
-                                $cost === null => __('buyer_voice.no_ai_model'),
-                                (float) $cost === 0.0 => __('buyer_voice.launch.free'),
-                                default => __('buyer_voice.launch.at_most', ['cost' => BuyerVoicePlan::dollars($cost)]),
-                            },
-                            ['collect' => $plan->costOfCollecting, 'collected' => $plan->costOfCollected, 'all' => $plan->cost],
-                        ))
-                        // For one product a person wants its texts, for a list the cheapest step goes first.
-                        ->default(match (true) {
-                            $plan->collected > 0 => 'collected',
-                            $plan->products === 1 => 'all',
-                            default => 'collect',
-                        })
-                        // With nothing new only the analysis is left.
-                        ->visible($plan->collected < $plan->models),
-                ];
-            });
+        return [
+            View::make('filament.products.buyer-voice-plan')->viewData(['plan' => $plan]),
+            Hidden::make('agreed')->default($answers['agreed']),
+            Radio::make('what')->hiddenLabel()->required()
+                ->options(array_filter([
+                    'collect' => __('buyer_voice.launch.only_collect', ['count' => $plan->models - $plan->collected]),
+                    'collected' => $plan->collected === 0 ? null : __('buyer_voice.launch.only_collected', ['count' => $plan->collected]),
+                    'all' => __('buyer_voice.launch.all', ['count' => $plan->models]),
+                ]))
+                ->descriptions(array_map(
+                    static fn (?string $cost): string => match (true) {
+                        $cost === null => __('buyer_voice.no_ai_model'),
+                        (float) $cost === 0.0 => __('buyer_voice.launch.free'),
+                        default => __('buyer_voice.launch.at_most', ['cost' => BuyerVoicePlan::dollars($cost)]),
+                    },
+                    ['collect' => $plan->costOfCollecting, 'collected' => $plan->costOfCollected, 'all' => $plan->cost],
+                ))
+                ->default($answers['what'])
+                // With nothing new only the analysis is left.
+                ->visible($plan->collected < $plan->models),
+        ];
+    }
+
+    /**
+     * What the window says before the person changes anything.
+     *
+     * @return array{agreed: string, what: string}
+     */
+    public static function answers(BuyerVoicePlan $plan): array
+    {
+        return [
+            // The prices this person has seen: a start that would cost more is asked again.
+            'agreed' => json_encode([
+                'signature' => $plan->signature,
+                'costs' => array_map($plan->costOf(...), [BuyerVoiceStep::Collect->value => BuyerVoiceStep::Collect, BuyerVoiceStep::Analyse->value => BuyerVoiceStep::Analyse, BuyerVoiceStep::All->value => BuyerVoiceStep::All]),
+            ], JSON_THROW_ON_ERROR),
+            // For one product a person wants its texts, for a list the cheapest step goes first.
+            'what' => match (true) {
+                $plan->collected > 0 => 'collected',
+                $plan->products === 1 => 'all',
+                default => 'collect',
+            },
+        ];
     }
 
     /**
      * @param  list<int>  $productIds
      * @param  array<string, mixed>  $data
      */
-    private static function start(array $productIds, array $data, Action $action): void
+    public static function start(array $productIds, array $data, Action $action): void
     {
         abort_unless(self::isAllowed(), 403);
         $workspace = app(WorkspaceContext::class)->current();
@@ -290,7 +288,7 @@ final class BuyerVoiceActions
         Notification::make()->title(__('buyer_voice.started', ['count' => $taken]))->success()->send();
     }
 
-    private static function isAllowed(): bool
+    public static function isAllowed(): bool
     {
         $actor = auth()->user();
 

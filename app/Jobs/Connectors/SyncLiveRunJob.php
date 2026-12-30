@@ -195,7 +195,7 @@ class SyncLiveRunJob implements Interruptible, ShouldQueue
             $productIds = array_values(array_intersect($productIds, $allowedIds));
         }
 
-        $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot);
+        $aggregates = $aggregateBuilder->buildForProductIds($this->workspaceId, $productIds, $snapshot, $this->connectorAccountId);
         $returnedProductIds = array_map(
             static fn ($aggregate): string => $aggregate->productId,
             $aggregates,

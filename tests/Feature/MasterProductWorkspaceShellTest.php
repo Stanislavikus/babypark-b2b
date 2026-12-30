@@ -233,9 +233,8 @@ class MasterProductWorkspaceShellTest extends TestCase
             ->assertDontSee('Медіа варіантів')
             ->assertDontSee('Призначити варіантам')
             ->assertSee('Заповнити характеристики з файлу')
-            ->assertSee('SEO-поля заповнюються вручну')
-            ->assertSee('Отримати ключові слова')
-            ->assertSee('Створити опис з AI')
+            ->assertSee(__('ai.texts.actions.write_one'))
+            ->assertSee(__('ai.texts.rules.keywords'))
             ->assertSee('Аналіз пошуку')
             ->assertSee('Related / Upsell / Cross-sell')
             ->assertSee('Master Product · 1С · SKU WORKSPACE-001')
@@ -342,14 +341,6 @@ class MasterProductWorkspaceShellTest extends TestCase
             'enrich_characteristics_from_file' => [
                 'characteristics_pending_actions',
                 'Автоматичне перенесення характеристик із PDF, документа або зображення постачальника буде підключено разом із AI-помічником.',
-            ],
-            'seo_keywords' => [
-                'seo_pending_actions',
-                'Пошук і підбір ключових слів буде доступний після підключення фінального SEO-модуля.',
-            ],
-            'seo_ai_description' => [
-                'seo_pending_actions',
-                'AI зможе підготувати опис для перевірки перед збереженням після підключення фінального модуля.',
             ],
             'seo_performance' => [
                 'seo_pending_actions',

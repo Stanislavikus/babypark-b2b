@@ -7,6 +7,7 @@ use App\Enums\SyncLiveOutcome;
 use App\Models\ExternalRecordLink;
 use App\Models\FieldBinding;
 use App\Models\Product;
+use App\Services\Localization\ChannelTexts;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContext;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionConfiguration;
@@ -37,6 +38,7 @@ final class AdobeProductStoreViewTextExecutor
         private readonly AdobeProductExternalRecordLinkGuard $linkGuard,
         private readonly AdobeProductDocumentReader $documentReader,
         private readonly AdobeProductRemoteStateClient $remoteStateClient,
+        private readonly ChannelTexts $channelTexts,
     ) {}
 
     /** @param array<string, mixed> $snapshot */
@@ -61,6 +63,7 @@ final class AdobeProductStoreViewTextExecutor
             $snapshot['field_mappings'] ?? [],
             $runContext->metadata->forSemanticResult($semanticResult),
             $runContext->workspaceId,
+            $runContext->connectorAccountId,
         );
         $main = $this->contextFactory->create($runContext->workspaceId, $runContext->connectorAccountId);
         $findings = [];
@@ -172,6 +175,7 @@ final class AdobeProductStoreViewTextExecutor
         array $fieldMappings,
         AdobeProductExportExecutionMetadata $metadata,
         string $workspaceId,
+        string $connectorAccountId,
     ): array {
         $codes = [];
 
@@ -190,6 +194,7 @@ final class AdobeProductStoreViewTextExecutor
             return [];
         }
 
+        $this->channelTexts->lay($workspaceId, $connectorAccountId, [$product]);
         $texts = [];
 
         foreach (FieldBinding::withoutWorkspaceScope()->whereIn('id', array_keys($codes))->get() as $binding) {

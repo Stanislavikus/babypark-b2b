@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\ProductLocalizedValueProvenance;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Ai\Texts\TextRules;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use Closure;
@@ -42,7 +43,14 @@ final class BuyerVoiceTexts
      */
     public function fill(Workspace $workspace, int $productId): int
     {
-        return $this->write($workspace, $productId, static fn (LocalizedProductField $field): string => BuyerVoiceTrial::isAutomatic($workspace, self::processOf($field)) ? 'all' : 'accepted');
+        $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->find($productId);
+        if ($product === null) {
+            return 0;
+        }
+        // Switched off for the shop, a brand, a category or this product: like without the automation, a person still may accept the text.
+        $rules = app(TextRules::class)->for($workspace, [$product])[$product->id];
+
+        return $this->write($workspace, $productId, static fn (LocalizedProductField $field): string => $rules[$field->value]->isOn && BuyerVoiceTrial::isAutomatic($workspace, self::processOf($field)) ? 'all' : 'accepted');
     }
 
     /**
