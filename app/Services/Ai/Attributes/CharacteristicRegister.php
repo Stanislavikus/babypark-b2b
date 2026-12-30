@@ -75,14 +75,14 @@ final class CharacteristicRegister
      * @return array{
      *     total: int, checked: int, ready: int, unsourced: int, empty: int, unsearched: int,
      *     products: list<array<string, mixed>>, proposals: list<array<string, mixed>>, questions: array<string, array{field: AttributeField, rows: list<array<string, mixed>>}>, changes: list<array<string, mixed>>
-     * } `empty` counts products whose type asks nothing, `unsourced` ready ones with a value nobody can say the source of
+     * } `empty` counts products without a set of their own, `unsourced` ready ones with a value nobody can say the source of
      */
     public function read(Workspace $workspace): array
     {
         $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'ready' => 0, 'unsourced' => 0, 'empty' => 0, 'unsearched' => 0, 'products' => [], 'proposals' => [], 'questions' => [], 'changes' => []];
         $types = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->get()->keyBy('id');
         $lists = [];
-        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->get(['id', 'sku', 'name', 'product_type_id'])->chunk(self::CHUNK) as $products) {
+        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->with('category')->get(['id', 'sku', 'name', 'product_type_id', 'category_id'])->chunk(self::CHUNK) as $products) {
             $ids = $products->modelKeys();
             foreach ($products->pluck('product_type_id')->unique() as $typeId) {
                 $lists[$typeId] ??= isset($types[$typeId]) ? array_column($this->fields->of($types[$typeId]), null, 'code') : [];
@@ -91,9 +91,10 @@ final class CharacteristicRegister
             $places = $this->card->places($workspace, $codes, $ids);
             $rows = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $ids)->get()->groupBy('product_id')->map->keyBy('field_definition_id');
             foreach ($products as $product) {
-                $this->readOne($product, $lists[$product->product_type_id], $places[$product->id] ?? [], $rows->get($product->id), $result);
+                $this->readOne($product, $types->get($product->product_type_id), $lists[$product->product_type_id], $places[$product->id] ?? [], $rows->get($product->id), $result);
             }
         }
+        usort($result['products'], static fn (array $a, array $b): int => $a['is_empty'] <=> $b['is_empty']);
         uasort($result['questions'], static fn (array $a, array $b): int => [$b['field']->required, count($b['rows'])] <=> [$a['field']->required, count($a['rows'])]);
 
         return $result;
@@ -145,7 +146,7 @@ final class CharacteristicRegister
         }
         ProcessVersions::of(NameSettings::class)->amend($actor, $workspace, static fn (array $settings): array => [
             ...$settings,
-            'types' => array_map(static fn (array $row): array => $row['id'] === $typeId ? [...$row, 'without' => [...$row['without'], $code]] : $row, $settings['types']),
+            'types' => array_map(static fn (array $row): array => $row['id'] === $typeId ? [...$row, 'without' => [...$row['without'] ?? [], $code]] : $row, $settings['types']),
         ]);
 
         return $this->applyRules($workspace, $this->products($workspace)->latest('id')->limit(self::CHECKED)->pluck('id')->map(intval(...))->all());
@@ -228,7 +229,7 @@ final class CharacteristicRegister
      * @param  Collection<string, ProductCharacteristic>|null  $rows
      * @param  array<string, mixed>  $result
      */
-    private function readOne(Product $product, array $fields, array $places, mixed $rows, array &$result): void
+    private function readOne(Product $product, ?ProductType $type, array $fields, array $places, mixed $rows, array &$result): void
     {
         $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
         $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0];
@@ -264,14 +265,15 @@ final class CharacteristicRegister
                 $result['questions'][$code]['rows'][] = $item;
             }
         }
-        $isEmpty = $fields === [];
+        // The common type of the platform has a colour and a material for everything: it is no set made for these goods.
+        $isEmpty = $fields === [] || $type === null || $type->is_default;
         $isReady = ! $isEmpty && $counts['required_done'] === $counts['required'] && $counts['other_done'] >= $counts['other'] * self::OTHERS;
         $result['checked']++;
         $result['empty'] += (int) $isEmpty;
         $result['ready'] += (int) ($isReady && $counts['unsourced'] === 0);
         $result['unsourced'] += (int) ($isReady && $counts['unsourced'] > 0);
         $result['unsearched'] += (int) (! $isEmpty && ! $isSearched);
-        $result['products'][] = [...$about, ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing];
+        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing];
     }
 
     private static function isText(string $type): bool

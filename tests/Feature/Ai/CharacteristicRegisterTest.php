@@ -42,6 +42,7 @@ use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\CanonicalActiveFieldSeeder;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -181,6 +182,10 @@ final class CharacteristicRegisterTest extends AiTestCase
         $versions = ProcessVersions::of(NameSettings::class);
         $draft = $versions->saveDraft($this->manager, $this->workspace, [...NameSettings::defaults(), 'types' => [[...NameSettings::newWord('підставка'), 'id' => 'stand'], [...NameSettings::newWord('дриль'), 'id' => 'drill']]]);
         $versions->activate($this->manager, $this->workspace, $draft->id);
+        // A dictionary saved before the platform knew this setting has no such key.
+        $saved = json_decode(DB::table('ai_process_versions')->where('id', $draft->id)->value('settings'), true);
+        $saved['types'] = array_map(static fn (array $row): array => array_diff_key($row, ['without' => true]), $saved['types']);
+        DB::table('ai_process_versions')->where('id', $draft->id)->update(['settings' => json_encode($saved)]);
         $stand = $this->product('Підставка Bosch A');
         $second = $this->product('Підставка Bosch B');
 
@@ -257,6 +262,20 @@ final class CharacteristicRegisterTest extends AiTestCase
 
         $this->assertSame(['chuck', 'mass', 'case', 'mg_torque'], array_column($this->register()->toSearch($this->workspace, $this->drill), 'code'));
         $this->assertSame(3, app(ProductCompletenessService::class)->project($this->drill)->requiredCount);
+    }
+
+    #[Test]
+    public function a_product_with_only_the_common_fields_of_the_platform_is_shown_as_one_without_a_set(): void
+    {
+        $common = ProductType::withoutWorkspaceScope()->where('workspace_id', $this->workspace->id)->where('is_default', true)->first()
+            ?? ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'common', 'localized_labels' => ['uk' => 'Загальний'], 'status' => 'active', 'is_default' => true, 'structure_revision' => 1]);
+        $this->product('Рукавиці робочі', $common);
+        $state = $this->register()->read($this->workspace);
+
+        $this->assertSame([2, 1, 1, 0], [$state['checked'], $state['empty'], $state['unsearched'], $state['ready']]);
+        $this->assertSame([['Дрилі', false], [null, true]], array_map(static fn (array $row): array => [$row['type'], $row['is_empty']], $state['products']));
+        $this->actingAs($this->actor);
+        Livewire::test(ManageCharacteristics::class)->assertSee(__('characteristics_page.no_fields'))->assertSee('Дрилі');
     }
 
     #[Test]

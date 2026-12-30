@@ -4,7 +4,7 @@
 <x-filament-panels::page>
     @php
         $state = $this->state();
-        $asked = $state['checked'] - $state['empty'];
+        $asked = $state['checked'];
         $counts = ['products' => $state['checked'], 'proposals' => count($state['proposals']), 'questions' => count($state['questions']), 'changes' => count($state['changes'])];
         $cell = 'px-3 py-2 text-left align-top text-sm';
         $muted = 'text-sm text-gray-600 dark:text-gray-400';
@@ -101,7 +101,7 @@
                             <tr class="{{ $row }}" wire:key="{{ $tab }}-{{ $item['row'] ?? $item['id'] }}">
                                 <td class="{{ $cell }}">
                                     <x-filament::link :href="ProductResource::getUrl('edit', ['record' => $item['id']])">{{ $item['name'] }}</x-filament::link>
-                                    <span class="block {{ $muted }}">{{ $item['sku'] }}</span>
+                                    <span class="block {{ $muted }}">{{ implode(' · ', array_filter([$item['sku'], $item['category'] ?? null, $item['type'] ?? null])) }}</span>
                                 </td>
                                 @if ($tab === 'products')
                                     <td class="{{ $cell }}">
@@ -111,6 +111,9 @@
                                             {{ __('characteristics_page.counts', ['required' => $item['required_done'], 'of_required' => $item['required'], 'other' => $item['other_done'], 'of_other' => $item['other']]) }}
                                             @if ($item['unsourced'] > 0)
                                                 <span class="block {{ $muted }}">{{ __('characteristics_page.without_source', ['count' => $item['unsourced']]) }}</span>
+                                            @endif
+                                            @if ($item['missing'] !== [])
+                                                <span class="block {{ $muted }}">{{ __('characteristics_page.missing', ['fields' => implode(', ', $item['missing'])]) }}</span>
                                             @endif
                                         @endif
                                     </td>
