@@ -2,8 +2,10 @@
 
 namespace App\Services\Ai\BuyerVoice;
 
+use App\Enums\BuyerVoiceState;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
+use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceQuestions;
 use App\Models\Product;
 use App\Models\ProductLocalizedValueProvenance;
@@ -28,6 +30,7 @@ final class BuyerVoiceTexts
         private readonly ContentLocaleResolver $locales,
         private readonly ProductLocalizedValueWriter $writer,
         private readonly BuyerVoiceReader $reader,
+        private readonly SavedReviews $saved,
     ) {}
 
     /**
@@ -58,6 +61,8 @@ final class BuyerVoiceTexts
      */
     public function accept(Workspace $workspace, int $productId, LocalizedProductField $field, User $actor, bool $replaces = false): int
     {
+        // The card may have been changed since: reviews of its former model are not for it.
+        $this->saved->follow($workspace, [$productId]);
         $work = $this->work($workspace, $productId);
         if ($work === null) {
             return 0;
@@ -77,6 +82,7 @@ final class BuyerVoiceTexts
      */
     public function preview(Workspace $workspace, array $productIds, User $actor): array
     {
+        $this->saved->follow($workspace, $productIds);
         $changes = [];
         foreach ($this->targets($workspace, $productIds) as $id => $fields) {
             $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->find($id);
@@ -131,6 +137,7 @@ final class BuyerVoiceTexts
     {
         $products = BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_stale', true)
             ->orderBy('updated_at')->limit($limit)->pluck('product_id');
+        $this->saved->follow($workspace, $products->map(intval(...))->all());
         foreach ($products as $productId) {
             // Taken before reading: a change made in the meantime marks the product again.
             BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->update(['is_stale' => false]);
@@ -213,6 +220,10 @@ final class BuyerVoiceTexts
             return array_combine($locales, array_map(static fn (string $locale): string => $questions->html($locale, $isAll ? null : $work->edits['accepted'] ?? []), $locales));
         }
         $summary = $work->model_key === null ? null : $this->reader->summary($workspace, $work->model_key);
+        if ($summary === null && ! BuyerVoiceLookup::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', (string) $work->model_key)->where('state', BuyerVoiceState::Done)->exists()) {
+            // The reviews belong to another model now, and our text made of them goes with them.
+            return array_fill_keys($locales, '');
+        }
         // Without a decision about what a person has changed before, the text of the last time stays.
         if ($summary === null || $summary->lost !== [] || (! $isAll && $summary->isReady())) {
             return null;

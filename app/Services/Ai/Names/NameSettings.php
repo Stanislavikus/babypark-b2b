@@ -160,7 +160,7 @@ final readonly class NameSettings implements ProcessSettings
     /**
      * The found word is kept as a spelling too, so the shown name can be changed without losing recognition.
      *
-     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, note: string, base: string, kind: string, field: string, category: int|null}
+     * @return array{id: string, words: array<string, string>, also: string, gender: array<string, string>, without_model: bool, same: list<string>, note: string, base: string, kind: string, field: string, category: int|null}
      */
     public static function newWord(string $word = ''): array
     {
@@ -170,6 +170,7 @@ final readonly class NameSettings implements ProcessSettings
             'also' => $word,
             'gender' => array_fill_keys(self::AGREEING, self::FORMS[0]),
             'without_model' => false,
+            'same' => [],
             'note' => '',
             'base' => '',
             'kind' => AiNameWordKind::Translate->value,
@@ -256,6 +257,8 @@ final readonly class NameSettings implements ProcessSettings
                     $result[$id]['gender'][$locale] = in_array($gender, self::FORMS, true) ? $gender : self::FORMS[0];
                 }
                 $result[$id]['without_model'] = (bool) ($row['without_model'] ?? false);
+                // Types that shops call one another: a title with either word is about the same goods.
+                $result[$id]['same'] = array_values(array_unique(array_filter((array) ($row['same'] ?? []), is_string(...))));
                 $result[$id]['note'] = self::text($row['note'] ?? '', self::VARIANTS_LENGTH);
                 // A category of the shop itself; whose it is gets checked when it is used.
                 $category = filter_var($row['category'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -266,6 +269,11 @@ final readonly class NameSettings implements ProcessSettings
                 $result[$id]['field'] = AiNameBlock::isBlock(AiNameBlock::FIELD.$field) ? $field : '';
             } elseif ($dictionary === 'colors') {
                 $result[$id]['base'] = is_string($row['base'] ?? null) ? $row['base'] : '';
+            }
+        }
+        if ($dictionary === 'types') {
+            foreach ($result as $id => $row) {
+                $result[$id]['same'] = array_values(array_filter($row['same'], static fn (string $same): bool => $same !== $id && isset($result[$same])));
             }
         }
         if ($dictionary === 'colors') {

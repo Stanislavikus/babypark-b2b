@@ -10,6 +10,7 @@ use Illuminate\Console\Command;
 final class SettleBuyerVoice extends Command
 {
     protected $signature = 'buyer-voice:aside
+        {--all : prove all saved reviews again by the rule in force, not only those set aside}
         {--key= : reviews to give to a product, as the list names them}
         {--product= : id of the product they are about}';
 
@@ -26,7 +27,7 @@ final class SettleBuyerVoice extends Command
         $this->table(['Key', 'Bought as', 'Reviews', 'Cards', 'Owner'], array_map(static fn (array $row): array => [
             $row['key'], implode("\n", $row['titles']), $row['reviews'],
             implode("\n", array_map(static fn (int $id, string $name): string => $id.' '.$name, array_keys($row['cards']), $row['cards'])), $row['owner'] ?? 'not proven',
-        ], $saved->settle($workspace, onlyAside: true)));
+        ], $saved->settle($workspace, onlyAside: ! $this->option('all'))));
 
         return self::SUCCESS;
     }
