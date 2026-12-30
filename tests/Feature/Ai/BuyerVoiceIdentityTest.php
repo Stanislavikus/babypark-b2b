@@ -193,6 +193,7 @@ final class BuyerVoiceIdentityTest extends AiTestCase
     {
         $this->lookup('sony|wh 1000 xm 4#headphones', [
             ['1', 'Навушники Sony WH-1000XM4'], ['1', 'Sony WH-1000XM4 słuchawki'], ['2', 'Навушники Sony WF-C500'], ['2', 'Słuchawki Sony WF-C500'],
+            ['5', 'Навушники Sony WH-CH520'], ['5', 'Навушники WH-CH520 Sony'], ['5', 'Sony WH-CH520 cuffie'],
             ['3', 'Чохол Sony WH-1000XM4'], ['3', 'Чохол Sony WH-1000XM4 Plus'],
         ]);
         $this->lookup('bosch|gsr 12 v 15#drill', [[null, 'Trapano Bosch GSR 12V-15'], [null, 'Bosch GSR 12V-15 custodia per trapano'], [null, 'Дриль Bosch GSR 12V-15 FC'], [null, 'Bosch GSR 12V-15 Sony']]);
@@ -203,6 +204,7 @@ final class BuyerVoiceIdentityTest extends AiTestCase
             ['word', 'headphones', 'słuchawki', 2, true],
             ['word', 'bike', 'гірський велосипед', 1, false],
             ['word', 'drill', 'trapano', 1, false],
+            ['word', 'headphones', 'cuffie', 1, false],
         ], $words, '«Plus» after a cover is proposed to nobody, a part of a drill neither.');
         $this->assertSame([], app(TitleWords::class)->proposals($this->workspace, NameSettings::defaults()), 'Without types there is nothing to call.');
     }
@@ -235,15 +237,23 @@ final class BuyerVoiceIdentityTest extends AiTestCase
         Http::assertNothingSent();
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function newWords(): iterable
+    {
+        yield 'it stood in front as the kind of goods' => ['Дриль Bosch GSR 12V-15'];
+        yield 'it was taken for a word of the model' => ['Drill Bosch GSR 12V-15'];
+    }
+
     #[Test]
-    public function a_type_added_to_the_dictionary_does_not_leave_paid_reviews_behind(): void
+    #[DataProvider('newWords')]
+    public function a_type_added_to_the_dictionary_does_not_leave_paid_reviews_behind(string $name): void
     {
         $this->seed(FieldDefinitionSeeder::class);
         $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Bosch']);
-        $id = $this->product(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'name' => 'Дриль Bosch GSR 12V-15'], 'GSR 12V-15');
+        $id = $this->product(['workspace_id' => $this->workspace->id, 'brand_id' => $brand->id, 'name' => $name], 'GSR 12V-15');
         $key = fn (): string => app()->build(BuyerVoiceCollector::class)->models($this->workspace, 1, [$id])['products'][$id];
         $before = $key();
-        $this->lookup($before, [['9', 'Дриль Bosch GSR 12V-15']], ['brand' => 'Bosch', 'state' => BuyerVoiceState::Done, 'found_id' => '9', 'found_title' => 'Дриль Bosch GSR 12V-15']);
+        $this->lookup($before, [['9', $name]], ['brand' => 'Bosch', 'state' => BuyerVoiceState::Done, 'found_id' => '9', 'found_title' => $name]);
 
         $this->publish(self::settings());
         $this->assertNotSame($before, $key());

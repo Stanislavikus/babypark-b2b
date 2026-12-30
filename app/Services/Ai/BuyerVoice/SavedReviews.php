@@ -52,8 +52,8 @@ final class SavedReviews
         $models = $this->modelsOfShop($workspace);
         if ($onlyAside && $withLost) {
             $current = array_unique(array_map(static fn (VoiceModel $model): string => $model->key, $models));
-            $bases = array_unique(array_map(self::base(...), $current));
-            $keys = $keys->filter(static fn (string $key): bool => str_starts_with($key, self::ASIDE) || (! in_array($key, $current, true) && in_array(self::base($key), $bases, true)));
+            $keys = $keys->filter(fn (string $key): bool => str_starts_with($key, self::ASIDE)
+                || (! in_array($key, $current, true) && array_any($models, fn (VoiceModel $model): bool => $this->isCandidate($model, $key) || self::mayHaveBeen($model, $key))));
         }
         $report = [];
         foreach ($keys->unique()->sort()->values() as $key) {
@@ -91,11 +91,14 @@ final class SavedReviews
     private function settleOne(Workspace $workspace, string $key, array $models): ?array
     {
         $cards = array_filter($models, fn (VoiceModel $model): bool => $this->isCandidate($model, $key));
+        $bought = $this->bought($workspace, $key);
+        if ($cards === [] && $bought->isNotEmpty()) {
+            $cards = array_filter($models, static fn (VoiceModel $model): bool => self::mayHaveBeen($model, $key));
+        }
         $candidates = [];
         foreach ($cards as $model) {
             $candidates[$model->key] = isset($candidates[$model->key]) ? $candidates[$model->key]->and($model) : $model;
         }
-        $bought = $this->bought($workspace, $key);
         $hasInsight = BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $key)->exists();
         $isAside = str_starts_with($key, self::ASIDE);
         if ($bought->isEmpty() && ! $hasInsight) {
@@ -143,6 +146,12 @@ final class SavedReviews
         $key = ltrim($key, self::ASIDE);
 
         return $key === $model->shortKey || self::base($key) === self::base($model->key);
+    }
+
+    /** A word of the key that nothing explained is a type or a colour now: «bosch|gsr 12 v 15 drill». Only a proof gives reviews to such a card. */
+    private static function mayHaveBeen(VoiceModel $model, string $key): bool
+    {
+        return str_starts_with(self::base(ltrim($key, self::ASIDE)).' ', self::base($model->shortKey).' ');
     }
 
     /** The key without the kind of goods: «дриль» becomes a type of the dictionary, and the model is the same. */

@@ -266,6 +266,9 @@ final class TitleWords
     {
         $key = $kind.'|'.$type.'|'.$text;
         $found[$key] ??= ['kind' => $kind, 'type' => $type, 'text' => $text, 'proofs' => [], 'titles' => $titles];
-        $found[$key]['proofs'][$proof] = true;
+        // «Sony WH-1000XM4» and «WH-1000XM4 Sony» are one product and prove a word once.
+        $words = explode(' ', $proof);
+        sort($words);
+        $found[$key]['proofs'][implode(' ', $words)] = true;
     }
 }
