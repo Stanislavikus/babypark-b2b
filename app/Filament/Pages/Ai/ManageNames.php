@@ -5,8 +5,11 @@ namespace App\Filament\Pages\Ai;
 use App\Enums\AiNameAction;
 use App\Enums\AiNameBlock;
 use App\Enums\AiNameScope;
+use App\Jobs\Ai\SettleBuyerVoiceJob;
+use App\Models\BuyerVoiceLookup;
 use App\Models\Category;
 use App\Models\FieldDefinition;
+use App\Services\Ai\BuyerVoice\TitleWords;
 use App\Services\Ai\Names\DemoNames;
 use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameComposer;
@@ -153,6 +156,29 @@ class ManageNames extends ProcessPage
         ));
     }
 
+    /** The word goes into the dictionary of the screen: it works when a person has saved and published the version. */
+    public function acceptShopWord(string $kind, string $type, string $text): void
+    {
+        $proposal = array_find($this->shopWords(), static fn (array $row): bool => [$row['kind'], $row['type'], $row['text']] === [$kind, $type, $text]);
+        abort_if($proposal === null, 404);
+        $this->takeShopWords([$proposal]);
+    }
+
+    /** Words proven by several products. */
+    public function acceptSureShopWords(): void
+    {
+        $this->takeShopWords(array_filter($this->shopWords(), static fn (array $row): bool => $row['is_sure']));
+    }
+
+    public function removeSameType(string $id, string $same): void
+    {
+        foreach ((array) ($this->data['types'] ?? []) as $index => $row) {
+            if (($row['id'] ?? null) === $id) {
+                $this->data['types'][$index]['same'] = array_values(array_diff((array) ($row['same'] ?? []), [$same]));
+            }
+        }
+    }
+
     /** From now on new products of a source are filled by the dictionary, or not any more. Works after the version is in force. */
     public function togglePreparation(): void
     {
@@ -167,6 +193,37 @@ class ManageNames extends ProcessPage
     }
 
     // Readers used by the view are protected: Livewire lets the browser call any public method and returns its result.
+
+    /** A type the dictionary has learned changes how cards are read: their paid reviews go with them, and refused ones may be proven. */
+    protected function activated(): void
+    {
+        foreach ($this->levelWorkspace() === null ? BuyerVoiceLookup::withoutWorkspaceScope()->distinct()->pluck('workspace_id') : [self::workspace()->id] as $workspace) {
+            SettleBuyerVoiceJob::dispatch((string) $workspace);
+        }
+    }
+
+    /** @return list<array{kind: string, type: string, text: string, products: int, is_sure: bool, titles: list<string>}> how shops call our types of goods, not in the dictionary yet */
+    protected function shopWords(): array
+    {
+        return $this->levelWorkspace() === null ? [] : app(TitleWords::class)->proposals(self::workspace(), $this->edited());
+    }
+
+    /** @param array<array{kind: string, type: string, text: string}> $proposals */
+    private function takeShopWords(array $proposals): void
+    {
+        foreach ($proposals as $proposal) {
+            foreach ((array) ($this->data['types'] ?? []) as $index => $row) {
+                if (($row['id'] ?? null) !== $proposal['type']) {
+                    continue;
+                }
+                if ($proposal['kind'] === 'same') {
+                    $this->data['types'][$index]['same'] = [...(array) ($row['same'] ?? []), $proposal['text']];
+                } else {
+                    $this->data['types'][$index]['also'] = implode(', ', array_filter([trim((string) ($row['also'] ?? ''), ' ,'), $proposal['text']], filled(...)));
+                }
+            }
+        }
+    }
 
     /** @return array<string, mixed> settings of the screen, saved or not */
     protected function edited(): array

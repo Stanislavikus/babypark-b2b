@@ -70,26 +70,46 @@ final class BuyerVoiceWork
         if ($taken !== []) {
             // Reviews paid for earlier may have found their model since: then they are not bought again.
             $this->saved->settle($workspace, onlyAside: true);
-            $models = array_keys($this->collector->models($workspace, count($taken), $taken)['models']);
+            $this->saved->follow($workspace, $taken);
+            $keys = $this->collector->models($workspace, count($taken), $taken)['products'];
+            $models = array_values(array_unique($keys));
             if ($step->searches()) {
                 $this->forgetSearches($workspace, $models);
             }
             if ($step === BuyerVoiceStep::All || $step === BuyerVoiceStep::Analyse) {
                 $this->forgetAnalyses($workspace, $models);
             }
-            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken, step: $step);
+            PrepareBuyerVoiceJob::dispatch((string) $workspace->id, $taken, step: $step, agreed: $this->agreed($workspace, $keys));
         }
 
         return count($taken);
     }
 
     /**
+     * What the start may pay for, by the same rule as its price. The work waits in a queue, and cards change in the meantime.
+     *
+     * @param  array<int, string>  $keys  of models by product
+     * @return array{keys: array<int, string>, analyses: list<string>, answers: list<int>}
+     */
+    private function agreed(Workspace $workspace, array $keys): array
+    {
+        $models = array_values(array_unique($keys));
+
+        return [
+            'keys' => $keys,
+            'analyses' => array_values(array_diff($models, array_map(strval(...), array_keys($this->analyst->current($workspace, $models))))),
+            'answers' => $this->analyst->unanswered($workspace, $keys),
+        ];
+    }
+
+    /**
      * One run: one slow step and everything that takes no time.
      *
      * @param  list<int>  $productIds
+     * @param  array{keys: array<int, string>, analyses: list<string>, answers: list<int>}|null  $agreed  what may be paid for, null for work started before this was kept
      * @return array{waiting: list<int>, has_more: bool} products that still wait, and whether some of them can go on at once
      */
-    public function advance(Workspace $workspace, array $productIds, BuyerVoiceStep $step = BuyerVoiceStep::All): array
+    public function advance(Workspace $workspace, array $productIds, BuyerVoiceStep $step = BuyerVoiceStep::All, ?array $agreed = null): array
     {
         if (! ReviewSettings::inForce($workspace)->outside) {
             // Switched off while the products were waiting: nothing more is paid for.
@@ -97,10 +117,19 @@ final class BuyerVoiceWork
 
             return ['waiting' => [], 'has_more' => false];
         }
+        $this->saved->follow($workspace, $productIds);
         ['models' => $models, 'products' => $keys] = $this->collector->models($workspace, count($productIds), $productIds);
         foreach (array_diff($productIds, array_keys($keys)) as $unknown) {
             $this->finish($workspace, $unknown);
         }
+        foreach ($agreed === null ? [] : $keys as $id => $key) {
+            if (($agreed['keys'][$id] ?? null) !== $key) {
+                // Another model than the one whose price was shown.
+                $this->finish($workspace, $id, $key, AiFailure::ChangedSince);
+                unset($keys[$id]);
+            }
+        }
+        $models = array_intersect_key($models, array_flip($keys));
         if ($models === []) {
             return ['waiting' => [], 'has_more' => false];
         }
@@ -147,6 +176,13 @@ final class BuyerVoiceWork
             }
             if (! $isDone) {
                 $this->finish($workspace, $id, $key, $lookups->get($key)?->whereNotNull('failure')->last()?->failure);
+
+                continue;
+            }
+            $isAnswerAgreed = $agreed === null || in_array($id, $agreed['answers'], true);
+            if (($agreed !== null && ! in_array($key, $agreed['analyses'], true) && $this->analyst->current($workspace, [$key]) === [])
+                || (! $isAnswerAgreed && ! $this->analyst->answerForFree($workspace, $products[(string) $id], $key, $this->row($workspace, $id)))) {
+                $this->finish($workspace, $id, $key, AiFailure::ChangedSince);
 
                 continue;
             }
