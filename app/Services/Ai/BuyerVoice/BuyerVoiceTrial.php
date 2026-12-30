@@ -89,7 +89,7 @@ final readonly class BuyerVoiceTrial
         // The whole shop is counted again only after a check or a change of the rules.
         $settings = $isReviews ? ReviewSettings::inForce($workspace) : QuestionSettings::inForce($workspace);
         $checks = $isReviews
-            ? BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('version', BuyerVoiceAnalyst::VERSION)->whereNotNull('checked')->pluck('checked')
+            ? BuyerVoiceInsight::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('version', BuyerVoiceAnalyst::VERSION)->where('model_key', 'not like', SavedReviews::ASIDE.'%')->whereNotNull('checked')->pluck('checked')
             : BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereNotNull('checked')->pluck('checked');
 
         return Cache::remember(

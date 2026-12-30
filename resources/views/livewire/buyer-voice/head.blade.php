@@ -29,4 +29,7 @@
             <x-filament::button size="sm" color="gray" wire:click="accept" wire:confirm="{{ __('buyer_voice.panel.replace_confirm') }}">{{ __('buyer_voice.panel.replace') }}</x-filament::button>
         @endif
     </div>
+    @if ($field === \App\Enums\LocalizedProductField::BuyerSummary && $report->others > 0 && in_array($state, ['new', 'other', 'person'], true))
+        <p class="w-full text-sm text-gray-600 dark:text-gray-400">{{ __('buyer_voice.panel.others', ['count' => $report->others]) }}</p>
+    @endif
 </div>

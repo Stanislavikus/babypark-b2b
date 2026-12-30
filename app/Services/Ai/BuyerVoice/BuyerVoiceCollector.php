@@ -8,6 +8,7 @@ use App\Enums\BuyerVoiceState;
 use App\Models\AiConnection;
 use App\Models\BuyerVoiceLookup;
 use App\Models\BuyerVoiceRecord;
+use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiGateway;
@@ -46,6 +47,12 @@ final class BuyerVoiceCollector
     /** The service takes at most 100 tasks in one request. */
     private const BATCH = 100;
 
+    /** @var array<string, TitleMatch> by workspace, for one run */
+    private array $matches = [];
+
+    /** @var array<string, array<string, array<string, VoiceModel>>> by workspace and brand, for one run */
+    private array $brandModels = [];
+
     public function __construct(
         private readonly AiGateway $gateway,
         private readonly DataTransport $transport,
@@ -69,16 +76,48 @@ final class BuyerVoiceCollector
             }
             $facts = $parser->parse($product->original() ?? $product->name, $product);
             $barcode = array_find(array_map(VoiceMarket::barcode(...), $product->codes), static fn (?string $code): bool => $code !== null);
-            $model = VoiceModel::of($product->brand ?? $facts->brand, $product->model ?? $facts->model, $barcode, $product->original() ?? $product->name);
+            $model = $this->match($workspace)->model($product, $product->brand ?? $facts->brand, $product->model ?? $facts->model, $barcode);
             if ($model === null) {
                 $unknown[] = $product->name;
             } else {
-                $models[$model->key] ??= $model;
+                $models[$model->key] = isset($models[$model->key]) ? $models[$model->key]->and($model) : $model;
                 $products[(int) $product->key] = $model->key;
             }
         }
 
         return ['models' => $models, 'products' => $products, 'unknown' => $unknown];
+    }
+
+    private function match(Workspace $workspace): TitleMatch
+    {
+        return $this->matches[$workspace->id] ??= new TitleMatch(ProcessVersions::of(NameSettings::class)->settings($workspace));
+    }
+
+    /** The title is surely about this model, by the rule of a purchase. */
+    public function isProven(Workspace $workspace, VoiceModel $model, string $title, bool $needsType = false): bool
+    {
+        return $this->match($workspace)->of($model, $title, $needsType) === true;
+    }
+
+    /** Goods of another type with the same brand and model, such as a stroller and its carrycot: a title has to say which one it is. */
+    private function sharesModel(Workspace $workspace, VoiceModel $model): bool
+    {
+        $ids = fn (): array => Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)
+            ->where(static fn ($query) => $query->whereLike('name', '%'.addcslashes($model->brand, '%_\\').'%')->orWhereRelation('brand', 'name', $model->brand))
+            ->latest('id')->limit(self::NEWEST)->pluck('id')->all();
+        $this->brandModels[$workspace->id][$model->brand] ??= $this->models($workspace, PHP_INT_MAX, $ids())['models'];
+
+        return array_any($this->brandModels[$workspace->id][$model->brand], static fn (VoiceModel $other): bool => $other->shortKey === $model->shortKey
+            && ($other->type === null || $model->type === null ? $other->goods !== $model->goods : $other->type !== $model->type));
+    }
+
+    /** Collected before the check of titles was as strict as today: the title that was paid for names another model. */
+    public function isOfAnotherModel(Workspace $workspace, string $modelKey): bool
+    {
+        $lookup = $this->lookups($workspace, [$modelKey => true])->firstWhere('state', BuyerVoiceState::Done);
+        $model = $lookup === null ? null : VoiceModel::of($lookup->brand, $lookup->model);
+
+        return $model !== null && $this->match($workspace)->of($model, (string) $lookup->found_title) === false;
     }
 
     /** The most the search may cost: every model is found at the last step and has every wanted review. */
@@ -231,7 +270,7 @@ final class BuyerVoiceCollector
         foreach ($models as $model) {
             $lookup = BuyerVoiceLookup::withoutWorkspaceScope()->createOrFirst(
                 ['workspace_id' => $workspace->id, 'model_key' => $model->key, 'country' => $country, 'search_by' => $by],
-                ['brand' => $model->brand, 'model' => $model->model, 'state' => BuyerVoiceState::Planned],
+                ['brand' => $model->brand, 'model' => $model->full, 'state' => BuyerVoiceState::Planned],
             );
             if ($lookup->wasRecentlyCreated) {
                 $planned[] = $lookup;
@@ -339,7 +378,13 @@ final class BuyerVoiceCollector
         if ($answer === null) {
             return false;
         }
-        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by);
+        $product = ShoppingAnswer::product($answer, $model, $lookup->search_by, $this->match($workspace), $this->sharesModel($workspace, $model));
+        if ($product !== null && ! $product['is_sure']) {
+            // Only its title is kept, so a person sees what was refused. Nothing is ordered.
+            $lookup->fill(['state' => BuyerVoiceState::NotFound, 'found_title' => $product['title'], 'task_id' => null])->save();
+
+            return false;
+        }
         $lookup->fill(['found_id' => $product['id'] ?? null, 'found_title' => $product['title'] ?? null, 'found_reviews' => $product['reviews'] ?? null]);
 
         if (($product['reviews'] ?? 0) > 0) {
