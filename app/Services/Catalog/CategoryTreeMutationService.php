@@ -264,9 +264,7 @@ final class CategoryTreeMutationService
                     throw CategoryTreeMutationException::staleDeleteImpact();
                 }
 
-                if ($destination !== null) {
-                    app(ProductTypeByCategory::class)->assign((string) $lockedWorkspace->id, [(int) $destination->id]);
-                }
+                app(ProductTypeByCategory::class)->assign((string) $lockedWorkspace->id, [$destination === null ? null : (int) $destination->id]);
             }
 
             $this->reparentDeletedCategoryChildren($categories, $lockedCategory);

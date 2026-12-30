@@ -46,12 +46,15 @@ final class ProductTypeByCategory
             ->where('category_id', $categoryId)
             ->whereNotNull('adobe_product_attribute_set_id')
             ->pluck('adobe_product_attribute_set_id');
+        // A set that has left the store decides nothing, whichever way it is linked to a type.
+        $sets = AdobeProductAttributeSet::withoutWorkspaceScope()
+            ->where('workspace_id', $workspaceId)->whereKey($sets)->whereNull('missing_since')->pluck('id');
         if ($sets->isEmpty()) {
             return [];
         }
 
         $types = AdobeProductAttributeSet::withoutWorkspaceScope()
-            ->where('workspace_id', $workspaceId)->whereKey($sets)->whereNull('missing_since')->whereNotNull('product_type_id')->pluck('product_type_id')
+            ->where('workspace_id', $workspaceId)->whereKey($sets)->whereNotNull('product_type_id')->pluck('product_type_id')
             // Several types of the shop may share one set of the store.
             ->merge(AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()
                 ->where('workspace_id', $workspaceId)->whereIn('adobe_product_attribute_set_id', $sets)->pluck('product_type_id'))
@@ -98,7 +101,7 @@ final class ProductTypeByCategory
      * Gives their type to products that wait for it, after the links of a category or a set changed. A type the category no longer
      * decides is taken back, as a new product of this category would not get it either.
      *
-     * @param  list<int>|null  $categoryIds  all categories when null
+     * @param  list<int|null>|null  $categoryIds  all categories when null; null in the list means products without a category
      * @return array{assigned: int, taken_back: int, no_category: int, no_type: int, several_types: int, declared_choices: int}
      */
     public function assign(string $workspaceId, ?array $categoryIds = null, bool $write = true): array
@@ -110,15 +113,14 @@ final class ProductTypeByCategory
         }
 
         $waiting = static fn () => Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
-            ->when($categoryIds !== null, static fn ($query) => $query->whereIn('category_id', $categoryIds))
+            ->when($categoryIds !== null, static fn ($query) => $query->where(static fn ($query) => $query->whereIn('category_id', array_filter($categoryIds, is_int(...)))
+                ->when(in_array(null, $categoryIds, true), static fn ($query) => $query->orWhereNull('category_id'))))
             ->where(static fn ($query) => $query->where('product_type_source', self::BY_CATEGORY)
                 ->orWhere(static fn ($query) => $query->whereNull('product_type_source')->where('product_type_id', $default)));
-        $result['no_category'] = $waiting()->whereNull('category_id')->count();
-
-        foreach ($waiting()->whereNotNull('category_id')->distinct()->pluck('category_id') as $categoryId) {
-            $candidates = $this->candidates($workspaceId, (int) $categoryId);
+        foreach ($waiting()->distinct()->pluck('category_id') as $categoryId) {
+            $candidates = $categoryId === null ? [] : $this->candidates($workspaceId, (int) $categoryId);
             if (count($candidates) !== 1) {
-                $result[$candidates === [] ? 'no_type' : 'several_types'] += $waiting()->where('category_id', $categoryId)->count();
+                $result[$categoryId === null ? 'no_category' : ($candidates === [] ? 'no_type' : 'several_types')] += $waiting()->where('category_id', $categoryId)->count();
             }
 
             $type = count($candidates) === 1 ? $candidates[0] : (string) $default;
@@ -140,6 +142,51 @@ final class ProductTypeByCategory
         }
 
         return $result;
+    }
+
+    /**
+     * Types from before this rule, or chosen by a person, that differ from what the category says now. They are only shown: whether
+     * such a type is a mistake a person decides.
+     *
+     * @return list<array{id: int, sku: string, name: string, category: string, now: string, by_category: string}>
+     */
+    public function differing(string $workspaceId): array
+    {
+        $types = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->get()->keyBy('id');
+        $label = static fn (ProductType $type): string => (string) ($type->localized_labels[app()->getLocale()] ?? $type->code);
+        $byCategory = [];
+        $result = [];
+        $products = Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
+            ->whereIn('product_type_id', $types->where('is_default', false)->keys())
+            ->where(static fn ($query) => $query->whereNull('product_type_source')->orWhere('product_type_source', self::BY_PERSON))
+            ->with(['category' => static fn ($query) => $query->withoutGlobalScopes()])->orderBy('id');
+        foreach ($products->lazy(self::CHUNK) as $product) {
+            $category = $product->category_id === null ? null : (int) $product->category_id;
+            $target = $byCategory[$category ?? 0] ??= $this->resolve($workspaceId, $category) ?? '';
+            if ($target !== (string) $product->product_type_id) {
+                $result[] = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name, 'category' => (string) $product->category?->name,
+                    'now' => $label($types[$product->product_type_id]), 'by_category' => $target === '' ? '' : $label($types[$target])];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * A person has looked at the list and wants these products to follow their category from now on.
+     *
+     * @param  list<int>  $productIds
+     */
+    public function letFollow(string $workspaceId, array $productIds): int
+    {
+        return DB::transaction(function () use ($workspaceId, $productIds): int {
+            $products = Product::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
+                ->whereKey(array_values(array_diff($productIds, $this->withAxes($productIds))))->orderBy('id')->lockForUpdate()->get(['id', 'category_id']);
+            Product::withoutWorkspaceScope()->whereKey($products->modelKeys())->update(['product_type_source' => self::BY_CATEGORY]);
+            $this->assign($workspaceId, $products->pluck('category_id')->unique()->map(static fn ($id): ?int => $id === null ? null : (int) $id)->values()->all());
+
+            return $products->count();
+        });
     }
 
     /** @param list<string> $setIds */

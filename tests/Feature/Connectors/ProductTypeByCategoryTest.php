@@ -23,6 +23,7 @@ use App\Models\ConnectorDiscoveryRun;
 use App\Models\ConnectorSchemaFieldClassification;
 use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\FieldOptionMapping;
 use App\Models\Product;
@@ -35,6 +36,8 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\BuyerVoice\ProductFacts;
 use App\Services\Ai\Names\NameCatalog;
+use App\Services\Catalog\CategoryDeleteImpactService;
+use App\Services\Catalog\CategoryTreeMutationService;
 use App\Services\Connectors\AdobeProductAttributeSetFieldMaterializer;
 use App\Services\Connectors\ConnectedAttributeSetsRefresher;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
@@ -52,6 +55,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Concerns\ConfiguresSyncSupportProfiles;
 use Tests\Concerns\CreatesConnectorAccountFixtures;
 use Tests\Concerns\InteractsWithFieldMappingFixtures;
@@ -445,6 +449,107 @@ final class ProductTypeByCategoryTest extends TestCase
         $product->update(['category_id' => null]);
         $refresher->refresh($this->account);
         $this->assertSame([$two->product_type_id, 'manual'], $this->typeOf($product), 'a person decided');
+    }
+
+    #[Test]
+    public function a_set_that_left_the_store_decides_nothing_even_through_the_second_link(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $category = $this->category('A', $one);
+        AdobeProductTypeAttributeSetDefault::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $this->account->id,
+            'product_type_id' => $one->product_type_id, 'adobe_product_attribute_set_id' => $one->id]);
+        $product = $this->product($category);
+        $chosen = $this->product($category);
+        $chosen->forceFill(['product_type_id' => $two->product_type_id])->save();
+        $chosen->forceFill(['product_type_id' => $one->product_type_id])->save();
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+
+        $one->update(['missing_since' => now()]);
+        app(ConnectedAttributeSetsRefresher::class)->refresh($this->account);
+        $this->assertSame([$this->basic(), null], $this->typeOf($product));
+        $this->assertSame([$this->basic(), null], $this->typeOf($this->product($category)));
+        $this->assertSame([$one->product_type_id, 'manual'], $this->typeOf($chosen));
+
+        $one->update(['missing_since' => null]);
+        app(ConnectedAttributeSetsRefresher::class)->refresh($this->account);
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($product));
+    }
+
+    #[Test]
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function deleting_a_category_takes_its_type_back(bool $withDestination): void
+    {
+        [$one, $two] = $this->twoSets();
+        $category = $this->category('A', $one);
+        $destination = $this->category('B', $two);
+        [$product, $chosen, $withChoice] = [$this->product($category), $this->product($category), $this->product($category)];
+        $chosen->forceFill(['product_type_id' => $two->product_type_id])->save();
+        $chosen->forceFill(['product_type_id' => $one->product_type_id])->save();
+        ProductVariantAxis::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'product_id' => $withChoice->id,
+            'field_binding_id' => $this->binding('color')->id, 'position' => 1]);
+        app(GovernedDynamicFieldValueWriter::class)->setIfCurrentValue((string) $this->workspace->id, FieldObjectType::Product, $product->id, (string) $this->binding('mg_c_first')->id, null, true);
+        $this->grantExactWorkspacePermissions($this->workspace, $this->actor, [WorkspacePermissions::MANAGE_PRODUCTS]);
+
+        app(CategoryTreeMutationService::class)->deleteSingle($this->actor, $this->workspace, $category,
+            $withDestination ? $destination->id : null, app(CategoryDeleteImpactService::class)->impact($this->workspace, $category));
+
+        $this->assertSame($withDestination ? [$two->product_type_id, 'category'] : [$this->basic(), null], $this->typeOf($product));
+        $this->assertSame([$one->product_type_id, 'manual'], $this->typeOf($chosen));
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($withChoice));
+        $this->assertSame(1, ProductFieldValue::withoutWorkspaceScope()->where('product_id', $product->id)->count());
+        $this->assertArrayNotHasKey('mg_c_first', app(ProductFacts::class)->of($this->workspace, [$product->id])[$product->id]);
+    }
+
+    #[Test]
+    public function an_attribute_that_left_its_last_set_belongs_to_no_product(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $products = [$this->product($this->category('A', $one)), $this->product($this->category('B', $two)), $this->product(null)];
+        $own = FieldDefinition::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'code' => 'own_note', 'data_type' => 'boolean', 'scope' => 'workspace_custom',
+            'localized_labels' => ['uk' => 'Власне поле'], 'is_localizable' => false, 'is_multi_value' => false, 'status' => 'active']);
+        FieldBinding::withoutWorkspaceScope()->create(['workspace_id' => $this->workspace->id, 'field_definition_id' => $own->id, 'object_type' => FieldObjectType::Product,
+            'storage_type' => 'dynamic', 'field_group' => 'characteristics', 'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []], 'sort_order' => 1, 'status' => 'active']);
+        foreach ($products as $product) {
+            foreach (['mg_c_first', 'own_note'] as $code) {
+                app(GovernedDynamicFieldValueWriter::class)->setIfCurrentValue((string) $this->workspace->id, FieldObjectType::Product, $product->id, (string) $this->binding($code)->id, null, true);
+            }
+        }
+        AdobeProductAttributeSetMembership::withoutWorkspaceScope()
+            ->whereIn('adobe_product_attribute_lineage_id', AdobeProductAttributeLineage::withoutWorkspaceScope()->where('last_external_field_key', 'c_first')->select('id'))
+            ->update(['missing_since' => now()]);
+        app(ConnectedAttributeSetsRefresher::class)->refresh($this->account);
+
+        foreach ($products as $product) {
+            $facts = app(ProductFacts::class)->of($this->workspace, [$product->id])[$product->id];
+            $this->assertArrayNotHasKey('mg_c_first', $facts);
+            $this->assertArrayHasKey('own_note', $facts);
+        }
+        $this->assertSame(6, ProductFieldValue::withoutWorkspaceScope()->count());
+    }
+
+    #[Test]
+    public function types_from_before_the_rule_are_listed_and_follow_only_when_told(): void
+    {
+        [$one, $two] = $this->twoSets();
+        $a = $this->category('A', $one);
+        $unknown = $this->category('B');
+        [$right, $wrong, $unlinked] = [$this->product($a), $this->product($a), $this->product($unknown)];
+        Product::withoutWorkspaceScope()->whereKey([$wrong->id, $unlinked->id])->update(['product_type_id' => $two->product_type_id, 'product_type_source' => null]);
+        Product::withoutWorkspaceScope()->whereKey($right->id)->update(['product_type_source' => null]);
+        $rule = app(ProductTypeByCategory::class);
+
+        $rule->assign((string) $this->workspace->id);
+        $this->assertSame([$two->product_type_id, null], $this->typeOf($wrong));
+        $this->assertSame([$wrong->id, $unlinked->id], array_column($rule->differing((string) $this->workspace->id), 'id'));
+        $this->artisan('products:assign-types', ['--differing' => true])->expectsOutputToContain('differing 2')->assertSuccessful();
+        $this->artisan('products:assign-types', ['--follow' => $wrong->id.','.$unlinked->id])->assertSuccessful();
+        $this->assertSame([$two->product_type_id, null], $this->typeOf($wrong));
+
+        $this->artisan('products:assign-types', ['--follow' => $wrong->id.','.$unlinked->id, '--apply' => true])->assertSuccessful();
+        $this->assertSame([$one->product_type_id, 'category'], $this->typeOf($wrong));
+        $this->assertSame([$this->basic(), null], $this->typeOf($unlinked));
+        $this->assertSame([], $rule->differing((string) $this->workspace->id));
     }
 
     #[Test]
