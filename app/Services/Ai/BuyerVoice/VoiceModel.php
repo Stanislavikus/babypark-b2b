@@ -10,6 +10,8 @@ final readonly class VoiceModel
     /** «A cover for …»: what stands before the brand is an accessory of the model and not the model. */
     private const FOR = '(?:для|до|for|für|do|dla|pro|per|pour|para|voor|pentru|till|til)';
 
+    private const GENERATION = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+
     /** So many digits are an article number and not two numbers: «85 020» is «85020», and «1-2» is not «12». */
     private const NUMBER_DIGITS = 5;
 
@@ -198,7 +200,7 @@ final readonly class VoiceModel
      */
     public static function namesAnotherVersion(string $title, string $model): bool
     {
-        $words = '(?:gen|generation|mk|mark|ver|version|поколение|поколения|покоління|версия|версія)';
+        $words = self::GENERATION;
         preg_match_all(
             '/(?<![\p{L}\d])(?:g(\d{1,2})|'.$words.' ?(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)? ?'.$words.'|(20[12]\d))(?![\p{L}\d])/u',
             self::normalize($title),
@@ -210,9 +212,42 @@ final readonly class VoiceModel
         return array_diff(array_map(static fn (array $match): string => (string) end($match), $found), $ours[0]) !== [];
     }
 
-    private static function holds(string $text, string $words): bool
+    /**
+     * The text names exactly this model at least once: «Runner 2026» is «Runner», «Runner 2», «Runner G2» and «Runner Pro» are not.
+     * A number behind a colon, a comma or a dash is a result and not a version: «Runner: 1.8» is «Runner».
+     *
+     * @param  list<string>  $versions  words that make another version of this very model, see wordBehind()
+     */
+    public static function namesExactly(string $text, string $model, array $versions = []): bool
     {
-        return preg_match('/'.self::joined($words, ' ').'/u', self::normalize($text)) === 1;
+        $sign = '[:=|;,–—]';
+        $text = (string) preg_replace('/(?:(?<!\d)'.$sign.'\s*|'.$sign.'\s+)(?=\d)/u', ' is ', $text);
+        $known = implode('', array_map(static fn (string $word): string => '|'.preg_quote($word, '/'), $versions));
+        $version = '(?:\d{1,2}|i{2,3}|iv|v|plus|pro|max|mini|lite|lux|ultra'.$known.')';
+        $generation = '(?:g\d{1,2}|'.self::GENERATION.' ?(?:\d{1,2}|i{1,3}|iv|v)|\d{1,2}(?:st|nd|rd|th)? ?'.self::GENERATION.')';
+
+        return self::holds($text, $model, '(?! ?(?:'.$version.'|(?:is )?'.$generation.')(?![\p{L}\d])| ?\+)');
+    }
+
+    /**
+     * The word right behind the whole model: «carbon» in «Runner Carbon, black». On a page known to be about another
+     * version it is what makes the version, so no list of such words is kept anywhere. A year is not a version.
+     */
+    public static function wordBehind(string $name, string $model): ?string
+    {
+        $found = self::words($model) !== ''
+            && preg_match('/'.self::joined($model, ' ').' (?!20[12]\d(?!\d))([\p{L}\d]+)/u', self::normalize($name), $match) === 1;
+
+        return $found && ! in_array($match[1], ['0', '1'], true) ? $match[1] : null;
+    }
+
+    private static function holds(string $text, string $words, string $notBefore = ''): bool
+    {
+        if (self::words($words) === '') {
+            return false;
+        }
+
+        return preg_match('/'.self::joined($words, ' ').$notBefore.'/u', self::normalize($text)) === 1;
     }
 
     /** «AirX» is one word here and may be two there, so a change of letter case or to a digit is a border too. */

@@ -1,0 +1,346 @@
+<?php
+
+namespace App\Services\Ai\Attributes;
+
+use App\Enums\AttributeDataType;
+use App\Enums\CharacteristicState;
+use App\Enums\ProductLifecycleStatus;
+use App\Models\Product;
+use App\Models\ProductCharacteristic;
+use App\Models\ProductType;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\ProductStructure\CategoryByName;
+use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Workspace\WorkspacePermissions;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * What a search has found is kept here with its sources, shown to a person and put into cards. Only a proven value is put by the
+ * common button, only into an empty field, and it can be taken back. What a person has said is never changed by a search.
+ */
+final class CharacteristicRegister
+{
+    public const int CHECKED = 2000;
+
+    private const int CHUNK = 500;
+
+    /** The part of the characteristics that are not required a ready card has (ADR-097). */
+    private const float OTHERS = 0.9;
+
+    public function __construct(
+        private readonly AttributeFields $fields,
+        private readonly CharacteristicCard $card,
+        private readonly ValueMatcher $matcher,
+        private readonly WorkspaceAuthorization $authorization,
+    ) {}
+
+    /** Keeps the result of a search. A search that was stopped half-way says nothing about what it has not found. */
+    public function save(Workspace $workspace, int $productId, AttributeReport $report): void
+    {
+        $places = $this->card->places($workspace, array_keys($report->findings), [$productId])[$productId] ?? [];
+        DB::transaction(function () use ($workspace, $productId, $report, $places): void {
+            $kept = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->lockForUpdate()->get()->keyBy('field_definition_id');
+            foreach ($report->findings as $code => $finding) {
+                $place = $places[$code] ?? null;
+                $row = $place === null ? null : ($kept[$place['definition']] ?? new ProductCharacteristic);
+                $state = match (true) {
+                    $finding->isConfirmed() => CharacteristicState::Proven,
+                    $finding->candidates !== [] || $finding->unusable !== [] => CharacteristicState::Doubtful,
+                    default => CharacteristicState::Missing,
+                };
+                if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
+                    continue;
+                }
+                $value = $finding->value ?? $finding->chosen;
+                if (self::isText($place['type'])) {
+                    // Texts are compared in small letters and kept as the page wrote them.
+                    $value = array_column($finding->candidates, 'shown', 'value')[$value] ?? $value;
+                }
+                $row->fill([
+                    'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
+                    'value' => $value, 'level' => $finding->level->value, 'candidates' => self::evidence($finding), 'searched_at' => now(),
+                ])->save();
+            }
+        });
+    }
+
+    /**
+     * @return array{
+     *     total: int, checked: int, ready: int, unsourced: int, empty: int, unsearched: int,
+     *     products: list<array<string, mixed>>, proposals: list<array<string, mixed>>, questions: array<string, array{field: AttributeField, rows: list<array<string, mixed>>}>, changes: list<array<string, mixed>>
+     * } `empty` counts products without a set of their own, `unsourced` ready ones with a value nobody can say the source of
+     */
+    public function read(Workspace $workspace): array
+    {
+        $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'ready' => 0, 'unsourced' => 0, 'empty' => 0, 'unsearched' => 0, 'products' => [], 'proposals' => [], 'questions' => [], 'changes' => []];
+        $types = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->get()->keyBy('id');
+        $lists = [];
+        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->with('category')->get(['id', 'sku', 'name', 'product_type_id', 'category_id'])->chunk(self::CHUNK) as $products) {
+            $ids = $products->modelKeys();
+            foreach ($products->pluck('product_type_id')->unique() as $typeId) {
+                $lists[$typeId] ??= isset($types[$typeId]) ? array_column($this->fields->of($types[$typeId]), null, 'code') : [];
+            }
+            $codes = array_values(array_unique(array_merge(...array_map(array_keys(...), array_values(array_intersect_key($lists, $products->pluck('product_type_id')->flip()->all()))))));
+            $places = $this->card->places($workspace, $codes, $ids);
+            $rows = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $ids)->get()->groupBy('product_id')->map->keyBy('field_definition_id');
+            foreach ($products as $product) {
+                $this->readOne($product, $types->get($product->product_type_id), $lists[$product->product_type_id], $places[$product->id] ?? [], $rows->get($product->id), $result);
+            }
+        }
+        usort($result['products'], static fn (array $a, array $b): int => $a['is_empty'] <=> $b['is_empty']);
+        uasort($result['questions'], static fn (array $a, array $b): int => [$b['field']->required, count($b['rows'])] <=> [$a['field']->required, count($a['rows'])]);
+
+        return $result;
+    }
+
+    /**
+     * Puts proven values into empty fields.
+     *
+     * @param  list<string>|null  $rowIds  null means every proven value
+     * @return int values that were put
+     */
+    public function write(User $actor, Workspace $workspace, ?array $rowIds = null): int
+    {
+        $this->authorize($actor, $workspace);
+        $count = 0;
+        foreach ($this->read($workspace)['proposals'] as $proposal) {
+            $count += (int) (($rowIds === null || in_array($proposal['row'], $rowIds, true)) && $this->put($workspace, $proposal['row'], $proposal['value'], $proposal['place']));
+        }
+
+        return $count;
+    }
+
+    /** A person says which value is right: one of the found ones, one typed by hand, or the one that stands in the card. */
+    public function decide(User $actor, Workspace $workspace, int $productId, string $code, string $value): void
+    {
+        $this->authorize($actor, $workspace);
+        [$field, $place] = $this->fieldOf($workspace, $productId, $code);
+        $value = trim($field->options[$value] ?? $value);
+        $value = ($value !== '' && self::isText($field->type) ? $value : $this->matcher->match($field, $value)) ?? throw ValidationException::withMessages(['value' => __('characteristics_page.wrong_value')]);
+        DB::transaction(function () use ($actor, $workspace, $productId, $place, $value): void {
+            $row = $this->row($workspace, $productId, $place['definition']);
+            $row->fill(['state' => CharacteristicState::Decided, 'value' => $value, 'decided_by_user_id' => $actor->id])->save();
+            if ($place['value'] !== $value && ! $this->put($workspace, $row->id, $value, $place)) {
+                throw ValidationException::withMessages(['value' => __('characteristics_page.changed_meanwhile')]);
+            }
+        });
+    }
+
+    /** The characteristic makes no sense for this product, or for every product of the same type of goods, now and later. */
+    public function exempt(User $actor, Workspace $workspace, int $productId, string $code, bool $forType = false): int
+    {
+        $this->authorize($actor, $workspace);
+        [, $place] = $this->fieldOf($workspace, $productId, $code);
+        $typeId = $forType ? ($this->typesOf($workspace, [$productId])[$productId]['id'] ?? null) : null;
+        if ($typeId === null) {
+            $this->row($workspace, $productId, $place['definition'])->fill(['state' => CharacteristicState::NotApplicable, 'decided_by_user_id' => $actor->id])->save();
+
+            return 1;
+        }
+        ProcessVersions::of(NameSettings::class)->amend($actor, $workspace, static fn (array $settings): array => [
+            ...$settings,
+            'types' => array_map(static fn (array $row): array => $row['id'] === $typeId ? [...$row, 'without' => [...$row['without'] ?? [], $code]] : $row, $settings['types']),
+        ]);
+
+        return $this->applyRules($workspace, $this->products($workspace)->latest('id')->limit(self::CHECKED)->pluck('id')->map(intval(...))->all());
+    }
+
+    /**
+     * Marks what the types of goods in the dictionary go without. Called for new products before they are searched.
+     *
+     * @param  list<int>  $productIds
+     */
+    public function applyRules(Workspace $workspace, array $productIds): int
+    {
+        $count = 0;
+        foreach (array_chunk($productIds, self::CHUNK) as $ids) {
+            $without = array_filter(array_map(static fn (?array $type): array => $type['without'] ?? [], $this->typesOf($workspace, $ids)));
+            if ($without === []) {
+                continue;
+            }
+            $places = $this->card->places($workspace, array_values(array_unique(array_merge(...array_values($without)))), array_keys($without));
+            foreach ($without as $productId => $codes) {
+                foreach (array_intersect_key($places[$productId] ?? [], array_flip($codes)) as $place) {
+                    $row = $this->row($workspace, $productId, $place['definition']);
+                    if (! in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true)) {
+                        $row->fill(['state' => CharacteristicState::NotApplicable])->save();
+                        $count++;
+                    }
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * What a search has to look for: the characteristics of the type without those that make no sense or are answered.
+     *
+     * @return list<AttributeField>
+     */
+    public function toSearch(Workspace $workspace, Product $product): array
+    {
+        $type = $product->productType;
+        $fields = $type === null ? [] : $this->fields->of($type);
+        $places = $this->card->places($workspace, array_column($fields, 'code'), [(int) $product->id])[(int) $product->id] ?? [];
+        $closed = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $product->id)
+            ->whereIn('state', [CharacteristicState::NotApplicable, CharacteristicState::Decided])->pluck('field_definition_id')->flip();
+
+        return array_values(array_filter($fields, static fn (AttributeField $field): bool => isset($places[$field->code]) && ! isset($closed[$places[$field->code]['definition']])));
+    }
+
+    /** Takes back what was put, and a decision of a person. A value somebody has changed since stays. */
+    public function undo(User $actor, Workspace $workspace, string $rowId): bool
+    {
+        $this->authorize($actor, $workspace);
+
+        return DB::transaction(function () use ($workspace, $rowId): bool {
+            $row = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->lockForUpdate()->findOrFail($rowId);
+            $written = $row->written;
+            if ($written !== null) {
+                $place = [...$written['place'], 'value' => $written['after']];
+                if (! ($written['before'] === null ? $this->card->clear($workspace, $place) : $this->card->put($workspace, $place, $written['before']))) {
+                    return false;
+                }
+            }
+            $byPerson = in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true);
+            $row->update(['written' => null, 'decided_by_user_id' => null, ...($byPerson ? ['state' => ($row->candidates ?? []) === [] ? CharacteristicState::Missing : CharacteristicState::Doubtful] : [])]);
+
+            return true;
+        });
+    }
+
+    /** @return Builder<Product> products of sources */
+    public function products(Workspace $workspace): Builder
+    {
+        return Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('lifecycle_status', '!=', ProductLifecycleStatus::Archived)->whereNotNull('data_source_id');
+    }
+
+    /**
+     * @param  array<string, AttributeField>  $fields
+     * @param  array<string, array<string, mixed>>  $places
+     * @param  Collection<string, ProductCharacteristic>|null  $rows
+     * @param  array<string, mixed>  $result
+     */
+    private function readOne(Product $product, ?ProductType $type, array $fields, array $places, mixed $rows, array &$result): void
+    {
+        $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
+        $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0];
+        $isSearched = false;
+        $missing = [];
+        foreach ($fields as $code => $field) {
+            $place = $places[$code] ?? null;
+            $row = $place === null ? null : $rows?->get($place['definition']);
+            $isSearched = $isSearched || $row?->searched_at !== null;
+            if ($row?->written !== null || in_array($row?->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)) {
+                $result['changes'][] = [...$about, 'row' => $row->id, 'field' => $field->label, 'state' => $row->state, 'before' => self::shown($field, $row->written['before'] ?? null), 'after' => self::shown($field, $row->written['after'] ?? null)];
+            }
+            if ($row?->state === CharacteristicState::NotApplicable) {
+                continue;
+            }
+            $kind = $field->required ? 'required' : 'other';
+            $counts[$kind]++;
+            $now = $place['value'] ?? null;
+            $isSourced = $now !== null && $row !== null && $row->value === $now && in_array($row->state, [CharacteristicState::Proven, CharacteristicState::Decided], true);
+            $counts[$kind.'_done'] += (int) ($now !== null);
+            $counts['unsourced'] += (int) ($now !== null && ! $isSourced);
+            if ($now === null) {
+                $missing[] = $field->label;
+            }
+            if ($isSourced || $row === null) {
+                continue;
+            }
+            $item = [...$about, 'row' => $row->id, 'code' => $code, 'field' => $field->label, 'value' => $row->value, 'shown' => self::shown($field, $row->value), 'level' => $row->level, 'now' => self::shown($field, $now), 'candidates' => $row->candidates ?? [], 'place' => $place];
+            if ($row->state === CharacteristicState::Proven && $now === null) {
+                $result['proposals'][] = $item;
+            } elseif ($row->state === CharacteristicState::Proven || ($now === null && ($field->required || $row->state === CharacteristicState::Doubtful))) {
+                $result['questions'][$code] ??= ['field' => $field, 'rows' => []];
+                $result['questions'][$code]['rows'][] = $item;
+            }
+        }
+        // The common type of the platform has a colour and a material for everything: it is no set made for these goods.
+        $isEmpty = $fields === [] || $type === null || $type->is_default;
+        $isReady = ! $isEmpty && $counts['required_done'] === $counts['required'] && $counts['other_done'] >= $counts['other'] * self::OTHERS;
+        $result['checked']++;
+        $result['empty'] += (int) $isEmpty;
+        $result['ready'] += (int) ($isReady && $counts['unsourced'] === 0);
+        $result['unsourced'] += (int) ($isReady && $counts['unsourced'] > 0);
+        $result['unsearched'] += (int) (! $isEmpty && ! $isSearched);
+        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing];
+    }
+
+    private static function isText(string $type): bool
+    {
+        return in_array($type, [AttributeDataType::Text->value, AttributeDataType::LongText->value], true);
+    }
+
+    private static function shown(AttributeField $field, ?string $value): ?string
+    {
+        return $value === null ? null : ($field->options[$value] ?? $value);
+    }
+
+    /** @param array{target: string, id: int, binding: string, type: string, value: string|null} $place */
+    private function put(Workspace $workspace, string $rowId, string $value, array $place): bool
+    {
+        return DB::transaction(function () use ($workspace, $rowId, $value, $place): bool {
+            if (! $this->card->put($workspace, $place, $value)) {
+                return false;
+            }
+            $row = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->findOrFail($rowId);
+
+            // A second correction goes back to what stood there before the first one.
+            return $row->update(['written' => ['place' => $place, 'before' => $row->written === null ? $place['value'] : $row->written['before'], 'after' => $value]]);
+        });
+    }
+
+    /** @return array{AttributeField, array<string, mixed>} */
+    private function fieldOf(Workspace $workspace, int $productId, string $code): array
+    {
+        $product = $this->products($workspace)->findOrFail($productId);
+        $type = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->findOrFail($product->product_type_id);
+        $field = array_column($this->fields->of($type), null, 'code')[$code] ?? null;
+        $place = $this->card->places($workspace, [$code], [$productId])[$productId][$code] ?? null;
+        abort_if($field === null || $place === null, 404);
+
+        return [$field, $place];
+    }
+
+    private function row(Workspace $workspace, int $productId, string $definitionId): ProductCharacteristic
+    {
+        return ProductCharacteristic::withoutWorkspaceScope()->firstOrNew(['workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $definitionId]);
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @return array<int, array<string, mixed>|null> product => row of the dictionary of types
+     */
+    private function typesOf(Workspace $workspace, array $productIds): array
+    {
+        return array_map(static fn (array $read): ?array => $read['type'], CategoryByName::in((string) $workspace->id)->read($this->products($workspace)->whereKey($productIds)->get(CategoryByName::COLUMNS)));
+    }
+
+    /** @return list<array{value: string, shown: string, usable: bool, sources: list<array{url: string, quote: string}>}> */
+    private static function evidence(AttributeFinding $finding): array
+    {
+        $source = static fn (array $source): array => ['url' => $source['url'], 'quote' => mb_substr((string) $source['quote'], 0, 300)];
+
+        return [
+            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
+            ...array_map(static fn (array $item): array => ['value' => (string) $item['value'], 'shown' => (string) $item['value'], 'usable' => false, 'sources' => [$source($item)]], array_slice($finding->unusable, 0, 4)),
+        ];
+    }
+
+    private function authorize(User $actor, Workspace $workspace): void
+    {
+        if (! $this->authorization->allows($actor, $workspace, WorkspacePermissions::MANAGE_PRODUCTS)) {
+            throw new AuthorizationException;
+        }
+    }
+}

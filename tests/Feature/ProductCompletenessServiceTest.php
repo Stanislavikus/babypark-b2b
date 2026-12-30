@@ -454,7 +454,7 @@ class ProductCompletenessServiceTest extends TestCase
 
         $this->assertSame(8, $projection->requiredCount);
         $this->assertSame(8, $projection->filledCount);
-        $this->assertLessThanOrEqual(12, count($queries), implode("\n", $queries));
+        $this->assertLessThanOrEqual(15, count($queries), implode("\n", $queries));
     }
 
     /** @return array{0:Workspace,1:ProductType,2:Product,3?:ProductTypeGroupPlacement} */

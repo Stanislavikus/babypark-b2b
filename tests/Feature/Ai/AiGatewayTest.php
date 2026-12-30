@@ -169,6 +169,10 @@ final class AiGatewayTest extends AiTestCase
             '404' => [404, $error('not_found_error'), AiFailure::ModelUnavailable],
             '429' => [429, $error('rate_limit_error'), AiFailure::RateLimited],
             '529' => [529, $error('overloaded_error'), AiFailure::Overloaded],
+            // A limit set in the console of the provider is not an empty account: the person must raise the limit, not pay.
+            'limit of the workspace at the provider' => [400, ['type' => 'error', 'error' => ['type' => 'invalid_request_error', 'message' => 'You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.']], AiFailure::ProviderSpendLimit],
+            'limit of the organisation at the provider' => [400, ['type' => 'error', 'error' => ['type' => 'invalid_request_error', 'message' => 'You have reached your specified API usage limits.']], AiFailure::ProviderSpendLimit],
+            'enforced spend limit' => [429, $error('enforced_spend_limit_reached'), AiFailure::ProviderSpendLimit],
         ];
     }
 

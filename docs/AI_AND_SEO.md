@@ -453,7 +453,8 @@ To be researched for this stage, asked for by the owner on 2026-12-29, the solut
 
 ## Filling of characteristics and filters [Approved, 2026-12-26]
 
-Owner decision of 2026-12-26 (ADR-108). Nothing is built yet. It extends AI-005 and uses the field matrix (CAT-005), the product
+Owner decision of 2026-12-26 (ADR-108). Built so far: the search by the model itself, as a trial without writing (ADR-122, below).
+It extends AI-005 and uses the field matrix (CAT-005), the product
 types (CAT-004), the mappings of a channel (CH-006), the table of a channel (CH-001), the import of a file (CAT-011), the reading
 back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table, list of fields or mapping.
 
@@ -462,14 +463,14 @@ back from a channel (CH-009) and `AiGateway` (AI-001). There is no second table,
 1. **Passport of a field**, once per field: its meaning, its unit (ADR-016), whether it belongs to the model or to the variant,
    where its value comes from (the accounting system, the brand, the manufacturer, a rule of the shop), whether it is about
    safety, and when it does not apply. AI proposes the passport, a person looks through the list once.
-2. **Code first, a model second.** Ready tables of a page (variants with their articles, structured product data, tables of
+2. **Code first, a model second** (changed by ADR-125 and ADR-122). Ready tables of a page (variants with their articles, structured product data, tables of
    characteristics) are read by one reader for the common formats. A model reads only the free text that is left.
 3. **A product is known without a barcode too**: by its barcode, or by its brand and the article of the manufacturer when the
    colour and the size agree. An article of a supplier may differ from the article of the manufacturer; leading zeros are kept.
 4. **Once per model.** Common characteristics are read once and serve every colour and size; differences stay on the variant
    (CAT-002). Another set or generation is another model. What was read is kept per shop and read again when the page changed.
 5. **The right to write by itself is given per field.** Before it is switched on, the platform checks itself on products whose
-   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety never get it.
+   value is known. A field whose share of errors rises above the limit loses the right by itself. Fields about safety follow the same rule as the others since 2026-12-26 (ADR-117).
 6. **Values are matched to the lists of a channel by a rule** (ADR-026). A new value is asked once; the answer holds for its
    shop, channel, attribute set and field (ADR-011, ADR-094). A shade is never silently turned into its base colour.
 7. **What is missing goes to the supplier as one file** and comes back through the usual import. A new search starts when a new
@@ -483,8 +484,7 @@ never changed by itself, a correction is proposed (ADR-035).
 
 **Levels.** The three levels of ADR-103 stay. Exact: the manufacturer or a file of the supplier, the exact model, no
 contradiction, or a value computed by an approved rule of the shop. To confirm: a contradiction or one weak source in a field
-the transfer needs, as one question per cause (ADR-042); data about safety, as one action for the shown list of identical
-versions (ADR-095). Missing: an optional field with a weak or disputed source stays empty without a question.
+the transfer needs, as one question per cause (ADR-042); data about safety was here until ADR-117 replaced it on 2026-12-26. Missing: an optional field with a weak or disputed source stays empty without a question.
 
 **What is guaranteed by construction**: no value without a source, a value corrected by a person is not changed, every mass
 change can be undone, a field without proven accuracy is not written by itself.
@@ -504,3 +504,238 @@ without a change of code, and that is proven by a second test shop.
 model, the second check, a person) and with wrong documents the model must refuse. Then 100 new products, then the second test
 shop. Not in this version: a second model, reading of photos, a model that studies corrections of people, a common list of
 brand sites.
+
+### The model searches by itself [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-125). It replaced rule 2 above and the source of the level "Exact". In the trials the model
+with the tools of its provider missed pages, returned no text to check for a part of them and cost several times more, so on
+2026-12-27 the search and the reading were replaced (ADR-122, next section). What stays in force: only the characteristics of
+the product type with their allowed values are looked for, nothing found is dropped, and what is missing is searched again.
+
+### The platform searches, two models read [Approved, 2026-12-27]
+
+Owner decision of 2026-12-27 (ADR-122). Code: `Services/Ai/Attributes`, the command `products:research-attributes`. It writes
+nothing into products.
+
+1. **What to look for** comes from the platform only: the characteristics of the product type (CAT-004, CAT-005) with their kind
+   and the whole list of allowed values. Nothing in code names a trade, a brand or a category. A field, its place or its group
+   in the archive is not searched, nor is a list without values, and every field is searched once. While the type of a product is
+   not decided (the default type in a shop that has others), only the common fields of the platform are searched.
+2. **Passports of the fields** are asked once per product type: what the field means and with what it must not be confused, how
+   shops call it, where it can be proven. A price, a date, a label of a picture or a technical flag belongs to the shop and is
+   not searched.
+3. **The search** goes through the connected search service (AI-001), in the country and language of the shop (AI-002): by the
+   name, by the model with the word for characteristics, by the barcode (not by one a shop made for itself) and by the brand
+   with the article. The result says which search found every page. At most two pages of one site are taken from one search, and the own
+   site of the shop is left out, because it repeats what the shop wrote.
+4. **Pages are opened by the platform** through the guarded transport of the connectors: web pages and data sheets in PDF. A
+   page that refuses or answers with a check against robots stays unread. The text keeps every label with its value.
+5. **The first model sorts and reads.** It gives every page its role ([what a page may prove](#what-a-page-may-prove-proposed-2026-12-27)),
+   then reads the pages one by one and copies the words that state each value.
+6. **What has no proven value is searched once more**: with the words of the missing fields, in English, for the manual, on the
+   confirmed sites of the brand, and for the page of the other side of a compatibility or a test.
+7. **The second model reads all pages of the product together**, best one of another provider. In the trial 25 of 550 values came
+   only from it.
+8. **Code checks every statement**: the words stand on the page, a number is in the words (also in another unit), the value
+   belongs to the list. An option with fewer details is no contradiction; another number is, also a rounded one (ADR-124).
+9. **The second model decides** where one site speaks, sites disagree or the value is zero. It sees every offered value with its
+   places and the confirmed site of the brand, adds nothing, and may answer "none".
+
+**Levels of proof**, shown for every value: the manufacturer; two sites or more; one site that nobody disputes; disputed; only the
+extract of a search result, when the page did not open; none. A level is no permission to write. The status of a value
+follows ADR-117 and ADR-124, and the result shows beside it what other rules would take from the same evidence: two sites, three sites,
+undisputed (ADR-121), and the choice of the second model with two sites or the manufacturer.
+
+**Money.** Searches and models are paid through `AiGateway` with its limits. Pages, answers and searches are kept 30 days per
+shop, so a repeated run is not paid and does not change a value while its evidence is the same. When the limit is reached, what
+was found stays. Without `--pay` the command only shows the highest cost.
+
+**Measured 2026-12-27** with this code on 14 of the 30 products of the trials (5 trades, 263 characteristics), nothing written:
+222 filled, 113 of them could be checked and none was wrong. The trial programs, with more rounds and with facts from the memory
+of a model, had filled 242 with 2 errors among 123 checked. The rule in force alone confirms 153, with 1 error among 97. Levels:
+121 two sites, 40 manufacturer, 51 one site, 9 disputed, 1 extract. A new product costs about 3 cents. The products were known
+from the trials, so only new ones can prove the accuracy.
+
+**Measured on new products, 2026-12-27**, two product types of the test shop (strollers and car seats), characteristics read from
+the types, 18 + 15 products of different brands that nobody had searched before, nothing written. 198 values of 21 products were
+written down from manufacturers' pages, laboratories and some shops before the run; the code was not changed during it. The search
+service ran out of paid searches after 33 of the planned 100 products.
+
+| Of 804 characteristics | Taken | Right | Wrong |
+|---|---|---|---|
+| Rule in force, ADR-117 | 479 (60 %) | 152 | 9 |
+| Undisputed, ADR-121 | 647 (80 %) | 176 | 13 |
+
+- The values that only ADR-121 adds are worse than the others: 5 wrong of 31 that could be checked, against 9 of 161. The
+  proposal was measured without errors on known products and does not hold on new ones, so it is **not recommended as it stands**.
+- Height, weight, group, direction, fixation, standard and use on a stroller of car seats: 55 of 55 right under the rule in force,
+  59 of 60 under ADR-121.
+- 12 of the 13 errors are numbers (sizes, weights, ages), 11 of the 13 are stated by two shops or more; 5 differ by at most 1.5 cm
+  or 0.2 kg.
+- One error took 50 pounds for 50 kilograms. Fixed: a number in pounds proves only its kilograms, unless the name of the field
+  asks for pounds; inches prove only centimetres when the name of the field asks for a metric unit.
+- Only 53 values came from a confirmed site of the brand; 23 of them were checked and all were right. Leaving out the pages found only by the barcode and
+  the article takes away 35 of the 479 values. The sites of brands were given by hand, without the registry of brand sites.
+- A new product costs 3.8 cents.
+
+**Three ways to fewer errors, compared on the same evidence** (239 of its 241 pages were opened again, no paid request):
+
+| Rule | Taken | Right | Wrong | Wrong on the 14 earlier products, two runs |
+|---|---|---|---|---|
+| In force, ADR-117 | 479 | 152 | 9 | 3 and 1 |
+| Shops with one text count once | 438 to 472 | 152 to 155 | 9 to 10 | not measured |
+| More than twice as many sites as any other value, ADR-123, not taken over | 452 | 149 | 6 | 2 and 0 |
+| Different numbers are not taken, units are checked, ADR-124 | 423 | 132 | 4 | not measured |
+| **The same, value and denial read from the saved page, now in force** | 415 | 130 | 4 | not measured |
+| No site disputes the value | 411 | 136 | 4 | 1 and 0 |
+
+- Counting copied texts once does not remove a single error, at any of five thresholds: shops repeat a wrong number in texts of
+  their own. So a detector of copies is **not built**. The literature finds copying by shared false values, not by shared words
+  ([Dong and others](https://lunadong.com/publication/dependence_vldb.pdf)); that needs many checked products per shop.
+- The large errors had one thing in common: a third site stated another value and two sites outvoted it. Under ADR-124 such a
+  number is not taken. 60 numbers that ADR-117 confirmed stay empty, 6 of them stated by the manufacturer. 3 of the 4 errors
+  left are widths that differ from the reference by at most 1.5 cm; the fourth is an age all shops state otherwise than the reference.
+- The common table of units took the proof from 12 of 1148 statements, all rightly: «from 6 months» for half a month, a weight in
+  centimetres, 50 pounds for 50 kilograms. The products are few.
+- The product systems we looked at do not compare numbers of open pages. SAP and Microsoft choose between known sources by
+  their rank or date, Oracle by a confidence level per source and attribute; the barcode lookup of Odoo takes one paid catalogue.
+
+**Kept and shown (2026-12-30)**: every found value is stored per product and field with its sources and level (`ProductCharacteristic`),
+and the page «Характеристики товарів» shows it. A button puts proven values into empty fields; a filled field is never replaced, and
+every change can be taken back. A doubtful value is a question; the answer of a person is stronger than any search. "Does not concern
+these goods" is said for one product or for its type of goods, is kept in the names dictionary and holds for later products.
+
+**What is asked.** Only facts about the goods: `NoCharacteristics` leaves out what the store fills itself, prices, labels of pictures and
+page layouts, by the classification of store attributes that exists (CH-010), and fields the platform already feeds, such as the brand.
+
+**When a product is ready.** It has a set of characteristics of its own, all required ones and at least 90% of the others are filled, and
+every value has a known source. A product that has only the common fields of the platform is shown as one without a set, never as ready.
+
+**Not built**: a stored result per model (it is per product), facts about a brand (its country belongs to the card of the brand), scans
+without text, sets of characteristics for goods whose shop has none.
+
+### One rule for every field [Approved, 2026-12-26]
+
+Owner decision of 2026-12-26 (ADR-117). It replaces the rule of ADR-095 and ADR-108 that a person confirms data about safety.
+
+Fields are not divided into more and less important. Every value, also one about safety, is confirmed in the same way: the
+manufacturer states it on the page of exactly this model, or at least two sources state it for the same product. The model
+reads the first five sites the search gives and the site of the manufacturer. That site is not always found and may show
+another model: every page is checked for the same model and version, and a page counts as the manufacturer only when the
+model says so and its address is confirmed for the brand (ADR-110); otherwise two sites are needed. One shop against the manufacturer does not
+change the value; two shops against it make a dispute that more sources decide. Five is a starting number, the trial shows whether three
+are enough. A value of one shop, or a dispute, is not taken; nothing is guessed. A person checks results afterwards and
+confirms nothing beforehand, and a value a person corrected is never changed. For numbers ADR-124 is stricter.
+
+Writing by itself is switched off for every field until a separate decision; a person puts proven values with a button.
+
+### Different numbers are not taken [Approved, 2026-12-29]
+
+Owner decision of 2026-12-29 (ADR-124). When proven numbers for one characteristic differ, none of them is taken: not the one
+of most sites and not the one of the manufacturer. The field stays empty and a person sees every number with its sources. The
+tolerance is a property of the characteristic, zero by default; a characteristic about safety may have no automatic tolerance.
+Numbers within it are one value, stated by all their sites. Lists and yes/no stay under ADR-117. A number that is not proven on
+its page disputes nothing.
+
+A quote is read with the unit of the field and the common table of units (ADR-016): 7000 g proves 7 kg; 70 cm, 70 kg and 7000 mm do
+not. A number without any unit counts only as written and only when no other word follows it («7 toys» is no weight). A field
+without a unit takes the usual units of what its name measures.
+
+**The quote of a model only finds the place; the value is read from the page.** A model may change a digit, cut off a sign, a unit
+or half of a number, or drop a «not». So `EvidenceReader` takes the line of the page and:
+
+- lets a model drop single words of a long quote, but not add or change any;
+- reads a number whole: «1 250» is neither 1 nor 250, «5 kg 200 g» is 5.2 kg and neither of its parts, «1/2 in» is half an inch;
+- keeps the sign: «-20 °C» is no 20; a dash that may be a minus proves nothing;
+- takes zero only when it is written, or for an age said in words («from birth»);
+- takes «1,250» only when other numbers of the page tell whether the comma separates decimals or thousands;
+- passes over prices, times, names of models, deviations («± 5») and numbers of pieces («2 x 500 W» is no 2 W);
+- reads a denial on the page (`DenialReader`): before, inside or after the quote, in the next cell of a table, in the heading of a
+  list («not included: …»). For yes and no the clause and what is said of the thing right after it count, for an option only the words
+  of the quote and those beside it. «Rain cover: no» proves no «yes», «rain cover: yes» proves no «no», and a «no» needs a denial or
+  the answer itself. The same words elsewhere on the page, as in a menu, do not help. «Not suitable from birth» and «not 7 kg but 8»
+  prove neither zero nor 7; a limit («not more than 9 kg», «not for children over 22 kg») and «not in stock» are no denial;
+- refuses an option when the quote names exactly one option of the list and it is another one;
+- wants the numbers of a text from the page as well.
+
+What can be read in two ways proves nothing. Words of languages are data (`resources/data/evidence_words.php`), units come from the
+common table; there are no rules for a trade, a brand or a site. Whether the right number was taken from a page with several is
+still for the two models and the second site.
+
+Measured without a paid request on the 33 products (2026-12-30): 3558 statements that counted before, 3548 of them with the saved
+page, 10 with the quote only. 75 no longer prove their value. Two right values are lost: a «no» for rotation whose quote says
+nothing about it, and «forward-facing» concluded from «reversible seat: no». The 4 errors stay: they are numbers a page really states.
+
+### What a page may prove [Proposed, 2026-12-27]
+
+A proposal (ADR-120), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"
+of the trial and, together with the confirmed sites of a brand (ADR-110), the check of the address in ADR-117.
+
+| The page is about | What is taken from it |
+|---|---|
+| exactly this model, also in another colour, its manual | every characteristic |
+| a set with it, or a part of it | what is said about the product itself |
+| another thing that fits it (an adapter, an accessory) | only whether the two work together |
+| a test in which it has its own result | only that result |
+| another version or generation, anything else | nothing |
+
+- The model gives the role; **code decides what the role allows**. For a page about another thing the quoted words must name
+  exactly this model: "Runner" is not "Runner 2" or "Runner Pro", a year is not a version. The words of other versions are
+  learned from the names of the pages about them ("Runner Carbon" makes "Carbon" a version of this model), so no list grows;
+  a page taken for the product whose name carries such a word is treated as another version.
+- **The result of a laboratory counts only for the field that names this laboratory**, on whatever page it stands.
+- Which characteristics are about compatibility or a test is said once per search for the fields of the product type. Nothing
+  about a trade is written in code.
+- A page that does not name the product never proves "does not fit".
+- **The manufacturer is only a site confirmed for the brand** (`OfficialPages`). Until brands keep such sites, nobody is the
+  manufacturer and a value needs two sites.
+
+**Measured 2026-12-27** on 30 products of 5 trades, 802 pages already found, without writing anything. Compatibility was read
+from accessory pages for 8 products and was right for all 8; for one of them the answer was found nowhere else. The new sorting
+returned 23 pages of the product or its set that had been thrown away and closed one more field. Of the sites the old rule called the manufacturer,
+more than half had no proof, among them a shop and a review site. The gain in filled fields is small (two of 591), the gain in proof is larger.
+
+An old address of a manufacturer may lead to the page of the next generation, so the name is read on the page. Pages that
+answer with a check against robots are not opened by force: they stay unread.
+
+### Which value is taken without a person [Proposed, 2026-12-27]
+
+A proposal (ADR-121), built only as a comparison (ADR-122). **Measured** on the same 30 products (591 characteristics) by what the pages say about each value:
+
+| Values found | Characteristics | Checked by hand | Wrong |
+|---|---|---|---|
+| the rule of ADR-117 alone: the manufacturer or two sites, no equal rival | 355 | 154 | 4 |
+| nobody disputes it, also from one site, a second model confirmed the quote | 465 | 198 | 1 |
+| disputed, the chosen value stands on two sites or more | 45 | 12 | 0 |
+| disputed, the chosen value stands on one site or none | 40 | 17 | 3 |
+
+- The second and the third row (510 of 591) are taken; the last 40, a little more than one per product, go to a
+  person with both quotes. Three of the four known errors are among them.
+- Two sites alone are not safer: shops repeat a simplified value ("ISOFIX" without the support leg) and each other's errors.
+- Searching the 40 disputed values again (81 searches) corrected one value and broke two where shops outvoted the manufacturer,
+  so the second model must be told which site is the confirmed one, and a further search is no cure by itself.
+- Planted pages that say "does not fit", name another version or speak of another accessory were never read as "fits" (10 pages,
+  three readings each).
+
+The rule was found on the products it is measured on. It is tried on new ones before it is used.
+
+### Who the manufacturer is, and what a number measures [Proposed, 2026-12-26]
+
+A proposal (ADR-118), not approved, except for the site of the brand: since 2026-12-27 a page is the manufacturer only on an
+address that is confirmed for this brand and the category of the product (ADR-110, ADR-111). That replaces the check in ADR-117.
+
+**Why.** A check of the trial code showed what the address of a site and a quote cannot prove: a shop with the brand in its
+address passes for the manufacturer; a quote "7 kg" may be the weight of the package; a page may describe another version.
+Counting sites does not cure it: shops repeat each other, also in errors.
+
+1. **The official site of a brand is established once per brand and kept** with its evidence: the register of the barcode
+   owner (GS1), a public register of official sites, the legal notice of the site itself. Until then a page the model calls
+   the manufacturer is one site like any other, and the rule is two sites. The answer serves every later product of the brand.
+2. **A second, cheap reading without the internet, only for values about to be confirmed**: it gets the field, the product
+   with its version and the quotes, and answers whether the quote states this field of this very product. It replaces the
+   look of a person, not the search. Whether it is needed is measured on planted wrong cases.
+3. **A dispute is searched further by itself** with the specification or the manual; a person sees only what still blocks
+   the transfer after that.
+4. **Obvious copies only**: one registered domain is one site (built). No detector of rewritten texts.
+
+Not part of it: a list of brand sites common to all shops (ADR-108 keeps it out; the answer is kept per shop).
