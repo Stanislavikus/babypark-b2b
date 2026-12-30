@@ -8,6 +8,7 @@ use App\Filament\Resources\BrandResource\Pages\EditBrand;
 use App\Models\AiProcessVersion;
 use App\Models\Brand;
 use App\Models\Category;
+use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\Ai\Names\NameSettings;
@@ -31,10 +32,13 @@ final class CategoryReviewTest extends AiTestCase
 
     private Brand $bosch;
 
+    private DataSource $source;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->actor = $this->staff([WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS, WorkspacePermissions::MANAGE_PRODUCTS]);
+        $this->source = DataSource::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'erp', 'type' => 'odoo', 'name' => 'ERP', 'is_active' => true]);
         [$this->drills, $this->saws] = [$this->category('Дрилі'), $this->category('Пилки')];
         $this->bosch = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Bosch', 'is_active' => true]);
         $versions = ProcessVersions::of(NameSettings::class);
@@ -51,10 +55,10 @@ final class CategoryReviewTest extends AiTestCase
         return Category::query()->create(['workspace_id' => $this->workspace->id, 'name' => $name, 'is_active' => $active]);
     }
 
-    private function product(string $name, ?Category $category = null, ?Brand $brand = null): Product
+    private function product(string $name, ?Category $category = null, ?Brand $brand = null, bool $byHand = false): Product
     {
         return Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => Str::random(8), 'name' => $name,
-            'category_id' => $category?->id, 'brand_id' => $brand?->id, 'is_active' => true]);
+            'category_id' => $category?->id, 'brand_id' => $brand?->id, 'is_active' => true, 'data_source_id' => $byHand ? null : $this->source->id]);
     }
 
     private function review(): CategoryReview
@@ -86,6 +90,32 @@ final class CategoryReviewTest extends AiTestCase
         })->values()->all());
         $this->assertCount(2, $state['questions']['type-level']['products']);
         $this->assertSame($this->drills->id, $right->refresh()->category_id);
+    }
+
+    #[Test]
+    public function a_card_made_by_hand_is_doubted_but_not_asked_about(): void
+    {
+        $this->product('Товар 5', $this->drills, byHand: true);
+        $this->product('Рівень Bosch X5', byHand: true);
+        $doubted = $this->product('Пилка Bosch X3', $this->drills, byHand: true);
+
+        $state = $this->review()->read($this->workspace);
+
+        $this->assertSame([0, 0, []], [$state['checked'], $state['right'], $state['questions']]);
+        $this->assertSame([$doubted->id], array_column(array_values($state['proposals'])[0]['products'], 'id'));
+    }
+
+    #[Test]
+    public function a_type_inside_the_name_is_enough_for_a_category_unless_it_says_what_the_thing_is_for(): void
+    {
+        $this->product('Потужна акумуляторна дриль Bosch X1');
+        $this->product('Кейс для дриль Bosch X2');
+        $this->product('Кейс "Дриль" Bosch X3');
+
+        $state = $this->review()->read($this->workspace);
+
+        $this->assertSame(['Потужна акумуляторна дриль Bosch X1'], array_column(array_merge(...array_column($state['proposals'], 'products')), 'name'));
+        $this->assertCount(2, $state['questions']['brand-'.$this->bosch->id]['products']);
     }
 
     #[Test]

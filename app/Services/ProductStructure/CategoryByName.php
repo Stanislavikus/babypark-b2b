@@ -57,14 +57,26 @@ final class CategoryByName
      *
      * @param  string|null  $brandId  the brand of the card, else the one the name states
      */
-    public function categoryOf(NameFacts $facts, ?string $brandId): ?int
+    public function categoryOf(string $name, NameFacts $facts, ?string $brandId): ?int
     {
-        $category = $facts->type === null ? ($this->brands[$this->brandOf($facts, $brandId) ?? '']['category'] ?? null) : ($facts->type['category'] ?? null);
+        $type = $this->typeOf($name, $facts);
+        $category = $type === null ? ($this->brands[$this->brandOf($facts, $brandId) ?? '']['category'] ?? null) : ($type['category'] ?? null);
 
         return isset($this->linked[$category ?? 0]) ? (int) $category : null;
     }
 
-    public function brandOf(NameFacts $facts, ?string $brandId): ?string
+    /** @return array<string, mixed>|null row of the dictionary */
+    private function typeOf(string $name, NameFacts $facts): ?array
+    {
+        return $facts->type ?? $this->parser()->typeInside($name);
+    }
+
+    private function parser(): NameParser
+    {
+        return $this->parser ??= new NameParser($this->settings, array_column(array_filter($this->brands, static fn (array $brand): bool => $brand['active']), 'name'));
+    }
+
+    private function brandOf(NameFacts $facts, ?string $brandId): ?string
     {
         $found = $brandId ?? array_find_key($this->brands, static fn (array $brand): bool => $brand['active'] && $brand['name'] === $facts->brand);
 
@@ -73,18 +85,17 @@ final class CategoryByName
 
     /**
      * @param  Collection<int, Product>  $products  with COLUMNS
-     * @return array<int, array{name: string, facts: NameFacts, category: int|null}> by product; the name is the one of the supplier
+     * @return array<int, array{name: string, type: array<string, mixed>|null, brand: string|null, category: int|null}> by product; the name is the one of the supplier
      */
     public function read(Collection $products): array
     {
-        $this->parser ??= new NameParser($this->settings, array_column(array_filter($this->brands, static fn (array $brand): bool => $brand['active']), 'name'));
         $sources = $this->sourceNames($products->pluck('id')->filter()->map(intval(...))->all());
         $result = [];
         foreach ($products as $product) {
             $name = $sources[(int) $product->id] ?? (string) $product->name;
             $brandId = $product->brand_id === null ? null : (string) $product->brand_id;
-            $facts = $this->parser->parse($name, new NameProduct((string) $product->id, $name, $this->brands[$brandId ?? '']['name'] ?? null, sku: $product->sku));
-            $result[(int) $product->id] = ['name' => $name, 'facts' => $facts, 'category' => $this->categoryOf($facts, $brandId)];
+            $facts = $this->parser()->parse($name, new NameProduct((string) $product->id, $name, $this->brands[$brandId ?? '']['name'] ?? null, sku: $product->sku));
+            $result[(int) $product->id] = ['name' => $name, 'type' => $this->typeOf($name, $facts), 'brand' => $this->brandOf($facts, $brandId), 'category' => $this->categoryOf($name, $facts, $brandId)];
         }
 
         return $result;

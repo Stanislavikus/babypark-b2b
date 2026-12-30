@@ -12,6 +12,8 @@ final class NameParser
     /** Marks the place of a known article number: a private character no name holds. */
     private const CODE = "\u{E000}";
 
+    private const PREPOSITION = '(?<![\p{L}\p{N}])(?:для|до|на|з|із|зі|від|під|в|у|с|со|к|от|под|for|to|with|für|zu|mit|na|do|dla|z)(?![\p{L}\p{N}])';
+
     private const NUMBER = '\d+(?:[.,]\d+)?';
 
     private readonly WordList $types;
@@ -237,6 +239,21 @@ final class NameParser
     public function typesOf(string $word): array
     {
         return $this->types->all($word);
+    }
+
+    /**
+     * The type of goods of a name that starts with other words: «Складаний силіконовий кошик-пароварка». Good enough for a
+     * category, not for a name. After a preposition a word says what the thing is for: «Чохол для коляска-люлька» is no stroller.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function typeInside(string $original): ?array
+    {
+        $text = str_replace('ё', 'е', self::withoutLatinLookalikes(self::oneApostrophe(Str::squish($original))));
+        $text = (string) preg_replace('/«[^»]*»|"[^"]*"|“[^”]*”|\*[^*]+\*/u', ' ', $text);
+        $before = '^(?:(?!'.self::PREPOSITION.').)*?';
+
+        return $this->types->take($text, $before);
     }
 
     /** @return list<array<string, string>> */

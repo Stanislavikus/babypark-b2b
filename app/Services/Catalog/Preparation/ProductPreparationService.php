@@ -116,7 +116,7 @@ final class ProductPreparationService
 
             $product = $products[(int) $result->product->key];
             $filled = array_keys($done->get($product->id)?->changes ?? []);
-            $category = $byName->categoryOf($result->facts, $product->brand_id === null ? null : (string) $product->brand_id);
+            $category = $byName->categoryOf((string) $result->product->original(), $result->facts, $product->brand_id === null ? null : (string) $product->brand_id);
             $brand = $result->facts->brand;
 
             $plans[] = new PreparationPlan(

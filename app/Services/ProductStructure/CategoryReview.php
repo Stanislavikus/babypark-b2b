@@ -42,27 +42,28 @@ final class CategoryReview
      *     total: int, checked: int, right: int,
      *     proposals: array<string, array{from: int|null, to: int, products: list<array<string, mixed>>}>,
      *     questions: array<string, array{cause: string, key: string, label: string, products: list<array<string, mixed>>}>
-     * } the newest products first; a question with the most products first
+     * } numbers count products of sources; the newest products first, a question with the most products first
      */
     public function read(Workspace $workspace): array
     {
         $byName = CategoryByName::in((string) $workspace->id);
         $active = $this->categories->selectableOptions((string) $workspace->id);
         $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->pluck('name', 'id')->all();
-        $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'right' => 0, 'proposals' => [], 'questions' => []];
-        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->get(CategoryByName::COLUMNS)->chunk(self::CHUNK) as $products) {
-            foreach ($byName->read($products) as $id => ['name' => $name, 'facts' => $facts, 'category' => $found]) {
+        $result = ['total' => $this->products($workspace)->whereNotNull('data_source_id')->count(), 'checked' => 0, 'right' => 0, 'proposals' => [], 'questions' => []];
+        foreach ($this->products($workspace)->orderByRaw('data_source_id is null')->latest('id')->limit(self::CHECKED)->get([...CategoryByName::COLUMNS, 'data_source_id'])->chunk(self::CHUNK) as $products) {
+            foreach ($byName->read($products) as $id => ['name' => $name, 'type' => $stated, 'brand' => $brandId, 'category' => $found]) {
                 $product = $products->find($id);
                 $now = $product->category_id === null ? null : (int) $product->category_id;
-                $result['checked']++;
+                // The category of a card made by hand or from a file was chosen by a person: it is only doubted, never asked about.
+                $isFromSource = $product->data_source_id !== null;
+                $result['checked'] += (int) $isFromSource;
                 if ($now !== null && ($product->category_confirmed || ($found !== null && $byName->agrees($now, $found)))) {
-                    $result['right']++;
+                    $result['right'] += (int) $isFromSource;
 
                     continue;
                 }
 
-                $brandId = $byName->brandOf($facts, $product->brand_id === null ? null : (string) $product->brand_id);
-                $type = $facts->type === null ? null : (string) $facts->type['words'][NameSettings::languages()[0]];
+                $type = $stated === null ? null : (string) $stated['words'][NameSettings::languages()[0]];
                 $row = ['id' => $id, 'sku' => (string) $product->sku, 'name' => $name, 'now' => $now, 'reason' => $type ?? ($brands[$brandId] ?? '')];
                 if ($found !== null && isset($active[$found])) {
                     $key = ($now ?? 0).'-'.$found;
@@ -72,8 +73,11 @@ final class CategoryReview
                     continue;
                 }
 
+                if (! $isFromSource) {
+                    continue;
+                }
                 [$cause, $key, $label] = match (true) {
-                    $type !== null => ['type', (string) $facts->type['id'], $type],
+                    $type !== null => ['type', (string) $stated['id'], $type],
                     $brandId !== null => ['brand', $brandId, (string) $brands[$brandId]],
                     default => ['product', (string) $id, $name],
                 };
