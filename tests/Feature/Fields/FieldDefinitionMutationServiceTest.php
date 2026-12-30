@@ -580,6 +580,55 @@ class FieldDefinitionMutationServiceTest extends TestCase
         app(FieldDefinitionMutationService::class)->archive($manager, $w1, $definition);
     }
 
+    #[Test]
+    public function tolerance_is_zero_until_a_person_sets_it_and_always_zero_for_safety(): void
+    {
+        $field = $this->numericField(['uk' => 'Ширина']);
+        $this->assertSame(0.0, $field->automaticTolerancePercent());
+
+        $field->update(['tolerance_percent' => 5]);
+        $this->assertSame(5.0, $field->fresh()->automaticTolerancePercent());
+
+        $field->update(['is_safety' => true, 'tolerance_percent' => 5]);
+        $this->assertSame(0.0, $field->fresh()->tolerance_percent);
+        $field->update(['tolerance_percent' => 3]);
+        $this->assertSame(0.0, $field->fresh()->tolerance_percent);
+    }
+
+    #[Test]
+    public function the_unit_is_the_chosen_one_then_the_one_of_the_column_then_the_one_of_the_label(): void
+    {
+        $field = $this->numericField(['uk' => 'Вага, кг']);
+        $this->assertSame('kg', $field->measureUnit());
+        $field->update(['unit' => 'g']);
+        $this->assertSame('g', $field->fresh()->measureUnit());
+        $this->assertNull($this->numericField(['uk' => 'Кількість коліс'])->measureUnit());
+
+        $column = new FieldDefinition(['code' => 'net_weight', 'scope' => AttributeScope::System, 'data_type' => AttributeDataType::Decimal, 'localized_labels' => ['uk' => 'Вага нетто']]);
+        $this->assertSame('kg', $column->measureUnit());
+
+        $text = new FieldDefinition(['data_type' => AttributeDataType::Text, 'localized_labels' => ['uk' => 'Вага, кг']]);
+        $this->assertNull($text->measureUnit());
+
+        $this->expectException(\InvalidArgumentException::class);
+        $field->update(['unit' => 'elephant']);
+    }
+
+    /** @param array<string, string> $labels */
+    private function numericField(array $labels): FieldDefinition
+    {
+        return FieldDefinition::withoutWorkspaceScope()->create([
+            'workspace_id' => $this->twoWorkspaces()[0]->id,
+            'code' => 'c_number_'.Str::lower(Str::random(6)),
+            'data_type' => AttributeDataType::Decimal,
+            'scope' => AttributeScope::WorkspaceCustom,
+            'localized_labels' => $labels,
+            'is_localizable' => false,
+            'is_multi_value' => false,
+            'status' => AttributeStatus::Active,
+        ]);
+    }
+
     private function payload(
         AttributeScope $scope = AttributeScope::WorkspaceCustom,
         string $code = 'c_test_field',

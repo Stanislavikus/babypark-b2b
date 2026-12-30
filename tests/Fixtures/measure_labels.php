@@ -1,0 +1,48 @@
+<?php
+
+/**
+ * What a label measures, written by hand and not taken from the dictionary: names of characteristics of different trades by
+ * language => families, or single units, a person would accept after them.
+ */
+return [
+    [['uk' => 'Вага', 'ru' => 'Вес', 'en' => 'Weight', 'de' => 'Gewicht', 'pl' => 'Waga'], ['mass', 'density']],
+    [['uk' => 'Максимальна вага дитини', 'ru' => 'Максимальный вес ребёнка', 'en' => 'Maximum child weight'], ['mass', 'density']],
+    [['uk' => 'Маса нетто', 'ru' => 'Масса нетто', 'en' => 'Net mass'], ['mass', 'density']],
+    [['uk' => 'Допустиме навантаження', 'ru' => 'Допустимая нагрузка', 'en' => 'Maximum load'], ['mass', 'force', 'power', 'apparent_power']],
+    [['uk' => 'Вміст цукру', 'ru' => 'Содержание сахара', 'en' => 'Sugar content'], ['mass', 'share', 'concentration']],
+    [['uk' => 'Ширина', 'ru' => 'Ширина', 'en' => 'Width', 'de' => 'Breite', 'pl' => 'Szerokość'], ['length', 'picture']],
+    [['uk' => 'Висота сидіння', 'ru' => 'Высота сиденья', 'en' => 'Seat height'], ['length', 'picture']],
+    [['uk' => 'Довжина кабелю', 'ru' => 'Длина кабеля', 'en' => 'Cable length', 'de' => 'Kabel Länge'], ['length']],
+    [['uk' => 'Діаметр колеса', 'ru' => 'Диаметр колеса', 'en' => 'Wheel diameter'], ['length']],
+    [['uk' => 'Товщина матеріалу', 'ru' => 'Толщина материала', 'en' => 'Material thickness'], ['length', 'fibre']],
+    [['uk' => 'Розмір', 'ru' => 'Размер', 'en' => 'Size'], ['length', 'picture', 'area', 'data']],
+    [['uk' => 'Площа', 'ru' => 'Площадь', 'en' => 'Area'], ['area']],
+    [['uk' => 'Обʼєм', 'ru' => 'Объём', 'de' => 'Volumen'], ['volume']],
+    [['uk' => 'Ємність акумулятора', 'ru' => 'Емкость аккумулятора', 'en' => 'Battery capacity'], ['charge', 'energy']],
+    [['uk' => 'Обʼєм памʼяті', 'ru' => 'Объем памяти'], ['data']],
+    [['uk' => 'Гарантія', 'ru' => 'Гарантия', 'en' => 'Warranty', 'de' => 'Garantie', 'pl' => 'Gwarancja'], ['age', 'day', 'week']],
+    [['uk' => 'Вік дитини', 'ru' => 'Возраст ребёнка', 'en' => 'Child age'], ['age', 'day', 'week']],
+    [['uk' => 'Час роботи', 'ru' => 'Время работы', 'en' => 'Working time', 'pl' => 'Czas pracy'], ['time']],
+    [['uk' => 'Потужність', 'ru' => 'Мощность', 'en' => 'Power', 'de' => 'Leistung', 'pl' => 'Moc'], ['power', 'apparent_power']],
+    [['uk' => 'Напруга', 'ru' => 'Напряжение', 'en' => 'Voltage', 'de' => 'Spannung'], ['voltage']],
+    [['uk' => 'Сила струму', 'ru' => 'Сила тока', 'en' => 'Current', 'pl' => 'Prąd'], ['current']],
+    [['uk' => 'Споживання енергії', 'ru' => 'Потребление энергии', 'en' => 'Energy consumption'], ['power', 'energy', 'apparent_power', 'current', 'flow', 'volume']],
+    [['uk' => 'Швидкість', 'ru' => 'Скорость', 'en' => 'Speed'], ['speed', 'rotation', 'data_rate', 'rate', 'flow', 'operations']],
+    [['uk' => 'Частота', 'ru' => 'Частота', 'en' => 'Frequency', 'de' => 'Frequenz'], ['frequency', 'rate', 'rotation']],
+    [['uk' => 'Кількість обертів', 'ru' => 'Количество оборотов'], ['rotation']],
+    [['en' => 'Rotation', 'de' => 'Drehzahl', 'pl' => 'Obroty'], ['rotation', 'frequency']],
+    [['uk' => 'Тиск', 'ru' => 'Давление', 'en' => 'Pressure', 'de' => 'Druck'], ['pressure']],
+    [['uk' => 'Крутний момент', 'ru' => 'Крутящий момент', 'en' => 'Torque'], ['torque']],
+    [['uk' => 'Зусилля', 'ru' => 'Усилие', 'en' => 'Force'], ['force']],
+    [['uk' => 'Температура води', 'ru' => 'Температура воды', 'en' => 'Water temperature'], ['temperature']],
+    [['uk' => 'Колірна температура', 'ru' => 'Цветовая температура', 'en' => 'Color temperature'], ['color_temperature']],
+    [['uk' => 'Кут нахилу', 'ru' => 'Угол наклона', 'en' => 'Tilt angle'], ['angle', 'share']],
+    [['uk' => 'Рівень шуму', 'ru' => 'Уровень шума', 'en' => 'Noise level'], ['sound', 'share']],
+    [['uk' => 'Світловий потік', 'ru' => 'Световой поток', 'en' => 'Luminous flux'], ['light']],
+    [['uk' => 'Опір', 'ru' => 'Сопротивление', 'en' => 'Resistance'], ['resistance']],
+    [['uk' => 'Щільність тканини', 'ru' => 'Плотность ткани', 'en' => 'Fabric density'], ['density', 'concentration', 'print']],
+    [['uk' => 'Вологість', 'ru' => 'Влажность', 'en' => 'Humidity'], ['share']],
+    [['uk' => 'Кількість коліс', 'ru' => 'Количество колёс', 'en' => 'Number of wheels', 'de' => 'Anzahl Räder'], ['count']],
+    [['uk' => 'Кількість в упаковці', 'ru' => 'Количество в упаковке', 'en' => 'Quantity'], ['count', 'mass', 'volume', 'data']],
+    [['uk' => 'Клас захисту', 'ru' => 'Класс защиты', 'en' => 'Protection class'], []],
+];
