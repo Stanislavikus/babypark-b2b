@@ -339,9 +339,61 @@ Rules for what comes next:
 - There is no fixed number of questions. Questions are not bought separately: "People also ask" gave none in the trial.
 - Google shows no FAQ rich results since 2026-05-07, so the FAQ is written for buyers and not for markup.
 
+### Launch of reviews and questions
+
+Decision of the owner of 2026-12-29 (ADR-115). The work has three steps, each started on its own from the list of products:
+
+| Step | Pays for | Where |
+|---|---|---|
+| Collect reviews | search and reviews, no AI model | the window "Prepare information for buyers", or `buyer-voice:collect --only-collect` |
+| Analyse the collected ones | the AI model only | the same window |
+| Put ready texts into cards | nothing | "Put the ready texts for buyers into the cards"; a text of a person stays, nothing goes to a shop |
+
+The list of products is narrowed by stock, category, brand and the state of the reviews (not collected, in work, collected, analysed, not
+found). Colours of one model lead to one paid search. The filter looks at products: a colour never started itself is still shown as not
+collected, and the window counts its model as already paid for.
+
+**Which goods reviews are taken from.** First a title has to prove that it is about our model, then the number of reviews is compared.
+There is no list of versions. The title and our own name are taken apart by the one parser of names (AI-003). Explained are only the brand,
+the model, the type of goods and the colours of the dictionaries of the shop, our article numbers and barcodes, and «one piece». Every
+other word has to stand on both sides, wherever it stands and in any alphabet: «Plus», «Adventure», «Rain Cover», a year, a size or a
+foreign article number stop the order in the same way. The same check follows a search by barcode. A title that names no type is accepted
+only while neither our shop nor the same answer uses the model for other goods. Without proof no reviews are ordered, and the card names
+the similar goods that were found. Fewer reviews are the accepted price of this rule. A type or a colour added to the dictionary of names
+explains the word for all products at once.
+
+**One model or two.** Cards share reviews only when their brand, model, type of goods and all unexplained words of the name are the same.
+A short field «Air-Z» does not join «Air-Z» and «Air-Z Plus», in any order of the cards; colours of the dictionary or of the card stay
+together. A new word in the dictionary may change the model of a card: the next start then shows its price again.
+
+**Reviews paid for before this rule** go to the one model that the title they were bought by proves, whatever key they had. All others are
+set aside with their analysis, decisions and the questions made from them: they do not count as collected, no analysis, summary or card
+uses them, and nothing of them is deleted. Own questions of a person stay in the card. They come back by themselves when a word added to
+the dictionary proves the title, or when a person confirms whose they are (`buyer-voice:aside` lists them and takes the confirmation).
+Nothing is paid for either way.
+
+Known limit: when our card is an accessory whose name does not say «for», nobody in the shop or in the answer sells the model itself under
+its type, and a title names the bare model, the platform cannot see the difference.
+
+**The price before a start** is counted by the same rule as the work, so what is shown as free asks no model. In a free
+start the ban stands at the only door to the model: a question changed while the work runs is left for a new confirmation. A start that would cost more
+than the person has seen, or a changed list of models, is asked again. "Only analyse" never searches, "only collect" never asks a model.
+
+**Putting texts into many cards** shows how many cards change and names those of other colours that were not chosen: the summary belongs to
+the model, the questions to one product. Texts of a person stay.
+
+Left before buyers see the texts in Magento, in this order:
+
+1. Done: a migration puts the two fields into the directory of fields of an installed platform, so they can be mapped.
+2. Two text attributes with a value for each store view in Magento, in the needed sets, and their place on the page of a product.
+3. The mapping by the existing screen (CH-006) and texts for store views (ADR-107). The mapping is the switch for each field and channel:
+   nothing is mapped by itself, and without it nothing is sent.
+4. An order that takes our own text away when it is not valid any more (ADR-106).
+5. A certification on a test product, then the permission of the owner.
+
 ### Next stage of reviews and questions
 
-Approved by the owner on 2026-12-29 (ADR-113), not built. In this order:
+Approved by the owner on 2026-12-29 (ADR-113), not built. The launch above goes first (ADR-115). Then in this order:
 
 1. **Rules for categories.** One set of rules for one or several categories, over the rules of the shop, by the same mechanism of versions.
 2. **Which products start by themselves:** new ones, existing ones, in stock, without a filled block.

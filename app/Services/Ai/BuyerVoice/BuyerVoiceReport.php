@@ -21,6 +21,8 @@ final readonly class BuyerVoiceReport
      * @param  list<string>  $languages  the main one first
      * @param  array<string, array<string, string>>  $texts  field => language => HTML in the card
      * @param  array<string, array<string, LocalizedValueOrigin|null>>  $origins
+     * @param  list<string>  $similar  titles that were found and refused, because they do not surely name this model
+     * @param  int  $others  other cards of the same model: they share the summary
      */
     private function __construct(
         public ?BuyerVoiceQuestions $work,
@@ -31,6 +33,8 @@ final readonly class BuyerVoiceReport
         public array $languages,
         public array $texts,
         public array $origins,
+        public array $similar,
+        public int $others,
     ) {}
 
     public static function of(Workspace $workspace, int $productId): self
@@ -55,6 +59,8 @@ final readonly class BuyerVoiceReport
             array_values(array_unique([$settings->primary, ...$settings->enabled])),
             $texts,
             app(BuyerVoiceTexts::class)->origins($product),
+            $key === null ? [] : $collector->lookups($workspace, [$key => true])->where('state', BuyerVoiceState::NotFound)->pluck('found_title')->filter()->unique()->values()->all(),
+            $key === null ? 0 : BuyerVoiceQuestions::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('model_key', $key)->where('product_id', '!=', $productId)->count(),
         );
     }
 
@@ -71,6 +77,8 @@ final readonly class BuyerVoiceReport
             $this->work === null => 'not_asked',
             $this->work->failure !== null => null,
             $this->work->model_key === null => 'no_model',
+            $this->foundTitle !== null => 'not_analysed',
+            $this->similar !== [] => 'similar',
             default => 'not_found',
         };
     }
