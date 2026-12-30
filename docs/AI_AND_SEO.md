@@ -594,7 +594,24 @@ Numbers within it are one value, stated by all their sites. Lists and yes/no sta
 its page disputes nothing.
 
 A quote is read with the unit of the field and the common table of units (ADR-016): 7000 g proves 7 kg; 70 cm, 70 kg and 7000 mm do
-not. A number without any unit counts only as written. A field without a unit takes the usual units of what its name measures.
+not. A number without any unit counts only as written and only when no other word follows it («7 toys» is no weight). A field
+without a unit takes the usual units of what its name measures.
+
+**The quote of a model only finds the place; the value is read from the page.** A model may change a digit, cut off a sign, a unit
+or half of a number, or drop a «not». So `EvidenceReader` takes the line of the page and:
+
+- lets a model drop single words of a long quote, but not add or change any;
+- reads a number whole: «1 250» is neither 1 nor 250, «5 kg 200 g» is 5.2 kg and neither of its parts, «1/2 in» is half an inch;
+- keeps the sign: «-20 °C» is no 20; a dash that may be a minus proves nothing;
+- takes zero only when it is written, or for an age said in words («from birth»);
+- takes «1,250» only when other numbers of the page tell whether the comma separates decimals or thousands;
+- passes over prices, times, names of models, deviations («± 5») and numbers of pieces («2 x 500 W» is no 2 W);
+- refuses an option, a yes or a text when the page denies it at that place («side protection: no»), unless the option is a denial;
+- wants the numbers of a text from the page as well.
+
+What can be read in two ways proves nothing. Words of languages are data (`resources/data/evidence_words.php`), units come from the
+common table; there are no rules for a trade, a brand or a site. Whether the right number was taken from a page with several is
+still for the two models and the second site.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
