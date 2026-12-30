@@ -11,6 +11,7 @@ use App\Models\ConnectorAccount;
 use App\Models\ConnectorStructureRefreshRun;
 use App\Services\Connectors\AdobeProductAttributeStructureReconciler;
 use App\Services\Connectors\AdobeProductCategoryCatalogueReconciler;
+use App\Services\Connectors\ConnectedAttributeSetsRefresher;
 use App\Support\Connectors\AdobePaaS\AdobePaaSRequestContextFactory;
 use App\Support\Connectors\AdobePaaS\EntityTrust\AdobeConnectorAccountTargetSnapshotResolver;
 use App\Support\Connectors\AdobePaaS\RemoteCatalog\AdobeRemoteCatalogCategoryCatalogueReader;
@@ -27,6 +28,7 @@ final class AdobeMagentoStructureRefreshService
         private readonly AdobeProductCategoryCatalogueReconciler $categoryCatalogueReconciler,
         private readonly AdobeProductAttributeStructureReconciler $attributeStructureReconciler,
         private readonly AdobeMagentoStructureRefreshReadService $refreshReadService,
+        private readonly ConnectedAttributeSetsRefresher $connectedSets,
     ) {}
 
     public function refresh(ConnectorAccount $account): ConnectorStructureRefreshRun
@@ -60,6 +62,9 @@ final class AdobeMagentoStructureRefreshService
                 (string) $account->workspace_id,
                 (string) $account->id,
             );
+
+            $this->connectedSets->refresh($account);
+            $this->connectedSets->readNewAttributes($account);
 
             $after = $this->captureInventory($account);
             $diff = $this->diffInventory($before, $after);

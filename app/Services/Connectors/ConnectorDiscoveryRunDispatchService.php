@@ -35,8 +35,19 @@ final class ConnectorDiscoveryRunDispatchService implements ConnectorDiscoveryDi
         string $workspaceId,
         string $connectorAccountId,
     ): ConnectorDiscoveryDispatchDecision {
+        return $this->execute($actor, $workspaceId, $connectorAccountId);
+    }
+
+    /** The platform asks for a reading by itself: recorded as scheduled, in nobody's name. */
+    public function executeScheduled(string $workspaceId, string $connectorAccountId): ConnectorDiscoveryDispatchDecision
+    {
+        return $this->execute(null, $workspaceId, $connectorAccountId);
+    }
+
+    private function execute(?User $actor, string $workspaceId, string $connectorAccountId): ConnectorDiscoveryDispatchDecision
+    {
         if (DB::transactionLevel() > 0 && ! app()->environment('testing')) {
-            throw new \RuntimeException('executeManual must not run inside a nested transaction.');
+            throw new \RuntimeException('A discovery must not be started inside a nested transaction.');
         }
 
         $account = ConnectorAccount::withoutWorkspaceScope()
@@ -48,9 +59,11 @@ final class ConnectorDiscoveryRunDispatchService implements ConnectorDiscoveryDi
             throw new ConnectorAccountNotFoundException('Connector account was not found.');
         }
 
-        Gate::forUser($actor)->authorize('runDiscovery', $account);
+        if ($actor !== null) {
+            Gate::forUser($actor)->authorize('runDiscovery', $account);
+        }
 
-        if (! config('connectors.discovery.manual_trigger_enabled')) {
+        if ($actor !== null && ! config('connectors.discovery.manual_trigger_enabled')) {
             throw new ConnectorDiscoveryManualTriggerDisabledException;
         }
 
@@ -89,7 +102,9 @@ final class ConnectorDiscoveryRunDispatchService implements ConnectorDiscoveryDi
                     throw new ConnectorAccountNotFoundException('Connector account was not found.');
                 }
 
-                Gate::forUser($actor)->authorize('runDiscovery', $lockedAccount);
+                if ($actor !== null) {
+                    Gate::forUser($actor)->authorize('runDiscovery', $lockedAccount);
+                }
 
                 if (! $lockedAccount->is_enabled) {
                     throw new ConnectorAccountDisabledException('Connector account is disabled.');
@@ -137,8 +152,8 @@ final class ConnectorDiscoveryRunDispatchService implements ConnectorDiscoveryDi
                     'workspace_id' => $workspaceId,
                     'connector_account_id' => $connectorAccountId,
                     'connector_schema_source_id' => $reverifiedSource->id,
-                    'trigger' => ConnectorDiscoveryRunTrigger::Manual,
-                    'initiated_by_user_id' => $actor->getKey(),
+                    'trigger' => $actor === null ? ConnectorDiscoveryRunTrigger::Scheduled : ConnectorDiscoveryRunTrigger::Manual,
+                    'initiated_by_user_id' => $actor?->getKey(),
                     'status' => ConnectorDiscoveryRunStatus::Queued,
                     'execution_attempts' => 0,
                     'retry_until_at' => $retryUntilAt,

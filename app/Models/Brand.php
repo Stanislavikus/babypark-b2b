@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Jobs\Catalog\AssignProductTypesJob;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCardObserver;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
@@ -25,7 +26,17 @@ class Brand extends Model
         'country_code',
         'website_url',
         'is_active',
+        'category_id',
     ];
+
+    protected static function booted(): void
+    {
+        self::updated(static function (self $brand): void {
+            if ($brand->wasChanged('category_id')) {
+                AssignProductTypesJob::dispatch((string) $brand->workspace_id);
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -42,6 +53,12 @@ class Brand extends Model
     public function logo(): BelongsTo
     {
         return $this->belongsTo(MediaAsset::class, 'logo_media_asset_id');
+    }
+
+    /** For products whose name states no type of goods. */
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(Category::class);
     }
 
     public function products(): HasMany
