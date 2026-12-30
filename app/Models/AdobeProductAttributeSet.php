@@ -15,7 +15,7 @@ class AdobeProductAttributeSet extends Model
 
     protected $fillable = [
         'workspace_id', 'connector_account_id', 'connector_schema_source_id',
-        'provider_attribute_set_id', 'name',
+        'provider_attribute_set_id', 'name', 'product_type_id',
         'first_seen_at', 'last_seen_at', 'missing_since',
     ];
 

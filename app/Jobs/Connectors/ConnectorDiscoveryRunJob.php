@@ -3,7 +3,9 @@
 namespace App\Jobs\Connectors;
 
 use App\Enums\ConnectorDiscoveryRunLifecycleErrorCode;
+use App\Models\ConnectorAccount;
 use App\Services\Connectors\AdobePaaSDiscoveryService;
+use App\Services\Connectors\ConnectedAttributeSetsRefresher;
 use App\Services\Connectors\ConnectorDiscoveryRunPersistence;
 use App\Services\Sync\VerifiedCanonicalFieldMappingMaterializer;
 use App\Support\Connectors\ConnectorAccountOperationLock;
@@ -147,6 +149,13 @@ class ConnectorDiscoveryRunJob implements ShouldQueue
         if ($result->succeeded) {
             try {
                 $mappingMaterializer->materialize($this->workspaceId, $this->connectorAccountId);
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+
+            try {
+                app(ConnectedAttributeSetsRefresher::class)->refresh(ConnectorAccount::withoutWorkspaceScope()
+                    ->where('workspace_id', $this->workspaceId)->whereKey($this->connectorAccountId)->firstOrFail());
             } catch (\Throwable $exception) {
                 report($exception);
             }

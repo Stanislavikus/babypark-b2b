@@ -4,6 +4,7 @@ namespace App\Services\Catalog;
 
 use App\Enums\MediaAssetType;
 use App\Models\Brand;
+use App\Models\Category;
 use App\Models\MediaAsset;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -124,6 +125,9 @@ final class BrandManager
                 'is_active' => array_key_exists('is_active', $data)
                     ? (bool) $data['is_active']
                     : (bool) $lockedBrand->is_active,
+                'category_id' => array_key_exists('category_id', $data)
+                    ? $this->validatedCategoryId($lockedWorkspace, $data['category_id'])
+                    : $lockedBrand->category_id,
             ]);
 
             if ($lockedBrand->wasChanged('website_url')) {
@@ -133,6 +137,18 @@ final class BrandManager
 
             return $lockedBrand->refresh();
         });
+    }
+
+    private function validatedCategoryId(Workspace $workspace, mixed $categoryId): ?int
+    {
+        if (blank($categoryId)) {
+            return null;
+        }
+        if (! Category::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey((int) $categoryId)->exists()) {
+            throw ValidationException::withMessages(['category_id' => __('categories_page.unknown_category')]);
+        }
+
+        return (int) $categoryId;
     }
 
     public function assign(

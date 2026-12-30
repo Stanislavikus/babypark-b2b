@@ -16,6 +16,7 @@ use App\Models\MediaAsset;
 use App\Models\User;
 use App\Services\Catalog\Brands\BrandAddress;
 use App\Services\Catalog\Brands\BrandProposals;
+use App\Services\Catalog\ProductCategoryTreeOptions;
 use App\Services\Media\MediaAssetSourceResolver;
 use App\Services\Media\OriginalImageUrlIngestService;
 use App\Services\Workspace\WorkspaceAuthorization;
@@ -114,6 +115,12 @@ class BrandResource extends Resource
                     ->placeholder(__('brand_card.optional'))
                     ->rows(3)
                     ->maxLength(2000),
+                Select::make('category_id')
+                    ->label(__('categories_page.brand_category'))
+                    ->helperText(__('categories_page.brand_category_hint'))
+                    ->options(static fn (): array => app(ProductCategoryTreeOptions::class)->options((string) app(WorkspaceContext::class)->id()))
+                    ->searchable()
+                    ->hiddenOn('create'),
                 Toggle::make('is_active')
                     ->label('Активний')
                     ->helperText('Неактивний бренд залишається у Master і на існуючих товарах, але не пропонується для нового призначення.')

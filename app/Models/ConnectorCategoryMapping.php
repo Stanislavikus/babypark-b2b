@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,16 @@ final class ConnectorCategoryMapping extends Model
         'external_category_id',
         'adobe_product_attribute_set_id',
     ];
+
+    protected static function booted(): void
+    {
+        self::saved(static function (self $mapping): void {
+            if ($mapping->wasRecentlyCreated || $mapping->wasChanged('adobe_product_attribute_set_id')) {
+                app(ProductTypeByCategory::class)->assign((string) $mapping->workspace_id, [(int) $mapping->category_id]);
+            }
+        });
+        self::deleted(static fn (self $mapping) => app(ProductTypeByCategory::class)->assign((string) $mapping->workspace_id, [(int) $mapping->category_id]));
+    }
 
     public function workspace(): BelongsTo
     {
