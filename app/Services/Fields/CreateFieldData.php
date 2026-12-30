@@ -20,6 +20,9 @@ final class CreateFieldData
         public readonly string $fieldGroup,
         public readonly ?string $productTypeId,
         public readonly bool $confirmDistinctField,
+        public readonly ?string $unit = null,
+        public readonly float $tolerancePercent = 0.0,
+        public readonly bool $isSafety = false,
     ) {}
 
     public function workspaceIdForScope(string $currentWorkspaceId): ?string
