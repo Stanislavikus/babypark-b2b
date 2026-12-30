@@ -338,6 +338,11 @@ class FieldFoundationMigrationTest extends TestCase
     {
         Artisan::call('migrate:fresh');
 
+        if (Schema::hasTable('product_characteristics')) {
+            $characteristicsMigration = require database_path('migrations/2026_12_30_220000_create_product_characteristics.php');
+            $characteristicsMigration->down();
+        }
+
         if (Schema::hasColumn('field_mappings', 'adobe_product_attribute_set_id')) {
             $revisionV6Migration = require database_path('migrations/2026_12_12_100100_sync_configuration_revision_v6.php');
             $revisionV6Migration->down();
