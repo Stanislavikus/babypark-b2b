@@ -117,7 +117,7 @@ return [
     // Must exceed the request timeout including one SDK retry.
     'stale_reservation_minutes' => 15,
 
-    // Which characteristics go into a card without a person: `primary_or_two` is in force (ADR-124), `best_supported` is
+    // Which characteristics are proven without a person: `primary_or_two` is in force (ADR-117, ADR-124), `best_supported` is
     // proposed and compared (ADR-126). The owner decides.
     'characteristics_rule' => env('CHARACTERISTICS_RULE', 'primary_or_two'),
 ];

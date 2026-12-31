@@ -171,12 +171,14 @@ final class AttributeConsensusTest extends TestCase
             static fn (string $value, int $times): array => array_map(static fn (int $i): array => [$value, "https://s{$value[0]}{$i}-".md5($value).'.example/x'], range(1, $times)),
             array_map(strval(...), array_keys($votes)), array_values($votes),
         ));
-        yield 'three sites against two' => [$number, $sites(['7' => 3, '9' => 2]), '7', EvidenceLevel::MostSites];
+        yield 'three sites against two' => [$list, $sites(['Hook' => 3, 'Rope' => 2]), '1', EvidenceLevel::MostSites];
+        yield 'three numbers against two are only offered' => [$number, $sites(['7' => 3, '9' => 2]), null, EvidenceLevel::None, '7'];
         yield 'two sites against two that differ' => [$number, $sites(['7' => 2, '8' => 1, '9' => 1]), null, EvidenceLevel::None];
         yield 'two sites against two' => [$number, $sites(['7' => 2, '9' => 2]), null, EvidenceLevel::None];
         yield 'one site, nobody else' => [$number, $sites(['7' => 1]), '7', EvidenceLevel::OneSite];
         yield 'two sites, nobody else' => [$number, $sites(['7' => 2]), '7', EvidenceLevel::TwoSites];
-        yield 'the manufacturer against three shops' => [$number, [['5', 'https://nordo.example/x'], ...$sites(['7' => 3])], '5', EvidenceLevel::Manufacturer];
+        yield 'the manufacturer against three shops' => [$list, [['Rope', 'https://nordo.example/x'], ...$sites(['Hook' => 3])], '3', EvidenceLevel::Manufacturer];
+        yield 'the number of the manufacturer is only offered' => [$number, [['5', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None, '5'];
         yield 'the manufacturer states two numbers' => [$number, [['5', 'https://nordo.example/x'], ['6', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None];
         yield 'different numbers about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 6, '9' => 1]), null, EvidenceLevel::None];
         yield 'one number about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 2]), '7', EvidenceLevel::TwoSites];
@@ -189,7 +191,7 @@ final class AttributeConsensusTest extends TestCase
     /** @param list<array{string, string}> $stated */
     #[Test]
     #[DataProvider('supported')]
-    public function the_best_supported_value_is_taken_when_this_rule_is_in_force(AttributeField $field, array $stated, ?string $value, EvidenceLevel $level): void
+    public function the_best_supported_value_is_taken_when_this_rule_is_in_force(AttributeField $field, array $stated, ?string $value, EvidenceLevel $level, ?string $offered = null): void
     {
         $observations = array_map(static fn (array $one): array => self::seen('a', $one[0], $one[1]), $stated);
         $consensus = new AttributeConsensus(new ValueMatcher);
@@ -200,7 +202,7 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame($value ?? '9', $consensus->withChoice([$field], ['a' => $finding], ['a' => '9'])['a']->chosen);
         // Beside the rule in force it is only counted.
         $counted = $consensus->decide([$field], $observations, self::pages($observations), ['https://nordo.example/x'])['a'];
-        $this->assertSame([$value, EvidenceLevel::None], [$counted->policies[AttributeConsensus::BEST_SUPPORTED]['value'], $counted->level]);
+        $this->assertSame([$value ?? $offered, EvidenceLevel::None], [$counted->policies[AttributeConsensus::BEST_SUPPORTED]['value'], $counted->level]);
     }
 
     #[Test]

@@ -32,7 +32,7 @@ final class AttributeConsensus
 
     /**
      * The manufacturer; without it the value clearly more sites state than all others together; one site when nobody says otherwise.
-     * Different numbers about safety still stay a question (ADR-126, compared, not in force).
+     * Different numbers stay a question, as ADR-124 says; the value the sites support best is only offered (ADR-126, compared, not in force).
      */
     public const string BEST_SUPPORTED = 'best_supported';
 
@@ -103,8 +103,8 @@ final class AttributeConsensus
             $policies[self::BEST_SUPPORTED] = ['status' => $best['status'], 'value' => $best['value']];
 
             $findings[$field->code] = new AttributeFinding(
-                $field->code, $policies[$rule]['status'], $policies[$rule]['value'], $candidates, $unusable, $policies,
-                $rule === self::BEST_SUPPORTED ? $best['value'] : null, $rule === self::BEST_SUPPORTED ? $best['level'] : EvidenceLevel::None,
+                $field->code, $policies[$rule]['status'], $policies[$rule]['status'] === AttributeFinding::CONFLICT ? null : $policies[$rule]['value'], $candidates, $unusable, $policies,
+                $rule === self::BEST_SUPPORTED && $best['status'] === AttributeFinding::CONFIRMED ? $best['value'] : null, $rule === self::BEST_SUPPORTED ? $best['level'] : EvidenceLevel::None,
             );
         }
 
@@ -206,7 +206,7 @@ final class AttributeConsensus
      * does not deny «ISOFIX and seat belt».
      *
      * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
-     * @return array{status: string, value: ?string, level: EvidenceLevel}
+     * @return array{status: string, value: ?string, level: EvidenceLevel} a value with the status of a dispute is only offered to a person
      */
     private function best(AttributeField $field, array $candidates): array
     {
@@ -223,6 +223,10 @@ final class AttributeConsensus
         };
         if ($first === null) {
             return ['status' => AttributeFinding::CONFLICT, 'value' => null, 'level' => EvidenceLevel::None];
+        }
+
+        if ($isNumbers) {
+            return ['status' => AttributeFinding::CONFLICT, 'value' => (string) $first['value'], 'level' => EvidenceLevel::None];
         }
 
         return ['status' => AttributeFinding::CONFIRMED, 'value' => (string) $first['value'], 'level' => match (true) {
