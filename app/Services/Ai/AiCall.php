@@ -8,6 +8,8 @@ use Illuminate\Support\Str;
 
 /**
  * One paid structured request made by `$workspaceId`, which may use a model it does not own. `$schema` receives an Illuminate JsonSchema builder and returns its properties.
+ * With `$webSearches` or `$webFetches` the model may search the internet and read pages by itself, with the tools of its provider:
+ * at most that many times in one request.
  */
 final readonly class AiCall
 {
@@ -25,6 +27,8 @@ final readonly class AiCall
         public ?int $productId = null,
         public ?string $promptVersion = null,
         ?string $batchId = null,
+        public int $webSearches = 0,
+        public int $webFetches = 0,
     ) {
         $this->batchId = $batchId ?? (string) Str::uuid();
     }
@@ -35,8 +39,20 @@ final readonly class AiCall
         return intdiv(strlen($this->instructions) + strlen($this->prompt), 3) + 1_000;
     }
 
+    public function usesWeb(): bool
+    {
+        return $this->webSearches > 0 || $this->webFetches > 0;
+    }
+
+    /** Upper estimate of what the results of searches and the read pages add to the input. */
+    public function estimatedWebTokens(): int
+    {
+        return $this->webSearches * (int) config('ai_gateway.web_tools.tokens_per_search')
+            + $this->webFetches * (int) config('ai_gateway.web_tools.tokens_per_fetch');
+    }
+
     public function requestHash(): string
     {
-        return hash('sha256', implode("\0", [$this->model->model_id, $this->instructions, $this->prompt]));
+        return hash('sha256', implode("\0", [$this->model->model_id, $this->instructions, $this->prompt, ...($this->usesWeb() ? [$this->webSearches, $this->webFetches] : [])]));
     }
 }

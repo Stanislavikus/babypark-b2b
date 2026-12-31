@@ -14,6 +14,7 @@ use Laravel\Ai\Exceptions\InsufficientCreditsException;
 use Laravel\Ai\Exceptions\ProviderConnectionException;
 use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Responses\Data\Step;
 use Throwable;
 
 /** The only class that knows the Laravel AI SDK. The key always comes from the caller, never from configuration. */
@@ -27,7 +28,7 @@ final class LaravelAiTransport implements AiTransport
                 // Rebuilt on every call, so a replaced key takes effect in long-running queue workers.
                 provider: Ai::build(['name' => $connectionName, 'driver' => $driver, 'key' => $apiKey]),
                 model: $call->model->model_id,
-                timeout: (int) config('ai_gateway.timeouts.request'),
+                timeout: (int) config($call->usesWeb() ? 'ai_gateway.web_tools.timeout' : 'ai_gateway.timeouts.request'),
             );
         } catch (Throwable $exception) {
             throw $this->failure($exception);
@@ -40,7 +41,36 @@ final class LaravelAiTransport implements AiTransport
             'input_tokens' => $response->usage->inputTokens,
             'output_tokens' => $response->usage->outputTokens,
             'thinking_tokens' => $response->usage->reasoningTokens ?? null,
+            ...($call->usesWeb() ? $this->webUse($response->steps ?? []) : []),
         ];
+    }
+
+    /**
+     * What the model did by itself with the tools of its provider: how many searches are billed, and the text of every page it read.
+     *
+     * @param  iterable<int, Step>  $steps
+     * @return array{web_searches: int, pages: array<string, string>}
+     */
+    private function webUse(iterable $steps): array
+    {
+        $searches = 0;
+        $pages = [];
+
+        foreach ($steps as $step) {
+            foreach ($step->providerToolCalls as $call) {
+                $block = $call->data;
+                if ($call->type === 'server_tool_use' && ($block['name'] ?? null) === 'web_search') {
+                    $searches++;
+                }
+                $page = $block['content'] ?? null;
+                if ($call->type === 'web_fetch_tool_result' && is_array($page) && filled($page['url'] ?? null)) {
+                    // A PDF comes as binary data: it is not a text a quote can be checked against, so it is kept as unread.
+                    $pages[(string) $page['url']] = ($page['content']['source']['type'] ?? null) === 'text' ? (string) ($page['content']['source']['data'] ?? '') : '';
+                }
+            }
+        }
+
+        return ['web_searches' => $searches, 'pages' => $pages];
     }
 
     public function listModels(string $driver, #[\SensitiveParameter] string $apiKey): array
@@ -112,7 +142,12 @@ final class LaravelAiTransport implements AiTransport
         $badKey = in_array($status, [401, 403], true)
             || collect($response?->json('error.details') ?? [])->contains('reason', 'API_KEY_INVALID');
 
+        // A limit the owner of the key set in the console of the provider reads like an empty account to the SDK.
+        $said = mb_strtolower((string) $response?->json('error.message').' '.(string) $response?->json('error.type'));
+        $spendLimit = str_contains($said, 'api usage limits') || str_contains($said, 'spend_limit');
+
         return match (true) {
+            $spendLimit => new AiCallFailed(AiFailure::ProviderSpendLimit, $status),
             $exception instanceof InsufficientCreditsException => new AiCallFailed(AiFailure::NoCredits, $status),
             $badKey => new AiCallFailed(AiFailure::InvalidKey, $status),
             $exception instanceof RateLimitedException, $status === 429 => new AiCallFailed(AiFailure::RateLimited, $status),

@@ -63,7 +63,12 @@ final class DataTransport
         $code = $endpoint->driver() === 'serper' ? 20000 : (int) ($data['status_code'] ?? 0);
 
         if (! $response->successful() || $code !== 20000) {
-            $reason = $response->status() === 403 ? AiFailure::InvalidKey : DataServiceCheck::failure($code, $response->status());
+            $reason = match (true) {
+                $response->status() === 403 => AiFailure::InvalidKey,
+                // Serper answers 400 with these words when the paid searches are used up.
+                $endpoint->driver() === 'serper' && str_contains(strtolower((string) ($data['message'] ?? '')), 'not enough credits') => AiFailure::NoCredits,
+                default => DataServiceCheck::failure($code, $response->status()),
+            };
 
             throw new AiCallFailed($reason, $response->status());
         }

@@ -14,6 +14,9 @@ return [
             'label' => 'Anthropic (Claude)',
             'keys_url' => 'https://platform.claude.com/settings/keys',
             'models_url' => 'https://api.anthropic.com/v1/models',
+            // One search a model makes by itself; reading a page costs only its tokens. Checked 2026-12-26:
+            // platform.claude.com/docs/en/about-claude/pricing. A driver without this price gets no web tools.
+            'web_search_price_usd' => '0.01',
         ],
         'gemini' => [
             'kind' => 'model',
@@ -84,10 +87,26 @@ return [
         ],
     ],
 
+    /*
+    | Models whose provider charges several times more for the whole request when its prompt is longer than a threshold;
+    | everything the model read by itself counts as the prompt. Keyed by the model id with dots as underscores.
+    | Checked 2026-12-26: platform.claude.com/docs/en/about-claude/pricing.
+    */
+    'long_prompts' => [
+        'claude-haiku-5-5' => ['above' => 100_000, 'times' => '5'],
+    ],
+
     'limits' => [
         // Some models charge several times more above 100k input tokens; one product never needs that much.
         'max_input_tokens' => 50_000,
         'max_output_tokens' => 16_000,
+    ],
+
+    // Upper estimates for the budget: what one search result and one read page add to the input of a model.
+    'web_tools' => [
+        'tokens_per_search' => 8_000,
+        'tokens_per_fetch' => 15_000,
+        'timeout' => 600,
     ],
 
     'timeouts' => [

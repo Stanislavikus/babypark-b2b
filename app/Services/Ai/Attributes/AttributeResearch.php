@@ -1,0 +1,277 @@
+<?php
+
+namespace App\Services\Ai\Attributes;
+
+use App\Models\AiModel;
+use App\Models\ConnectorAccount;
+use App\Models\Workspace;
+use App\Services\Ai\AiCallFailed;
+use App\Services\Ai\AiCost;
+use App\Services\Ai\BuyerVoice\VoiceMarket;
+use App\Services\Ai\DataEndpoint;
+use App\Services\Ai\Keywords\KeywordSettings;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Catalog\Brands\BrandSourceRegistry;
+
+/**
+ * Finds the characteristics of one product on the internet. Code searches, opens the pages and checks every quote; a cheap
+ * model sorts and reads them, and a second model says what the found evidence proves. Works for any trade: the product, the
+ * fields and their lists are data. Changes no product.
+ */
+final class AttributeResearch
+{
+    public const string TASK = 'attribute_research';
+
+    /** The first results of one search that are opened, in the first and in the second round. */
+    private const array RESULTS = [1 => 10, 2 => 6];
+
+    /** Pages of one site from one search: more of them repeat each other in other colours. */
+    private const int OF_ONE_SITE = 2;
+
+    /** Pages of the product and pages of other things (adapters, tests) one round reads. */
+    private const array READ = [1 => [8, 6], 2 => [10, 6]];
+
+    /** Characteristics named in one search, and searches with them, in the second round. */
+    private const int FIELDS_IN_QUERY = 3;
+
+    private const int QUERIES = 3;
+
+    private const int OTHER_SIDES = 6;
+
+    private const int BRAND_SITES = 2;
+
+    /** Searches of the first round: the name, the table of characteristics, the barcode and the article. */
+    private const int FIRST_QUERIES = 4;
+
+    /** How shops of a language head the table of characteristics. */
+    private const array TABLE = [
+        'uk' => 'характеристики', 'pl' => 'dane techniczne', 'de' => 'technische daten', 'it' => 'caratteristiche', 'fr' => 'caractéristiques',
+        'es' => 'características', 'nl' => 'specificaties', 'cs' => 'parametry', 'sk' => 'parametre', 'ro' => 'specificații', 'hu' => 'műszaki adatok',
+        'sv' => 'specifikationer', 'da' => 'specifikationer', 'pt' => 'características',
+    ];
+
+    public function __construct(
+        private readonly ResearchMemory $memory,
+        private readonly FieldPassports $passports,
+        private readonly PageSorter $sorter,
+        private readonly PageReading $reading,
+        private readonly AttributeJudge $judge,
+        private readonly AttributeConsensus $consensus,
+        private readonly BrandSourceRegistry $brandSites,
+    ) {}
+
+    /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
+    public static function highestCost(AiModel $reader, AiModel $judge, int $fields): string
+    {
+        $page = 14_000 + $fields * 120;
+        $pages = array_sum(array_merge(...self::READ));
+        $further = self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
+        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2];
+
+        return array_reduce([
+            bcmul(DataEndpoint::WebSearch->cost(1), (string) (self::FIRST_QUERIES + $further), 6),
+            AiCost::of($reader, 12_000, 8_000 * (int) ceil($fields / 25)),
+            bcmul(AiCost::of($reader, 25_000, 4_000), (string) (int) ceil($opened / 14 + 1), 6),
+            bcmul(AiCost::of($reader, $page, 6_000), (string) $pages, 6),
+            bcmul(AiCost::of($judge, 45_000, 14_000), '6', 6),
+            AiCost::of($judge, 45_000, 4_000),
+            AiCost::of($reader, 45_000, 6_000),
+        ], static fn (string $sum, string $cost): string => bcadd($sum, $cost, 6), '0');
+    }
+
+    /**
+     * @param  list<AttributeField>  $fields
+     * @param  AiModel  $reader  sorts and reads the pages
+     * @param  AiModel  $judge  reads them once more and decides; of another provider, so that it does not repeat the same mistakes
+     */
+    public function run(Workspace $workspace, AttributeSubject $subject, array $fields, AiModel $reader, AiModel $judge): AttributeReport
+    {
+        $country = (string) ProcessVersions::of(KeywordSettings::class)->settings($workspace)['country'];
+        $language = VoiceMarket::isKnown($country) ? VoiceMarket::language($country) : 'en';
+        $before = $this->memory->spentUsd();
+        $case = new ResearchCase((string) $workspace->id, $subject, $fields, array_map(static fn (): FieldPassport => new FieldPassport, array_column($fields, null, 'code')));
+        $stopped = null;
+        $chosen = $rounds = [];
+
+        try {
+            $passports = $this->passports->of($workspace, $fields, $reader, $language);
+            $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => $passports[$field->code]->evidence !== AttributeEvidence::Shop));
+            $case = new ResearchCase((string) $workspace->id, $subject, $fields, $passports);
+
+            foreach ([1, 2] as $round) {
+                $open = $round === 1 ? $fields : $this->unanswered($case);
+                if ($open === []) {
+                    break;
+                }
+                $queries = $round === 1
+                    ? self::firstQueries($subject, $country, $language)
+                    : self::furtherQueries($subject->searchName(), $open, $passports, $country, $language, $this->brandSites->sites((string) $workspace->id, $subject->brandId, $subject->categoryId));
+                $this->collect($workspace, $case, $open, $reader, $queries, $round);
+                $rounds[] = ['round' => $round, 'searches' => count($queries), 'pages_opened' => count($case->opened), 'answered' => count($fields) - count($this->unanswered($case))];
+            }
+
+            $case->add($this->reading->together($workspace, $subject, $fields, $passports, $case->pagesOfTheProduct(), $judge));
+            $open = $this->unanswered($case);
+            if ($open !== []) {
+                $case->add($this->reading->extracts($workspace, $subject, $open, $passports, $case->closedExtracts(), $reader));
+            }
+
+            $findings = $this->decide($case);
+            $chosen = self::sure($fields, $findings, $this->consensus);
+            $chosen += $this->judge->choose(
+                $workspace, $subject, array_values(array_filter($fields, static fn (AttributeField $field): bool => ! isset($chosen[$field->code]))),
+                $passports, $findings, $case->texts() + $case->extracts, $judge,
+            );
+        } catch (AiCallFailed $failure) {
+            // What was found before is kept: a refused or failed request ends the search, it does not erase it.
+            $stopped = $failure->reason->value;
+        }
+
+        return new AttributeReport(
+            $subject, $reader->model_id.' + '.$judge->model_id,
+            $this->consensus->withChoice($case->fields, $this->decide($case), $chosen),
+            $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped,
+        );
+    }
+
+    /**
+     * Searches, opens, sorts and reads.
+     *
+     * @param  list<AttributeField>  $fields  what is looked for
+     * @param  list<array{string, string, string, string}>  $queries  words, country, language, what the search is about
+     *
+     * @throws AiCallFailed
+     */
+    private function collect(Workspace $workspace, ResearchCase $case, array $fields, AiModel $reader, array $queries, int $round): void
+    {
+        $new = [];
+        // The shop's own site repeats what the shop wrote itself: it proves nothing.
+        $own = ConnectorAccount::query()->where('workspace_id', $workspace->id)->pluck('base_url')->filter()->map(AttributeConsensus::site(...))->all();
+        foreach ($queries as [$query, $country, $language, $about]) {
+            $found = array_filter($this->memory->search($workspace, $query, $country, $language), static fn (array $result): bool => ! in_array(AttributeConsensus::site($result['url']), $own, true));
+            $sites = [];
+            foreach (array_slice($found, 0, self::RESULTS[$round]) as $result) {
+                $site = AttributeConsensus::site($result['url']);
+                $sites[$site] = ($sites[$site] ?? 0) + 1;
+                if ($sites[$site] > self::OF_ONE_SITE) {
+                    continue;
+                }
+                $case->foundBy[$result['url']][$about] = true;
+                if (! isset($case->extracts[$result['url']])) {
+                    $case->extracts[$result['url']] = $result['text'];
+                    $page = $this->memory->page($workspace, $result['url']);
+                    if ($page !== null) {
+                        $new[$result['url']] = $case->opened[$result['url']] = $page;
+                    }
+                }
+            }
+        }
+        if ($new !== []) {
+            $case->learn($this->sorter->sort($workspace, $case->subject, $new, $reader));
+        }
+        foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
+            $case->add($this->reading->one($workspace, $case->subject, $provable, $case->passports, $url, $case->opened[$url], $case->sorted[$url]['role'], $reader));
+        }
+    }
+
+    /**
+     * The name as the shop writes it, the table of characteristics, and the two codes that belong to this product alone. A
+     * barcode a shop printed for itself is not searched: elsewhere it is another thing.
+     *
+     * @return list<array{string, string, string, string}>
+     */
+    private static function firstQueries(AttributeSubject $subject, string $country, string $language): array
+    {
+        $queries = [
+            [$subject->name, $country, $language, 'name'],
+            [$subject->searchName().' '.(self::TABLE[$language] ?? 'specifications'), $country, $language, 'name'],
+        ];
+        if (($barcode = $subject->publicBarcode()) !== null) {
+            $queries[] = [$barcode, $country, $language, 'barcode'];
+        }
+        if (filled($subject->code)) {
+            $queries[] = [trim($subject->brand.' '.$subject->code), $country, $language, 'code'];
+        }
+
+        return $queries;
+    }
+
+    /**
+     * Searches that name what is still missing: in the language of the shop, in English, for the manual, on the confirmed sites
+     * of the brand, and for the page of the other side.
+     *
+     * @param  list<AttributeField>  $open
+     * @param  array<string, FieldPassport>  $passports
+     * @param  list<string>  $sites
+     * @return list<array{string, string, string, string}>
+     */
+    private static function furtherQueries(string $name, array $open, array $passports, string $country, string $language, array $sites): array
+    {
+        $words = static fn (array $fields, string $which): string => implode(' ', array_filter(array_map(
+            static fn (AttributeField $field): string => trim(preg_split('/[;,]/', $passports[$field->code]->{$which})[0]), $fields,
+        )));
+        $queries = [];
+        foreach (array_slice(array_chunk($open, self::FIELDS_IN_QUERY), 0, self::QUERIES) as $portion) {
+            $queries[] = [$name.' '.$words($portion, 'words'), $country, $language, 'missing'];
+        }
+        $queries[] = [$name.' specifications '.$words(array_slice($open, 0, self::FIELDS_IN_QUERY), 'english'), 'GB', 'en', 'missing'];
+        $queries[] = [$name.' technical data manual', 'DE', 'en', 'manual'];
+        foreach (array_slice($sites, 0, self::BRAND_SITES) as $site) {
+            $queries[] = ["site:{$site} {$name}", 'US', 'en', 'brand_site'];
+        }
+        $sides = array_unique(array_filter(array_map(static fn (AttributeField $field): string => trim($passports[$field->code]->where), $open)));
+        foreach (array_slice($sides, 0, self::OTHER_SIDES) as $where) {
+            $queries[] = [$name.' '.$where, 'GB', 'en', 'other_side'];
+        }
+
+        return $queries;
+    }
+
+    /** @return array<string, AttributeFinding> */
+    private function decide(ResearchCase $case): array
+    {
+        $confirmed = array_filter($case->sorted, fn (array $page): bool => $this->isConfirmed($page['url'], $case));
+        // Its other pages speak for the manufacturer only when one of them is about the product itself.
+        $sites = array_map(AttributeConsensus::site(...), array_column(array_filter($confirmed, static fn (array $page): bool => $page['role']->isTheProduct()), 'url'));
+        $makers = array_filter(array_column($confirmed, 'url'), static fn (string $url): bool => in_array(AttributeConsensus::site($url), $sites, true));
+
+        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts);
+    }
+
+    /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */
+    private function isConfirmed(string $url, ResearchCase $case): bool
+    {
+        return $this->brandSites->confirms($case->workspaceId, $case->subject->brandId, $url, $case->subject->categoryId);
+    }
+
+    /** @return list<AttributeField> fields without a proven value */
+    private function unanswered(ResearchCase $case): array
+    {
+        $findings = $this->decide($case);
+
+        return array_values(array_filter($case->fields, static fn (AttributeField $field): bool => $findings[$field->code]->status === AttributeFinding::MISSING));
+    }
+
+    /**
+     * What needs no second look: two sites or more state it, or the manufacturer states the number, and nobody contradicts.
+     * Zero always needs one: shops leave it in empty columns.
+     *
+     * @param  list<AttributeField>  $fields
+     * @param  array<string, AttributeFinding>  $findings
+     * @return array<string, string>
+     */
+    private static function sure(array $fields, array $findings, AttributeConsensus $consensus): array
+    {
+        $sure = [];
+        foreach ($fields as $field) {
+            $best = $findings[$field->code]->candidates[0] ?? null;
+            if ($best !== null && ! ($field->isNumber() && (float) $best['value'] === 0.0)
+                && (count($best['sites']) >= 2 || ($best['maker'] && $field->isNumber()))
+                && ! $consensus->isDisputed($field, $findings[$field->code]->candidates, $best['value'])) {
+                $sure[$field->code] = $best['value'];
+            }
+        }
+
+        return $sure;
+    }
+}

@@ -26,6 +26,9 @@ final class MeasureUnits
     /** Languages in which a word is looked for when its own language does not know it. */
     private const LANGUAGES = ['uk', 'ru', 'en', 'de', 'pl'];
 
+    /** More languages of pages on the internet, asked when the first ones do not know a word. */
+    private const OF_PAGES = ['it', 'fr', 'es', 'nl', 'cs', 'sk', 'ro', 'hu', 'pt', 'tr', 'bg', 'sv'];
+
     /** @var array<string, mixed>|null */
     private static ?array $data = null;
 
@@ -41,6 +44,11 @@ final class MeasureUnits
     public static function has(string $unit): bool
     {
         return isset(self::table()[$unit]);
+    }
+
+    public static function family(string $unit): string
+    {
+        return self::table()[$unit]['family'];
     }
 
     /** @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5?: string}> id, then the words by language, then other spellings */
@@ -105,6 +113,63 @@ final class MeasureUnits
         $units = array_keys(array_filter(self::table(), static fn (array $row): bool => $row['family'] === $usual));
 
         return array_slice(array_filter($units, self::isCommon(...)) ?: $units, 0, 6);
+    }
+
+    /**
+     * The units the word right after a number may mean, in any language: «7 кг», «12″», «7 (кг)». Null when no unit stands there,
+     * nothing when a unit belongs to something else: «0,5 кг/м».
+     * A letter or «in» before another word is a preposition («7 в комплекті», «2 in 1»), unless it is a unit of the field.
+     *
+     * @param  list<string>  $expected  units of the field
+     * @return list<string>|null
+     */
+    public static function after(string $text, array $expected = []): ?array
+    {
+        if (preg_match('/^[\s\x{00A0}\x{202F}]*[-(\[]?[\s\x{00A0}\x{202F}]*([\p{L}°℃℉″”"\'%‰][\p{L}°″”"\'%²³·⋅∙\/]*\.?(?:[ \x{00A0}]?[\p{L}²³]+)?)(.*)/us', $text, $match) !== 1) {
+            return null;
+        }
+        $families = array_map(static fn (string $unit): string => self::table()[$unit]['family'], $expected);
+        $first = (string) preg_replace('/[ \x{00A0}].*$/us', '', $match[1]);
+        [$part, $per] = [...explode('/', $first, 2), ''];
+        foreach (array_unique([$match[1], $first, $part]) as $word) {
+            $found = self::unitsOf($word);
+            if ($found === []) {
+                continue;
+            }
+            // «кг/lb» are two ways of writing, «кг/м» is another measure.
+            if ($word === $part && $per !== '' && $word !== $first && ! in_array(self::table()[$found[0]]['family'], self::familiesOf($per), true)) {
+                return [];
+            }
+            $isPreposition = (mb_strlen($word) === 1 && preg_match('/\p{L}/u', $word) === 1) || mb_strtolower($word) === 'in';
+            $isExpected = array_filter($found, static fn (string $unit): bool => in_array(self::table()[$unit]['family'], $families, true)) !== [];
+            $rest = substr($text, (int) strpos($text, $word) + strlen($word));
+            if ($isPreposition && preg_match('/^\s+[\p{L}\d]/u', $rest) === 1 && (! $isExpected || mb_strtolower($word) === 'in')) {
+                return null;
+            }
+
+            return $found;
+        }
+
+        return null;
+    }
+
+    /** @return list<string> units a word may mean in any language of pages */
+    private static function unitsOf(string $word): array
+    {
+        $found = [];
+        foreach ([self::LANGUAGES, self::OF_PAGES] as $languages) {
+            foreach ($found === [] ? $languages : [] as $language) {
+                $found = [...$found, ...self::units(self::spelling($word), $language, static fn (): bool => true)];
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /** @return list<string> */
+    private static function familiesOf(string $word): array
+    {
+        return array_map(self::family(...), self::unitsOf($word));
     }
 
     /** By how many percent of the larger two numbers in one unit differ. The noise of floating point is no difference. */

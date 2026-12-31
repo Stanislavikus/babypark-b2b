@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Services\Ai\AiGateway;
 use App\Services\Ai\AiTransport;
+use App\Services\Ai\Attributes\ResearchMemory;
 use App\Services\Ai\BudgetedAiGateway;
 use App\Services\Ai\Sdk\LaravelAiTransport;
 use App\Services\Connectors\ConnectorAccountPersistencePort;
@@ -53,6 +54,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(WorkspaceAuthorization::class);
         $this->app->bind(AiGateway::class, BudgetedAiGateway::class);
         $this->app->bind(AiTransport::class, LaravelAiTransport::class);
+        // One for all steps of a search, so that it knows what the whole search cost.
+        $this->app->scoped(ResearchMemory::class);
 
         $this->app->bind(
             AdobePaaSConnectionCheckCapability::class,

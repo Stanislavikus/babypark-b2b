@@ -1,0 +1,290 @@
+<?php
+
+namespace Tests\Feature\Ai;
+
+use App\Enums\AttributeDataType;
+use App\Enums\AttributeScope;
+use App\Enums\AttributeStatus;
+use App\Enums\AttributeStorageType;
+use App\Enums\CharacteristicState;
+use App\Enums\FieldObjectType;
+use App\Enums\SyncConfigurationOperationalState;
+use App\Enums\SyncDataDomain;
+use App\Enums\SyncSemanticOperation;
+use App\Filament\Pages\Ai\ManageCharacteristics;
+use App\Jobs\Ai\ResearchCharacteristicsJob;
+use App\Models\AttributeGroup;
+use App\Models\ConnectorSchemaFieldClassification;
+use App\Models\ConnectorSchemaSnapshotField;
+use App\Models\DataSource;
+use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
+use App\Models\FieldMapping;
+use App\Models\Product;
+use App\Models\ProductCharacteristic;
+use App\Models\ProductFieldValue;
+use App\Models\ProductType;
+use App\Models\ProductTypeFieldPlacement;
+use App\Models\ProductTypeGroupPlacement;
+use App\Models\SourceRecord;
+use App\Models\SyncConfiguration;
+use App\Models\User;
+use App\Services\Ai\Attributes\AttributeFinding;
+use App\Services\Ai\Attributes\AttributeReport;
+use App\Services\Ai\Attributes\AttributeSubject;
+use App\Services\Ai\Attributes\CharacteristicRegister;
+use App\Services\Ai\Attributes\EvidenceLevel;
+use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Connectors\ConnectorDiscoverySourceResolver;
+use App\Services\ProductStructure\ProductCompletenessService;
+use App\Support\Workspace\WorkspacePermissions;
+use Database\Seeders\CanonicalActiveFieldSeeder;
+use Database\Seeders\ConnectorFoundationSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\InteractsWithFieldMappingFixtures;
+
+/** A tool shop on purpose: nothing here may depend on the trade of the first client. */
+final class CharacteristicRegisterTest extends AiTestCase
+{
+    use InteractsWithFieldMappingFixtures;
+
+    private User $actor;
+
+    private ProductType $type;
+
+    private ProductTypeGroupPlacement $group;
+
+    private Product $drill;
+
+    /** @var array<string, FieldBinding> */
+    private array $bindings = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->actor = $this->staff([WorkspacePermissions::MANAGE_CONNECTOR_ACCOUNTS, WorkspacePermissions::MANAGE_PRODUCTS]);
+        $ids = ['workspace_id' => $this->workspace->id];
+        $this->type = ProductType::query()->create([...$ids, 'code' => 'drills', 'localized_labels' => ['uk' => 'Дрилі'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]);
+        $this->group = ProductTypeGroupPlacement::query()->create([...$ids, 'product_type_id' => $this->type->id, 'sort_order' => 1, 'is_optional' => false, 'default_active' => true,
+            'attribute_group_id' => AttributeGroup::query()->create([...$ids, 'code' => 'drill_data', 'localized_labels' => ['uk' => 'Характеристики'], 'status' => 'active'])->id]);
+        $this->field('chuck', AttributeDataType::Select, true, ['validation_rules' => ['options' => [['code' => '7', 'labels' => ['uk' => 'Швидкозатискний']], ['code' => '8', 'labels' => ['uk' => 'Ключовий']]]]]);
+        $this->field('mass', AttributeDataType::Decimal, true, ['unit' => 'kg']);
+        $this->field('case', AttributeDataType::Text, false);
+        DataSource::query()->create([...$ids, 'code' => 'erp', 'type' => 'odoo', 'name' => 'ERP', 'is_active' => true]);
+        $this->drill = $this->product('Дриль Bosch X1');
+    }
+
+    private function field(string $code, AttributeDataType $type, bool $required, array $more = []): void
+    {
+        $ids = ['workspace_id' => $this->workspace->id];
+        $definition = FieldDefinition::query()->create([...$ids, 'code' => $code, 'data_type' => $type, 'scope' => AttributeScope::WorkspaceCustom, 'localized_labels' => ['uk' => $code],
+            'is_localizable' => false, 'is_multi_value' => false, 'status' => AttributeStatus::Active, ...$more]);
+        $this->bindings[$code] = FieldBinding::query()->create([...$ids, 'object_type' => FieldObjectType::Product, 'storage_type' => AttributeStorageType::Dynamic, 'field_group' => 'characteristics', 'is_required' => false,
+            'is_filterable' => true, 'is_sortable' => false, 'visibility_settings' => ['admin' => true, 'b2b' => true, 'channels' => []], 'sort_order' => 1, 'status' => AttributeStatus::Active, 'field_definition_id' => $definition->id]);
+        ProductTypeFieldPlacement::query()->create([...$ids, 'product_type_id' => $this->type->id, 'product_type_group_placement_id' => $this->group->id, 'sort_order' => count($this->bindings), 'required_for_completeness' => $required, 'field_binding_id' => $this->bindings[$code]->id]);
+    }
+
+    private function product(string $name, ?ProductType $type = null): Product
+    {
+        $product = Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => fake()->unique()->bothify('T-#####'), 'name' => $name, 'is_active' => true, 'data_source_id' => DataSource::query()->value('id')]);
+        Product::query()->whereKey($product->id)->update(['product_type_id' => ($type ?? $this->type)->id]);
+
+        return $product->refresh();
+    }
+
+    /** @param array<string, array{string, string|null, string}> $found code => status, value, words of the page */
+    private function found(array $found, ?Product $product = null, ?string $stopped = null): void
+    {
+        $findings = [];
+        foreach ($found as $code => [$status, $value, $shown]) {
+            $findings[$code] = new AttributeFinding($code, $status, $status === AttributeFinding::CONFIRMED ? $value : null, $value === null ? [] : [[
+                'value' => $value, 'shown' => $shown, 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => [['url' => 'https://a.example/x1', 'quote' => $shown, 'proof' => 'verified', 'maker' => false]],
+            ]], chosen: $value, level: $value === null ? EvidenceLevel::None : EvidenceLevel::TwoSites);
+        }
+        $this->register()->save($this->workspace, ($product ?? $this->drill)->id, new AttributeReport(new AttributeSubject('X1'), 'm', $findings, [], [], '0', $stopped));
+    }
+
+    private function register(): CharacteristicRegister
+    {
+        return app(CharacteristicRegister::class);
+    }
+
+    private function value(string $code, ?Product $product = null): ?string
+    {
+        $slot = ProductFieldValue::query()->where('product_id', ($product ?? $this->drill)->id)->where('field_binding_id', $this->bindings[$code]->id)->first();
+
+        return $slot === null ? null : ($slot->value_text ?? (string) (float) $slot->value_num);
+    }
+
+    #[Test]
+    public function only_proven_values_go_into_empty_fields_and_can_be_taken_back(): void
+    {
+        ProductFieldValue::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $this->drill->id, 'field_binding_id' => $this->bindings['mass']->id, 'value_num' => '1.5']);
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8'], 'case' => ['single', 'сталевий кейс', 'Сталевий кейс']]);
+
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame(['chuck'], array_column($state['proposals'], 'code'));
+        // A number that differs from the card and a value of one site are for a person.
+        $this->assertSame(['mass', 'case'], array_keys($state['questions']));
+        $this->assertSame(0, $state['ready']);
+
+        $this->assertSame(1, $this->register()->write($this->actor, $this->workspace));
+        $this->assertSame(['7', '1.5', null], [$this->value('chuck'), $this->value('mass'), $this->value('case')]);
+
+        $row = $this->register()->read($this->workspace)['changes'][0];
+        $this->assertSame([null, 'Швидкозатискний'], [$row['before'], $row['after']]);
+        $this->assertTrue($this->register()->undo($this->actor, $this->workspace, $row['row']));
+        $this->assertNull($this->value('chuck'));
+        $this->assertCount(1, $this->register()->read($this->workspace)['proposals']);
+    }
+
+    #[Test]
+    public function a_product_is_ready_only_when_every_value_has_a_known_source(): void
+    {
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'case' => ['confirmed', 'сталевий кейс', 'Сталевий кейс']]);
+        ProductFieldValue::query()->create(['workspace_id' => $this->workspace->id, 'product_id' => $this->drill->id, 'field_binding_id' => $this->bindings['mass']->id, 'value_num' => '1.500000']);
+        $this->register()->write($this->actor, $this->workspace);
+        $this->assertSame('Сталевий кейс', $this->value('case'));
+
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([0, 1], [$state['ready'], $state['unsourced']]);
+
+        // The number of the card is right, a person says.
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'mass', '1,5');
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([1, 0], [$state['ready'], $state['unsourced']]);
+    }
+
+    #[Test]
+    public function what_a_person_said_is_not_changed_by_a_search_and_a_stopped_search_erases_nothing(): void
+    {
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '8');
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['missing', null, '']], stopped: 'no_money');
+
+        $rows = ProductCharacteristic::query()->get()->keyBy('field_definition_id');
+        $this->assertSame(['8', '8'], [$this->value('chuck'), $rows[$this->bindings['chuck']->field_definition_id]->value]);
+        $this->assertSame(CharacteristicState::Proven, $rows[$this->bindings['mass']->field_definition_id]->state);
+
+        $this->expectException(ValidationException::class);
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'mass', 'важкий');
+    }
+
+    #[Test]
+    public function a_characteristic_that_makes_no_sense_is_answered_once_for_the_type_of_goods(): void
+    {
+        $versions = ProcessVersions::of(NameSettings::class);
+        $draft = $versions->saveDraft($this->manager, $this->workspace, [...NameSettings::defaults(), 'types' => [[...NameSettings::newWord('підставка'), 'id' => 'stand'], [...NameSettings::newWord('дриль'), 'id' => 'drill']]]);
+        $versions->activate($this->manager, $this->workspace, $draft->id);
+        // A dictionary saved before the platform knew this setting has no such key.
+        $saved = json_decode(DB::table('ai_process_versions')->where('id', $draft->id)->value('settings'), true);
+        $saved['types'] = array_map(static fn (array $row): array => array_diff_key($row, ['without' => true]), $saved['types']);
+        DB::table('ai_process_versions')->where('id', $draft->id)->update(['settings' => json_encode($saved)]);
+        $stand = $this->product('Підставка Bosch A');
+        $second = $this->product('Підставка Bosch B');
+
+        $this->assertSame(2, $this->register()->exempt($this->actor, $this->workspace, $stand->id, 'chuck', forType: true));
+        $later = $this->product('Підставка Bosch C');
+        $this->assertSame(1, $this->register()->applyRules($this->workspace, [$later->id, $this->drill->id]));
+
+        $this->assertSame(['mass', 'case'], array_column($this->register()->toSearch($this->workspace, $later), 'code'));
+        $this->assertSame(['chuck', 'mass', 'case'], array_column($this->register()->toSearch($this->workspace, $this->drill), 'code'));
+        $completeness = app(ProductCompletenessService::class)->projectMany([$second, $this->drill]);
+        $this->assertSame([1, 2], [$completeness[$second->id]->requiredCount, $completeness[$this->drill->id]->requiredCount]);
+        $this->assertSame(1, app(ProductCompletenessService::class)->project($second)->requiredCount);
+    }
+
+    #[Test]
+    public function a_product_without_a_set_of_characteristics_is_not_called_ready(): void
+    {
+        $bare = ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'bare', 'localized_labels' => ['uk' => 'Інше'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]);
+        $this->product('Викрутка', $bare);
+
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([2, 1, 0], [$state['checked'], $state['empty'], $state['ready']]);
+    }
+
+    #[Test]
+    public function the_page_shows_and_answers_and_a_stranger_may_not_write(): void
+    {
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['missing', null, '']]);
+        $this->actingAs($this->actor);
+        $page = Livewire::test(ManageCharacteristics::class)->assertOk()->assertSee('Дриль Bosch X1');
+        foreach (['proposals' => 'a.example', 'questions' => 'mass', 'changes' => __('characteristics_page.nothing_here')] as $tab => $text) {
+            $page->set('tab', $tab)->assertSee($text);
+        }
+        $page->callAction('writeAll');
+        $page->set('answers.'.$this->drill->id.'-mass', '1.8')->call('decide', $this->drill->id, 'mass');
+        $this->assertSame(['7', '1.8'], [$this->value('chuck'), $this->value('mass')]);
+        $page->set('tab', 'changes')->assertSee('1.8');
+
+        $this->expectException(AuthorizationException::class);
+        $this->register()->write($this->manager, $this->workspace);
+    }
+
+    #[Test]
+    public function a_search_that_could_cost_more_than_the_agreed_sum_is_not_started(): void
+    {
+        $this->budget('10');
+        $this->aiModel();
+        dispatch_sync(new ResearchCharacteristicsJob((string) $this->workspace->id, [$this->drill->id], '0.000100'));
+
+        Http::assertNothingSent();
+        $this->assertSame(0, ProductCharacteristic::query()->count());
+    }
+
+    #[Test]
+    public function what_the_store_fills_itself_and_what_the_platform_keeps_already_is_no_question(): void
+    {
+        $this->field('mg_updated_at', AttributeDataType::Date, true);
+        $this->field('mg_thumbnail_label', AttributeDataType::Text, false);
+        $this->field('mg_vendor', AttributeDataType::Text, true);
+        $this->field('mg_torque', AttributeDataType::Decimal, true);
+        $this->seed([ConnectorFoundationSeeder::class, CanonicalActiveFieldSeeder::class]);
+        $account = $this->createConnectorAccount($this->workspace);
+        $source = app(ConnectorDiscoverySourceResolver::class)->resolve($account);
+        $snapshot = $this->publishAuthoritativeSnapshot($account, ['updated_at', 'thumbnail_label', 'vendor', 'torque']);
+        foreach (['updated_at' => 'system_or_dedicated_owner', 'thumbnail_label' => 'system_or_dedicated_owner', 'vendor' => 'workspace_custom', 'torque' => 'workspace_custom'] as $key => $disposition) {
+            ConnectorSchemaFieldClassification::query()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'connector_schema_source_id' => $source->id,
+                'external_field_key' => $key, 'latest_snapshot_field_id' => ConnectorSchemaSnapshotField::query()->where('snapshot_id', $snapshot->id)->where('external_field_key', $key)->value('id'), 'behavior_class' => 'x', 'behavior_signature' => [],
+                'disposition' => $disposition, 'mapping_strategy' => 'x', 'classifier_version' => 'x', 'reason_code' => 'x', 'classified_canonical_hash' => str_repeat('a', 64), 'computed_at' => now()]);
+        }
+        $configuration = SyncConfiguration::query()->create(['workspace_id' => $this->workspace->id, 'connector_account_id' => $account->id, 'data_domain' => SyncDataDomain::Products, 'external_context' => [],
+            'enabled_operations' => [SyncSemanticOperation::Export->value], 'operational_state' => SyncConfigurationOperationalState::Enabled, 'configuration_revision' => 'r1']);
+        FieldMapping::query()->create(['workspace_id' => $this->workspace->id, 'sync_configuration_id' => $configuration->id, 'external_field_key' => 'vendor',
+            'field_binding_id' => FieldBinding::withoutWorkspaceScope()->whereNull('workspace_id')->where('object_type', FieldObjectType::Product)->value('id')]);
+
+        $this->assertSame(['chuck', 'mass', 'case', 'mg_torque'], array_column($this->register()->toSearch($this->workspace, $this->drill), 'code'));
+        $this->assertSame(3, app(ProductCompletenessService::class)->project($this->drill)->requiredCount);
+    }
+
+    #[Test]
+    public function a_product_with_only_the_common_fields_of_the_platform_is_shown_as_one_without_a_set(): void
+    {
+        $common = ProductType::withoutWorkspaceScope()->where('workspace_id', $this->workspace->id)->where('is_default', true)->first()
+            ?? ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'common', 'localized_labels' => ['uk' => 'Загальний'], 'status' => 'active', 'is_default' => true, 'structure_revision' => 1]);
+        $this->product('Рукавиці робочі', $common);
+        $state = $this->register()->read($this->workspace);
+
+        $this->assertSame([2, 1, 1, 0], [$state['checked'], $state['empty'], $state['unsearched'], $state['ready']]);
+        $this->assertSame([['Дрилі', false], [null, true]], array_map(static fn (array $row): array => [$row['type'], $row['is_empty']], $state['products']));
+        $this->actingAs($this->actor);
+        Livewire::test(ManageCharacteristics::class)->assertSee(__('characteristics_page.no_fields'))->assertSee('Дрилі');
+    }
+
+    #[Test]
+    public function the_article_of_the_supplier_is_searched_and_not_the_number_of_our_card(): void
+    {
+        SourceRecord::query()->create(['workspace_id' => $this->workspace->id, 'data_source_id' => $this->drill->data_source_id, 'external_model' => 'product.template', 'external_id' => '1', 'product_id' => $this->drill->id,
+            'source_snapshot' => ['origin_supplier_code' => 'GSB-120'], 'source_hash' => 'x']);
+
+        $this->assertSame('GSB-120', AttributeSubject::ofProduct($this->drill)->code);
+        $this->assertNull(AttributeSubject::ofProduct($this->product('Дриль Bosch X2'))->code);
+    }
+}

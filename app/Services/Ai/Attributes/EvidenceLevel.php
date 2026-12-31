@@ -1,0 +1,24 @@
+<?php
+
+namespace App\Services\Ai\Attributes;
+
+/** How well a value is proven. The level is shown and measured; it is no permission to write. */
+enum EvidenceLevel: string
+{
+    /** A confirmed site of the brand states it, and no two other sites agree on something else. */
+    case Manufacturer = 'manufacturer';
+
+    /** Two different sites or more. */
+    case TwoSites = 'two_sites';
+
+    /** One site, nobody says otherwise, and the second model confirmed the words. */
+    case OneSite = 'one_site';
+
+    /** Sites say different things and the chosen value stands on one of them. */
+    case Disputed = 'disputed';
+
+    /** Only the extract of a search result: the page itself was not read. */
+    case Extract = 'extract';
+
+    case None = 'none';
+}

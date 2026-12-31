@@ -26,6 +26,7 @@ final class ProductCompletenessService
         private readonly GovernedDynamicFieldValueWriter $dynamicValueWriter,
         private readonly ProductStructureStoredValueReader $storedValueReader,
         private readonly ContentLocaleResolver $contentLocales,
+        private readonly NoCharacteristics $none,
     ) {}
 
     /**
@@ -80,6 +81,8 @@ final class ProductCompletenessService
             ->keyBy(fn (VariantFieldValue $slot): string => $slot->variant_id.':'.$slot->field_binding_id);
 
         return $this->buildProjection(
+            $this->none->codes((string) $product->workspace_id),
+            $this->none->notApplicable((string) $product->workspace_id, [(int) $product->id])[(int) $product->id] ?? [],
             $product,
             $type,
             $groups,
@@ -154,6 +157,8 @@ final class ProductCompletenessService
                 ->get()
                 ->keyBy(fn (VariantFieldValue $slot): string => $slot->variant_id.':'.$slot->field_binding_id);
 
+        $none = $this->none->codes($workspaceId);
+        $notApplicable = $this->none->notApplicable($workspaceId, $productIds);
         $projections = [];
         foreach ($collection as $product) {
             $type = $types->get((string) $product->product_type_id);
@@ -168,6 +173,8 @@ final class ProductCompletenessService
             $productSlots = $productSlotsByProductId->get($product->id, collect());
 
             $projections[(int) $product->id] = $this->buildProjection(
+                $none,
+                $notApplicable[(int) $product->id] ?? [],
                 $product,
                 $type,
                 $groups,
@@ -183,12 +190,16 @@ final class ProductCompletenessService
     }
 
     /**
+     * @param  array<string, true>  $none  codes of fields nobody has to fill
+     * @param  array<string, true>  $notApplicable  ids of field definitions that make no sense for this product
      * @param  Collection<int, ProductTypeGroupPlacement>  $groups
      * @param  Collection<int, mixed>  $overrideStates
      * @param  Collection<string|int, ProductFieldValue>  $productSlots
      * @param  Collection<string, VariantFieldValue>  $variantSlots
      */
     private function buildProjection(
+        array $none,
+        array $notApplicable,
         Product $product,
         ProductType $type,
         Collection $groups,
@@ -235,7 +246,8 @@ final class ProductCompletenessService
                     $definition = $binding?->fieldDefinition;
                     if (! $binding instanceof FieldBinding
                         || ! $definition instanceof FieldDefinition
-                        || ! $this->bindingDefinitionIsEligible((string) $product->workspace_id, $binding, $definition)) {
+                        || ! $this->bindingDefinitionIsEligible((string) $product->workspace_id, $binding, $definition)
+                        || isset($none[$definition->code]) || isset($notApplicable[(string) $definition->id])) {
                         continue;
                     }
 
