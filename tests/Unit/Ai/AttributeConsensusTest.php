@@ -294,21 +294,6 @@ final class AttributeConsensusTest extends TestCase
     }
 
     #[Test]
-    public function a_number_brought_from_another_unit_is_as_exact_as_the_one_beside_it(): void
-    {
-        $consensus = new AttributeConsensus(new ValueMatcher);
-        $take = static function (string ...$numbers) use ($consensus): ?string {
-            $observations = array_map(static fn (string $number, int $i): array => self::seen('a', $number, "https://shop{$i}.example/x"), $numbers, array_keys($numbers));
-
-            return $consensus->decide(self::numbers('a'), $observations, self::pages($observations))['a']->value;
-        };
-
-        $this->assertSame('22.7', $take('22.7', '22.6796'));
-        $this->assertNull($take('22', '22.6796'));
-        $this->assertNull($take('22.7', '22.68'), 'Both are written by people.');
-    }
-
-    #[Test]
     public function how_often_sites_name_a_feature_is_learned_from_products_that_have_it(): void
     {
         $said = static fn (string $product, string $field, string $value, string ...$sites): array => ['product' => $product, 'field' => $field, 'value' => $value, 'sites' => $sites];

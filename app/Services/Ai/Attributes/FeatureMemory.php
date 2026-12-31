@@ -51,8 +51,10 @@ class FeatureMemory
             ->select(['product_characteristics.product_id', 'product_characteristics.candidates', 'field_definitions.code'])->cursor();
         foreach ($rows as $row) {
             foreach ((array) json_decode((string) $row->candidates, true) as $candidate) {
-                if ($candidate['usable'] ?? false) {
-                    yield ['product' => (string) $row->product_id, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), array_column((array) $candidate['sources'], 'url'))))];
+                // A page nobody could check is shown to a person and teaches nothing.
+                $proved = array_filter((array) $candidate['sources'], static fn (array $source): bool => $source['verified'] ?? false);
+                if ($proved !== []) {
+                    yield ['product' => (string) $row->product_id, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), array_column($proved, 'url'))))];
                 }
             }
         }

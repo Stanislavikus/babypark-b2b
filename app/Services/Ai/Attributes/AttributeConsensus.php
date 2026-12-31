@@ -423,26 +423,7 @@ final class AttributeConsensus
         }
         $numbers = array_map(floatval(...), array_column(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []), 'value'));
 
-        return count($numbers) > 1 && MeasureUnits::differencePercent(min($numbers), max($numbers)) > $field->tolerance
-            && ! self::isConverted($numbers);
-    }
-
-    /**
-     * 50 lb is 22.6796 kg, and a page that writes 22.7 kg means the same. Nobody writes three digits after the point: such a
-     * number came out of another unit, and is as exact as the numbers beside it.
-     *
-     * @param  non-empty-list<float>  $numbers
-     */
-    private static function isConverted(array $numbers): bool
-    {
-        $isExact = static fn (float $number): bool => abs($number - round($number, 2)) < 1e-9;
-        $written = array_values(array_unique(array_filter($numbers, $isExact)));
-        if (count($written) !== 1) {
-            return false;
-        }
-        $digits = strlen(rtrim(explode('.', sprintf('%.2F', $written[0]))[1], '0'));
-
-        return $digits > 0 && array_all($numbers, static fn (float $number): bool => abs(round($number, $digits) - $written[0]) < 1e-9);
+        return count($numbers) > 1 && MeasureUnits::differencePercent(min($numbers), max($numbers)) > $field->tolerance;
     }
 
     /**

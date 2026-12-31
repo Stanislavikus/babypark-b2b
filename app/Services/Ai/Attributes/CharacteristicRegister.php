@@ -350,13 +350,21 @@ final class CharacteristicRegister
         return array_map(static fn (array $read): ?array => $read['type'], CategoryByName::in((string) $workspace->id)->read($this->products($workspace)->whereKey($productIds)->get(CategoryByName::COLUMNS)));
     }
 
-    /** @return list<array{value: string, shown: string, usable: bool, offered: bool, sources: list<array{url: string, quote: string}>}> */
+    /** @return list<array{value: string, shown: string, usable: bool, offered: bool, sources: list<array{url: string, quote: string, verified: bool}>}> */
     private static function evidence(AttributeFinding $finding, ?string $offered): array
     {
-        $source = static fn (array $source): array => ['url' => $source['url'], 'quote' => mb_substr((string) $source['quote'], 0, 300)];
+        $source = static fn (array $source): array => ['url' => $source['url'], 'quote' => mb_substr((string) $source['quote'], 0, 300), 'verified' => ($source['proof'] ?? null) === AttributeConsensus::VERIFIED];
+
+        // What was checked on its page comes first: only so many sources are kept.
+        $sources = static function (array $candidate) use ($source): array {
+            $sources = array_map($source, $candidate['sources']);
+            usort($sources, static fn (array $a, array $b): int => $b['verified'] <=> $a['verified']);
+
+            return $sources;
+        };
 
         return [
-            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'offered' => (string) $candidate['value'] === $offered, 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
+            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'offered' => (string) $candidate['value'] === $offered, 'sources' => array_slice($sources($candidate), 0, 5)], array_slice($finding->candidates, 0, 6)),
             ...array_map(static fn (array $item): array => ['value' => (string) $item['value'], 'shown' => (string) $item['value'], 'usable' => false, 'sources' => [$source($item)]], array_slice($finding->unusable, 0, 4)),
         ];
     }

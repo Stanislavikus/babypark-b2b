@@ -34,6 +34,7 @@ use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\EvidenceLevel;
+use App\Services\Ai\Attributes\FeatureMemory;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
@@ -142,6 +143,21 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->assertTrue($this->register()->undo($this->actor, $this->workspace, $row['row']));
         $this->assertNull($this->value('chuck'));
         $this->assertCount(1, $this->register()->read($this->workspace)['proposals']);
+    }
+
+    #[Test]
+    public function only_checked_pages_teach_when_one_site_is_enough(): void
+    {
+        foreach (['verified' => ['chuck' => ['Швидкозатискний' => 1.0]], 'unread' => []] as $proof => $right) {
+            foreach (range(1, 7) as $number) {
+                $sources = array_map(static fn (string $site): array => ['url' => "https://{$site}.example/x{$number}", 'quote' => 'q', 'proof' => $site === 'a' ? 'verified' : $proof, 'maker' => false], ['b', 'c', 'a']);
+                $finding = new AttributeFinding('chuck', AttributeFinding::CONFIRMED, '7', [['value' => '7', 'shown' => 'Швидкозатискний', 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => $sources]], chosen: '7', level: EvidenceLevel::TwoSites);
+                $this->register()->save($this->workspace, $this->product("Drill {$proof} {$number}")->id, new AttributeReport(new AttributeSubject('X1'), 'm', ['chuck' => $finding], [], [], '0', null));
+            }
+            $single = (new FeatureMemory)->single((string) $this->workspace->id);
+            $this->assertSame($right, $single, $proof);
+            ProductCharacteristic::query()->delete();
+        }
     }
 
     #[Test]
