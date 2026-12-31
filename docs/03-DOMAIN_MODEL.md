@@ -5244,7 +5244,7 @@ is finalized.
 | `sync_configuration_id` | UUID NOT NULL | Owned child of `SyncConfiguration` |
 | `field_binding_id` | UUID NOT NULL | Internal semantic target |
 | `external_field_key` | string NOT NULL | Stable external **logical** identity |
-| `external_unit` | string NULL | The unit the external attribute keeps its numbers in (2026-12-31, ADR-129). A fact about the attribute, not an instruction to transform; empty means the unit of the field |
+| `external_unit` | string NULL | The unit a person chose for the external attribute (2026-12-31, ADR-129). Empty means no choice: the unit the attribute states itself in the latest structure, else the unit of the field |
 | `created_at` / `updated_at` | timestamps | |
 
 **Not in the minimum table** (unless a separate, already-Resolved invariant

@@ -6,11 +6,13 @@ use App\Models\ConnectorSchemaFieldClassification;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
-use App\Models\SyncConfiguration;
 use App\Support\Fields\MeasureUnits;
 use Illuminate\Support\Collection;
 
-/** In which unit an attribute of a channel expects the number of a field. The unit belongs to a mapping (CH-006). */
+/**
+ * In which unit an attribute of a channel expects the number of a field: the one a person chose in the mapping (`external_unit`), else the one
+ * the attribute states itself now. Only the choice is stored, so a new structure of the shop works at once and never touches a choice (CH-006).
+ */
 final class ChannelUnitService
 {
     /** The unit of the shipping weight is a setting of the shop itself and is checked before a transfer. */
@@ -25,32 +27,59 @@ final class ChannelUnitService
     /** The unit the attribute states in its own label or code. Null when it says nothing. */
     public function stated(string $connectorAccountId, string $externalFieldKey): ?string
     {
-        return $this->isSetByShop($externalFieldKey)
-            ? null
-            : MeasureUnits::fromLabels(['uk' => $this->label($connectorAccountId, $externalFieldKey)], $externalFieldKey);
+        return $this->unitIn($externalFieldKey, $this->label($connectorAccountId, $externalFieldKey));
+    }
+
+    /** The unit in which the number of this mapping is sent. The form, the check and the transfer all ask here. */
+    public function expected(FieldMapping $mapping): ?string
+    {
+        return $mapping->external_unit ?? (($account = $mapping->syncConfiguration?->connector_account_id) === null
+            ? null : $this->stated((string) $account, (string) $mapping->external_field_key));
+    }
+
+    /**
+     * expected() for all mappings of one connection at once.
+     *
+     * @param  Collection<int, FieldMapping>  $mappings
+     * @return array<string, ?string> id of a mapping => unit
+     */
+    public function expectedOf(string $connectorAccountId, Collection $mappings): array
+    {
+        $labels = $this->labels($connectorAccountId, $mappings->whereNull('external_unit')->pluck('external_field_key')->unique()->values()->all());
+
+        return $mappings->mapWithKeys(fn (FieldMapping $mapping): array => [
+            $mapping->id => $mapping->external_unit ?? $this->unitIn((string) $mapping->external_field_key, $labels[$mapping->external_field_key] ?? (string) $mapping->external_field_key),
+        ])->all();
     }
 
     public function label(string $connectorAccountId, string $externalFieldKey): string
     {
-        $label = ConnectorSchemaFieldClassification::withoutWorkspaceScope()->with('latestSnapshotField')
-            ->where('connector_account_id', $connectorAccountId)->where('external_field_key', $externalFieldKey)
-            ->first()?->latestSnapshotField?->external_label;
-
-        return filled($label) ? (string) $label : $externalFieldKey;
+        return $this->labels($connectorAccountId, [$externalFieldKey])[$externalFieldKey] ?? $externalFieldKey;
     }
 
-    /** What a new mapping starts with: the unit chosen for the same attribute in another set, else the stated one. */
-    public function initial(SyncConfiguration $configuration, string $fieldBindingId, string $externalFieldKey): ?string
+    /**
+     * @param  list<string>  $externalFieldKeys
+     * @return array<string, string>
+     */
+    private function labels(string $connectorAccountId, array $externalFieldKeys): array
     {
-        $definition = FieldBinding::withoutWorkspaceScope()->with(['fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes()])
-            ->find($fieldBindingId)?->fieldDefinition;
-        if (! $definition?->isNumeric()) {
-            return null;
-        }
-        $sibling = FieldMapping::withoutWorkspaceScope()->where('sync_configuration_id', $configuration->id)
-            ->where('field_binding_id', $fieldBindingId)->where('external_field_key', $externalFieldKey)->first();
+        return $externalFieldKeys === [] ? [] : ConnectorSchemaFieldClassification::withoutWorkspaceScope()->with('latestSnapshotField')
+            ->where('connector_account_id', $connectorAccountId)->whereIn('external_field_key', $externalFieldKeys)->get()
+            ->filter(static fn (ConnectorSchemaFieldClassification $attribute): bool => filled($attribute->latestSnapshotField?->external_label))
+            ->mapWithKeys(static fn (ConnectorSchemaFieldClassification $attribute): array => [(string) $attribute->external_field_key => (string) $attribute->latestSnapshotField->external_label])
+            ->all();
+    }
 
-        return $sibling === null ? $this->stated((string) $configuration->connector_account_id, $externalFieldKey) : $sibling->external_unit;
+    private function unitIn(string $externalFieldKey, string $label): ?string
+    {
+        return $this->isSetByShop($externalFieldKey) ? null : MeasureUnits::fromLabels(['uk' => $label], $externalFieldKey);
+    }
+
+    /** The unit a person chose for the attribute, in any set of attributes. Null when nobody did: then the one the attribute states is used. */
+    public function chosen(string $syncConfigurationId, string $fieldBindingId, string $externalFieldKey): ?string
+    {
+        return FieldMapping::withoutWorkspaceScope()->where('sync_configuration_id', $syncConfigurationId)
+            ->where('field_binding_id', $fieldBindingId)->where('external_field_key', $externalFieldKey)->value('external_unit');
     }
 
     /**

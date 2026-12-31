@@ -1,9 +1,8 @@
 <?php
 
-use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Services\Sync\SyncConfigurationMutationCoordinator;
-use App\Support\Fields\MeasureUnits;
+use App\Support\Sync\FieldMappingRevisionEntry;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +21,7 @@ return new class extends Migration
             $table->string('external_unit', 40)->nullable()->after('external_field_key');
         });
         $this->tellOriginOfFields();
-        $this->readUnitsOfAttributes();
+        $this->checkConvertedNumbersAgain();
     }
 
     public function down(): void
@@ -52,34 +51,12 @@ return new class extends Migration
         }
     }
 
-    /** The unit an attribute names in its own label or code, as a new mapping reads it. */
-    private function readUnitsOfAttributes(): void
+    /** Numbers are converted from now on where an attribute states another unit than the field has, so a check made before is no longer valid. */
+    private function checkConvertedNumbersAgain(): void
     {
-        $mappings = DB::table('field_mappings as mapping')
-            ->join('field_bindings as binding', 'binding.id', '=', 'mapping.field_binding_id')
-            ->join('field_definitions as field', 'field.id', '=', 'binding.field_definition_id')
-            ->join('sync_configurations as configuration', 'configuration.id', '=', 'mapping.sync_configuration_id')
-            ->leftJoin('connector_schema_field_classifications as attribute', function ($join): void {
-                $join->on('attribute.connector_account_id', '=', 'configuration.connector_account_id')
-                    ->on('attribute.external_field_key', '=', 'mapping.external_field_key');
-            })
-            ->leftJoin('connector_schema_snapshot_fields as snapshot', 'snapshot.id', '=', 'attribute.latest_snapshot_field_id')
-            ->whereIn('field.data_type', ['number', 'decimal'])
-            ->get(['mapping.id', 'mapping.external_field_key', 'mapping.sync_configuration_id', 'snapshot.external_label']);
-        $changed = [];
-        foreach ($mappings as $mapping) {
-            // The unit of the shipping weight is a setting of the shop.
-            $unit = $mapping->external_field_key === 'weight' ? null
-                : MeasureUnits::fromLabels(['uk' => $mapping->external_label ?? $mapping->external_field_key], (string) $mapping->external_field_key);
-            if ($unit !== null) {
-                DB::table('field_mappings')->where('id', $mapping->id)->update(['external_unit' => $unit]);
-                if (FieldMapping::withoutGlobalScopes()->with(['fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(), 'fieldBinding.fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes()])->find($mapping->id)?->unitConversion() !== null) {
-                    $changed[$mapping->sync_configuration_id] = true;
-                }
-            }
-        }
-        // Numbers of these configurations are converted from now on, so a check made before is no longer valid.
-        SyncConfiguration::withoutGlobalScopes()->whereKey(array_keys($changed))->get()
-            ->each(fn (SyncConfiguration $configuration) => app(SyncConfigurationMutationCoordinator::class)->refreshConfigurationRevision($configuration));
+        SyncConfiguration::withoutGlobalScopes()->whereIn('id', DB::table('field_mappings')->select('sync_configuration_id'))->get()
+            ->filter(static fn (SyncConfiguration $configuration): bool => collect(app(SyncConfigurationMutationCoordinator::class)->effectiveMappingPayload($configuration))
+                ->contains(static fn (FieldMappingRevisionEntry $mapping): bool => $mapping->unitConversion !== null))
+            ->each(static fn (SyncConfiguration $configuration) => app(SyncConfigurationMutationCoordinator::class)->refreshConfigurationRevision($configuration));
     }
 };

@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
 use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
+use App\Services\Fields\FieldCardChangedException;
 use App\Services\Sync\ChannelUnitService;
 use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
@@ -59,6 +60,8 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
@@ -468,25 +471,47 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         return blank($externalFieldKey) ? null : app(ChannelUnitService::class)->stated($this->accountId, (string) $externalFieldKey);
     }
 
-    /** What the dialog starts with: the unit already chosen for this attribute, in any set, else the one it states. */
+    /** What the dialog starts with: the unit a person has already chosen for this attribute, in any set; nothing chosen shows the one it states. */
     private function startWithUnit(Set $set, mixed $fieldBindingId, mixed $externalFieldKey): void
     {
-        $this->unitSeen = blank($fieldBindingId) || blank($externalFieldKey) ? null : app(ChannelUnitService::class)->initial(
-            SyncConfiguration::query()->findOrFail($this->configurationId), (string) $fieldBindingId, (string) $externalFieldKey,
-        );
+        $this->unitSeen = blank($fieldBindingId) || blank($externalFieldKey) ? null
+            : app(ChannelUnitService::class)->chosen($this->configurationId, (string) $fieldBindingId, (string) $externalFieldKey);
         $set('external_unit', $this->unitSeen);
     }
 
-    /** @param array<string, mixed> $data */
-    private function saveUnitOfAttribute(User $user, string $fieldBindingId, array $data): void
+    /**
+     * Saves the mapping and its unit together. The unit goes along only when the person has changed it; when somebody else has changed it
+     * meanwhile, nothing is saved and the person decides, as in the card of the field.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function saveMapping(User $user, string $fieldBindingId, ?string $currentExternalFieldKey, string $externalFieldKey, ?string $adobeProductAttributeSetId, array $data): void
     {
-        // The choice is there only for a number. A new mapping has the unit it started with, so only another one is saved.
-        if (array_key_exists('external_unit', $data) && ($data['external_unit'] ?: null) !== $this->unitSeen) {
-            app(FieldMappingAuthorizationService::class)->setExternalUnit(
+        $unit = ($data['external_unit'] ?? null) ?: null;
+        $choice = array_key_exists('external_unit', $data) && $unit !== $this->unitSeen ? ['unit' => $unit, 'seen' => $this->unitSeen] : null;
+        try {
+            app(FieldMappingAuthorizationService::class)->link(
                 $user, $this->resolveMappingWorkspace()->id, $this->accountId, $this->configurationId,
-                $fieldBindingId, (string) $data['external_field_key'], filled($data['external_unit']) ? (string) $data['external_unit'] : null,
+                $fieldBindingId, $currentExternalFieldKey, $externalFieldKey, $adobeProductAttributeSetId, $choice,
             );
+        } catch (FieldCardChangedException $exception) {
+            // The person has seen the new unit now, so the second «save» is a decision.
+            $this->unitSeen = $exception->now['external_unit'];
+            $this->refuseUnit(__('field_card.changed_by_other', [
+                'value' => $this->unitSeen === null ? __('field_card.no_choice') : MeasureUnits::symbol($this->unitSeen, app()->getLocale()),
+            ]));
+        } catch (InvalidArgumentException $exception) {
+            if ($unit === null) {
+                throw $exception;
+            }
+            // The unit of the field itself has been changed meanwhile.
+            $this->refuseUnit(__('field_card.channel_mismatch', ['channel' => $this->accountName, 'unit' => MeasureUnits::symbol($unit, app()->getLocale())]));
         }
+    }
+
+    private function refuseUnit(string $message): never
+    {
+        throw ValidationException::withMessages(['mountedActions.'.array_key_last($this->mountedActions).'.data.external_unit' => $message]);
     }
 
     public function addMappingAction(): Action
@@ -559,30 +584,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $adobeProductAttributeSetId = $arguments['adobeProductAttributeSetId'] ?? null;
 
                 try {
-                    if ($currentExternalFieldKey === '') {
-                        app(FieldMappingAuthorizationService::class)->confirm(
-                            $user,
-                            $this->resolveMappingWorkspace()->id,
-                            $this->accountId,
-                            $this->configurationId,
-                            $fieldBindingId,
-                            $newExternalFieldKey,
-                            $adobeProductAttributeSetId,
-                        );
-                    } else {
-                        app(FieldMappingAuthorizationService::class)->replace(
-                            $user,
-                            $this->resolveMappingWorkspace()->id,
-                            $this->accountId,
-                            $this->configurationId,
-                            $fieldBindingId,
-                            $currentExternalFieldKey,
-                            newExternalFieldKey: $newExternalFieldKey,
-                            adobeProductAttributeSetId: $adobeProductAttributeSetId,
-                        );
-                    }
-
-                    $this->saveUnitOfAttribute($user, $fieldBindingId, $data);
+                    $this->saveMapping($user, $fieldBindingId, $currentExternalFieldKey ?: null, $newExternalFieldKey, $adobeProductAttributeSetId, $data);
 
                     Notification::make()
                         ->title(__('sync_mappings.notifications.changed'))
@@ -732,17 +734,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         abort_unless($user instanceof User, 403);
 
         try {
-            app(FieldMappingAuthorizationService::class)->confirm(
-                $user,
-                $this->resolveMappingWorkspace()->id,
-                $this->accountId,
-                $this->configurationId,
-                $fieldBindingId,
-                $externalFieldKey,
-                $adobeProductAttributeSetId,
-            );
-
-            $this->saveUnitOfAttribute($user, $fieldBindingId, $data);
+            $this->saveMapping($user, $fieldBindingId, null, $externalFieldKey, $adobeProductAttributeSetId, $data);
 
             Notification::make()
                 ->title(__('sync_mappings.notifications.confirmed'))

@@ -330,6 +330,7 @@ final class FieldMeasurePanel extends Component implements HasActions, HasSchema
     private function inWords(string $name, mixed $value): string
     {
         return match (true) {
+            $value === null && str_starts_with($name, 'channels.') => __('field_card.no_choice'),
             is_bool($value) => __($value ? 'field_card.yes' : 'field_card.no'),
             is_array($value) => $value === [] ? '—' : implode(', ', $value),
             is_float($value) => self::plain($value),

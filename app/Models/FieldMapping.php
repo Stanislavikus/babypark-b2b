@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Sync\ChannelUnitService;
 use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
@@ -31,15 +32,25 @@ class FieldMapping extends Model
      */
     public function unitConversion(): ?array
     {
-        $field = $this->external_unit === null ? null : $this->fieldBinding?->fieldDefinition;
+        return $this->conversionTo(app(ChannelUnitService::class)->expected($this));
+    }
+
+    /**
+     * unitConversion() when the unit the channel expects is already known.
+     *
+     * @return array{from: ?string, to: string}|null
+     */
+    public function conversionTo(?string $unit): ?array
+    {
+        $field = $unit === null ? null : $this->fieldBinding?->fieldDefinition;
         if ($field === null || ! $field->isNumeric()) {
             return null;
         }
         $from = $field->measureUnit();
 
-        return $from === $this->external_unit || ($from === null && MeasureUnits::family($this->external_unit) === 'count')
+        return $from === $unit || ($from === null && MeasureUnits::family($unit) === 'count')
             ? null
-            : ['from' => $from, 'to' => $this->external_unit];
+            : ['from' => $from, 'to' => $unit];
     }
 
     public function syncConfiguration(): BelongsTo

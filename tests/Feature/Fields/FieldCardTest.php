@@ -13,11 +13,14 @@ use App\Filament\Pages\Sync\ManageSyncFieldMappings;
 use App\Filament\Resources\FieldDefinitionResource\Livewire\FieldMeasurePanel;
 use App\Filament\Resources\FieldDefinitionResource\Pages\ListFieldDefinitions;
 use App\Models\ConnectorAccount;
+use App\Models\ConnectorSchemaSnapshotField;
+use App\Models\ConnectorSchemaSource;
 use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Connectors\ConnectorSchemaFieldClassificationProjector;
 use App\Services\Fields\CreateFieldData;
 use App\Services\Fields\FieldCardService;
 use App\Services\Fields\FieldDefinitionMutationService;
@@ -187,8 +190,70 @@ class FieldCardTest extends TestCase
         $height = $this->field('c_height', 'Висота, см');
         [, $configuration] = $this->mapped($height, 'height_mm');
 
-        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+        // Only a choice of a person is stored. What the attribute states is read anew each time.
+        $this->assertNull(FieldMapping::query()->sole()->external_unit);
         $this->assertSame([['from' => 'cm', 'to' => 'mm']], array_column($this->sent($configuration), 'unit_conversion'));
+    }
+
+    #[Test]
+    public function a_new_structure_of_the_shop_changes_only_units_nobody_chose(): void
+    {
+        $height = $this->field('c_height', 'Висота, см');
+        $folded = $this->field('c_folded', 'Висота у складеному вигляді');
+        $width = $this->field('c_width', 'Ширина, см');
+        [$account, $configuration] = $this->mapped($height, 'height', ['folded', 'width']);
+        $units = app(FieldMappingMutationService::class);
+        $units->confirm($account, $configuration->id, $folded->fieldBindings()->sole()->id, 'folded');
+        $units->confirm($account, $configuration->id, $width->fieldBindings()->sole()->id, 'width');
+        $units->setExternalUnit($account, $configuration->id, $width->fieldBindings()->sole()->id, 'width', 'm');
+        $sent = fn (): array => collect($this->sent($configuration))->mapWithKeys(fn (array $row): array => [$row['external_field_key'] => $row['unit_conversion'] ?? null])->sortKeys()->all();
+        $before = $configuration->refresh()->configuration_revision;
+        $this->assertSame(['folded' => null, 'height' => null, 'width' => ['from' => 'cm', 'to' => 'm']], $sent());
+
+        $this->relabel($account, ['folded' => 'Висота складеної, мм', 'height' => 'Висота, мм', 'width' => 'Ширина, мм']);
+
+        $changed = ['folded' => ['from' => null, 'to' => 'mm'], 'height' => ['from' => 'cm', 'to' => 'mm'], 'width' => ['from' => 'cm', 'to' => 'm']];
+        $this->assertSame($changed, $sent());
+        $this->assertNotSame($before, $after = $configuration->refresh()->configuration_revision);
+
+        // The same structure once more changes nothing.
+        $this->relabel($account, ['folded' => 'Висота складеної, мм', 'height' => 'Висота, мм', 'width' => 'Ширина, мм'], 2);
+        $this->assertSame([$changed, $after], [$sent(), $configuration->refresh()->configuration_revision]);
+    }
+
+    #[Test]
+    public function an_older_mapping_dialog_does_not_undo_a_newer_unit(): void
+    {
+        $height = $this->field('c_height', 'Висота, см');
+        [$account, $configuration] = $this->mapped($height, 'height', ['width']);
+        $binding = $height->fieldBindings()->sole()->id;
+        $row = 'data.channels.'.md5($configuration->id.'|'.$binding.'|height');
+        $open = fn (string $attribute, string $unit): Testable => Livewire::test(ManageSyncFieldMappings::class, ['account' => $account->id, 'configuration' => $configuration->id])
+            ->mountAction('changeMapping', ['fieldBindingId' => $binding, 'externalFieldKey' => 'height', 'adobeProductAttributeSetId' => null])
+            ->set('mountedActions.0.data.external_field_key', $attribute)->set('mountedActions.0.data.external_unit', $unit);
+        $saved = fn (): array => array_values(FieldMapping::query()->sole()->only(['external_field_key', 'external_unit']));
+        $error = 'mountedActions.0.data.external_unit';
+
+        // The card first, then an older dialog.
+        [$old, $another] = [$open('height', 'm'), $open('height', 'm')];
+        $card = $this->card($height);
+        $this->card($height)->set($row, 'mm')->call('save')->assertHasNoErrors();
+        $old->callMountedAction()->assertHasErrors([$error])->assertMountedActionModalSee('Зараз збережено: мм.');
+        $this->assertSame(['height', 'mm'], $saved());
+        $old->callMountedAction()->assertHasNoErrors();
+        $this->assertSame(['height', 'm'], $saved());
+
+        // Two dialogs, and a dialog before an older card.
+        $another->set($error, 'mm')->callMountedAction()->assertHasErrors([$error]);
+        $card->set($row, 'mm')->call('save')->assertHasErrors([$row]);
+        $this->assertSame(['height', 'm'], $saved());
+
+        // The field got another measure while the dialog was open: neither the attribute nor the unit is saved.
+        $moved = $open('width', 'mm');
+        FieldMapping::query()->update(['external_unit' => null]);
+        FieldDefinition::withoutWorkspaceScope()->whereKey($height->id)->update(['unit' => 'kg']);
+        $moved->callMountedAction()->assertHasErrors([$error]);
+        $this->assertSame(['height', null], $saved());
     }
 
     #[Test]
@@ -241,16 +306,14 @@ class FieldCardTest extends TestCase
         FieldDefinition::withoutWorkspaceScope()->whereKey($magento->id)->update(['code' => 'mg_width_mm']);
         [, $configuration] = $this->mapped($magento, 'width_mm');
         $converting = $configuration->refresh()->configuration_revision;
-        FieldMapping::query()->update(['external_unit' => null]);
         $configuration->forceFill(['configuration_revision' => 'before'])->save();
 
         $migration = require database_path('migrations/2026_12_31_170000_tell_where_a_field_comes_from.php');
-        foreach (['tellOriginOfFields', 'readUnitsOfAttributes'] as $step) {
+        foreach (['tellOriginOfFields', 'checkConvertedNumbersAgain'] as $step) {
             (new \ReflectionMethod($migration, $step))->invoke($migration);
         }
 
         $this->assertSame([FieldOrigin::Unknown, FieldOrigin::Connector], [$manual->refresh()->origin(), $magento->refresh()->origin()]);
-        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
         $this->assertSame($converting, $configuration->refresh()->configuration_revision);
     }
 
@@ -337,7 +400,7 @@ class FieldCardTest extends TestCase
         // Nothing chosen means the unit the attribute states, never the one of the catalogue.
         $row = md5($configuration->id.'|'.$height->fieldBindings()->sole()->id.'|height_mm');
         $this->card($height)->set("data.channels.{$row}", null)->assertSee('Автоматично: мм')->call('save')->assertHasNoErrors();
-        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+        $this->assertSame([['from' => 'cm', 'to' => 'mm']], array_column($this->sent($configuration), 'unit_conversion'));
         $this->card($height)->set("data.channels.{$row}", 'cm')->call('save')->assertHasNoErrors();
         $this->assertSame([], array_column($this->sent($configuration), 'unit_conversion'));
 
@@ -380,6 +443,16 @@ class FieldCardTest extends TestCase
             ->setActionData(['external_field_key' => 'height'])->assertSchemaStateSet(['external_unit' => 'mm'])
             ->callMountedAction()->assertHasNoActionErrors();
         $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+    }
+
+    /** @param array<string, string> $labels attribute => its name in the structure read again */
+    private function relabel(ConnectorAccount $account, array $labels, int $later = 1): void
+    {
+        $snapshot = $this->publishAuthoritativeSnapshot($account, array_keys($labels), now()->addSeconds($later));
+        foreach ($labels as $key => $label) {
+            ConnectorSchemaSnapshotField::withoutWorkspaceScope()->where('snapshot_id', $snapshot->id)->where('external_field_key', $key)->update(['external_label' => $label]);
+        }
+        app(ConnectorSchemaFieldClassificationProjector::class)->project($account, ConnectorSchemaSource::query()->findOrFail($snapshot->connector_schema_source_id), $snapshot);
     }
 
     private function card(FieldDefinition $field): Testable

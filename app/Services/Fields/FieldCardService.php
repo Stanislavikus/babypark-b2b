@@ -13,6 +13,7 @@ use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\SyncConfigurationMutationCoordinator;
 use App\Support\Fields\FieldDefinitionGovernance;
 use App\Support\Fields\MeasureUnits;
+use App\Support\Fields\OpenForm;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -51,15 +52,17 @@ final class FieldCardService
      */
     public function save(User $actor, Workspace $workspace, FieldDefinition $definition, array $typed, array $seen, bool $isUnitConfirmed = false): FieldDefinition
     {
-        return DB::transaction(function () use ($actor, $workspace, $definition, $typed, $seen, $isUnitConfirmed): FieldDefinition {
-            // Before anything else is read, so that all of it is what is saved now.
+        $configurations = $this->configurationsOf($definition->id);
+
+        return DB::transaction(function () use ($actor, $workspace, $definition, $typed, $seen, $isUnitConfirmed, $configurations): FieldDefinition {
+            // Before anything else is read, so that all of it is what is saved now. The mapping of a channel waits at the same lock.
+            SyncConfiguration::withoutWorkspaceScope()->whereKey($configurations)->orderBy('id')->lockForUpdate()->get(['id']);
             $definition = FieldDefinition::withoutWorkspaceScope()->whereKey($definition->id)->lockForUpdate()->firstOrFail();
             $rows = $this->channels->of($definition, (string) $workspace->id);
             $now = $this->values($definition, $rows);
-            $changes = array_filter(array_intersect_key($typed, $now, $seen), static fn (mixed $value, string $name): bool => ! self::isSame($value, $seen[$name]), ARRAY_FILTER_USE_BOTH);
-            $changedByOthers = array_filter($changes, static fn (mixed $value, string $name): bool => ! self::isSame($now[$name], $seen[$name]) && ! self::isSame($now[$name], $value), ARRAY_FILTER_USE_BOTH);
-            if ($changedByOthers !== []) {
-                throw new FieldCardChangedException(array_intersect_key($now, $changedByOthers));
+            $changes = OpenForm::changes(array_intersect_key($typed, $now), $seen);
+            if (($changedByOthers = OpenForm::conflicts($changes, $seen, $now)) !== []) {
+                throw new FieldCardChangedException($changedByOthers);
             }
             $before = $definition->measureUnit();
             if ($this->governance->canEdit($actor, $workspace, $definition)) {
@@ -90,7 +93,7 @@ final class FieldCardService
         foreach ($rows as $id => $row) {
             $isChanged = array_key_exists("channels.{$id}", $changes) && ! $row['fixed'];
             $chosen = $isChanged ? ($changes["channels.{$id}"] ?: null) : $row['unit'];
-            $expected = $chosen ?? ($isChanged ? $row['stated'] : null);
+            $expected = $chosen ?? $row['stated'];
             if (($isChanged || $unit !== $before) && $unit !== null && $expected !== null && ! MeasureUnits::isConvertible($unit, $expected)) {
                 throw ValidationException::withMessages(["channels.{$id}" => __('field_card.channel_mismatch', ['channel' => $row['channel'], 'unit' => MeasureUnits::symbol($expected, app()->getLocale())])]);
             }
@@ -101,8 +104,7 @@ final class FieldCardService
         if ($unit !== $before) {
             // What was checked for a transfer was checked with the old unit, in every shop when the field is shared.
             SyncConfiguration::withoutWorkspaceScope()
-                ->whereIn('id', FieldMapping::withoutWorkspaceScope()->select('sync_configuration_id')
-                    ->whereIn('field_binding_id', FieldBinding::withoutWorkspaceScope()->select('id')->where('field_definition_id', $definition->id)))
+                ->whereKey($this->configurationsOf($definition->id))
                 ->orderBy('id')->lockForUpdate()->get()
                 ->each(fn (SyncConfiguration $configuration) => $this->configurations->refreshConfigurationRevision($configuration));
         }
@@ -157,15 +159,11 @@ final class FieldCardService
         }
     }
 
-    /** A form gives «0» for 0 and an empty text for nothing. */
-    private static function isSame(mixed $one, mixed $other): bool
+    /** @return list<string> */
+    private function configurationsOf(string $definitionId): array
     {
-        $plain = static fn (mixed $value): mixed => match (true) {
-            $value === '', $value === [] => null,
-            is_numeric($value) => (float) $value,
-            default => $value,
-        };
-
-        return $plain($one) === $plain($other);
+        return FieldMapping::withoutWorkspaceScope()
+            ->whereIn('field_binding_id', FieldBinding::withoutWorkspaceScope()->select('id')->where('field_definition_id', $definitionId))
+            ->distinct()->orderBy('sync_configuration_id')->pluck('sync_configuration_id')->all();
     }
 }

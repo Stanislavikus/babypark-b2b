@@ -329,15 +329,18 @@ measures, show and order, archive. It is the same component beside the list of f
 edit page leads to it. Whoever may not change the field sees why; whoever may only map changes only the units of the channels.
 
 It saves only what the person has changed since it was opened, so an older tab never undoes a unit or a mark of safety set by somebody else.
-When two people have changed the same value, the second one sees what is saved now and decides.
+When two people have changed the same value, the second one sees what is saved now and decides. The mapping of a channel follows the same rule
+(`OpenForm`) under the same lock, and saves an attribute together with its unit or neither of them.
 
 **Only possible units.** A unit that is known, named by the label or confirmed by a person, allows only units it can be converted to: a field in
 centimetres never gets pixels, one in kilograms never g/m². The words of a label («ширина», «вага») only help while no unit is known. To
 measure something else, a person first saves «Без одиниці». The form offers only these, and the service and the model refuse the
 rest (`MeasureUnits::allowed()`). There is no list of exceptions by category.
 
-**The unit of a channel** is a fact about the attribute of the channel, kept in `field_mappings.external_unit` and read by `ChannelUnitService`.
-A mapping without a choice has the unit the attribute states itself in its label or code; when it states none, the unit of the field.
+**The unit of a channel** is a fact about the attribute of the channel. Only the choice of a person is stored, in `field_mappings.external_unit`.
+Without a choice it is the unit the attribute states itself in its label or code now; when it states none, the unit of the field. The card,
+the mapping, the check and the transfer all ask `ChannelUnitService`. When the structure of the shop is read again and an attribute states another
+unit, mappings without a choice follow it at once, a choice stays, and what was checked with the old unit is checked again.
 Then, on the way to the channel only:
 
 - the number is converted by the factors of CLDR: 32 cm goes to an attribute in millimetres as 320. The stored value never changes;
