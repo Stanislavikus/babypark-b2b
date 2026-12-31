@@ -260,7 +260,7 @@ final class CharacteristicRegisterTest extends AiTestCase
         $engine = app(ProductImportApplyEngine::class);
         $context = new ProductImportApplyContext($this->workspace, $mapping);
         $plan = $engine->plan($context, $rows);
-        $this->assertSame([1, 2, 1], [$plan->willCreate, $plan->willFill, $plan->skipSkuExists]);
+        $this->assertSame([1, 2, 0], [$plan->willCreate, $plan->willFill, $plan->skipSkuExists]);
 
         $seen = [];
         $done = array_map(fn (array $one): object => $engine->applySingleRow($this->workspace, $context, $one, $seen, $this->actor, 'maker.xlsx'), $rows);
@@ -268,6 +268,7 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->assertSame(['7', '1.8', '1.9', null], [$this->value('chuck'), $this->value('mass'), $this->value('mass', $saw), $this->value('chuck', $saw)]);
         $this->assertStringContainsString('chuck', $done[1]->reason);
         $this->assertStringContainsString('mass', $done[1]->reason);
+        $this->assertSame(__('product_import.apply.reason.several'), $done[3]->reason);
 
         $this->assertSame('8', $this->value('chuck', Product::query()->where('sku', 'SUP-3')->sole()));
 

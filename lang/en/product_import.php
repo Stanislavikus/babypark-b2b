@@ -133,6 +133,7 @@ return [
             'errors' => 'Row has preview errors',
             'no_sku' => 'SKU is missing',
             'sku_exists' => 'SKU already exists in the catalogue',
+            'several' => 'The SKU and the barcode belong to different products, or several products have this barcode',
             'file_duplicate' => 'Duplicate SKU in file (first row :row)',
             'create_failed' => 'Product could not be created',
             'unit_mismatch' => 'Incompatible unit conversion for a catalogue field',

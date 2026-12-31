@@ -155,6 +155,7 @@ final class ProductImportApplyEngine
                     'skip_no_sku' => __('product_import.apply.reason.no_sku'),
                     'fill', 'skip_sku_exists' => __('product_import.apply.reason.sku_exists'),
                     'skip_file_duplicate' => __('product_import.apply.reason.file_duplicate', ['row' => $decision['first_row']]),
+                    'skip_several' => __('product_import.apply.reason.several'),
                     'skip_unit_mismatch' => __('product_import.apply.reason.unit_mismatch'),
                     default => __('product_import.apply.reason.unknown'),
                 },
@@ -260,6 +261,9 @@ final class ProductImportApplyEngine
 
         $sku = trim((string) ($row['fields']['sku'] ?? ''));
         $existing = $context->existingProduct($sku, $this->stringField($row['fields'], 'gtin'));
+        if ($existing === false) {
+            return ['kind' => 'skip_several'];
+        }
         if ($existing !== null) {
             return $this->dynamicPayload($context, $row['fields']) === [] ? ['kind' => 'skip_sku_exists'] : ['kind' => 'fill', 'product' => $existing];
         }

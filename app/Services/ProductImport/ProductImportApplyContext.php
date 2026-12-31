@@ -53,15 +53,20 @@ final class ProductImportApplyContext
     }
 
     /**
-     * The product a row is about: by the article, then by the barcode. Null when there is none, or when they name different products.
+     * The product a row is about: by the article, then by the barcode. Null when there is none, false when they fit several products
+     * or name different ones.
      */
-    public function existingProduct(?string $sku, ?string $gtin): ?int
+    public function existingProduct(?string $sku, ?string $gtin): int|false|null
     {
         $byGtin = $this->productsByGtin[self::gtin((string) $gtin) ?? ''] ?? [];
         $found = $this->productsBySku[mb_strtolower((string) $sku)] ?? [];
+        $isKnown = $found !== [] || $byGtin !== [];
         $found = $found === [] || $byGtin === [] ? $found + $byGtin : array_intersect_key($found, $byGtin);
 
-        return count($found) === 1 ? array_key_first($found) : null;
+        return match (true) {
+            count($found) === 1 => array_key_first($found),
+            default => $isKnown ? false : null,
+        };
     }
 
     /** A barcode without leading zeros: a spreadsheet drops them, and an UPC is an EAN with a zero before it. */
