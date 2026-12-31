@@ -274,7 +274,7 @@ the definition):
 
 ### Unit and tolerance of a number
 
-ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decimal has three properties:
+ADR-016, extended on 2026-12-29 and 2026-12-31. A `FieldDefinition` of the type number or decimal has four properties:
 
 - **`unit`**: an id of `App\Support\Fields\MeasureUnits`, the only table of units. Empty means the unit the label names at its end
   («Вага, кг»), when it names exactly one, then the one in the code of the field (`c_width_cm`); the platform's own columns (`width_mm`,
@@ -284,6 +284,8 @@ ADR-016, extended on 2026-12-29. A `FieldDefinition` of the type number or decim
 - **`tolerance_percent`**: by how much two proven numbers may differ and still be one value. 0 unless a person sets it.
 - **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
   the model enforces this, not only the form.
+- **`other_measures`**: words of what is measured differently, for example «люлька» for the weight of a stroller with its seat. A number
+  whose nearest words name one of them is no value of the field, whoever states it. Empty by default; the words are data of the shop.
 
 Read them with `measureUnit()` and `automaticTolerancePercent()`, never from the columns. They are columns and not keys of
 `validation_rules`: a number with any validation rule is refused by the writer of values, and a refresh of the structure of a channel
@@ -291,7 +293,7 @@ rewrites the rules of a field.
 
 Only a person's doubt is asked about: a field whose label says nothing about its unit and is no count («Кількість коліс»). The screen is
 «Поля товару», tabs «Числові», «Без одиниці» and «Безпека»: the list, and beside it the unit, where it comes from, an example of two
-sources and, under «Розширені налаштування», the tolerance and safety. «Матриця полів» is a read-only register and has no units.
+sources and, under «Розширені налаштування», the tolerance, safety and the words of other measures. «Матриця полів» is a read-only register and has no units.
 
 **Data, not code.** Factors and names in every language are those of Unicode CLDR, which ICU carries inside PHP (`MeasureConversion` reads
 them; nothing is downloaded, PHP needs the full data of ICU). `resources/data/measure_units.php` adds what CLDR does not have: which units a
