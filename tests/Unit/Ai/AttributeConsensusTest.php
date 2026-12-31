@@ -209,15 +209,16 @@ final class AttributeConsensusTest extends TestCase
         $answers = ['1' => 'Так', '2' => 'Ні'];
         $fields = [
             new AttributeField('often', 'Often', 'select', options: $answers), new AttributeField('rarely', 'Rarely', 'select', options: $answers),
-            new AttributeField('safety', 'Safety', 'select', options: $answers, safety: true), ...self::numbers('size'),
+            new AttributeField('safety', 'Safety', 'select', options: $answers, safety: true), new AttributeField('named', 'Named', 'select', options: $answers), ...self::numbers('size'),
         ];
         $observations = array_map(static fn (int $i): array => self::seen('size', '7', "https://shop{$i}.example/x"), range(1, 5));
         $consensus = new AttributeConsensus(new ValueMatcher);
-        $findings = $consensus->decide($fields, $observations, self::pages($observations), rule: AttributeConsensus::BEST_SUPPORTED);
+        $unproven = self::seen('named', 'Так', 'https://shop1.example/x', 'words that are not on the page');
+        $findings = $consensus->decide($fields, [...$observations, $unproven], self::pages($observations), rule: AttributeConsensus::BEST_SUPPORTED);
 
-        $findings = $consensus->withSilence($fields, $findings, ['often' => 0.5, 'rarely' => 0.2, 'safety' => 0.9]);
+        $findings = $consensus->withSilence($fields, $findings, ['often' => 0.5, 'rarely' => 0.2, 'safety' => 0.9, 'named' => 0.9]);
 
-        $this->assertSame(['often' => '2', 'rarely' => null, 'safety' => null, 'size' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
+        $this->assertSame(['often' => '2', 'rarely' => null, 'safety' => null, 'named' => null, 'size' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
         $this->assertSame(EvidenceLevel::NotMentioned, $findings['often']->level);
     }
 

@@ -44,7 +44,7 @@ final class CharacteristicRegister
     /** Keeps the result of a search. A search that was stopped half-way says nothing about what it has not found. */
     public function save(Workspace $workspace, int $productId, AttributeReport $report): void
     {
-        $places = $this->card->places($workspace, array_keys($report->findings), [$productId])[$productId] ?? [];
+        $places = $this->card->places($workspace, [...array_keys($report->findings), ...$report->ofTheShop], [$productId])[$productId] ?? [];
         DB::transaction(function () use ($workspace, $productId, $report, $places): void {
             $kept = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->lockForUpdate()->get()->keyBy('field_definition_id');
             foreach ($report->findings as $code => $finding) {
@@ -68,6 +68,13 @@ final class CharacteristicRegister
                     'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
                     'value' => $value, 'level' => $finding->level->value, 'candidates' => self::evidence($finding), 'searched_at' => now(),
                 ])->save();
+            }
+            // The time of delivery says nothing about the goods: the shop keeps it itself, and a card is not incomplete without it.
+            foreach (array_intersect_key($places, array_flip($report->ofTheShop)) as $place) {
+                $row = $kept[$place['definition']] ?? new ProductCharacteristic;
+                if ($row->state !== CharacteristicState::Decided) {
+                    $row->fill(['workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => CharacteristicState::NotApplicable, 'searched_at' => now()])->save();
+                }
             }
         });
     }

@@ -187,7 +187,9 @@ final class AttributeConsensus
         foreach ($fields as $field) {
             $finding = $findings[$field->code];
             $no = $field->answer('no');
-            if ($no === null || $field->safety || $finding->status !== AttributeFinding::MISSING || (1 - ($mentioned[$field->code] ?? 0.0)) ** count($sites) >= self::UNLIKELY) {
+            // Words that only fail the check are no silence: somebody does speak of the feature.
+            $isNamed = array_any($finding->candidates, static fn (array $candidate): bool => (string) $candidate['value'] !== $no);
+            if ($no === null || $isNamed || $field->safety || $finding->status !== AttributeFinding::MISSING || (1 - ($mentioned[$field->code] ?? 0.0)) ** count($sites) >= self::UNLIKELY) {
                 continue;
             }
             $findings[$field->code] = new AttributeFinding(

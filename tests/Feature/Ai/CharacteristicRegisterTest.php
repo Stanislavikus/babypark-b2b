@@ -164,6 +164,14 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function what_only_the_shop_knows_is_no_gap_of_a_card(): void
+    {
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', [], [], [], '0', ofTheShop: ['case']));
+
+        $this->assertSame([2, 0], array_values(array_intersect_key($this->register()->read($this->workspace)['products'][0], ['required' => 0, 'other' => 0])));
+    }
+
+    #[Test]
     public function the_answers_of_people_measure_how_often_the_search_was_right(): void
     {
         $second = $this->product('Дриль Bosch X2');

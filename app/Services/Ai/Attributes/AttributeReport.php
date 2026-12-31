@@ -9,6 +9,7 @@ final readonly class AttributeReport
      * @param  array<string, AttributeFinding>  $findings  by the code of the field
      * @param  list<array{url: string, name: string, role: PageRole, read: bool, found_by: list<string>}>  $pages  every page the model judged
      * @param  list<array{round: int, searches: int, pages_opened: int, answered: int}>  $rounds  how far each round got
+     * @param  list<string>  $ofTheShop  fields only the shop itself can fill, like the time of delivery: no page is asked about them
      */
     public function __construct(
         public AttributeSubject $subject,
@@ -18,6 +19,7 @@ final readonly class AttributeReport
         public array $rounds,
         public string $costUsd,
         public ?string $stopped = null,
+        public array $ofTheShop = [],
     ) {}
 
     /** @return array<string, int> status => number of fields */
