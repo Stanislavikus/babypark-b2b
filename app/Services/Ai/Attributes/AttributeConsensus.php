@@ -31,12 +31,12 @@ final class AttributeConsensus
     public const string CHOSEN_AND_TWO = 'chosen_and_two';
 
     /**
-     * The manufacturer; without it the value clearly more sites state than any other; one site when nobody says otherwise.
+     * The manufacturer; without it the value clearly more sites state than all others together; one site when nobody says otherwise.
      * Different numbers about safety still stay a question (ADR-126, compared, not in force).
      */
     public const string BEST_SUPPORTED = 'best_supported';
 
-    /** How many times more sites the taken value needs than the next one. */
+    /** How many times more sites the taken value needs than all other values together. */
     private const float AHEAD = 1.5;
 
     /** How unlikely it must be that a feature is there and nobody mentions it. */
@@ -233,13 +233,15 @@ final class AttributeConsensus
 
     /**
      * @param  list<array{value: string, sites: list<string>, maker: bool}>  $stated
-     * @return array{value: string, sites: list<string>, maker: bool}|null
+     * @return array{value: string, sites: list<string>, maker: bool}|null what most sites state, null when they are divided
      */
     private static function ahead(array $stated): ?array
     {
         usort($stated, static fn (array $a, array $b): int => count($b['sites']) <=> count($a['sites']));
 
-        return count($stated) < 2 || count($stated[0]['sites']) >= self::AHEAD * count($stated[1]['sites']) ? $stated[0] ?? null : null;
+        $against = array_sum(array_map(static fn (array $other): int => count($other['sites']), array_slice($stated, 1)));
+
+        return count($stated[0]['sites']) >= self::AHEAD * $against ? $stated[0] : null;
     }
 
     /**

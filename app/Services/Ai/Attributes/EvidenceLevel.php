@@ -11,7 +11,7 @@ enum EvidenceLevel: string
     /** Two different sites or more. */
     case TwoSites = 'two_sites';
 
-    /** Sites say different things, and clearly more of them state this value than any other. */
+    /** Sites say different things, and clearly more of them state this value than all others together. */
     case MostSites = 'most_sites';
 
     /** One site, nobody says otherwise, and the second model confirmed the words. */

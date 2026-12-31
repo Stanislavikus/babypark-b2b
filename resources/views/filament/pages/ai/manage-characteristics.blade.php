@@ -4,19 +4,29 @@
 <x-filament-panels::page>
     @php
         $state = $this->state();
-        $asked = $state['checked'];
         $counts = ['products' => $state['checked'], 'proposals' => count($state['proposals']), 'questions' => count($state['questions']), 'changes' => count($state['changes'])];
         $cell = 'px-3 py-2 text-left align-top text-sm';
         $muted = 'text-sm text-gray-600 dark:text-gray-400';
         $row = 'border-t border-gray-200 dark:border-gray-700';
-        $percent = $asked === 0 ? 0 : floor($state['ready'] * 1000 / $asked) / 10;
+        // Four different things: a card a person has finished is ready, but it is no work of the platform.
+        $withSet = $state['checked'] - $state['empty'];
+        $measures = array_filter([
+            'coverage' => [$withSet, $state['checked']], 'filled' => [$state['required_done'], $state['required']],
+            'right' => [$state['agreed'], $state['judged']], 'automatic' => [$state['automatic'], $withSet],
+        ], static fn (array $measure): bool => $measure[1] > 0);
     @endphp
 
     <div class="flex flex-wrap items-center gap-3 text-sm">
-        <x-filament::badge :color="$percent >= 95 ? 'success' : 'warning'">
-            {{ __('characteristics_page.ready', ['count' => $state['ready'], 'total' => $asked, 'percent' => str_replace('.', ',', (string) $percent)]) }}
-        </x-filament::badge>
-        @foreach (['unsourced', 'unsearched', 'empty'] as $kind)
+        @foreach ($measures as $name => [$done, $of])
+            @php($percent = floor($done * 1000 / $of) / 10)
+            <x-filament::badge :color="$percent >= 95 ? 'success' : 'warning'" :tooltip="__('characteristics_page.measures.' . $name . '_hint')">
+                {{ __('characteristics_page.measures.' . $name, ['count' => $done, 'total' => $of, 'percent' => str_replace('.', ',', (string) $percent)]) }}
+            </x-filament::badge>
+        @endforeach
+        @if (! isset($measures['right']))
+            <span class="{{ $muted }}">{{ __('characteristics_page.measures.unchecked') }}</span>
+        @endif
+        @foreach (['unsourced', 'unsearched'] as $kind)
             @if ($state[$kind] > 0)
                 <span>{{ __('characteristics_page.' . $kind, ['count' => $state[$kind]]) }}</span>
             @endif

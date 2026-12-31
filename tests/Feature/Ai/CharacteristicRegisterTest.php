@@ -159,6 +159,23 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'mass', '1,5');
         $state = $this->register()->read($this->workspace);
         $this->assertSame([1, 0], [$state['ready'], $state['unsourced']]);
+        // Ready, but not without a person. Nothing was found to compare the answer with.
+        $this->assertSame([0, 2, 2, 0], [$state['automatic'], $state['required_done'], $state['required'], $state['judged']]);
+    }
+
+    #[Test]
+    public function the_answers_of_people_measure_how_often_the_search_was_right(): void
+    {
+        $second = $this->product('Дриль Bosch X2');
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']]);
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']], $second);
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '7');
+        $this->register()->decide($this->actor, $this->workspace, $second->id, 'chuck', '8');
+
+        $state = $this->register()->read($this->workspace);
+
+        $this->assertSame([2, 1], [$state['judged'], $state['agreed']]);
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->assertSee(__('characteristics_page.measures.right', ['count' => 1, 'total' => 2, 'percent' => '50']));
     }
 
     #[Test]
