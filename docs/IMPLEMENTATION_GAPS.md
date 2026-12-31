@@ -1039,8 +1039,12 @@ from the gross weight of the product, else the net one, and the unit of the shop
 product before the transfer (`shipping_weight_mapped_twice`) with the reason and what to do, also when the product has no weight of its own.
 A saved mapping is not deleted; an empty field stops nothing. Reading the attributes of a set no longer creates a field for `weight`.
 
-**Next task:** Creating and updating a permitted `B2BTEST-*` product in Magento with reading back; until then the weight of real products is not
-to be sent. Then the packaging level.
+**Proven in Magento on 2026-12-31** on `B2BTEST-T01`, permitted by the owner, through the ordinary check and transfer: 0.9 kg, then 1.05 kg, then
+0.9 kg again; each value was read back equal. Of the 74 values of the product read before, nothing else changed except two timestamps; the brand,
+empty in Magento before, was filled from the card. The unit of the shop is `kgs`. Creating a product with a weight and the conversion of a unit
+were not tried on Magento, only in tests.
+
+**Next task:** The owner decides on sending the weight of real products; until then it is not to be sent. Then the packaging level.
 
 **Status:** Partly resolved, blocking dependency for weight-related connector mappings.
 It does not block mappings for unrelated fields.
