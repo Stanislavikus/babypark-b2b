@@ -7,6 +7,7 @@ use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
+use App\Enums\FieldOrigin;
 use App\Enums\SyncDataDomain;
 use App\Models\AdobeProductAttributeGroup;
 use App\Models\AdobeProductAttributeLineage;
@@ -354,6 +355,8 @@ final class AdobeProductAttributeSetFieldMaterializer
                         'code' => $internalCode,
                         'data_type' => $typeResolution['data_type'],
                         'scope' => AttributeScope::WorkspaceCustom,
+                        'created_via' => FieldOrigin::Connector,
+                        'created_by_connector_account_id' => $account->id,
                         'localized_labels' => ['uk' => $this->policy->ukrainianLabel($field, $externalFieldKey)],
                         'description' => null,
                         'validation_rules' => $this->validationRules($account, $source->id, $lineage, $field, $typeResolution['data_type']),

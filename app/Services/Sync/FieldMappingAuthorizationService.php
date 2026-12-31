@@ -123,6 +123,33 @@ final class FieldMappingAuthorizationService
         );
     }
 
+    /** @param array{unit: ?string, seen: ?string}|null $choice */
+    public function link(User $actor, string $workspaceId, string $connectorAccountId, string $syncConfigurationId, string $fieldBindingId, ?string $currentExternalFieldKey, string $externalFieldKey, ?string $adobeProductAttributeSetId, ?array $choice): SyncConfiguration
+    {
+        [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
+
+        if (! $this->canMutate($actor, $workspace)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->resolveSyncConfiguration($account, $syncConfigurationId);
+
+        return $this->mutationService->link($account, $syncConfigurationId, $fieldBindingId, $currentExternalFieldKey, $externalFieldKey, $adobeProductAttributeSetId, $choice);
+    }
+
+    public function setExternalUnit(User $actor, string $workspaceId, string $connectorAccountId, string $syncConfigurationId, string $fieldBindingId, string $externalFieldKey, ?string $unit): SyncConfiguration
+    {
+        [$workspace, $account] = $this->resolveConnectorAccount($actor, $workspaceId, $connectorAccountId);
+
+        if (! $this->canMutate($actor, $workspace)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->resolveSyncConfiguration($account, $syncConfigurationId);
+
+        return $this->mutationService->setExternalUnit($account, $syncConfigurationId, $fieldBindingId, $externalFieldKey, $unit);
+    }
+
     public function remove(
         User $actor,
         string $workspaceId,

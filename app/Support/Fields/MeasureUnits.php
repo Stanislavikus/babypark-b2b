@@ -59,11 +59,17 @@ final class MeasureUnits
         return array_map(static fn (string $unit): array => [$unit, ...self::table()[$unit]['names']], $order);
     }
 
-    /** @return array<string, array<string, string>> family => id => name, for a choice on a screen */
-    public static function options(string $locale): array
+    /**
+     * @param  list<string>|null  $only
+     * @return array<string, array<string, string>> family => id => name, for a choice on a screen
+     */
+    public static function options(string $locale, ?array $only = null): array
     {
         $options = [];
         foreach (self::table() as $unit => $row) {
+            if ($only !== null && ! in_array($unit, $only, true)) {
+                continue;
+            }
             $symbol = self::symbol($unit, $locale);
             $name = $row[0] === null || isset($row['symbols']) ? $symbol : self::printed($row[0], 1, $locale, 'full-name') ?? $symbol;
             $options[$row['label']][$unit] = $name === $symbol ? $symbol : $symbol.' ('.$name.')';
@@ -197,6 +203,31 @@ final class MeasureUnits
         $measured = self::measured(implode("\n", array_filter($labels)));
 
         return $measured !== null && ($measured === [] || $measured[0] === 'count');
+    }
+
+    /**
+     * The units in which a field can be measured. A unit that is known, named by the label or confirmed by a person, allows only units
+     * it can be converted to. Words of the label only help until then: «Висота» may be a length or the height of a picture. Null when
+     * nothing tells what is measured.
+     *
+     * @param  array<string, string|null>  $labels
+     * @return list<string>|null
+     */
+    public static function allowed(array $labels, string $code = '', ?string $confirmed = null): ?array
+    {
+        $measured = self::measured(implode("\n", array_filter($labels, filled(...))));
+        $unit = self::fromLabels($labels, $code) ?? ($confirmed !== null && self::has($confirmed) && self::agrees($confirmed, $measured) ? $confirmed : null);
+        if ($unit !== null) {
+            $measured = [self::family($unit)];
+        }
+
+        return $measured === null ? null : array_values(array_filter(array_keys(self::table()), static fn (string $unit): bool => self::agrees($unit, $measured)));
+    }
+
+    /** Of one measure, so that a number in one unit can be told in the other. */
+    public static function isConvertible(string $one, string $other): bool
+    {
+        return self::family($one) === self::family($other);
     }
 
     /** @return list<string> other units of the same measure */

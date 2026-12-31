@@ -76,6 +76,35 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
     }
 
     #[Test]
+    public function a_number_goes_out_in_the_unit_of_the_channel_and_never_in_another_measure(): void
+    {
+        $send = function (string $value, ?array $conversion): AdobeProductExportSemanticResult {
+            $aggregate = $this->simpleAggregate();
+            $aggregate = new ProductExecutionAggregate(
+                productId: $aggregate->productId,
+                productValues: [...$aggregate->productValues, 'binding-height' => $this->mappedValue('binding-height', 'c_height', FieldObjectType::Product, AttributeDataType::Decimal, $value)],
+                variants: $aggregate->variants, sellableVariantCount: 1, imageInput: $this->emptyImageInput(),
+            );
+            $snapshot = $this->snapshotWithCoreMappings();
+            $snapshot['field_mappings'][] = ['field_binding_id' => 'binding-height', 'external_field_key' => 'height', ...($conversion === null ? [] : ['unit_conversion' => $conversion])];
+
+            return $this->planner->evaluate($aggregate, $snapshot);
+        };
+        $sent = static fn (AdobeProductExportSemanticResult $result): mixed => $result->operations[0]->context['mapped_product_values']['binding-height']['external_value'];
+
+        $this->assertSame('32.000000', $sent($send('32.000000', null)));
+        $this->assertSame('320.000000', $sent($send('32.000000', ['from' => 'cm', 'to' => 'mm'])));
+        $this->assertSame('5.000000', $sent($send('5000.000000', ['from' => 'g', 'to' => 'kg'])));
+        $this->assertSame('', $sent($send('', ['from' => 'cm', 'to' => 'mm'])));
+        $wrong = $send('32.000000', ['from' => 'cm', 'to' => 'kg']);
+        $this->assertTrue($wrong->hasBlockingFindings());
+        $this->assertTrue($wrong->hasFindingCode('measure_unit_mismatch'));
+        $unknown = $send('32.000000', ['from' => null, 'to' => 'mm']);
+        $this->assertTrue($unknown->hasBlockingFindings());
+        $this->assertTrue($unknown->hasFindingCode('measure_unit_unknown'));
+    }
+
+    #[Test]
     public function configurable_product_produces_parent_attributes_children_and_links(): void
     {
         $aggregate = $this->configurableAggregate();

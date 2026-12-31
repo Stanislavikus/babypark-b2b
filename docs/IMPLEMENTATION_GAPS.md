@@ -1033,7 +1033,14 @@ each value; supported units and conversion are in `MeasureUnits`, see
 [unit and tolerance](02-ATTRIBUTE_DICTIONARY.md#unit-and-tolerance-of-a-number).
 `net_weight` and `gross_weight` are kilograms. Existing values are not changed.
 
-**Next task:** The packaging level and the conversion to the unit of a channel.
+**Found on 2026-12-31 (an independent check of ADR-129), required before the weight is sent to a shop:**
+- a product weight goes to Magento by its own route, `product.weight`. A field mapped to the attribute `weight` is sent as well, as a custom
+  attribute and without a conversion: 1.5 kg and a field of 1500 g give `weight` 1.5 and `custom_attributes.weight` 1500. This was so before ADR-129;
+- to do: keep the one existing route. The check before a transfer stops a mapping to `weight` that conflicts with it, tells the reason and
+  what to do, also when the weight is only in the mapped field. A saved mapping is not deleted by itself;
+- proof: creating and updating, the unit of the shop is still checked, then reading back from Magento on a permitted `B2BTEST-*` product.
+
+**Next task:** The one route of the weight (above), then the packaging level. The conversion to the unit of a channel is built (ADR-129).
 
 **Status:** Partly resolved, blocking dependency for weight-related connector mappings.
 It does not block mappings for unrelated fields.
