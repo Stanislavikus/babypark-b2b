@@ -285,7 +285,10 @@ ADR-016, extended on 2026-12-29 and 2026-12-31. A `FieldDefinition` of the type 
 - **`is_safety`**: the characteristic concerns safety, for example the maximum weight of a child or a voltage. Its tolerance is always 0;
   the model enforces this, not only the form.
 - **`other_measures`**: words of what is measured differently, for example «люлька» for the weight of a stroller with its seat. A number
-  whose nearest words name one of them is no value of the field, whoever states it. Empty by default; the words are data of the shop.
+  whose nearest words name one of them (all the words, when it is a phrase like «ширина сидіння») is no value of the field, whoever states it. Empty by default; the words are data of the shop.
+
+Whether a field keeps the lower or the upper end of a range, and whether it is about the folded or the packed thing, is read from its name
+(«Мінімальний зріст», «Вік_до», «Ширина у складеному вигляді») and needs no setting.
 
 Read them with `measureUnit()` and `automaticTolerancePercent()`, never from the columns. They are columns and not keys of
 `validation_rules`: a number with any validation rule is refused by the writer of values, and a refresh of the structure of a channel
