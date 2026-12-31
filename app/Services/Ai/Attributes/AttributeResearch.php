@@ -58,6 +58,8 @@ final class AttributeResearch
         private readonly AttributeJudge $judge,
         private readonly AttributeConsensus $consensus,
         private readonly BrandSourceRegistry $brandSites,
+        private readonly SpecificationReader $tables,
+        private readonly SpecificationMemory $words,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -172,6 +174,9 @@ final class AttributeResearch
         foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
             $case->add($this->reading->one($workspace, $case->subject, $provable, $case->passports, $url, $case->opened[$url], $case->sorted[$url]['role'], $reader));
         }
+        // Tables are read by code on every page of the product, also on those that are over the limit of the model.
+        $own = array_filter($new, static fn (string $url): bool => ($case->sorted[$url]['role'] ?? null)?->isTheProduct() ?? false, ARRAY_FILTER_USE_KEY);
+        $case->add($this->tables->read($case->fields, $case->passports, array_map(static fn (WebPage $page): string => $page->full(), $own), $this->words->of($case->workspaceId)));
     }
 
     /**

@@ -87,6 +87,33 @@ final class EvidenceReader
         return null;
     }
 
+    /**
+     * The numbers one line of a table states for a field, in its unit and in the order of the line; «від народження» is zero.
+     *
+     * @return list<float>
+     */
+    public function numbersOf(AttributeField $field, string $line): array
+    {
+        $units = $field->unit !== null ? [$field->unit] : MeasureUnits::suggestions([$field->label]);
+        foreach ($units === [] ? [null] : $units as $unit) {
+            $numbers = [];
+            foreach ($this->numbers($line, $unit, $units, $line) as [$from, $to, $value]) {
+                if (! DenialReader::deniesNumber($line, $from, $to)) {
+                    $numbers[] = $value;
+                }
+            }
+            if ($this->isZeroInWords($unit, [[0, strlen($line)]], $line)) {
+                array_unshift($numbers, 0.0);
+            }
+            $numbers = array_values(array_unique($numbers));
+            if ($numbers !== []) {
+                return $numbers;
+            }
+        }
+
+        return [];
+    }
+
     /** The words for «yes» or «no» in all languages, as a piece of a regular expression; a page writes 0 and 1 for other things too. */
     public static function word(string $answer): string
     {
