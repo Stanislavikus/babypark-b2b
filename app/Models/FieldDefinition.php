@@ -6,6 +6,7 @@ use App\Enums\AttributeDataType;
 use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
+use App\Enums\FieldOrigin;
 use App\Enums\MeasureOrigin;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Fields\MeasureUnits;
@@ -27,6 +28,8 @@ class FieldDefinition extends Model
         'code',
         'data_type',
         'scope',
+        'created_via',
+        'created_by_connector_account_id',
         'localized_labels',
         'description',
         'validation_rules',
@@ -49,6 +52,9 @@ class FieldDefinition extends Model
                 $definition->unit = $definition->other_measures = null;
             } elseif (filled($definition->unit) && $definition->unit !== MeasureUnits::NONE && ! MeasureUnits::has($definition->unit)) {
                 throw new InvalidArgumentException("Unknown unit of measure [{$definition->unit}].");
+            }
+            if ($definition->isDirty('unit') && ! $definition->allowsUnit($definition->unit)) {
+                throw new InvalidArgumentException("The label of the field [{$definition->code}] does not measure in [{$definition->unit}].");
             }
             $definition->tolerance_percent = $definition->automaticTolerancePercent();
         });
@@ -97,6 +103,7 @@ class FieldDefinition extends Model
         return [
             'data_type' => AttributeDataType::class,
             'scope' => AttributeScope::class,
+            'created_via' => FieldOrigin::class,
             'status' => AttributeStatus::class,
             'localized_labels' => 'array',
             'validation_rules' => 'array',
@@ -111,6 +118,17 @@ class FieldDefinition extends Model
     public function workspace(): BelongsTo
     {
         return $this->belongsTo(Workspace::class);
+    }
+
+    public function createdByConnectorAccount(): BelongsTo
+    {
+        return $this->belongsTo(ConnectorAccount::class, 'created_by_connector_account_id');
+    }
+
+    /** Fields of the platform tell it by their scope; an old field of a company may have no history. */
+    public function origin(): FieldOrigin
+    {
+        return $this->scope === AttributeScope::WorkspaceCustom ? $this->created_via ?? FieldOrigin::Unknown : FieldOrigin::Platform;
     }
 
     public function fieldBindings(): HasMany
@@ -144,6 +162,18 @@ class FieldDefinition extends Model
         }
 
         return $this->unit ?? $this->automaticUnit();
+    }
+
+    /** @return list<string>|null units in which the label can be measured; null when it does not say */
+    public function allowedUnits(): ?array
+    {
+        return MeasureUnits::allowed($this->localized_labels ?? [], $this->code);
+    }
+
+    /** «Висота» has centimetres, never kilograms. */
+    public function allowsUnit(?string $unit): bool
+    {
+        return $unit === null || $unit === MeasureUnits::NONE || in_array($unit, $this->allowedUnits() ?? [$unit], true);
     }
 
     /** The unit without a person: the one of the platform's own column, else the one the label names. */

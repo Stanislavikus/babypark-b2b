@@ -310,6 +310,33 @@ shop compares, how suppliers write them, and the words by which a label tells wh
   and «Гарантія, год» name nothing.
 - Units of different measures are never converted, nor months to days.
 
+### Where a field comes from, its one card and the unit of a channel
+
+ADR-129. Three facts about a field are different things and are shown apart:
+
+- **who may change it**: `scope` (the platform, its library, the shop);
+- **how it appeared**: `created_via` and `created_by_connector_account_id`, read with `FieldDefinition::origin()`. A field created from the
+  structure of a channel names that channel, one created by a person says so, and an older field that left no trace says «Невідомо». It is never guessed;
+- **where it goes**: the mappings of fields. One field may go to many channels.
+
+The list «Поля товару» shows the last two as the columns «Звідки поле» and «Канали», both can be sorted and filtered.
+
+**One card** (`FieldMeasurePanel`) holds everything a person may change in a field: name, unit, the unit in each channel, tolerance, safety, other
+measures, show and order, archive. It is the same component beside the list of fields and over the mapping of a channel. The former
+edit page leads to it. Whoever may not change the field sees why; whoever may only map changes only the units of the channels.
+
+**Only possible units.** `MeasureUnits::allowed()` tells what may be measured by the name and the code of a field. The form offers only
+these, and the service and the model refuse the rest: a height never gets kilograms.
+
+**The unit of a channel** is a fact about the attribute of the channel, kept in `field_mappings.external_unit` and read by `ChannelUnitService`.
+Empty means the unit of the field. A new mapping takes the unit the attribute states itself in its label or code. Then, on the way to the channel only:
+
+- the number is converted by the factors of CLDR: 32 cm goes to an attribute in millimetres as 320. The stored value never changes;
+- a unit of another measure stops the product with a clear reason (`measure_unit_mismatch`), nothing wrong is sent;
+- the conversion is part of the revision of the configuration, so products checked before are checked again. Where nothing is converted, the
+  revision stays as it was;
+- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself, and is not chosen here.
+
 ### Automation of units and tolerances: approved, not built
 
 Approved by the owner on 2026-12-30 (ADR-016). A person works only with exceptions and answers once for a characteristic. None of this holds

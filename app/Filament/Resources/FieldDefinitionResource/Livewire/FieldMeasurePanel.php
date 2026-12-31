@@ -2,31 +2,50 @@
 
 namespace App\Filament\Resources\FieldDefinitionResource\Livewire;
 
-use App\Enums\AttributeDataType;
+use App\Enums\AttributeStatus;
+use App\Enums\FieldObjectType;
 use App\Enums\MeasureOrigin;
 use App\Filament\Resources\FieldDefinitionResource;
+use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Models\ProductTypeFieldPlacement;
 use App\Models\User;
+use App\Services\Fields\FieldCardService;
 use App\Services\Fields\FieldDefinitionMutationService;
+use App\Services\Sync\ChannelUnitService;
+use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Fields\MeasureUnits;
+use App\Support\Sync\Exceptions\FieldDefinitionReferencedByFieldMappingException;
 use App\Support\Workspace\WorkspaceContext;
+use App\Support\Workspace\WorkspacePermissions;
+use Filament\Actions\Action;
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component as SchemaComponent;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
 
-/** The unit and the tolerance of one numeric field, beside the list of fields. */
-final class FieldMeasurePanel extends Component implements HasSchemas
+/** The card of one field: beside the list of fields and over the mapping of a channel. The only place where a field is changed. */
+final class FieldMeasurePanel extends Component implements HasActions, HasSchemas
 {
+    use InteractsWithActions;
     use InteractsWithSchemas;
 
     #[Locked]
@@ -44,7 +63,14 @@ final class FieldMeasurePanel extends Component implements HasSchemas
     #[Locked]
     public bool $isClosed = false;
 
+    /** Opened over another page, which has its own way to close it. */
+    #[Locked]
+    public bool $isEmbedded = false;
+
     private ?FieldDefinition $field = null;
+
+    /** @var Collection<string, array<string, mixed>>|null */
+    private ?Collection $channels = null;
 
     /** @var array<string, mixed>|null */
     public ?array $data = [];
@@ -57,8 +83,9 @@ final class FieldMeasurePanel extends Component implements HasSchemas
     public string $secondUnit = '';
 
     /** @param list<string> $queue */
-    public function mount(?string $fieldId = null, array $queue = []): void
+    public function mount(?string $fieldId = null, array $queue = [], bool $isEmbedded = false): void
     {
+        $this->isEmbedded = $isEmbedded;
         $this->queue = $queue;
         $this->isOpened = $fieldId !== null;
         $this->show($fieldId ?? $this->waiting() ?? $this->queue[0] ?? null);
@@ -90,24 +117,114 @@ final class FieldMeasurePanel extends Component implements HasSchemas
 
     public function form(Schema $schema): Schema
     {
-        [$unit, $tolerance, $other, $safety] = FieldDefinitionResource::measureComponents();
+        [$unit, $tolerance, $other, $safety] = FieldDefinitionResource::measureComponents(fn (): ?FieldDefinition => $this->draft());
+        $isNumeric = (bool) $this->field()?->isNumeric();
+        $canEdit = $this->canEdit();
 
         return $schema
             ->record($this->field())
-            ->disabled(! $this->canEdit())
             ->statePath('data')
             ->components([
-                $unit->live()->afterStateUpdated(fn () => $this->example()),
+                TextInput::make('label')
+                    ->label(__('field_card.name'))
+                    ->required()
+                    ->maxLength(255)
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(fn () => $this->example())
+                    ->disabled(! $canEdit),
+                $unit->live()->afterStateUpdated(fn () => $this->example())->disabled(! $canEdit),
                 Checkbox::make('unit_confirmed')
                     ->label(__('field_measure.confirm'))
                     ->belowLabel(fn (Get $get): string => $this->warning($get('unit')) ?? '')
-                    ->visible(fn (Get $get): bool => $this->warning($get('unit')) !== null),
+                    ->visible(fn (Get $get): bool => $canEdit && $this->warning($get('unit')) !== null),
+                Section::make(__('field_card.channels'))
+                    ->schema($this->channelComponents())
+                    ->compact(),
                 Section::make(__('field_measure.advanced'))
                     ->schema([$tolerance->live(debounce: 500), $safety, $other])
                     ->compact()
                     ->collapsible()
+                    ->visible($isNumeric)
+                    ->disabled(! $canEdit)
                     ->collapsed(fn (): bool => ! ($this->field()?->is_safety || $this->field()?->tolerance_percent > 0 || filled($this->field()?->other_measures))),
+                Section::make(__('field_card.show'))
+                    ->schema($this->displayComponents())
+                    ->compact()
+                    ->collapsible()
+                    ->collapsed()
+                    ->disabled(! $canEdit),
             ]);
+    }
+
+    /** @return list<SchemaComponent> one unit for each attribute that receives the field */
+    private function channelComponents(): array
+    {
+        $rows = $this->channels();
+        if ($rows->isEmpty()) {
+            return [Text::make(__('field_card.channels_none'))];
+        }
+        $components = [];
+        foreach ($rows as $id => $row) {
+            $about = __($row['label'] === $row['key'] ? 'field_card.channel_unit_code' : 'field_card.channel_unit_help', ['label' => $row['label'], 'key' => $row['key']]);
+            if (! $this->field()?->isNumeric() || $row['fixed']) {
+                $components[] = Text::make($row['channel'].'. '.$about.($row['fixed'] ? '. '.__('field_card.fixed') : ''));
+
+                continue;
+            }
+            $components[] = FieldDefinitionResource::channelUnit("channels.{$id}", fn (): ?FieldDefinition => $this->draft(), fn (): ?string => $row['stated'])
+                ->label(__('field_card.channel_unit', ['channel' => $row['channel']]))
+                ->belowLabel($about)
+                ->disabled(! $this->canMap());
+        }
+
+        return $components;
+    }
+
+    /** @return list<SchemaComponent> */
+    private function displayComponents(): array
+    {
+        $bindings = $this->field()?->fieldBindings->whereIn('object_type', [FieldObjectType::Product, FieldObjectType::ProductVariant]) ?? collect();
+        $components = [Grid::make(2)->schema([
+            Toggle::make('visibility.admin')->label(__('field_card.admin')),
+            Toggle::make('visibility.b2b')->label(__('field_card.b2b')),
+        ])];
+        foreach ($bindings as $binding) {
+            $type = $binding->object_type->value;
+            $level = $bindings->count() > 1 ? __('field_card.level.'.$type).': ' : '';
+            $components[] = Grid::make(2)->schema([
+                ...array_map(static fn (string $name): Toggle => Toggle::make("bindings.{$type}.{$name}")->label($level.__('field_card.'.$name)), ['is_required', 'is_filterable', 'is_sortable']),
+                TextInput::make("bindings.{$type}.sort_order")->label($level.__('field_card.sort_order'))->integer()->minValue(0),
+            ]);
+        }
+
+        return $components;
+    }
+
+    public function archiveAction(): Action
+    {
+        return Action::make('archive')
+            ->label(__('field_card.archive'))
+            ->link()
+            ->color('gray')
+            ->requiresConfirmation()
+            ->modalDescription(__('field_card.archive_help'))
+            ->visible(fn (): bool => $this->canEdit() && $this->field()?->status === AttributeStatus::Active)
+            ->action(function (): void {
+                $field = $this->field();
+                $actor = auth()->user();
+                $workspace = app(WorkspaceContext::class)->current();
+                abort_unless($field !== null && $actor instanceof User && $workspace !== null && $this->canEdit(), 403);
+                try {
+                    app(FieldDefinitionMutationService::class)->archive($actor, $workspace, $field);
+                } catch (ProductVariantStructureException|FieldDefinitionReferencedByFieldMappingException $exception) {
+                    Notification::make()->title(__('field_card.archive_failed'))->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+                Notification::make()->title(__('field_card.archived'))->success()->send();
+                $this->dispatch('field-measure-saved');
+                $this->show($field->id);
+            });
     }
 
     public function choose(string $unit): void
@@ -123,24 +240,22 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         $field = $this->field();
         $actor = auth()->user();
         $workspace = app(WorkspaceContext::class)->current();
-        abort_unless($field !== null && $actor instanceof User && $workspace !== null && $this->canEdit(), 403);
+        abort_unless($field !== null && $actor instanceof User && $workspace !== null && ($this->canEdit() || $this->canMap()), 403);
+        $wasMissing = $field->measureOrigin() === MeasureOrigin::Missing;
         $data = $this->form->getState();
+        $units = $this->canMap() ? array_map(static fn (mixed $unit): ?string => filled($unit) ? (string) $unit : null, (array) ($data['channels'] ?? [])) : [];
         try {
-            app(FieldDefinitionMutationService::class)->setMeasure(
-                $actor, $workspace, $field,
-                filled($data['unit'] ?? null) ? (string) $data['unit'] : null,
-                (float) ($data['tolerance_percent'] ?? 0),
-                (bool) ($data['is_safety'] ?? false),
-                (bool) ($data['unit_confirmed'] ?? false),
-                array_values((array) ($data['other_measures'] ?? [])),
-            );
+            $field = app(FieldCardService::class)->save($actor, $workspace, $field, $data, $units);
         } catch (ValidationException $exception) {
-            throw ValidationException::withMessages(['data.unit_confirmed' => $exception->errors()['unit_confirmed'] ?? $exception->getMessage()]);
+            throw ValidationException::withMessages(array_combine(
+                array_map(static fn (string $name): string => 'data.'.$name, array_keys($exception->errors())),
+                $exception->errors(),
+            ));
         }
         Notification::make()->title(__('field_measure.saved', ['field' => $field->localizedLabel()]))->success()->send();
         $this->dispatch('field-measure-saved');
-        // The next one that waits for a person; otherwise the same field stays open.
-        $this->show($this->waiting($field->id) ?? $field->id);
+        // After an answer about an unknown unit, the next one that waits for a person; otherwise the same field stays open.
+        $this->show(($wasMissing ? $this->waiting($field->id) : null) ?? $field->id);
     }
 
     public function render(): View
@@ -161,16 +276,18 @@ final class FieldMeasurePanel extends Component implements HasSchemas
             'position' => (int) array_search($field->id, $this->queue, true) + 1,
             'total' => count($this->queue),
             'canEdit' => $this->canEdit(),
+            'canSave' => $this->canEdit() || ($this->canMap() && $field->isNumeric() && $this->channels()->contains('fixed', false)),
+            'usage' => $this->usage($field),
             'origin' => match ($this->data['unit'] ?? null) {
-                null, '' => $field->unit === null ? $field->measureOrigin() : (clone $field)->fill(['unit' => null])->measureOrigin(),
+                null, '' => $this->draft()?->fill(['unit' => null])->measureOrigin(),
                 MeasureUnits::NONE => MeasureOrigin::NotNeeded,
                 default => MeasureOrigin::Chosen,
             },
             'symbol' => $unit === null ? null : MeasureUnits::symbol($unit, $locale),
             'spellings' => $unit === null ? [] : MeasureUnits::examples($unit, $locale),
             'units' => $unit === null ? [] : [$unit => MeasureUnits::symbol($unit, $locale), ...$this->symbols(MeasureUnits::comparable($unit), $locale)],
-            'suggested' => $unit !== null || ($this->data['unit'] ?? null) !== null || ! $this->canEdit() || $field->measureOrigin() !== MeasureOrigin::Missing
-                ? [] : $this->symbols(MeasureUnits::suggestions($field->localized_labels ?? []), $locale),
+            'suggested' => $unit !== null || ($this->data['unit'] ?? null) !== null || ! $this->canEdit() || $this->draft()?->measureOrigin() !== MeasureOrigin::Missing
+                ? [] : $this->symbols(MeasureUnits::suggestions($this->draft()->localized_labels ?? []), $locale),
             'verdict' => $this->verdict($unit),
         ]);
     }
@@ -180,6 +297,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         $this->resetErrorBag();
         $this->fieldId = $fieldId;
         $this->field = null;
+        $this->channels = null;
         $field = $this->field();
         if ($field === null) {
             $this->fieldId = null;
@@ -188,7 +306,15 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         }
         // The schema was built for the field shown before.
         $this->cacheSchema('form', null);
-        $this->form->fill([...$field->only(FieldDefinitionResource::MEASURE_FIELDS), 'unit_confirmed' => false]);
+        $bindings = $field->fieldBindings->keyBy(static fn (FieldBinding $binding): string => $binding->object_type->value);
+        $this->form->fill([
+            ...$field->only(FieldDefinitionResource::MEASURE_FIELDS),
+            'label' => $field->localizedLabel(),
+            'unit_confirmed' => false,
+            'channels' => $this->channels()->map(static fn (array $row): ?string => $row['unit'])->all(),
+            'visibility' => array_map(boolval(...), array_intersect_key($bindings->first()?->visibility_settings ?? [], ['admin' => 1, 'b2b' => 1])) + ['admin' => false, 'b2b' => false],
+            'bindings' => $bindings->map(static fn (FieldBinding $binding): array => $binding->only(['is_required', 'is_filterable', 'is_sortable', 'sort_order']))->all(),
+        ]);
         $this->example();
     }
 
@@ -246,7 +372,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
             return null;
         }
 
-        return is_string($unit) && MeasureUnits::has($unit) ? $unit : $this->field()?->automaticUnit();
+        return is_string($unit) && MeasureUnits::has($unit) ? $unit : $this->draft()?->automaticUnit();
     }
 
     /** What a new unit would do to numbers that are already there. */
@@ -254,7 +380,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
     {
         $field = $this->field();
         $old = $field?->measureUnit();
-        $new = $unit === MeasureUnits::NONE ? null : ($unit ?: $field?->automaticUnit());
+        $new = $unit === MeasureUnits::NONE ? null : ($unit ?: $this->draft()?->automaticUnit());
         if ($field === null || $old === $new || ($count = app(FieldDefinitionMutationService::class)->filledCount($field)) === 0) {
             return null;
         }
@@ -289,11 +415,58 @@ final class FieldMeasurePanel extends Component implements HasSchemas
         return $field !== null && FieldDefinitionResource::canEditRecord($field);
     }
 
+    /** The channels belong to the mapping of fields, whoever may change the field itself. */
+    private function canMap(): bool
+    {
+        $workspace = app(WorkspaceContext::class)->current();
+
+        return auth()->user() instanceof User && $workspace !== null
+            && app(WorkspaceAuthorization::class)->allows(auth()->user(), $workspace, WorkspacePermissions::MANAGE_SYNC_MAPPINGS);
+    }
+
+    /** @return Collection<string, array<string, mixed>> */
+    private function channels(): Collection
+    {
+        $workspace = app(WorkspaceContext::class)->current();
+
+        return $this->channels ??= $this->field() === null || $workspace === null ? collect() : app(ChannelUnitService::class)->of($this->field(), (string) $workspace->id);
+    }
+
+    /** The field as it would be with the name and the unit on the screen. */
+    private function draft(): ?FieldDefinition
+    {
+        $field = $this->field();
+        if ($field === null) {
+            return null;
+        }
+        $draft = clone $field;
+        $label = trim((string) ($this->data['label'] ?? ''));
+        $unit = $this->data['unit'] ?? null;
+
+        return $draft->fill([
+            'unit' => filled($unit) ? $unit : null,
+            ...($label === '' || $label === $field->localizedLabel() ? [] : ['localized_labels' => [...$field->localized_labels ?? [], app()->getLocale() => $label]]),
+        ]);
+    }
+
+    /** @return array{filled: int, types: list<string>} */
+    private function usage(FieldDefinition $field): array
+    {
+        $workspace = app(WorkspaceContext::class)->current();
+
+        return [
+            'filled' => app(FieldDefinitionMutationService::class)->productCount($field, (string) $workspace?->id),
+            'types' => ProductTypeFieldPlacement::query()->whereIn('field_binding_id', $field->fieldBindings->modelKeys())->with('productType')->get()
+                ->map(static fn (ProductTypeFieldPlacement $placement): string => (string) ($placement->productType?->localized_labels['uk'] ?? $placement->productType?->code))
+                ->filter()->unique()->sort()->values()->all(),
+        ];
+    }
+
     private function field(): ?FieldDefinition
     {
         if ($this->fieldId !== $this->field?->id) {
             $this->field = $this->fieldId === null ? null : FieldDefinitionResource::getEloquentQuery()
-                ->whereIn('data_type', AttributeDataType::measurable())->find($this->fieldId);
+                ->with('createdByConnectorAccount')->find($this->fieldId);
         }
 
         return $this->field;

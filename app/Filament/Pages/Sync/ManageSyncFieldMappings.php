@@ -5,14 +5,18 @@ namespace App\Filament\Pages\Sync;
 use App\Enums\ConnectorDiscoveryRunStatus;
 use App\Filament\Pages\Sync\Concerns\ResolvesMagentoWorkbenchTabAccess;
 use App\Filament\Resources\ConnectorAccountResource;
+use App\Filament\Resources\FieldDefinitionResource;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorDiscoveryRun;
+use App\Models\FieldBinding;
+use App\Models\FieldDefinition;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Connectors\AuthoritativeConnectorSchemaSnapshotResolver;
 use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
+use App\Services\Sync\ChannelUnitService;
 use App\Services\Sync\FieldMappingAuthorizationService;
 use App\Services\Sync\FieldOptionMappingEligibilityResolver;
 use App\Services\Workspace\WorkspaceAuthorization;
@@ -24,6 +28,7 @@ use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Connectors\ConnectorSafeMessagePresenter;
 use App\Support\Connectors\Exceptions\ConnectorAccountDisabledException;
 use App\Support\Connectors\Exceptions\ConnectorDiscoverySourceResolutionException;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
@@ -50,10 +55,12 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Throwable;
 
@@ -145,6 +152,9 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
     /** @var list<string> */
     public array $mappedBindingScopes = [];
+
+    /** @var array<string, string> field of the catalogue by its binding */
+    private array $fieldIds = [];
 
     public static function canAccess(array $parameters = []): bool
     {
@@ -409,6 +419,64 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         $this->refreshReadModel();
     }
 
+    /** The same card of a field as beside the list «Поля товару». */
+    public function openFieldAction(): Action
+    {
+        return Action::make('openField')
+            ->slideOver()
+            ->modalHeading(__('field_card.title'))
+            ->modalContent(fn (array $arguments): View => view('filament.pages.sync.partials.field-card', ['fieldId' => (string) ($arguments['fieldId'] ?? '')]))
+            ->modalSubmitAction(false)
+            ->modalCancelAction(false)
+            ->modalAutofocus(false);
+    }
+
+    #[On('field-measure-saved')]
+    public function fieldSaved(): void
+    {
+        $this->refreshReadModel();
+    }
+
+    /** The unit of the attribute for a number, with the unit the attribute states itself already chosen. */
+    private function unitOfAttribute(?string $fieldBindingId = null): Select
+    {
+        $field = static function (Get $get) use ($fieldBindingId): ?FieldDefinition {
+            $binding = $fieldBindingId ?? $get('field_binding_id');
+
+            return blank($binding) ? null : FieldBinding::query()->with('fieldDefinition')->find($binding)?->fieldDefinition;
+        };
+        $component = null;
+
+        return $component = FieldDefinitionResource::channelUnit(
+            'external_unit',
+            static function () use (&$component, $field): ?FieldDefinition {
+                return $field($component->makeGetUtility());
+            },
+            function () use (&$component): ?string {
+                return $this->statedUnit($component->makeGetUtility()('external_field_key'));
+            },
+        )
+            ->label(__('field_card.channel_unit', ['channel' => $this->accountName]))
+            ->visible(static fn (Get $get): bool => filled($get('external_field_key')) && (bool) $field($get)?->isNumeric());
+    }
+
+    private function statedUnit(mixed $externalFieldKey): ?string
+    {
+        return blank($externalFieldKey) ? null : app(ChannelUnitService::class)->stated($this->accountId, (string) $externalFieldKey);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function saveUnitOfAttribute(User $user, string $fieldBindingId, array $data): void
+    {
+        // The choice is there only for a number.
+        if (array_key_exists('external_unit', $data)) {
+            app(FieldMappingAuthorizationService::class)->setExternalUnit(
+                $user, $this->resolveMappingWorkspace()->id, $this->accountId, $this->configurationId,
+                $fieldBindingId, (string) $data['external_field_key'], filled($data['external_unit']) ? (string) $data['external_unit'] : null,
+            );
+        }
+    }
+
     public function addMappingAction(): Action
     {
         return Action::make('addMapping')
@@ -429,18 +497,23 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                     ->label(__('sync_mappings.columns.catalog_field'))
                     ->options(fn (Get $get): array => $this->addMappingBindingOptions($get('adobe_product_attribute_set_id')))
                     ->searchable()
+                    ->live()
                     ->required(),
                 Select::make('external_field_key')
                     ->label(__('sync_mappings.columns.platform_field', ['platform' => $this->platformName]))
                     ->options(fn (Get $get): array => $this->addMappingExternalFieldOptions($get('adobe_product_attribute_set_id')))
                     ->searchable()
+                    ->live()
+                    ->afterStateUpdated(fn (Set $set, ?string $state) => $set('external_unit', $this->statedUnit($state)))
                     ->required(),
+                $this->unitOfAttribute(),
             ])
             ->action(function (array $data): void {
                 $this->performConfirmMapping(
                     $data['field_binding_id'] ?? '',
                     $data['external_field_key'] ?? '',
                     $this->nullableSetId($data['adobe_product_attribute_set_id'] ?? null),
+                    $data,
                 );
             });
     }
@@ -449,12 +522,15 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     {
         return Action::make('changeMapping')
             ->modalHeading(__('sync_mappings.actions.change_heading'))
-            ->schema([
+            ->schema(fn (array $arguments): array => [
                 Select::make('external_field_key')
-                    ->label(__('sync_mappings.columns.platform_field'))
+                    ->label(__('sync_mappings.columns.platform_field', ['platform' => $this->platformName]))
                     ->options(fn (): array => $this->externalFieldOptions)
                     ->searchable()
+                    ->live()
+                    ->afterStateUpdated(fn (Set $set, ?string $state) => $set('external_unit', $this->statedUnit($state)))
                     ->required(),
+                $this->unitOfAttribute((string) ($arguments['fieldBindingId'] ?? '')),
             ])
             ->action(function (array $data, array $arguments): void {
                 if (! $this->canMutate || ! $this->discoveryAvailable) {
@@ -492,6 +568,8 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                             adobeProductAttributeSetId: $adobeProductAttributeSetId,
                         );
                     }
+
+                    $this->saveUnitOfAttribute($user, $fieldBindingId, $data);
 
                     Notification::make()
                         ->title(__('sync_mappings.notifications.changed'))
@@ -631,6 +709,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         string $fieldBindingId,
         string $externalFieldKey,
         ?string $adobeProductAttributeSetId,
+        array $data = [],
     ): void {
         if (! $this->canMutate || ! $this->discoveryAvailable) {
             abort(403);
@@ -649,6 +728,8 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $externalFieldKey,
                 $adobeProductAttributeSetId,
             );
+
+            $this->saveUnitOfAttribute($user, $fieldBindingId, $data);
 
             Notification::make()
                 ->title(__('sync_mappings.notifications.confirmed'))
@@ -1032,6 +1113,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
         $eligibilityResolver = app(FieldOptionMappingEligibilityResolver::class);
 
+        $this->fieldIds = FieldBinding::query()->whereIn('id', array_column($readModel->internalRows, 'fieldBindingId'))->pluck('field_definition_id', 'id')->all();
         $rows = [];
 
         foreach ($readModel->internalRows as $row) {
@@ -1195,6 +1277,8 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             'adobe_product_attribute_set_id' => $row->adobeProductAttributeSetId,
             'scope_label' => $scopeLabel,
             'internal_label' => $row->label,
+            'field_id' => $mapping?->fieldBinding?->field_definition_id ?? $this->fieldIds[$row->fieldBindingId] ?? null,
+            'unit' => $this->unitLabel($mapping),
             'external_key' => $externalKey,
             'external_label' => $presenter->effectiveExternalLabel($row, $discoveryAvailable, $labelsByKey),
             'semantic_state' => $semanticState,
@@ -1212,6 +1296,19 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 ? __("sync_mappings.attention.{$row->attentionReason}")
                 : null,
         ];
+    }
+
+    /** «см → мм», «см», or nothing for what is not a number. */
+    private function unitLabel(?FieldMapping $mapping): ?string
+    {
+        $from = $mapping?->fieldBinding?->fieldDefinition?->measureUnit();
+        if ($from === null) {
+            return null;
+        }
+        $to = $mapping->unitConversion()['to'] ?? null;
+        $symbol = static fn (string $unit): string => MeasureUnits::symbol($unit, app()->getLocale());
+
+        return $symbol($from).($to === null ? '' : ' → '.$symbol($to));
     }
 
     protected function matchesStatusFilter(string $semanticState): bool

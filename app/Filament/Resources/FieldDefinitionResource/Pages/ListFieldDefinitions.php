@@ -53,8 +53,7 @@ class ListFieldDefinitions extends ListRecords
         return $schema->components([
             Group::make([
                 Group::make(parent::content($schema)->getComponents(withHidden: true)),
-                LivewireComponent::make(FieldMeasurePanel::class, fn (): array => ['fieldId' => $this->measuredField, 'queue' => $this->measuredFields()])->key('field-measure')
-                    ->visible(fn (): bool => $this->isMeasuring()),
+                LivewireComponent::make(FieldMeasurePanel::class, fn (): array => ['fieldId' => $this->measuredField, 'queue' => $this->measuredFields()])->key('field-measure'),
             ])->extraAttributes(['class' => 'bp-brand-workspace']),
         ]);
     }
@@ -74,21 +73,19 @@ class ListFieldDefinitions extends ListRecords
 
     public function getDefaultActiveTab(): string|int|null
     {
-        return $this->measuredField === null ? 'all' : 'numbers';
+        return $this->fieldsOf('numbers')->contains('id', $this->measuredField) ? 'numbers' : 'all';
     }
 
-    /** The tabs of numbers show the panel of units beside the list. */
+    /** The tabs of numbers show where a unit comes from and the tolerance. */
     public function isMeasuring(): bool
     {
         return $this->activeTab !== null && $this->activeTab !== 'all';
     }
 
-    /** @return list<string> the numeric fields of the list in its order, all its pages */
+    /** @return list<string> the fields of the list in its order, all its pages */
     private function measuredFields(): array
     {
-        $numbers = $this->fieldsOf('numbers')->modelKeys();
-
-        return array_values(array_intersect(array_map(strval(...), $this->getFilteredSortedTableQuery()->pluck('id')->all()), $numbers));
+        return array_map(strval(...), $this->getFilteredSortedTableQuery()->pluck('field_definitions.id')->all());
     }
 
     public function openMeasure(string $record): void

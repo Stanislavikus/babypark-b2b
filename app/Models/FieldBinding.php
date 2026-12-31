@@ -88,6 +88,11 @@ class FieldBinding extends Model
         return $this->belongsTo(FieldDefinition::class);
     }
 
+    public function fieldMappings(): HasMany
+    {
+        return $this->hasMany(FieldMapping::class);
+    }
+
     public function productFieldValues(): HasMany
     {
         return $this->hasMany(ProductFieldValue::class);

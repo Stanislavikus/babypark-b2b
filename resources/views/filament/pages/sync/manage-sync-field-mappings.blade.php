@@ -233,6 +233,9 @@
               {{ __('sync_mappings.columns.platform_field', ['platform' => $platformName]) }}
             </th>
             <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              {{ __('field_card.mapping_unit') }}
+            </th>
+            <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
               {{ __('sync_mappings.columns.status') }}
             </th>
             <th class="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -248,13 +251,27 @@
               @if (! empty($row['mapping_id'])) data-mapping-id="{{ $row['mapping_id'] }}" @endif
             >
               <td class="px-4 py-3 text-sm text-gray-950 dark:text-white">
-                {{ $row['internal_label'] }}
+                @if ($row['field_id'] !== null)
+                  <button
+                    type="button"
+                    class="text-left font-medium text-primary-700 hover:underline dark:text-primary-400"
+                    wire:click="mountAction('openField', {{ \Illuminate\Support\Js::from(['fieldId' => $row['field_id']]) }})"
+                    data-testid="sync-mapping-open-field"
+                  >
+                    {{ $row['internal_label'] }}
+                  </button>
+                @else
+                  {{ $row['internal_label'] }}
+                @endif
               </td>
               <td class="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
                 {{ $row['scope_label'] }}
               </td>
               <td class="px-4 py-3 text-sm text-gray-700 dark:text-gray-200">
                 {{ $row['external_label'] ?? __('sync_mappings.external_field_empty') }}
+              </td>
+              <td class="whitespace-nowrap px-4 py-3 text-sm text-gray-700 dark:text-gray-200" data-testid="sync-mapping-unit">
+                {{ $row['unit'] ?? '—' }}
               </td>
               <td class="px-4 py-3 text-sm">
                 <span class="inline-flex items-center gap-1 text-gray-700 dark:text-gray-200">
@@ -350,7 +367,7 @@
             </tr>
           @empty
             <tr>
-              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+              <td colspan="6" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
                 {{ __('sync_mappings.empty') }}
               </td>
             </tr>

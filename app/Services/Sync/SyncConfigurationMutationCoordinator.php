@@ -76,6 +76,8 @@ final class SyncConfigurationMutationCoordinator
             ->where('sync_configuration_id', $configuration->id)
             ->with([
                 'adobeProductAttributeSet',
+                'fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(),
+                'fieldBinding.fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes(),
                 'optionMappings' => static function ($query): void {
                     $query->orderBy('internal_option_key');
                 },
@@ -133,6 +135,7 @@ final class SyncConfigurationMutationCoordinator
                     externalFieldKey: $mapping->external_field_key,
                     optionMappings: $optionMappings,
                     attributeSetScope: $attributeSetScope,
+                    unitConversion: $mapping->unitConversion(),
                 );
             })
             ->all();

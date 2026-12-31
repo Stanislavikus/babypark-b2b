@@ -12,6 +12,7 @@ use App\Support\Connectors\AdobePaaS\AdobeProductPlatformMassUnit;
 use App\Support\Connectors\AdobePaaS\AdobeProductRoutingFieldPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
 use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Preview\MappedFieldValue;
 use App\Support\Sync\Preview\ProductExecutionAggregate;
@@ -806,6 +807,14 @@ final class AdobeProductExportSemanticPlanner
                 }
             } elseif (($externalFieldKey ?? '') === 'status') {
                 $entry['external_value'] = $this->mapPlatformActiveToAdobeStatus($mapped->value);
+            } elseif (is_array($mapping['unit_conversion'] ?? null) && is_numeric($mapped->value)) {
+                ['from' => $from, 'to' => $to] = $mapping['unit_conversion'];
+                $converted = MeasureUnits::convert((float) $mapped->value, $from, $to);
+                if ($converted === null) {
+                    $findings[] = $this->finding('measure_unit_mismatch', subject: (string) $externalFieldKey, context: ['field_binding_id' => $bindingId, 'from' => $from, 'to' => $to]);
+                }
+                // As the stored numbers are written: six digits after the point.
+                $entry['external_value'] = $converted === null ? null : number_format($converted, 6, '.', '');
             }
 
             if (in_array($bindingId, $dimensionBindingIds, true)) {

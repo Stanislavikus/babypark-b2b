@@ -6,6 +6,7 @@ use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
@@ -13,6 +14,7 @@ use App\Support\Sync\FieldMappingGlobalScopeExternalKeyPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 final class FieldMappingMutationService
 {
@@ -20,6 +22,7 @@ final class FieldMappingMutationService
         private readonly SyncConfigurationMutationCoordinator $mutationCoordinator,
         private readonly FieldMappingBindingValidator $bindingValidator,
         private readonly FieldMappingConstraintViolationClassifier $constraintViolationClassifier,
+        private readonly ChannelUnitService $units,
     ) {}
 
     public function confirm(
@@ -118,6 +121,26 @@ final class FieldMappingMutationService
                 $this->createMapping($configuration, $targetBindingId, $targetExternalFieldKey, $adobeProductAttributeSetId);
             },
         );
+    }
+
+    /**
+     * The unit in which the attribute expects the number, for all sets of attributes: an attribute is one in the whole shop.
+     * Null sends the number as it is in the catalogue.
+     */
+    public function setExternalUnit(ConnectorAccount $account, string $syncConfigurationId, string $fieldBindingId, string $externalFieldKey, ?string $unit): SyncConfiguration
+    {
+        if ($unit !== null && ! MeasureUnits::has($unit)) {
+            throw new InvalidArgumentException("Unknown unit of measure [{$unit}].");
+        }
+
+        return $this->mutateLocked($account, $syncConfigurationId, function (SyncConfiguration $configuration) use ($fieldBindingId, $externalFieldKey, $unit): void {
+            $mappings = FieldMapping::withoutWorkspaceScope()->where('sync_configuration_id', $configuration->id)
+                ->where('field_binding_id', $fieldBindingId)->where('external_field_key', $externalFieldKey)->get();
+            if ($mappings->isEmpty()) {
+                throw FieldMappingValidationException::mappingNotFound($configuration->id, $fieldBindingId);
+            }
+            $mappings->each(static fn (FieldMapping $mapping) => $mapping->update(['external_unit' => $unit]));
+        });
     }
 
     public function remove(
@@ -482,6 +505,7 @@ final class FieldMappingMutationService
                 'sync_configuration_id' => $configuration->id,
                 'field_binding_id' => $fieldBindingId,
                 'external_field_key' => $externalFieldKey,
+                'external_unit' => $this->units->initial($configuration, $fieldBindingId, $externalFieldKey),
                 'adobe_product_attribute_set_id' => $adobeProductAttributeSetId,
             ]);
         } catch (QueryException $exception) {

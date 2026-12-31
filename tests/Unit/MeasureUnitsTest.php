@@ -37,6 +37,24 @@ class MeasureUnitsTest extends TestCase
     }
 
     #[Test]
+    public function a_label_allows_only_units_of_what_it_measures(): void
+    {
+        $families = static fn (string $label, string $code = ''): ?array => ($units = MeasureUnits::allowed(['uk' => $label], $code)) === null
+            ? null : array_values(array_unique(array_map(MeasureUnits::family(...), $units)));
+
+        $this->assertNotContains('kg', MeasureUnits::allowed(['uk' => 'Висота у складеному вигляді, см']));
+        $this->assertSame(['length'], $families('Довжина шнура'));
+        $this->assertNotContains('length', $families('Вага коляски'));
+        // Only the code or the unit itself tells it.
+        $this->assertSame(['length'], $families('Колеса', 'c_wheels_cm'));
+        $this->assertSame(['voltage'], $families('Живлення, В'));
+        // Nothing tells it, so a person may choose any.
+        $this->assertNull($families('Параметр'));
+        // A mark has no unit.
+        $this->assertSame([], $families('Номер моделі'));
+    }
+
+    #[Test]
     #[DataProvider('labels')]
     public function a_label_names_its_unit(string $locale, string $label, ?string $unit): void
     {

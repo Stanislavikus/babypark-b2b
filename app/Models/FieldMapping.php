@@ -18,8 +18,22 @@ class FieldMapping extends Model
         'sync_configuration_id',
         'field_binding_id',
         'external_field_key',
+        'external_unit',
         'adobe_product_attribute_set_id',
     ];
+
+    /**
+     * The units of the number on its way into the channel. Null when it goes as it is: the channel expects nothing else, or one
+     * of the two units is unknown.
+     *
+     * @return array{from: string, to: string}|null
+     */
+    public function unitConversion(): ?array
+    {
+        $from = $this->external_unit === null ? null : $this->fieldBinding?->fieldDefinition?->measureUnit();
+
+        return $from === null || $from === $this->external_unit ? null : ['from' => $from, 'to' => $this->external_unit];
+    }
 
     public function syncConfiguration(): BelongsTo
     {

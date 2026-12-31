@@ -180,6 +180,7 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
             SyncPreviewFindingCode::MappedFieldAbsentFromSelectedSet,
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
+            SyncPreviewFindingCode::MeasureUnitMismatch,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => [
                 'code' => $code->value,
                 'subject' => 'magento_key',

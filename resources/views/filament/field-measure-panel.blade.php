@@ -1,26 +1,40 @@
 @use('App\Enums\AttributeScope')
 @use('App\Filament\Resources\FieldDefinitionResource')
-<div @class(['bp-brand-review bp-measure', 'is-empty' => $field === null, 'is-opened' => $isOpened]) x-on:keydown.escape.window="if ($el.classList.contains('is-opened') && ! document.querySelector('.fi-modal-open')) $wire.close()">
+<div @class(['bp-brand-review bp-measure', 'is-empty' => $field === null, 'is-opened' => $isOpened, 'is-embedded' => $isEmbedded]) @if (! $isEmbedded) x-on:keydown.escape.window="if ($el.classList.contains('is-opened') && ! document.querySelector('.fi-modal-open')) $wire.close()" @endif>
     @if ($field !== null)
         {{-- Marks the row whose field is open here. --}}
         <style>.bp-measure-row[wire\:key$="{{ $field->id }}"] > td { background: color-mix(in oklab, var(--primary-500) 10%, transparent); }</style>
-        <section aria-label="{{ __('field_measure.title') }}" wire:key="measure-{{ $field->id }}">
-            <header class="bp-brand-review-top">
+        <section aria-label="{{ __('field_card.title') }}" wire:key="measure-{{ $field->id }}">
+            @if (! $isEmbedded)<header class="bp-brand-review-top">
                 <span>{{ __('field_measure.number', ['position' => $position, 'total' => $total]) }}</span>
                 <x-filament::icon-button icon="heroicon-o-chevron-left" color="gray" wire:click="step(-1)" :label="__('field_measure.previous')" />
                 <x-filament::icon-button icon="heroicon-o-chevron-right" color="gray" wire:click="step(1)" :label="__('field_measure.next')" />
                 <x-filament::icon-button icon="heroicon-o-x-mark" color="gray" wire:click="close" :label="__('field_measure.close')" />
-            </header>
+            </header>@endif
 
             <div class="bp-brand-review-body">
                 <div class="bp-measure-name">
                     <h2>{{ $field->localizedLabel() }}</h2>
                     <div>
                         @if ($symbol !== null)<strong>{{ $symbol }}</strong>@endif
-                        <x-filament::badge :color="$origin->getColor()">{{ $origin->getLabel() }}</x-filament::badge>
+                        @if ($origin !== null)<x-filament::badge :color="$origin->getColor()">{{ $origin->getLabel() }}</x-filament::badge>@endif
                         @if ($field->is_safety)<x-filament::badge color="danger" icon="heroicon-m-shield-check">{{ __('field_measure.safety') }}</x-filament::badge>@endif
                     </div>
+                    <p class="bp-brand-review-note">
+                        {{ __('field_card.origin') }}: {{ FieldDefinitionResource::originLabel($field) }} · {{ $field->data_type->label() }} · <code>{{ $field->code }}</code>
+                    </p>
                 </div>
+
+                @if (! $canEdit)
+                    <p class="bp-measure-verdict is-differ">
+                        <x-filament::icon icon="heroicon-m-lock-closed" />
+                        {{ __(match ($field->scope) {
+                            AttributeScope::System => 'field_measure.read_only_system',
+                            AttributeScope::PlatformLibrary => 'field_measure.read_only_platform',
+                            default => 'field_measure.read_only',
+                        }) }}
+                    </p>
+                @endif
 
                 @if ($suggested !== [])
                     <fieldset>
@@ -77,18 +91,25 @@
                         <p class="bp-brand-review-note">{{ __('field_measure.written_help') }}</p>
                     </fieldset>
                 @endif
+
+                <fieldset>
+                    <legend><span>{{ __('field_card.usage') }}</span></legend>
+                    <p class="bp-brand-review-note">{{ __('field_card.filled') }}: {{ __('field_card.filled_count', ['count' => $usage['filled']]) }}</p>
+                    <p class="bp-brand-review-note">{{ __('field_card.types') }}:
+                        {{ $usage['types'] === [] ? __('field_card.types_none') : implode(', ', array_slice($usage['types'], 0, 6)) }}{{ count($usage['types']) > 6 ? ' '.__('field_card.more', ['count' => count($usage['types']) - 6]) : '' }}
+                    </p>
+                    @if ($this->archiveAction->isVisible())<div>{{ $this->archiveAction }}</div>@endif
+                </fieldset>
             </div>
 
-            <footer class="bp-brand-review-foot">
-                @if ($canEdit)
+            @if ($canSave)
+                <footer class="bp-brand-review-foot">
                     <div>
                         <x-filament::button wire:click="save" wire:target="save">{{ __('field_measure.save') }}</x-filament::button>
-                        <x-filament::button tag="a" color="gray" :href="FieldDefinitionResource::getUrl('edit', ['record' => $field])" target="_blank">{{ __('field_measure.whole_card') }}</x-filament::button>
                     </div>
-                @else
-                    <p>{{ __($field->scope === AttributeScope::WorkspaceCustom ? 'field_measure.read_only' : 'field_measure.read_only_platform') }}</p>
-                @endif
-            </footer>
+                </footer>
+            @endif
         </section>
     @endif
+    <x-filament-actions::modals />
 </div>
