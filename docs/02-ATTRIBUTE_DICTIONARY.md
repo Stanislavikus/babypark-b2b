@@ -348,7 +348,8 @@ Then, on the way to the channel only:
   is unknown (`measure_unit_unknown`), stop the product with a clear reason. A plain count needs no unit;
 - the conversion is part of the revision of the configuration, so products checked before are checked again. Where nothing is converted, the
   revision stays as it was;
-- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself. A mapping never gives it one.
+- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself. A mapping never gives it one, and its number goes only
+  from the weight of the product: a value of another field mapped to it stops the product ([GAP-023](IMPLEMENTATION_GAPS.md)).
 
 ### Automation of units and tolerances: approved, not built
 

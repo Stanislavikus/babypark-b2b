@@ -28,6 +28,7 @@ enum SyncPreviewFindingCode: string
     case ConfigurableVariantsIncomplete = 'configurable_variants_incomplete';
     case MeasureUnitMismatch = 'measure_unit_mismatch';
     case MeasureUnitUnknown = 'measure_unit_unknown';
+    case ShippingWeightMappedTwice = 'shipping_weight_mapped_twice';
     case AdobeWeightUnitMismatch = 'adobe_weight_unit_mismatch';
     case AdobeCreateRequiredAttributesMissing = 'adobe_create_required_attributes_missing';
     case AdobeCreateAttributeOptionInvalid = 'adobe_create_attribute_option_invalid';

@@ -83,6 +83,9 @@ final class AdobeProductExportSemanticPlanner
         $fieldMappings = EffectiveFieldMappingResolver::forAttributeSet($allFieldMappings, $attributeSetId);
         $findings = array_merge($findings, $this->findEffectiveExternalKeyConflicts($fieldMappings));
 
+        [$fieldMappings, $weightFindings] = $this->separateShippingWeight($aggregate, $fieldMappings);
+        $findings = array_merge($findings, $weightFindings);
+
         $effectiveBindingIds = [];
         foreach ($fieldMappings as $mapping) {
             $bindingId = $mapping['field_binding_id'] ?? null;
@@ -1247,6 +1250,39 @@ final class AdobeProductExportSemanticPlanner
         }
 
         return $findings;
+    }
+
+    /**
+     * The shipping weight has one route, `product.weight`, filled from the weight of the product itself. A field mapped to `weight` is never
+     * sent beside it: the own weight of the product goes by that route anyway, and a value of any other field stops the product with a reason.
+     *
+     * @param  list<array<string, mixed>>  $fieldMappings
+     * @return array{0: list<array<string, mixed>>, 1: list<AdobeProductExportSemanticFinding>}
+     */
+    private function separateShippingWeight(ProductExecutionAggregate $aggregate, array $fieldMappings): array
+    {
+        $findings = [];
+        $others = [];
+        $shippingWeight = AdobeProductShippingWeightResolver::resolveFromAggregate($aggregate);
+
+        foreach ($fieldMappings as $mapping) {
+            if (($mapping['external_field_key'] ?? null) !== AdobeProductShippingWeightResolver::EXTERNAL_KEY) {
+                $others[] = $mapping;
+
+                continue;
+            }
+            $bindingId = (string) ($mapping['field_binding_id'] ?? '');
+            foreach ([$aggregate->productValues, ...array_map(static fn ($variant): array => $variant->values, $aggregate->variants)] as $values) {
+                $mapped = $values[$bindingId] ?? null;
+                if ($mapped !== null && ! $this->isEmptyMappedValue($mapped->value) && ! AdobeProductShippingWeightResolver::isSentByProduct($mapped, $shippingWeight)) {
+                    $findings[] = $this->finding('shipping_weight_mapped_twice', subject: AdobeProductShippingWeightResolver::EXTERNAL_KEY, context: ['field_binding_id' => $bindingId]);
+
+                    break;
+                }
+            }
+        }
+
+        return [$others, $findings];
     }
 
     /**

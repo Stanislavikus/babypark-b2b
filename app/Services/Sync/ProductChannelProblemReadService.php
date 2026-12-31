@@ -412,6 +412,7 @@ final class ProductChannelProblemReadService
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
             SyncPreviewFindingCode::MeasureUnitMismatch,
             SyncPreviewFindingCode::MeasureUnitUnknown,
+            SyncPreviewFindingCode::ShippingWeightMappedTwice,
             SyncPreviewFindingCode::NoConfigurableDimension => ProductChannelProblemKind::Mapping,
             default => ProductChannelProblemKind::Other,
         };
