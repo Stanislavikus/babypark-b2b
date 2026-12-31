@@ -677,8 +677,8 @@ ADR-117 says of lists and of a single site:
 
 - the manufacturer decides when it states exactly one value; otherwise the value that at least one and a half times as many sites
   state as all other values together;
-- one site is enough only with an answer that has proved right: in earlier searches of the shop single sites gave it at least 20 times
-  where two others agreed, and at least 97 % of them were right (`FeatureMemory::single`). Never for safety. Otherwise the value is offered;
+- one site is enough only with an answer that has proved right on at least 5 different models: where two others agreed, at least 97 % of the
+  single sites that gave it were right, every model counting once however many sites describe it (`FeatureMemory::single`). Never for safety. Otherwise the value is offered;
 - an option with more details also has the votes of the one it contains, when at least two sites state it: «ISOFIX» does not deny «ISOFIX and seat belt»;
 - a yes/no feature nobody mentions is **offered** as «no», when enough sites describe the product: silence is no proof. How often sites name the feature is learned
   from the products that have it (`FeatureMemory`); for a characteristic marked as safety silence says nothing;
@@ -691,17 +691,28 @@ copy, without a paid request:
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
 | First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
-| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 215 (68 %), 49 more offered | 150 | 4 |
+| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
 | First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
 - **One site.** Compared with at least two others that agree, a single site was right in 1,368 of 1,505 cases (91 %), two agreeing ones in
   98 %. Judged by the characteristic, trusted single sites were right in 95.7 % of 302 cases; judged by the answer, in 97.7 % of 514: «yes,
-  it folds» is safe, the kind of the wheel is a guess. Every product was judged by what the others teach.
+  it folds» is safe, the kind of the wheel is a guess. Counted by models and not by sites (since 2026-12-31): 98.6 % of 349, and twenty
+  shops with one product teach nothing. Every product was judged by what the others teach.
 - **Silence.** None of the 14 values «no» taken from silence could be checked, and about 5 of them were probably «yes».
 - **The settings of a field.** No numeric field had a mark of safety, so limits of age, height and weight were treated as any number. With
   8 marks no number about safety is offered while sites disagree. Words of other measures (the carrycot, the frame, the seat unit)
-  settled 4 numbers; 3 could be checked and were right. A tolerance of 2 % for weight and width would settle more; a person decides.
+  settled 4 numbers; 3 could be checked and were right. A tolerance of 2 % would add 5 values of 621 and let the order of pages choose
+  between 5.9 and 6 kg, so it stays 0 %.
+- **What a number means** (`NumberMeaning`, under every rule). A number that stands on the page is still no proof when the page calls it the
+  other end: «up to 105 cm», «≤ 13 kg», «40–105 cm», «to 12 years (150 cm)» say nothing about the least height or weight. The end a field keeps
+  is read from its name; a field without an end refuses one only when another field of the product keeps it («max. 22 kg» of the child
+  is not the weight of the stroller). The same holds for a size of the folded thing or the package, by the line or the heading above it, and for
+  «from birth» beside words of another measure. The words are data (`resources/data/number_words.php`). Measured on the ranges of the car seats: of 540
+  exchanged bounds 393 were taken as proven before and 4 are now, while 516 right ones are proven instead of 509. On 33 ranges of the saved pages that
+  nobody had quoted: 64 of 66 exchanged bounds before, none now, and the same 64 right ones.
+- The order in which pages are read decides nothing: of values with equal support the same one is always chosen.
+- The columns «Checked values right» count all compared fields of a product, required or not; a table by attribute counts the required ones.
 - The 4 wrong values are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. Two wrong countries
   of brands were taken from shops before the card of the brand became the only source; the cards were filled by hand in the copy.
 - A shop often fills its filters with other numbers than its text («height up to 74» beside «40 to 83 cm»). Such a site proves

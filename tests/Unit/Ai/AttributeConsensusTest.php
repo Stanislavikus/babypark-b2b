@@ -263,16 +263,15 @@ final class AttributeConsensusTest extends TestCase
     public function how_often_one_site_is_right_is_learned_from_what_two_others_agree_on(): void
     {
         $said = static fn (int $product, string $value, string ...$sites): array => ['product' => "p{$product}", 'field' => 'size', 'value' => $value, 'sites' => $sites];
-        $rows = [];
-        foreach (range(1, 6) as $product) {
-            $rows = [...$rows, $said($product, '7', 'a', 'b', 'c')];
-        }
+        $this->assertSame([], FeatureMemory::compare([$said(1, '7', ...range('a', 'z'))]), 'Many shops of one product are one case.');
 
-        $this->assertSame([], FeatureMemory::compare($rows), 'Eighteen comparisons are too few.');
+        $rows = array_map(static fn (int $product): array => $said($product, '7', 'a', 'b', 'c'), range(1, 4));
+        $this->assertSame([], FeatureMemory::compare($rows));
         // The site with two values is no single word, and an answer given once is not known yet.
-        $rows = [...$rows, $said(7, '7', 'a', 'b', 'c', 'e'), $said(7, '8', 'd', 'e')];
+        $rows = [...$rows, $said(5, '7', 'a', 'b', 'c', 'e'), $said(5, '8', 'd', 'e')];
         $this->assertSame(['size' => ['7' => 1.0]], FeatureMemory::compare($rows));
-        $this->assertSame(['size' => ['7' => 21 / 22]], FeatureMemory::compare([...$rows, $said(8, '9', 'a', 'b', 'c'), $said(8, '7', 'd')]));
+        // A product weighs the same with one site that was wrong and with many that were right.
+        $this->assertSame(['size' => ['7' => 5 / 6]], FeatureMemory::compare([...$rows, $said(6, '9', 'a', 'b', 'c'), $said(6, '7', 'd')]));
     }
 
     #[Test]
@@ -291,6 +290,81 @@ final class AttributeConsensusTest extends TestCase
 
         $this->assertNull((new EvidenceReader)->objection($field([]), $number, $line, $line));
         $this->assertSame($isProof, (new EvidenceReader)->objection($field(['люлька']), $number, $line, $line) === null);
+    }
+
+    /** @return array<string, array{string, string, string, bool, 4?: string, 5?: array<string, mixed>}> label, value, line, whether it proves, unit, more */
+    public static function meanings(): array
+    {
+        return [
+            'the lower end' => ['Мінімальний зріст, см', '61', 'Child height: 61 - 105 cm', true],
+            'the upper end is no lower one' => ['Мінімальний зріст, см', '105', 'Child height: 61 - 105 cm', false],
+            'the lower end is no upper one' => ['Maximum height, cm', '61', 'Child height: 61 - 105 cm', false],
+            'the upper end' => ['Maximum height, cm', '105', 'Child height: 61 - 105 cm', true],
+            'a unit between the ends' => ['Вік_до (міс)', '48', 'Вік: від 6 міс до 48 міс', true, 'month'],
+            'the other end with a unit between' => ['Вік_до (міс)', '6', 'Вік: від 6 міс до 48 міс', false, 'month'],
+            'units that differ' => ['Вік_від (міс)', '48', '0 Months - 4 years', false, 'month'],
+            'only up to' => ['Вага_від (кг)', '18', 'дитина до 18 кг', false, 'kg'],
+            'only from' => ['Вага_до (кг)', '9', 'від 9 кг', false, 'kg'],
+            'a named maximum' => ['Мінімальна вага, кг', '22', 'Максимальна вага дитини: 22 кг', false],
+            'a filter of a shop' => ['Зріст_від (см)', '74', 'Зріст по : 74', false, 'cm'],
+            'a number that says nothing of an end' => ['Максимальна вага, кг', '22', 'Вага дитини: 22 кг', true],
+            'it may not exceed' => ['Мінімальний зріст, см', '83', 'зріст дитини не повинен перевищувати 83 сантиметри', false],
+            'it reaches' => ['Мінімальна вага, кг', '13', 'до досягнення ваги 13 кілограмів', false],
+            'a sign' => ['Мінімальна вага, кг', '13', '40 - 83 cm ≤ 13 kg', false],
+            'the same end in brackets' => ['Мінімальний зріст, см', '150', 'до 12 років (36 кг/150 см)', false],
+            'the same lower end in brackets' => ['Мінімальний зріст, см', '76', 'від 15 місяців (76 см)', true],
+            'the upper end of a range in brackets' => ['Мінімальний зріст, см', '150', '3 - 12 років (150 см)', false],
+            'a plus' => ['Вік_до (міс)', '0', 'Від якого віку: 0 міс.+', false, 'month'],
+            'a name of a group' => ['Максимальна вага, кг', '0', 'Група 0+ (0-13 кг)', false],
+            'up to an age' => ['Вік_від (міс)', '48', 'Rear-facing from birth to age 4 years', false, 'month'],
+            'a weight from birth' => ['Мінімальна вага, кг', '0', 'Вага дитини: з народження до 18 кг', true],
+            'an age is no weight' => ['Мінімальна вага, кг', '0', 'з народження до 4 років', false],
+            'without the package' => ['Вага, кг', '12', 'Вага без упаковки: 12 кг', true],
+            'without the package, in English' => ['Weight, kg', '12', 'Weight without the packaging: 12 kg', true],
+            'without the carrycot' => ['Вага, кг', '9', 'Вага без люльки: 9 кг', true, 'kg', ['otherMeasures' => ['люлька']]],
+            'minutes are no minimum' => ['Runtime, min', '60', 'Runtime: up to 60 min', true],
+            'minutes in brackets' => ['Час роботи (хв)', '60', 'Час роботи: до 60 хв', true],
+            'a minimum in kilograms' => ['Вага, мін', '13', 'Вага: до 13 кг', false, 'kg'],
+            'other trades' => ['Мінімальна температура, °C', '50', 'Робоча температура: -20...+50 °C', false],
+            'both ends in a name' => ['Мін. та макс. вага, кг', '18', 'від 9 до 18 кг', true],
+            'a load is itself a limit' => ['Навантаження, кг', '120', 'до 120 кг', true],
+            'a limit another field keeps' => ['Вага коляски, кг', '22', 'Weight: max. 22 kg', false, 'kg', ['endsElsewhere' => ['most']]],
+            'a plain value beside that field' => ['Вага коляски, кг', '11.2', 'Weight: 11.2 kg', true, 'kg', ['endsElsewhere' => ['most']]],
+            'birth is no greatest age' => ['Вік_до (міс)', '0', 'від народження', false, 'month'],
+            'birth with the carrycot, in words' => ['Вік_від (міс)', '0', 'З люлькою від народження', false, 'month', ['otherMeasures' => ['люлька']]],
+            'birth with the carrycot, in digits' => ['Вік_від (міс)', '0', 'З люлькою від 0 місяців', false, 'month', ['otherMeasures' => ['люлька']]],
+            'birth with the seat' => ['Вік_від (міс)', '0', 'від 6 місяців, з люлькою від 3, у кріслі від народження', true, 'month', ['otherMeasures' => ['люлька']]],
+            'folded is another width' => ['Ширина, см', '56', 'Ширина у складеному вигляді: 56 см', false],
+            'the field is about folded' => ['Ширина у складеному вигляді, см', '56', 'Ширина у складеному вигляді: 56 см', true],
+            'open is no folded width' => ['Ширина у складеному вигляді, см', '65', 'Ширина у розкладеному вигляді: 65 см', false],
+            'the heading says folded' => ['Ширина, см', '56', "## Folded dimensions\nWidth: 560 mm", false],
+            'the heading says open' => ['Ширина, см', '65', "## Folded dimensions\nWidth: 560 mm\n## Unfolded dimensions\nWidth: 650 mm", true],
+            'the package' => ['Вага, кг', '14', 'Вага в упаковці: 14 кг', false],
+            'a word of another measure needs all its words' => ['Ширина шасі, см', '60', 'Ширина: 60 см', true, 'cm', ['otherMeasures' => ['ширина сидіння']]],
+            'the seat' => ['Ширина шасі, см', '39', 'Ширина сидіння: 39 см', false, 'cm', ['otherMeasures' => ['ширина сидіння']]],
+        ];
+    }
+
+    /** @param array<string, mixed> $more */
+    #[Test]
+    #[DataProvider('meanings')]
+    public function a_number_proves_only_what_the_page_says_it_is(string $label, string $value, string $text, bool $isProof, ?string $unit = null, array $more = []): void
+    {
+        $field = new AttributeField('a', $label, 'decimal', ...['unit' => $unit ?? MeasureUnits::fromLabels([$label]), 'safety' => true, ...$more]);
+        $lines = explode("\n", $text);
+
+        $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
+    }
+
+    #[Test]
+    public function the_order_of_pages_does_not_choose_a_value(): void
+    {
+        $field = new AttributeField('a', 'Вага, кг', 'decimal', unit: 'kg', tolerance: 2.0);
+        $seen = [self::seen('a', '5.9', 'https://one.example/x'), self::seen('a', '6', 'https://two.example/x')];
+        $take = static fn (array $seen): ?string => (new AttributeConsensus(new ValueMatcher))->decide([$field], $seen, self::pages($seen))['a']->value;
+
+        $this->assertNotNull($take($seen));
+        $this->assertSame($take($seen), $take(array_reverse($seen)));
     }
 
     #[Test]

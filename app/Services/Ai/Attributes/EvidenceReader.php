@@ -26,9 +26,6 @@ final class EvidenceReader
     /** Weight and age are rounded when they are brought from one system to another: 50 lb is 22.7 kg. */
     private const float CONVERTED = 0.012;
 
-    /** Letters before and after a number in which words say what it measures. */
-    private const int BESIDE = 60;
-
     private const string SPACE = '[ \t\x{00A0}\x{202F}\x{2009}]';
 
     /** «1 250», «1'250,5», «7,5», «1.250,50». */
@@ -166,9 +163,10 @@ final class EvidenceReader
         // A field without a unit takes the usual ones of what its name measures: a screen in inches, a weight in no pounds.
         $units = $field->unit !== null ? [$field->unit] : MeasureUnits::suggestions([$field->label]);
         [$line, $start] = self::line($place, $text);
+        $heading = self::heading($text, $start);
 
         foreach ($units === [] ? [null] : $units as $unit) {
-            if ($wanted === 0.0 && $this->isZeroInWords($unit, $place, $text)) {
+            if ($wanted === 0.0 && $this->isZeroInWords($field, $unit, $place, $text, $heading)) {
                 return true;
             }
             $numbers = $this->numbers($line, $unit, $units, $text);
@@ -176,37 +174,13 @@ final class EvidenceReader
                 $isQuoted = array_any($place, static fn (array $word): bool => $word[0] < $start + $to && $word[1] > $start + $from);
                 if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
                     && ! DenialReader::deniesNumber($line, $from, $to)
-                    && ! self::measuresAnother($field, $line, $numbers, $i)) {
+                    && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)) {
                     return true;
                 }
             }
         }
 
         return false;
-    }
-
-    /**
-     * «With the carrycot 13.5 kg» is no weight of the stroller with its seat, when the settings of the field say so. The words
-     * belong to the nearest number: «with the carrycot 13.5 kg, with the seat 13.1 kg».
-     *
-     * @param  list<array{int, int, float, bool}>  $numbers
-     */
-    private static function measuresAnother(AttributeField $field, string $line, array $numbers, int $i): bool
-    {
-        if ($field->otherMeasures === []) {
-            return false;
-        }
-        [$from, $to] = $numbers[$i];
-        $start = $i === 0 ? 0 : $numbers[$i - 1][1];
-        // The last piece with words before the number, and the first one after it.
-        $ahead = array_filter(
-            preg_split($i === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $start, max(0, $from - $start))) ?: [],
-            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
-        );
-        $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, isset($numbers[$i + 1]) ? max(0, $numbers[$i + 1][0] - $to) : null)) ?: [''];
-        $near = mb_substr((string) end($ahead), -self::BESIDE).' '.mb_substr($behind[0], 0, self::BESIDE);
-
-        return array_any($field->otherMeasures, static fn (string $words): bool => DenialReader::names($words, $near));
     }
 
     /**
@@ -434,24 +408,41 @@ final class EvidenceReader
     }
 
     /** @param list<array{int, int}> $place */
-    private function isZeroInWords(?string $unit, array $place, string $text): bool
+    private function isZeroInWords(AttributeField $field, ?string $unit, array $place, string $text, string $heading): bool
     {
-        $words = $unit === null ? implode('|', self::words()['zero']) : (self::words()['zero'][MeasureUnits::family($unit)] ?? null);
-        if ($words === null) {
-            return false;
-        }
+        $words = $unit === null ? null : (self::words()['zero'][MeasureUnits::family($unit)] ?? null);
+        // «Weight: from birth to 18 kg»: a range of kilograms that starts with a birth starts with zero.
+        $isStartOfRange = $unit !== null && $words === null;
+        $words ??= implode('|', self::words()['zero']);
         [$line, $start] = self::line($place, $text);
         // «від народження», «from the day of birth», «для новонароджених», «birth to 4 years»; not «6 months from birth».
         $pattern = '/(?<!\p{L})(?:(?<!\d\s)(?:'.self::words()['from'].')\s+(?:\p{L}+\s+){0,3}?(?:'.$words.')|(?:'.self::words()['newborn'].')|(?:'.$words.')(?=\s*(?:[–—-]|до|to|bis|do|à|a|al|tot)\s*\d))(?!\p{L})/iu';
         preg_match_all($pattern, $line, $found, PREG_OFFSET_CAPTURE);
 
-        return array_any($found[0], static function (array $match) use ($line, $start, $place): bool {
+        return array_any($found[0], static function (array $match) use ($field, $unit, $isStartOfRange, $line, $start, $place, $heading): bool {
             [$from, $to] = [$match[1], $match[1] + strlen($match[0])];
+
+            if ($isStartOfRange && (preg_match('/^\s*(?:[–—-]|до|to|bis|do|à|a|al|tot)\s*\d+(?:[.,]\d+)?(.*)/us', substr($line, $to), $upper) !== 1
+                || ! in_array($unit, MeasureUnits::after($upper[1], [$unit]) ?? [], true))) {
+                return false;
+            }
 
             return $start + $from < end($place)[1] && $start + $to > $place[0][0]
                 && preg_match('/\d\s*-?\s*\p{L}+\.?\s*$/u', substr($line, 0, $from)) !== 1
-                && ! DenialReader::deniesNumber($line, $from, $to);
+                && ! DenialReader::deniesNumber($line, $from, $to)
+                && ! NumberMeaning::contradictsZero($field, $line, $from, $to, $heading);
         });
+    }
+
+    /** The heading of the section a line belongs to, as PageReader marks it; the line itself when it is one. */
+    private static function heading(string $text, int $start): string
+    {
+        $at = strrpos("\n".substr($text, 0, $start), "\n## ");
+        if ($at === false || $start - $at > self::NEAR[0]) {
+            return '';
+        }
+
+        return self::whole(substr($text, $at, strcspn($text, "\n", $at)));
     }
 
     /**
