@@ -30,8 +30,10 @@ final class SpecificationReader
         foreach ($texts as $url => $text) {
             foreach (explode("\n", $text) as $line) {
                 foreach (SpecificationWords::lines($line) as [$name, $value]) {
-                    foreach ($words->of($name) + ($own[$name] ?? []) as $code => $places) {
-                        $read = isset($byCode[$code]) ? $this->value($byCode[$code], $line, $value, $places, $words) : null;
+                    $about = array_intersect_key($words->of($name) + ($own[$name] ?? []), $byCode);
+                    $isRange = count(array_filter(array_keys($about), static fn (string $code): bool => $byCode[$code]->isNumber())) > 1;
+                    foreach ($about as $code => $places) {
+                        $read = $this->value($byCode[$code], $line, $value, $places, $isRange, $words);
                         if ($read !== null) {
                             $stated["{$code} {$read} {$url}"] = ['field' => $code, 'value' => $read, 'url' => $url, 'quote' => trim($line), 'laboratory' => ''];
                         }
@@ -44,15 +46,16 @@ final class SpecificationReader
     }
 
     /** @param list<string> $places */
-    private function value(AttributeField $field, string $line, string $value, array $places, SpecificationWords $words): ?string
+    private function value(AttributeField $field, string $line, string $value, array $places, bool $isRange, SpecificationWords $words): ?string
     {
         if ($field->isNumber() && $field->options === []) {
             $numbers = $this->evidence->numbersOf($field, $line);
+            [$isFirst, $isLast] = [in_array('first', $places, true), in_array('last', $places, true)];
 
             return match (true) {
-                count($numbers) === 1 => $places === ['first'] || $places === ['last'] || count($places) > 1 && ! in_array('only', $places, true) ? null : (string) $numbers[0],
-                count($numbers) === 2 && in_array('first', $places, true) && ! in_array('last', $places, true) => (string) $numbers[0],
-                count($numbers) === 2 && in_array('last', $places, true) && ! in_array('first', $places, true) => (string) $numbers[1],
+                // One number of a name that states both ends: which end it is, is not known.
+                count($numbers) === 1 => $isRange || $isFirst || $isLast ? null : (string) $numbers[0],
+                count($numbers) === 2 && $isFirst !== $isLast => (string) $numbers[$isFirst ? 0 : 1],
                 default => null,
             };
         }
