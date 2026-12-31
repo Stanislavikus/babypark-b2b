@@ -1,0 +1,160 @@
+<?php
+
+namespace App\Services\Ai\Attributes;
+
+/**
+ * What a number on a page says besides its value: the lower or the upper end of a range, a limit, or the size of a thing that
+ * is folded or packed. A page is right about 105 cm and still says nothing about the smallest height.
+ */
+final class NumberMeaning
+{
+    public const string LEAST = 'least';
+
+    public const string MOST = 'most';
+
+    /** Letters before and after a number in which words say what it measures. */
+    private const int BESIDE = 60;
+
+    /** A unit may stand between the ends of a range: «from 6 months to 4 years». */
+    private const string UNIT = '(?:\s*[\p{L}″"\'′°]{1,12}\.?)?';
+
+    /** @var array<string, mixed>|null */
+    private static ?array $words = null;
+
+    /** Which end of a range a field keeps, as its name says it; null for a plain value and for a name with both. */
+    public static function limit(string $label): ?string
+    {
+        $ends = [];
+        foreach ([self::LEAST, self::MOST] as $end) {
+            // «Вік_від (міс)»: such a short word says it only at the end of a name.
+            if (preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})|[\s_-](?:'.self::words()[$end.'_from_here'].')\s*(?:[(,\[]|$)/iu', $label) === 1) {
+                $ends[] = $end;
+            }
+        }
+
+        return count($ends) === 1 ? $ends[0] : null;
+    }
+
+    /**
+     * Why a number is no value of the field, though it stands on the page.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers  start, end and value of every number of the line in the unit of the field
+     * @param  string  $heading  the heading under which the line stands
+     */
+    public static function contradicts(AttributeField $field, string $line, array $numbers, int $i, string $heading): bool
+    {
+        [$from, $to] = $numbers[$i];
+        $previous = $i === 0 ? 0 : $numbers[$i - 1][1];
+        $next = $numbers[$i + 1][0] ?? null;
+
+        return self::isOtherEnd($field, self::end($line, $numbers, $i))
+            || self::isOfAnother($field, $line, $from, $to, $previous, $next, $heading);
+    }
+
+    /** The same for a zero said in words: «from birth» is where an age starts. */
+    public static function contradictsZero(AttributeField $field, string $line, int $from, int $to, string $heading): bool
+    {
+        preg_match_all('/\d+(?:[.,]\d+)?/', $line, $digits, PREG_OFFSET_CAPTURE);
+        $previous = 0;
+        $next = null;
+        foreach ($digits[0] as [$digit, $at]) {
+            if ($at < $from) {
+                $previous = $at + strlen($digit);
+            } elseif ($at >= $to) {
+                $next ??= $at;
+            }
+        }
+
+        return self::limit($field->label) === self::MOST || self::isOfAnother($field, $line, $from, $to, $previous, $next, $heading);
+    }
+
+    private static function isOtherEnd(AttributeField $field, ?string $end): bool
+    {
+        $wanted = self::limit($field->label);
+
+        // «Load» may well be «up to 120 kg». But when the product has a field for the greatest weight, «max. 22 kg» is a value of
+        // that field and not the weight of the thing itself.
+        return $end !== null && ($wanted === null ? in_array($end, $field->endsElsewhere, true) : $end !== $wanted);
+    }
+
+    /**
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    private static function end(string $line, array $numbers, int $i): ?string
+    {
+        $isRange = static fn (int $low): bool => isset($numbers[$low], $numbers[$low + 1]) && $numbers[$low][2] < $numbers[$low + 1][2]
+            && preg_match('/^'.self::UNIT.'\s*(?:[–—‑‐-]|\.{2,3}|…|'.self::words()['to'].')\s*$/iu', substr($line, $numbers[$low][1], $numbers[$low + 1][0] - $numbers[$low][1])) === 1;
+        if ($isRange($i)) {
+            return self::LEAST;
+        }
+        if ($i > 0 && $isRange($i - 1)) {
+            return self::MOST;
+        }
+        [$from, $to] = $numbers[$i];
+        $start = $i === 0 ? 0 : $numbers[$i - 1][1];
+        $before = substr($line, $start, $from - $start);
+        foreach ([self::MOST, self::LEAST] as $end) {
+            $words = self::words()[$end];
+            $short = $end === self::MOST ? self::words()['to'] : self::words()['from'];
+            // «до 22 кг», «up to approx. 22 kg», «від 6 міс»
+            if (preg_match('/(?<!\p{L})(?:'.$words.'|'.$short.')\s*[:.]?\s*(?:(?:'.self::words()['about'].')\.?\s*)?$/iu', $before) === 1) {
+                return $end;
+            }
+        }
+
+        // «Максимальна вага дитини: 22 кг»
+        $clause = preg_split('/[.;|!?]\s|[;|]/u', $before) ?: [''];
+        $clause = (string) end($clause);
+        $named = array_filter([self::LEAST, self::MOST], static fn (string $end): bool => preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})/iu', $clause) === 1);
+
+        return count($named) === 1 ? array_values($named)[0] : null;
+    }
+
+    private static function isOfAnother(AttributeField $field, string $line, int $from, int $to, int $previous, ?int $next, string $heading): bool
+    {
+        $near = self::near($line, $from, $to, $previous, $next);
+        if (array_any($field->otherMeasures, static fn (string $words): bool => self::namesAll($words, $near))) {
+            return true;
+        }
+        $state = self::state($near) ?? self::state($heading);
+
+        return $state !== null && $state !== self::state($field->label) && ($state !== 'unfolded' || self::state($field->label) !== null);
+    }
+
+    /**
+     * The words that belong to a number: they belong to the nearest one, «with the carrycot 13.5 kg, with the seat 13.1 kg».
+     */
+    private static function near(string $line, int $from, int $to, int $previous, ?int $next): string
+    {
+        // The last piece with words before the number, and the first one after it.
+        $ahead = array_filter(
+            preg_split($previous === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $previous, max(0, $from - $previous))) ?: [],
+            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
+        );
+        $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, $next === null ? null : max(0, $next - $to))) ?: [''];
+
+        return mb_substr((string) end($ahead), -self::BESIDE).' '.mb_substr($behind[0], 0, self::BESIDE);
+    }
+
+    /** «Seat width» is not named by «width» alone. */
+    private static function namesAll(string $words, string $text): bool
+    {
+        preg_match_all('/\p{L}{3,}/u', $words, $found);
+
+        return $found[0] !== [] && array_all($found[0], static fn (string $word): bool => DenialReader::names($word, $text));
+    }
+
+    /** The state of a thing a text speaks of, null when it names none or several. */
+    private static function state(string $text): ?string
+    {
+        $named = array_keys(array_filter(self::words()['states'], static fn (string $words): bool => preg_match('/(?<!\p{L})(?:'.$words.')(?!\p{L})/iu', $text) === 1));
+
+        return count($named) === 1 ? $named[0] : null;
+    }
+
+    /** @return array<string, mixed> */
+    private static function words(): array
+    {
+        return self::$words ??= require dirname(__DIR__, 4).'/resources/data/number_words.php';
+    }
+}

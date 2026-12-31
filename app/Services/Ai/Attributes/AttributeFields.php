@@ -7,6 +7,7 @@ use App\Enums\AttributeStatus;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Services\ProductStructure\NoCharacteristics;
+use App\Support\Fields\MeasureUnits;
 
 /** The characteristics of a product type, read from the field matrix: nobody composes this list by hand. */
 final class AttributeFields
@@ -28,7 +29,7 @@ final class AttributeFields
         $none = $this->none->codes((string) $type->workspace_id);
         $isUndecided = $type->is_default && ProductType::query()->where('is_default', false)->where('status', 'active')->exists();
 
-        return ProductTypeFieldPlacement::query()
+        $fields = ProductTypeFieldPlacement::query()
             ->where('product_type_id', $type->id)
             ->whereHas('fieldBinding', static fn ($binding) => $binding->where('field_group', self::GROUP)->where('status', AttributeStatus::Active)
                 ->whereHas('fieldDefinition', static fn ($definition) => $definition->where('status', AttributeStatus::Active)
@@ -67,5 +68,28 @@ final class AttributeFields
             ->unique('code')
             ->values()
             ->all();
+
+        return self::withEnds($fields);
+    }
+
+    /**
+     * Tells every plain number which ends of a range other fields of the same measure keep.
+     *
+     * @param  list<AttributeField>  $fields
+     * @return list<AttributeField>
+     */
+    private static function withEnds(array $fields): array
+    {
+        $family = static fn (AttributeField $field): ?string => $field->isNumber() && $field->options === [] && $field->unit !== null ? MeasureUnits::family($field->unit) : null;
+        $ends = [];
+        foreach ($fields as $field) {
+            $end = NumberMeaning::limit($field->label);
+            if ($end !== null && $family($field) !== null) {
+                $ends[$family($field)][$end] = $end;
+            }
+        }
+
+        return array_map(static fn (AttributeField $field): AttributeField => NumberMeaning::limit($field->label) === null && isset($ends[$family($field) ?? ''])
+            ? $field->withEndsElsewhere(array_values($ends[$family($field)])) : $field, $fields);
     }
 }
