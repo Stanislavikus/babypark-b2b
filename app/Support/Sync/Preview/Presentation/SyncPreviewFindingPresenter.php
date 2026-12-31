@@ -90,6 +90,7 @@ final class SyncPreviewFindingPresenter
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
             SyncPreviewFindingCode::MeasureUnitMismatch,
             SyncPreviewFindingCode::MeasureUnitUnknown,
+            SyncPreviewFindingCode::ShippingWeightMappedTwice,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => $this->presentFieldMappingFinding(
                 $code,
                 $fieldContext,

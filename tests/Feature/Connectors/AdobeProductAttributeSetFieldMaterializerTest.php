@@ -118,6 +118,17 @@ final class AdobeProductAttributeSetFieldMaterializerTest extends TestCase
     }
 
     #[Test]
+    public function the_shipping_weight_gets_no_second_field(): void
+    {
+        [$account, $configuration, $set] = $this->fixtureSetWithCustomAttribute(externalKey: 'weight', required: false, frontendInput: 'weight');
+
+        $result = app(AdobeProductAttributeSetFieldMaterializer::class)->materialize($account, $configuration, $set->id);
+
+        $this->assertSame(0, $result->definitionsCreated);
+        $this->assertDatabaseMissing('field_mappings', ['external_field_key' => 'weight']);
+    }
+
+    #[Test]
     public function skipped_system_attributes_and_preserved_manual_label(): void
     {
         [$account, $configuration, $set] = $this->fixtureSetWithCustomAttribute(
