@@ -41,6 +41,7 @@ use App\Services\Ai\Attributes\PdfPageReader;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
+use Database\Seeders\CanonicalActiveFieldSeeder;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -421,6 +422,26 @@ final class AttributeResearchTest extends AiTestCase
         // A section of a site that belongs to several brands: its other pages are not of this brand.
         $source->update(['path' => '/logi']);
         $this->assertSame(EvidenceLevel::Disputed, $weight($mice)->level);
+    }
+
+    #[Test]
+    public function the_country_of_a_brand_comes_from_its_card_and_from_no_shop(): void
+    {
+        $this->seed(CanonicalActiveFieldSeeder::class);
+        $said = [['origin', 'Italy', 'Brand country: Italy'], ['made', 'Italy', 'Made in: Italy']];
+        $model = $this->internet(['https://one.example/m185' => 'Brand country: Italy. Made in: Italy', 'https://two.example/m185' => 'Brand country: Italy. Made in: Italy'], stated: ['https://one.example/m185' => $said, 'https://two.example/m185' => $said]);
+        $brand = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Logi']);
+        $options = ['7' => 'Італія', '8' => 'Швейцарія'];
+        $search = fn (): array => app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi', '5099206027299', brandId: (string) $brand->id), [
+            new AttributeField('origin', 'x - Країна реєстрації бренду', 'select', options: $options), new AttributeField('made', 'Країна виробництва', 'select', options: $options),
+        ], $model, $model)->findings;
+
+        $findings = $search();
+        $this->assertSame([null, '7'], [$findings['origin']->value, $findings['made']->value]);
+        $this->assertSame(['7'], array_column($findings['origin']->candidates, 'value'));
+
+        $brand->update(['country_code' => 'CH']);
+        $this->assertSame(['8', EvidenceLevel::BrandCard], [$search()['origin']->value, $search()['origin']->level]);
     }
 
     #[Test]

@@ -36,6 +36,12 @@ final class AttributeConsensus
      */
     public const string BEST_SUPPORTED = 'best_supported';
 
+    /**
+     * The same, and a site that states two different numbers for one characteristic proves neither of them and disputes nothing;
+     * two other sites have to agree. Not for safety (ADR-128, compared, not in force).
+     */
+    public const string CLEAR_SITES = 'clear_sites';
+
     /** How many times more sites the taken value needs than all other values together. */
     private const float AHEAD = 1.5;
 
@@ -99,12 +105,16 @@ final class AttributeConsensus
                 $policies[$policy] = self::judge($field, $candidates, $policy);
             }
 
-            $best = $this->best($field, $candidates);
-            $policies[self::BEST_SUPPORTED] = ['status' => $best['status'], 'value' => $best['value']];
+            $best = [self::BEST_SUPPORTED => $this->best($field, $candidates)];
+            $best[self::CLEAR_SITES] = $this->clear($field, $candidates) ?? $best[self::BEST_SUPPORTED];
+            foreach ($best as $policy => $taken) {
+                $policies[$policy] = ['status' => $taken['status'], 'value' => $taken['value']];
+            }
+            $isTaken = isset($best[$rule]) && $best[$rule]['status'] === AttributeFinding::CONFIRMED;
 
             $findings[$field->code] = new AttributeFinding(
                 $field->code, $policies[$rule]['status'], $policies[$rule]['status'] === AttributeFinding::CONFLICT ? null : $policies[$rule]['value'], $candidates, $unusable, $policies,
-                $rule === self::BEST_SUPPORTED && $best['status'] === AttributeFinding::CONFIRMED ? $best['value'] : null, $rule === self::BEST_SUPPORTED ? $best['level'] : EvidenceLevel::None,
+                $isTaken ? $best[$rule]['value'] : null, $isTaken ? $best[$rule]['level'] : EvidenceLevel::None,
             );
         }
 
@@ -195,11 +205,63 @@ final class AttributeConsensus
             }
             $findings[$field->code] = new AttributeFinding(
                 $finding->field, AttributeFinding::CONFIRMED, $no, $finding->candidates, $finding->unusable,
-                [...$finding->policies, self::BEST_SUPPORTED => ['status' => AttributeFinding::CONFIRMED, 'value' => $no]], $no, EvidenceLevel::NotMentioned,
+                [...$finding->policies, ...array_fill_keys([self::BEST_SUPPORTED, self::CLEAR_SITES], ['status' => AttributeFinding::CONFIRMED, 'value' => $no])], $no, EvidenceLevel::NotMentioned,
             );
         }
 
         return $findings;
+    }
+
+    /**
+     * A fact about the brand comes from its card. Without one nothing is taken: shops repeat a wrong country for all products
+     * of a brand. What they say is kept for the person who fills the card.
+     *
+     * @param  list<AttributeField>  $fields
+     * @param  array<string, AttributeFinding>  $findings
+     * @param  array<string, ?string>  $values  code of a field about the brand => value of the card
+     * @return array<string, AttributeFinding>
+     */
+    public function withBrand(array $fields, array $findings, array $values): array
+    {
+        foreach (array_intersect_key(array_column($fields, null, 'code'), $values) as $code => $field) {
+            $finding = $findings[$code];
+            $value = $values[$code];
+            $isStated = array_any($finding->candidates, static fn (array $candidate): bool => (string) $candidate['value'] === $value);
+            $own = $value === null || $isStated ? [] : [['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'extract' => false, 'sources' => []]];
+            $status = match (true) {
+                $value !== null => AttributeFinding::CONFIRMED,
+                $finding->status === AttributeFinding::CONFIRMED => AttributeFinding::SINGLE,
+                default => $finding->status,
+            };
+            $findings[$code] = new AttributeFinding(
+                $code, $status, $value, [...$own, ...$finding->candidates], $finding->unusable, $finding->policies,
+                $value ?? $finding->chosen, $value === null ? EvidenceLevel::None : EvidenceLevel::BrandCard,
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
+     * @return array{status: string, value: ?string, level: EvidenceLevel}|null when the numbers still differ or too few sites are left
+     */
+    private function clear(AttributeField $field, array $candidates): ?array
+    {
+        if ($field->safety || ! self::numbersDiffer($field, $candidates)) {
+            return null;
+        }
+        $times = array_count_values(array_merge(...array_column($candidates, 'sites')));
+        $left = array_values(array_filter(
+            array_map(static fn (array $candidate): array => [...$candidate, 'sites' => array_values(array_filter($candidate['sites'], static fn (string $site): bool => $times[$site] === 1))], $candidates),
+            static fn (array $candidate): bool => $candidate['sites'] !== [],
+        ));
+        $stated = self::together($field, $left);
+        if (count($stated) !== 1 || count($stated[0]['sites']) < 2) {
+            return null;
+        }
+
+        return ['status' => AttributeFinding::CONFIRMED, 'value' => (string) $stated[0]['value'], 'level' => EvidenceLevel::TwoSites];
     }
 
     /**
