@@ -32,18 +32,51 @@ final class MeasuredPart
             if (NumberMeaning::limit(new AttributeField('', $label, 'decimal', unit: $unit)) !== null) {
                 return [];
             }
-            // «Strollers - Chassis width, cm»: the group before the dash names the product.
-            $pieces = preg_split('/\s+[-–—]\s+/u', $label) ?: [$label];
-            $own = (string) preg_replace('/\([^()]*\)|,[^,]*$/u', '', (string) array_pop($pieces));
-            preg_match_all('/\p{L}{4,}/u', $own, $words);
-            $about = implode(' ', [...$pieces, ...$products]);
-            $words = array_filter($words[0], static fn (string $word): bool => ! DenialReader::names($word, $about) && ! NumberMeaning::isWhole($word));
-            if (count($words) < 2) {
-                return [];
+            $words = self::own($label, $products);
+            // A label of the whole thing in one language does not hide the part another one names.
+            if (count($words) > 1) {
+                $names[] = implode(' ', $words);
             }
-            $names[] = implode(' ', $words);
         }
 
         return array_values(array_unique($names));
+    }
+
+    /**
+     * What an end of a range is an end of: «Вага_від (кг)» is one of «вага».
+     *
+     * @param  array<string, string>  $labels
+     * @param  list<string>  $products
+     * @return list<string>
+     */
+    public static function ofRange(array $labels, ?string $unit, array $products): array
+    {
+        $names = [];
+        foreach ($labels as $label) {
+            $pieces = preg_split('/\s+[-–—]\s+/u', $label) ?: [$label];
+            $field = new AttributeField('', (string) array_pop($pieces), 'decimal', unit: $unit);
+            if (NumberMeaning::limit($field) !== null) {
+                $names[] = implode(' ', self::own(NumberMeaning::withoutEnd($field), [...$products, ...$pieces]));
+            }
+        }
+
+        return array_values(array_unique(array_filter($names)));
+    }
+
+    /**
+     * The words of a label without those of the product, of the whole thing and without small ones.
+     *
+     * @param  list<string>  $products
+     * @return list<string>
+     */
+    private static function own(string $label, array $products): array
+    {
+        // «Strollers - Chassis width, cm»: the group before the dash names the product.
+        $pieces = preg_split('/\s+[-–—]\s+/u', $label) ?: [$label];
+        $own = (string) preg_replace('/\([^()]*\)|,[^,]*$/u', '', (string) array_pop($pieces));
+        preg_match_all('/\p{L}{3,}/u', $own, $words);
+        $about = implode(' ', [...$pieces, ...$products]);
+
+        return array_values(array_filter($words[0], static fn (string $word): bool => ! DenialReader::names($word, $about) && ! NumberMeaning::isWhole($word) && ! NumberMeaning::isSmall($word)));
     }
 }

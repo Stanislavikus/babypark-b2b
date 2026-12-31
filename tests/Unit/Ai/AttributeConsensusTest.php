@@ -361,19 +361,22 @@ final class AttributeConsensusTest extends TestCase
     #[Test]
     public function a_range_found_elsewhere_is_looked_for_on_every_open_page(): void
     {
-        $fields = [new AttributeField('low', 'Зріст_від (см)', 'decimal', unit: 'cm', safety: true), new AttributeField('high', 'Зріст_до (см)', 'decimal', unit: 'cm', safety: true),
+        $fields = [new AttributeField('low', 'Зріст_від (см)', 'decimal', unit: 'cm', safety: true, rangeOf: MeasuredPart::ofRange(['uk' => 'Автокрісла - Зріст_від (см)', 'en' => 'Car seats - Height from (cm)'], 'cm', ['Автокрісла'])),
+            new AttributeField('high', 'Зріст_до (см)', 'decimal', unit: 'cm', safety: true, rangeOf: ['зріст', 'height']),
             new AttributeField('width', 'Ширина, см', 'decimal', unit: 'cm')];
         $seen = [['field' => 'low', 'value' => '40', 'url' => 'https://shop.example/x', 'quote' => 'Зріст: 40-83 см'], ['field' => 'high', 'value' => '83', 'url' => 'https://shop.example/x', 'quote' => 'Зріст: 40-83 см']];
         $pages = [
             'https://shop.example/x' => 'Зріст: 40-83 см',
             'https://maker.example/manual' => "Safety first.\nFor a child of 40 to 83 cm in height. Width 44 cm.",
             'https://other.example/x' => "Height 45 – 83 cm.\nWidth 44 cm",
-            'https://modes.example/x' => 'rear 40 - 83 cm, box 40 - 83 mm',
+            'https://table.example/x' => "Height: 40 - 83 cm\nWidth: 40 - 44 cm",
+            'https://width.example/x' => 'Adjustable width: 40-83 cm',
+            'https://bare.example/x' => '40 - 83 cm',
         ];
         $findings = (new AttributeConsensus(new ValueMatcher))->decide($fields, $seen, $pages);
         $missed = (new StatedRanges(new EvidenceReader))->missed($fields, $findings, $pages);
 
-        $this->assertSame([['low', '40', 'https://maker.example/manual'], ['low', '40', 'https://modes.example/x'], ['high', '83', 'https://maker.example/manual'], ['high', '83', 'https://modes.example/x']],
+        $this->assertSame([['low', '40', 'https://maker.example/manual'], ['low', '40', 'https://table.example/x'], ['high', '83', 'https://maker.example/manual'], ['high', '83', 'https://table.example/x']],
             collect($missed)->map(fn (array $one): array => [$one['field'], $one['value'], $one['url']])->sortBy(fn (array $one): string => ($one[0] === 'low' ? '0' : '1').$one[2])->values()->all());
         $this->assertSame('40 to 83 cm', $missed[0]['quote']);
     }
@@ -383,7 +386,7 @@ final class AttributeConsensusTest extends TestCase
     #[DataProvider('parts')]
     public function a_size_of_a_part_needs_two_sites_that_name_the_part(array $labels, string $unit, string $value, array $quotes, string $status): void
     {
-        $field = new AttributeField('a', $labels[0], 'decimal', unit: $unit, part: MeasuredPart::names($labels, $unit, ['Дитячі коляски']));
+        $field = new AttributeField('a', reset($labels), 'decimal', unit: $unit, part: MeasuredPart::names($labels, $unit, ['Дитячі коляски']));
         $seen = [];
         foreach ($quotes as $i => $quote) {
             preg_match('/=(.*)$/', $quote, $other);
@@ -409,6 +412,11 @@ final class AttributeConsensusTest extends TestCase
             'the product itself needs no name' => [['Коляски - Вага коляски, кг', 'Strollers - Stroller weight, kg'], 'kg', '9', ['Вага: 9 кг', 'Weight 9 kg'], AttributeFinding::CONFIRMED],
             'an end of a range is told by the end' => [['Коляски - Максимальна вага дитини, кг'], 'kg', '22', ['до 22 кг', 'максимум 22 кг'], AttributeFinding::CONFIRMED],
             'net of the whole' => [['Вага нетто, кг'], 'kg', '3', ['Вага: 3 кг', 'Вага 3 кг'], AttributeFinding::CONFIRMED],
+            'short words name a part too' => [['uk' => 'Вага шасі, кг', 'ru' => 'Вес шасси, кг', 'en' => 'Weight, kg'], 'kg', '5', ['Вага: 5 кг', 'Вес: 5 кг'], AttributeFinding::SINGLE],
+            'and are recognised' => [['Leg length, cm', 'Довжина для ніг, см'], 'cm', '70', ['Leg length: 70 cm', 'Leg length 70 cm'], AttributeFinding::CONFIRMED],
+            'the name belongs to the first number only' => [$chassis, 'cm', '50', ['Chassis width: 60 cm; wheelbase width: 50 cm', 'Ширина шасі: 60 см, ширина колісної бази: 50 см'], AttributeFinding::SINGLE],
+            'a heading does not cover another part' => [$chassis, 'cm', '50', ['Chassis: length 90 cm, wheelbase width 50 cm', 'Шасі: довжина 90 см, ширина бази 50 см'], AttributeFinding::SINGLE],
+            'the same number once more' => [$chassis, 'cm', '60', ['Chassis width: 600 mm (60 cm)', 'Ширина шасі 60 см'], AttributeFinding::CONFIRMED],
             'another trade' => [['Довжина кабелю, м'], 'm', '5', ['Довжина: 5 м', 'Довжина кабелю 5 м'], AttributeFinding::SINGLE],
             'a power is one of the whole' => [['Потужність всмоктування, Вт'], 'w', '300', ['Потужність: 300 Вт', 'Потужність 300 Вт'], AttributeFinding::CONFIRMED],
         ];

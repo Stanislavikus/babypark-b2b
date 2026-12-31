@@ -6,7 +6,7 @@ namespace App\Services\Ai\Attributes;
  * Looks once more, by code, at pages that are already open: a model reads one language or one part of a long manual and leaves
  * out that the page states both ends of a range others have found. It proposes no new value. Both ends must stand together
  * in one range and be values already found, one for the field of the lower end and one for the field of the upper end; what the
- * place says besides is checked like any other quote.
+ * place says besides is checked like any other quote, and it has to name what the range is one of.
  */
 final class StatedRanges
 {
@@ -82,7 +82,14 @@ final class StatedRanges
             $ranges[$ends[NumberMeaning::LEAST][0].'|'.$ends[NumberMeaning::MOST][0]] ??= $ends;
         }
 
-        return count($ranges) === 1 ? reset($ranges) : [];
+        if (count($ranges) !== 1) {
+            return [];
+        }
+        // «Adjustable width: 40 – 83 cm» is no height, though both ends are the same. The name stands before the range or after it.
+        $range = reset($ranges);
+        $isNamed = array_any($range, fn (array $stated, string $end): bool => $pair[$end]->rangeOf !== [] && $this->reader->namesPart($pair[$end]->namedAsRange(), $stated[0], $stated[1], $text));
+
+        return $isNamed ? $range : [];
     }
 
     /**

@@ -25,6 +25,9 @@ return [
     // Words of a name that mean the whole product and no part of it.
     'whole' => 'загальн\p{L}*|общ\p{L}{2,3}|габаритн\p{L}*|вироб\p{L}*|товар\p{L}*|издели\p{L}*|нетто|чист\p{L}*|total|overall|product|item|gesamt\p{L}*|produkt\p{L}*|całkowit\p{L}*',
 
+    // Words of three letters and more in a name that name nothing.
+    'small' => 'від|для|при|над|под|під|без|the|for|and|with|from|von|und|der|die|das|für|mit|per|les|des|pour|avec|del|della|con|para|dla|voor|van|het|een|met',
+
     // One thing has other sizes and weights in each of them.
     'states' => [
         'folded' => 'складен\p{L}*|сложен\p{L}*|сложён\p{L}*|складанн\p{L}*|складыван\p{L}*|folded|collapsed|zusammengeklappt\p{L}*|gefaltet\p{L}*|złożon\p{L}*|złożeni\p{L}*|plié\p{L}*|chius\p{L}{1,2}|plegad\p{L}{1,2}|ingeklapt\p{L}*|složen\p{L}*',

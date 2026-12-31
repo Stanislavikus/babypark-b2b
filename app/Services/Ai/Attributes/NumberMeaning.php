@@ -160,21 +160,33 @@ final class NumberMeaning
      */
     private static function near(string $line, int $from, int $to, int $previous, ?int $next): string
     {
-        // The last piece with words before the number, and the first one after it.
-        $ahead = array_filter(
-            preg_split($previous === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $previous, max(0, $from - $previous))) ?: [],
-            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
-        );
         $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, $next === null ? null : max(0, $next - $to))) ?: [''];
 
         // «З люлькою від народження» is a zero with words of its own.
-        return self::withoutExcluded(mb_substr((string) end($ahead), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE));
+        return self::withoutExcluded(mb_substr(self::ahead($line, $from, $previous), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE));
+    }
+
+    /** The last piece with words before a number and after the one before it. */
+    private static function ahead(string $line, int $from, int $previous): string
+    {
+        $pieces = array_filter(
+            preg_split($previous === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $previous, max(0, $from - $previous))) ?: [],
+            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
+        );
+
+        return (string) end($pieces);
     }
 
     /** «Weight without packaging» is no weight of the package. */
     private static function withoutExcluded(string $text): string
     {
         return (string) preg_replace('/(?<!\p{L})(?:'.self::words()['without'].')\s+(?:(?:the|a|an|der|die|das|den)\s+)?\p{L}+/iu', ' ', $text);
+    }
+
+    /** A word that names nothing: «for», «від», «der». */
+    public static function isSmall(string $word): bool
+    {
+        return preg_match('/^(?:'.self::words()['small'].')$/iu', $word) === 1;
     }
 
     /** A word for the whole thing: «загальна», «виробу», «нетто». */
@@ -184,16 +196,33 @@ final class NumberMeaning
     }
 
     /**
-     * Whether the page names the measured part at a number: beside it, at the start of its line, or in the heading above.
+     * Whether the page names what is measured at a number: beside it, or at the start of its line or in the heading above when the
+     * number has no other name of its own. «Chassis width: 60 cm; wheelbase width: 50 cm» names the chassis for the first one only.
      *
      * @param  list<array{int, int, float, bool}>  $numbers
      */
     public static function namesPart(AttributeField $field, string $line, array $numbers, int $i, string $heading): bool
     {
+        $isNamed = static fn (string $text): bool => array_any($field->part, static fn (string $words): bool => self::namesAll($words, $text));
         [$from, $to] = $numbers[$i];
-        $near = self::near($line, $from, $to, $i === 0 ? 0 : $numbers[$i - 1][1], $numbers[$i + 1][0] ?? null).' '.self::withoutExcluded(substr($line, 0, $numbers[0][0]).' '.$heading);
+        $previous = $i === 0 ? 0 : $numbers[$i - 1][1];
+        $near = self::near($line, $from, $to, $previous, $numbers[$i + 1][0] ?? null);
+        if ($isNamed($near)) {
+            return true;
+        }
+        $words = self::words();
+        $before = (string) preg_replace('/(?<!\p{L})(?:'.implode('|', [$words['least'], $words['most'], $words['from'], $words['to'], $words['about']]).')(?!\p{L})/iu', ' ', self::ahead($line, $from, $previous));
+        preg_match_all('/\p{L}{3,}/u', $before, $own);
+        // «60 – 65 cm», «60 cm (600 mm)»: the name of the number before it.
+        if ($own[0] === [] && $i > 0) {
+            return self::namesPart($field, $line, $numbers, $i - 1, $heading);
+        }
+        if (array_any($own[0], static fn (string $word): bool => ! self::isWhole($word) && ! array_any($field->part, static fn (string $words): bool => DenialReader::names($word, $words)))) {
+            return false;
+        }
+        $lead = self::withoutExcluded(substr($line, 0, $numbers[0][0]));
 
-        return array_any($field->part, static fn (string $words): bool => self::namesAll($words, $near));
+        return $isNamed($near.' '.($i > 0 && $isNamed($lead) ? '' : $lead).' '.self::withoutExcluded($heading));
     }
 
     /** «Seat width» is not named by «width» alone. */
