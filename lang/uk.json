@@ -2688,6 +2688,7 @@
     "categories_page.unknown_category": "Такої активної категорії немає.",
     "categories_page.brand_category": "Категорія за замовчуванням",
     "categories_page.brand_category_hint": "Для товарів бренду, у назві яких немає типу товару.",
+    "characteristics_page.accept": "Прийняти: :value",
     "characteristics_page.title": "Характеристики товарів",
     "characteristics_page.subtitle": "Система шукає значення в інтернеті та показує джерела. У картку потрапляє лише підтверджене.",
     "characteristics_page.measures.coverage": "Мають набір характеристик: :count із :total (:percent%)",

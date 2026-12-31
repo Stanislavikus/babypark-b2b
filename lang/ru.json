@@ -2504,6 +2504,7 @@
     "categories_page.unknown_category": "Такой активной категории нет.",
     "categories_page.brand_category": "Категория по умолчанию",
     "categories_page.brand_category_hint": "Для товаров бренда, в названии которых нет типа товара.",
+    "characteristics_page.accept": "Принять: :value",
     "characteristics_page.title": "Характеристики товаров",
     "characteristics_page.subtitle": "Система ищет значения в интернете и показывает источники. В карточку попадает только подтверждённое.",
     "characteristics_page.measures.coverage": "Есть набор характеристик: :count из :total (:percent%)",

@@ -187,6 +187,17 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function an_offered_value_is_accepted_with_one_click(): void
+    {
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']]);
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')
+            ->assertSee(__('characteristics_page.accept', ['value' => 'Швидкозатискний']))->call('decide', $this->drill->id, 'chuck', '7');
+
+        $this->assertSame('7', $this->value('chuck'));
+    }
+
+    #[Test]
     public function what_a_person_said_is_not_changed_by_a_search_and_a_stopped_search_erases_nothing(): void
     {
         $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);

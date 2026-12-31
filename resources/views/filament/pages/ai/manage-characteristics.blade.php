@@ -75,6 +75,9 @@
                                     </td>
                                     <td class="{{ $cell }}">
                                         <div class="flex flex-wrap items-center gap-2">
+                                            @if ($item['value'] !== null && $item['shown'] !== null)
+                                                <x-filament::button size="sm" color="gray" wire:click="decide({{ $item['id'] }}, {{ Js::from($code) }}, {{ Js::from($item['value']) }})">{{ __('characteristics_page.accept', ['value' => $item['shown']]) }}</x-filament::button>
+                                            @endif
                                             <x-filament::input.wrapper>
                                                 @if ($question['field']->options !== [])
                                                     <x-filament::input.select wire:model="answers.{{ $key }}" :aria-label="$question['field']->label">
