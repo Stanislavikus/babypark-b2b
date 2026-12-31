@@ -12,8 +12,8 @@ class FeatureMemory
     /** What is assumed before anything is known: four sites of which one names the feature. */
     private const array ASSUMED = [1, 4];
 
-    /** Comparisons of one site with the others before anything is said about an answer. */
-    private const int COMPARED = 20;
+    /** Different models on which single sites gave an answer before anything is said about it: twenty shops selling one are one case. */
+    private const int MODELS = 5;
 
     /** @var array<string, array{array<string, float>, array<string, array<string, float>>}> */
     private array $learned = [];
@@ -49,12 +49,18 @@ class FeatureMemory
             ->where('product_characteristics.workspace_id', $workspaceId)->whereNotNull('candidates')
             ->latest('searched_at')->limit(self::RESULTS)
             ->select(['product_characteristics.product_id', 'product_characteristics.candidates', 'field_definitions.code'])->cursor();
+        // Colours of one model stand on the same pages: what is written there is one case and not several.
+        $models = $pages = [];
         foreach ($rows as $row) {
             foreach ((array) json_decode((string) $row->candidates, true) as $candidate) {
                 // A page nobody could check is shown to a person and teaches nothing.
                 $proved = array_filter((array) $candidate['sources'], static fn (array $source): bool => $source['verified'] ?? false);
                 if ($proved !== []) {
-                    yield ['product' => (string) $row->product_id, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), array_column($proved, 'url'))))];
+                    $urls = array_column($proved, 'url');
+                    $known = array_values(array_intersect_key($pages, array_flip($urls)));
+                    $model = $models[$row->product_id] ??= $known[0] ?? (string) $row->product_id;
+                    $pages += array_fill_keys($urls, $model);
+                    yield ['product' => $model, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), $urls)))];
                 }
             }
         }
@@ -63,6 +69,7 @@ class FeatureMemory
     /**
      * Every site is compared with what at least two others agree on. A site with two values for one product is left out: it is
      * a dispute and no single word. Answers are counted apart: of one characteristic one answer is safe and another a guess.
+     * Every product weighs the same, however many sites describe it.
      *
      * @param  iterable<array{product: string, field: string, value: string, sites: list<string>}>  $stated
      * @return array<string, array<string, float>>
@@ -76,15 +83,14 @@ class FeatureMemory
             }
         }
         foreach ($values as $field => $products) {
-            foreach ($products as $byValue) {
+            foreach ($products as $product => $byValue) {
                 $times = array_count_values(array_merge(...array_map(array_keys(...), array_values($byValue))));
                 foreach ($byValue as $value => $sites) {
                     foreach (array_keys($sites) as $site) {
                         $others = array_map(static fn (array $own): int => count(array_diff_key($own, [$site => true])), $byValue);
                         $best = max($others);
                         if ($times[$site] === 1 && $best >= 2 && $best >= AttributeConsensus::AHEAD * (array_sum($others) - $best)) {
-                            $counts[$field][$value][0] = ($counts[$field][$value][0] ?? 0) + (int) ($others[$value] === $best);
-                            $counts[$field][$value][1] = ($counts[$field][$value][1] ?? 0) + 1;
+                            $counts[$field][$value][$product][] = (int) ($others[$value] === $best);
                         }
                     }
                 }
@@ -92,8 +98,8 @@ class FeatureMemory
         }
 
         return array_filter(array_map(static fn (array $answers): array => array_map(
-            static fn (array $count): float => $count[0] / $count[1],
-            array_filter($answers, static fn (array $count): bool => $count[1] >= self::COMPARED),
+            static fn (array $models): float => array_sum(array_map(static fn (array $right): float => array_sum($right) / count($right), $models)) / count($models),
+            array_filter($answers, static fn (array $models): bool => count($models) >= self::MODELS),
         ), $counts));
     }
 

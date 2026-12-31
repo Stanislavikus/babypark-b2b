@@ -83,7 +83,7 @@ final class NumberMeaning
     private static function end(string $line, array $numbers, int $i): ?string
     {
         $isRange = static fn (int $low): bool => isset($numbers[$low], $numbers[$low + 1]) && $numbers[$low][2] < $numbers[$low + 1][2]
-            && preg_match('/^'.self::UNIT.'\s*(?:[–—‑‐-]|\.{2,3}|…|'.self::words()['to'].')\s*$/iu', substr($line, $numbers[$low][1], $numbers[$low + 1][0] - $numbers[$low][1])) === 1;
+            && preg_match('/^'.self::UNIT.'\s*(?:[–—‑‐-]|\.{2,3}|…|'.self::words()['to'].')\s*[+−–-]?\s*$/iu', substr($line, $numbers[$low][1], $numbers[$low + 1][0] - $numbers[$low][1])) === 1;
         if ($isRange($i)) {
             return self::LEAST;
         }
@@ -91,23 +91,39 @@ final class NumberMeaning
             return self::MOST;
         }
         [$from, $to] = $numbers[$i];
-        $start = $i === 0 ? 0 : $numbers[$i - 1][1];
-        $before = substr($line, $start, $from - $start);
-        foreach ([self::MOST, self::LEAST] as $end) {
-            $words = self::words()[$end];
-            $short = $end === self::MOST ? self::words()['to'] : self::words()['from'];
-            // «до 22 кг», «up to approx. 22 kg», «від 6 міс»
-            if (preg_match('/(?<!\p{L})(?:'.$words.'|'.$short.')\s*[:.]?\s*(?:(?:'.self::words()['about'].')\.?\s*)?$/iu', $before) === 1) {
-                return $end;
-            }
+        // «0+», «0 міс.+»
+        if (preg_match('/^'.self::UNIT.'\s?\+(?!\s*\d)/u', substr($line, $to)) === 1) {
+            return self::LEAST;
+        }
+        $end = self::endBefore(substr($line, 0, $from));
+        if ($end !== null) {
+            return $end;
         }
 
         // «Максимальна вага дитини: 22 кг»
+        $start = $i === 0 ? 0 : $numbers[$i - 1][1];
+        $before = substr($line, $start, $from - $start);
         $clause = preg_split('/[.;|!?]\s|[;|]/u', $before) ?: [''];
         $clause = (string) end($clause);
         $named = array_filter([self::LEAST, self::MOST], static fn (string $end): bool => preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})/iu', $clause) === 1);
 
         return count($named) === 1 ? array_values($named)[0] : null;
+    }
+
+    /** The end the words right before a number name: «до 22 кг», «up to approx. 22 kg», «від 6 міс», «≤ 13 kg». */
+    private static function endBefore(string $before): ?string
+    {
+        foreach ([self::MOST => 'to', self::LEAST => 'from'] as $end => $short) {
+            if (preg_match('/(?:(?<!\p{L})(?:'.self::words()[$end].'|'.self::words()[$short].')(?:\s*,'.self::UNIT.')?|'.self::words()[$end.'_signs'].')\s*[:.]*\s*(?:(?:'.self::words()['about'].')\.?\s*){0,2}$/iu', $before) === 1) {
+                return $end;
+            }
+        }
+        // «до 12 років (150 см)», «до 36 кг/150 см»: the same end in another measure.
+        if (preg_match('/^(.*?)(?<![\d.,])\d+(?:[.,]\d+)?'.self::UNIT.'\s*[(\/]\s*$/us', $before, $same) !== 1) {
+            return null;
+        }
+
+        return preg_match('/\d'.self::UNIT.'\s*[–—‑‐-]\s*$/u', $same[1]) === 1 ? self::MOST : self::endBefore($same[1]);
     }
 
     private static function isOfAnother(AttributeField $field, string $line, int $from, int $to, int $previous, ?int $next, string $heading): bool
@@ -133,7 +149,8 @@ final class NumberMeaning
         );
         $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, $next === null ? null : max(0, $next - $to))) ?: [''];
 
-        return mb_substr((string) end($ahead), -self::BESIDE).' '.mb_substr($behind[0], 0, self::BESIDE);
+        // «З люлькою від народження» is a zero with words of its own.
+        return mb_substr((string) end($ahead), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE);
     }
 
     /** «Seat width» is not named by «width» alone. */

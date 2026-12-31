@@ -410,17 +410,22 @@ final class EvidenceReader
     /** @param list<array{int, int}> $place */
     private function isZeroInWords(AttributeField $field, ?string $unit, array $place, string $text, string $heading): bool
     {
-        $words = $unit === null ? implode('|', self::words()['zero']) : (self::words()['zero'][MeasureUnits::family($unit)] ?? null);
-        if ($words === null) {
-            return false;
-        }
+        $words = $unit === null ? null : (self::words()['zero'][MeasureUnits::family($unit)] ?? null);
+        // «Weight: from birth to 18 kg»: a range of kilograms that starts with a birth starts with zero.
+        $isStartOfRange = $unit !== null && $words === null;
+        $words ??= implode('|', self::words()['zero']);
         [$line, $start] = self::line($place, $text);
         // «від народження», «from the day of birth», «для новонароджених», «birth to 4 years»; not «6 months from birth».
         $pattern = '/(?<!\p{L})(?:(?<!\d\s)(?:'.self::words()['from'].')\s+(?:\p{L}+\s+){0,3}?(?:'.$words.')|(?:'.self::words()['newborn'].')|(?:'.$words.')(?=\s*(?:[–—-]|до|to|bis|do|à|a|al|tot)\s*\d))(?!\p{L})/iu';
         preg_match_all($pattern, $line, $found, PREG_OFFSET_CAPTURE);
 
-        return array_any($found[0], static function (array $match) use ($field, $line, $start, $place, $heading): bool {
+        return array_any($found[0], static function (array $match) use ($field, $unit, $isStartOfRange, $line, $start, $place, $heading): bool {
             [$from, $to] = [$match[1], $match[1] + strlen($match[0])];
+
+            if ($isStartOfRange && (preg_match('/^\s*(?:[–—-]|до|to|bis|do|à|a|al|tot)\s*\d+(?:[.,]\d+)?(.*)/us', substr($line, $to), $upper) !== 1
+                || ! in_array($unit, MeasureUnits::after($upper[1], [$unit]) ?? [], true))) {
+                return false;
+            }
 
             return $start + $from < end($place)[1] && $start + $to > $place[0][0]
                 && preg_match('/\d\s*-?\s*\p{L}+\.?\s*$/u', substr($line, 0, $from)) !== 1

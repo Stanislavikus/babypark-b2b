@@ -472,6 +472,7 @@ final class AttributeResearchTest extends AiTestCase
     #[Test]
     public function a_search_that_can_no_longer_be_paid_keeps_what_was_found_before(): void
     {
+        config(['ai_gateway.characteristics_rule' => AttributeConsensus::PRIMARY_OR_TWO]);
         $model = $this->internet([self::MAKER => 'Weight: 75.2 g'], stated: [self::MAKER => [['weight', '75.2', 'Weight: 75.2 g']]]);
         // The limit is reached at the second model, whose answer is reserved at its highest price.
         $this->budget('0.1');
