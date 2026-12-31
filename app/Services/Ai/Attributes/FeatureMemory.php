@@ -4,7 +4,7 @@ namespace App\Services\Ai\Attributes;
 
 use App\Models\ProductCharacteristic;
 
-/** How often sites name a feature of a product that has it, from the stored results of earlier searches of the same shop. */
+/** What earlier searches of the same shop teach about sites: how often they name a feature, and how often one of them alone is right. */
 class FeatureMemory
 {
     private const int RESULTS = 20_000;
@@ -12,26 +12,84 @@ class FeatureMemory
     /** What is assumed before anything is known: four sites of which one names the feature. */
     private const array ASSUMED = [1, 4];
 
-    /** @var array<string, array<string, float>> */
-    private array $shares = [];
+    /** Comparisons of one site with the others before anything is said about a characteristic. */
+    private const int COMPARED = 20;
 
-    /** @return array<string, float> code of a field => share of the sites */
+    /** @var array<string, array{array<string, float>, array<string, float>}> */
+    private array $learned = [];
+
+    /** @return array<string, float> code of a field => share of the sites that name it */
     public function of(string $workspaceId): array
     {
-        return $this->shares[$workspaceId] ??= self::learn((static function () use ($workspaceId): iterable {
-            $rows = ProductCharacteristic::withoutWorkspaceScope()->toBase()
-                ->join('field_definitions', 'field_definitions.id', '=', 'product_characteristics.field_definition_id')
-                ->where('product_characteristics.workspace_id', $workspaceId)->whereNotNull('candidates')
-                ->latest('searched_at')->limit(self::RESULTS)
-                ->select(['product_characteristics.product_id', 'product_characteristics.candidates', 'field_definitions.code'])->cursor();
-            foreach ($rows as $row) {
-                foreach ((array) json_decode((string) $row->candidates, true) as $candidate) {
-                    if ($candidate['usable'] ?? false) {
-                        yield ['product' => (string) $row->product_id, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), array_column((array) $candidate['sources'], 'url'))))];
+        return $this->learned($workspaceId)[0];
+    }
+
+    /** @return array<string, float> code of a field => how often one site says the same as the others; only where it is known */
+    public function single(string $workspaceId): array
+    {
+        return $this->learned($workspaceId)[1];
+    }
+
+    /** @return array{array<string, float>, array<string, float>} */
+    private function learned(string $workspaceId): array
+    {
+        if (! isset($this->learned[$workspaceId])) {
+            $rows = iterator_to_array(self::stated($workspaceId), false);
+            $this->learned[$workspaceId] = [self::learn($rows), self::compare($rows)];
+        }
+
+        return $this->learned[$workspaceId];
+    }
+
+    /** @return iterable<array{product: string, field: string, value: string, sites: list<string>}> */
+    private static function stated(string $workspaceId): iterable
+    {
+        $rows = ProductCharacteristic::withoutWorkspaceScope()->toBase()
+            ->join('field_definitions', 'field_definitions.id', '=', 'product_characteristics.field_definition_id')
+            ->where('product_characteristics.workspace_id', $workspaceId)->whereNotNull('candidates')
+            ->latest('searched_at')->limit(self::RESULTS)
+            ->select(['product_characteristics.product_id', 'product_characteristics.candidates', 'field_definitions.code'])->cursor();
+        foreach ($rows as $row) {
+            foreach ((array) json_decode((string) $row->candidates, true) as $candidate) {
+                if ($candidate['usable'] ?? false) {
+                    yield ['product' => (string) $row->product_id, 'field' => (string) $row->code, 'value' => (string) $candidate['shown'], 'sites' => array_values(array_unique(array_map(AttributeConsensus::site(...), array_column((array) $candidate['sources'], 'url'))))];
+                }
+            }
+        }
+    }
+
+    /**
+     * Every site is compared with what at least two others agree on. A site with two values for one product is left out: it is
+     * a dispute and no single word.
+     *
+     * @param  iterable<array{product: string, field: string, value: string, sites: list<string>}>  $stated
+     * @return array<string, float>
+     */
+    public static function compare(iterable $stated): array
+    {
+        $values = $counts = [];
+        foreach ($stated as $row) {
+            foreach ($row['sites'] as $site) {
+                $values[$row['field']][$row['product']][$row['value']][$site] = true;
+            }
+        }
+        foreach ($values as $field => $products) {
+            foreach ($products as $byValue) {
+                $times = array_count_values(array_merge(...array_map(array_keys(...), array_values($byValue))));
+                foreach ($byValue as $value => $sites) {
+                    foreach (array_keys($sites) as $site) {
+                        $others = array_map(static fn (array $own): int => count(array_diff_key($own, [$site => true])), $byValue);
+                        $best = max($others);
+                        if ($times[$site] === 1 && $best >= 2 && $best >= AttributeConsensus::AHEAD * (array_sum($others) - $best)) {
+                            $counts[$field][0] = ($counts[$field][0] ?? 0) + (int) ($others[$value] === $best);
+                            $counts[$field][1] = ($counts[$field][1] ?? 0) + 1;
+                        }
                     }
                 }
             }
-        })());
+        }
+
+        return array_map(static fn (array $count): float => $count[0] / $count[1], array_filter($counts, static fn (array $count): bool => $count[1] >= self::COMPARED));
     }
 
     /**

@@ -43,10 +43,13 @@ final class AttributeConsensus
     public const string CLEAR_SITES = 'clear_sites';
 
     /** How many times more sites the taken value needs than all other values together. */
-    private const float AHEAD = 1.5;
+    public const float AHEAD = 1.5;
 
     /** How unlikely it must be that a feature is there and nobody mentions it. */
     private const float UNLIKELY = 0.05;
+
+    /** How often one site alone must have been right about a characteristic before its word is enough. */
+    private const float TRUSTED = 0.97;
 
     public const string VERIFIED = 'verified';
 
@@ -181,8 +184,34 @@ final class AttributeConsensus
     }
 
     /**
-     * A feature nobody mentions is not there, when enough sites describe the product: the more often the sites of this shop
-     * name the feature of products that have it, the fewer silent ones are enough.
+     * One site alone is enough only for a characteristic about which single sites have proved right, and never for safety.
+     * Otherwise its value is offered to a person.
+     *
+     * @param  list<AttributeField>  $fields
+     * @param  array<string, AttributeFinding>  $findings
+     * @param  array<string, float>  $right  code of a field => how often one site alone said the same as the others
+     * @return array<string, AttributeFinding>
+     */
+    public function withSingleSites(array $fields, array $findings, array $right): array
+    {
+        foreach ($fields as $field) {
+            $finding = $findings[$field->code];
+            if ($finding->level !== EvidenceLevel::OneSite || $finding->status !== AttributeFinding::CONFIRMED || (! $field->safety && ($right[$field->code] ?? 0.0) >= self::TRUSTED)) {
+                continue;
+            }
+            $offered = ['status' => AttributeFinding::SINGLE, 'value' => $finding->value];
+            $findings[$field->code] = new AttributeFinding(
+                $finding->field, AttributeFinding::SINGLE, null, $finding->candidates, $finding->unusable,
+                [...$finding->policies, self::BEST_SUPPORTED => $offered, self::CLEAR_SITES => $offered], $finding->value, $finding->level,
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * A feature nobody mentions is probably not there, when enough sites describe the product: the more often the sites of this
+     * shop name the feature of products that have it, the fewer silent ones are enough. Silence proves nothing: «no» is offered.
      *
      * @param  array<string, float>  $mentioned  code of a field => share of the sites that name the feature when it is there
      * @param  array<string, AttributeFinding>  $findings
@@ -204,8 +233,8 @@ final class AttributeConsensus
                 continue;
             }
             $findings[$field->code] = new AttributeFinding(
-                $finding->field, AttributeFinding::CONFIRMED, $no, $finding->candidates, $finding->unusable,
-                [...$finding->policies, ...array_fill_keys([self::BEST_SUPPORTED, self::CLEAR_SITES], ['status' => AttributeFinding::CONFIRMED, 'value' => $no])], $no, EvidenceLevel::NotMentioned,
+                $finding->field, AttributeFinding::SINGLE, null, $finding->candidates, $finding->unusable,
+                [...$finding->policies, ...array_fill_keys([self::BEST_SUPPORTED, self::CLEAR_SITES], ['status' => AttributeFinding::SINGLE, 'value' => $no])], $no, EvidenceLevel::NotMentioned,
             );
         }
 
@@ -393,7 +422,26 @@ final class AttributeConsensus
         }
         $numbers = array_map(floatval(...), array_column(array_filter($candidates, static fn (array $candidate): bool => $candidate['sites'] !== []), 'value'));
 
-        return count($numbers) > 1 && MeasureUnits::differencePercent(min($numbers), max($numbers)) > $field->tolerance;
+        return count($numbers) > 1 && MeasureUnits::differencePercent(min($numbers), max($numbers)) > $field->tolerance
+            && ! self::isConverted($numbers);
+    }
+
+    /**
+     * 50 lb is 22.6796 kg, and a page that writes 22.7 kg means the same. Nobody writes three digits after the point: such a
+     * number came out of another unit, and is as exact as the numbers beside it.
+     *
+     * @param  non-empty-list<float>  $numbers
+     */
+    private static function isConverted(array $numbers): bool
+    {
+        $isExact = static fn (float $number): bool => abs($number - round($number, 2)) < 1e-9;
+        $written = array_values(array_unique(array_filter($numbers, $isExact)));
+        if (count($written) !== 1) {
+            return false;
+        }
+        $digits = strlen(rtrim(explode('.', sprintf('%.2F', $written[0]))[1], '0'));
+
+        return $digits > 0 && array_all($numbers, static fn (float $number): bool => abs(round($number, $digits) - $written[0]) < 1e-9);
     }
 
     /**

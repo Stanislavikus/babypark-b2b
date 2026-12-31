@@ -17,7 +17,7 @@ enum EvidenceLevel: string
     /** Sites say different things, and clearly more of them state this value than all others together. */
     case MostSites = 'most_sites';
 
-    /** One site, nobody says otherwise, and the second model confirmed the words. */
+    /** One site, and nobody says otherwise. Enough only where single sites have proved right (`AttributeConsensus::withSingleSites`). */
     case OneSite = 'one_site';
 
     /** Sites say different things and the chosen value stands on one of them. */
@@ -26,7 +26,7 @@ enum EvidenceLevel: string
     /** Only the extract of a search result: the page itself was not read. */
     case Extract = 'extract';
 
-    /** «No», because so many sites describe the product and none of them mentions the feature. */
+    /** «No», because so many sites describe the product and none of them mentions the feature. Only offered. */
     case NotMentioned = 'not_mentioned';
 
     case None = 'none';

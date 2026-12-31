@@ -77,6 +77,7 @@ final class FieldDefinitionMutationService
                     'unit' => $data->unit,
                     'tolerance_percent' => $data->tolerancePercent,
                     'is_safety' => $data->isSafety,
+                    'other_measures' => $data->otherMeasures ?: null,
                     'is_localizable' => false,
                     'is_multi_value' => false,
                     'status' => AttributeStatus::Active,
@@ -107,16 +108,18 @@ final class FieldDefinitionMutationService
     /**
      * Numbers that are stored are not converted. When there are some, another unit needs the word of a person that they are
      * already in it: 12 kg must not become 12 g, and a bare 12 must not become 12 cm unseen.
+     *
+     * @param  list<string>|null  $otherMeasures
      */
-    public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false): FieldDefinition
+    public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false, ?array $otherMeasures = null): FieldDefinition
     {
-        return DB::transaction(function () use ($actor, $workspace, $definition, $unit, $tolerancePercent, $isSafety, $isUnitConfirmed): FieldDefinition {
+        return DB::transaction(function () use ($actor, $workspace, $definition, $unit, $tolerancePercent, $isSafety, $isUnitConfirmed, $otherMeasures): FieldDefinition {
             $definition = FieldDefinition::withoutWorkspaceScope()->whereKey($definition->id)->lockForUpdate()->firstOrFail();
             if (! $this->governance->canEdit($actor, $workspace, $definition)) {
                 throw new AuthorizationException('This action is unauthorized.');
             }
             $before = $definition->measureUnit();
-            $definition->fill(['unit' => $unit, 'tolerance_percent' => $tolerancePercent, 'is_safety' => $isSafety]);
+            $definition->fill(['unit' => $unit, 'tolerance_percent' => $tolerancePercent, 'is_safety' => $isSafety, 'other_measures' => $otherMeasures ?: null]);
             if ($definition->measureUnit() !== $before && ! $isUnitConfirmed && $this->filledCount($definition) > 0) {
                 throw ValidationException::withMessages(['unit_confirmed' => __('field_measure.confirm_required')]);
             }

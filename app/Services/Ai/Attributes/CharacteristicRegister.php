@@ -52,7 +52,7 @@ final class CharacteristicRegister
                 $row = $place === null ? null : ($kept[$place['definition']] ?? new ProductCharacteristic);
                 $state = match (true) {
                     $finding->isConfirmed() => CharacteristicState::Proven,
-                    $finding->candidates !== [] || $finding->unusable !== [] => CharacteristicState::Doubtful,
+                    $finding->candidates !== [] || $finding->unusable !== [] || $finding->chosen !== null => CharacteristicState::Doubtful,
                     default => CharacteristicState::Missing,
                 };
                 if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {

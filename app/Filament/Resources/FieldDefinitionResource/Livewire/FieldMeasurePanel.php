@@ -90,7 +90,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
 
     public function form(Schema $schema): Schema
     {
-        [$unit, $tolerance, $safety] = FieldDefinitionResource::measureComponents();
+        [$unit, $tolerance, $other, $safety] = FieldDefinitionResource::measureComponents();
 
         return $schema
             ->record($this->field())
@@ -103,10 +103,10 @@ final class FieldMeasurePanel extends Component implements HasSchemas
                     ->belowLabel(fn (Get $get): string => $this->warning($get('unit')) ?? '')
                     ->visible(fn (Get $get): bool => $this->warning($get('unit')) !== null),
                 Section::make(__('field_measure.advanced'))
-                    ->schema([$tolerance->live(debounce: 500), $safety])
+                    ->schema([$tolerance->live(debounce: 500), $safety, $other])
                     ->compact()
                     ->collapsible()
-                    ->collapsed(fn (): bool => ! ($this->field()?->is_safety || $this->field()?->tolerance_percent > 0)),
+                    ->collapsed(fn (): bool => ! ($this->field()?->is_safety || $this->field()?->tolerance_percent > 0 || filled($this->field()?->other_measures))),
             ]);
     }
 
@@ -132,6 +132,7 @@ final class FieldMeasurePanel extends Component implements HasSchemas
                 (float) ($data['tolerance_percent'] ?? 0),
                 (bool) ($data['is_safety'] ?? false),
                 (bool) ($data['unit_confirmed'] ?? false),
+                array_values((array) ($data['other_measures'] ?? [])),
             );
         } catch (ValidationException $exception) {
             throw ValidationException::withMessages(['data.unit_confirmed' => $exception->errors()['unit_confirmed'] ?? $exception->getMessage()]);

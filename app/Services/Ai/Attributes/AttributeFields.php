@@ -59,6 +59,7 @@ final class AttributeFields
                     unit: $definition->measureUnit(),
                     tolerance: $definition->automaticTolerancePercent(),
                     safety: (bool) $definition->is_safety,
+                    otherMeasures: array_values(array_filter((array) $definition->other_measures, is_string(...))),
                 );
             })
             ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))
