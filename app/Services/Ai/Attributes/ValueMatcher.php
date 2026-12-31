@@ -60,15 +60,26 @@ final class ValueMatcher
         if ($field->options === []) {
             return $field->isNumber() && abs((float) $one - (float) $other) <= self::ROUNDING * max(abs((float) $one), abs((float) $other));
         }
+
+        return self::hasTheWordsOf($field, $one, $other) || self::hasTheWordsOf($field, $other, $one);
+    }
+
+    /** The option says the same as the other one and adds something: «Hook with a lock» to «Hook». */
+    public function details(AttributeField $field, string $option, string $other): bool
+    {
+        return $option !== $other && $field->options !== [] && self::hasTheWordsOf($field, $option, $other) && ! self::hasTheWordsOf($field, $other, $option);
+    }
+
+    private static function hasTheWordsOf(AttributeField $field, string $option, string $other): bool
+    {
         [$first, $second] = array_map(static function (string $code) use ($field): array {
             preg_match_all('/[\p{L}\d+]+/u', mb_strtolower($field->options[$code] ?? $code), $found);
 
             return $found[0];
-        }, [$one, $other]);
-        $more = [...array_diff($first, $second), ...array_diff($second, $first)];
+        }, [$option, $other]);
 
         // A number is never a mere detail: «Group 1» and «Group 1 2 3» are different values.
-        return (array_diff($first, $second) === [] || array_diff($second, $first) === []) && preg_grep('/\d/', $more) === [];
+        return array_diff($second, $first) === [] && preg_grep('/\d/', array_diff($first, $second)) === [];
     }
 
     private function option(AttributeField $field, string $value): ?string

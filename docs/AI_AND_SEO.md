@@ -666,6 +666,37 @@ Measured without a paid request on the 33 products (2026-12-30): 3558 statements
 page, 10 with the quote only. 75 no longer prove their value. Two right values are lost: a «no» for rotation whose quote says
 nothing about it, and «forward-facing» concluded from «reversible seat: no». The 4 errors stay: they are numbers a page really states.
 
+### The best supported value [Proposed, 2026-12-31]
+
+A proposal (ADR-126), built and switched off (`characteristics_rule`). It leaves ADR-124 for numbers as it is and changes only what
+ADR-117 says of lists and of a single site:
+
+- the manufacturer decides when it states exactly one value; otherwise the value that at least one and a half times as many sites
+  state as all other values together;
+- one site is enough when nobody says otherwise;
+- an option with more details also has the votes of the one it contains, when at least two sites state it: «ISOFIX» does not deny «ISOFIX and seat belt»;
+- a yes/no feature nobody mentions is not there, when enough sites describe the product. How often sites name the feature is learned
+  from the products that have it (`FeatureMemory`); for a characteristic marked as safety silence says nothing;
+- different numbers are not taken. The best supported one is offered to a person in one click, for safety none is offered.
+
+**Measured** on the 33 products (18 strollers, 15 car seats) on the saved evidence with the sites of 29 brands confirmed by hand in a
+copy, without a paid request:
+
+| Rule | Strollers, required filled | Car seats, required filled | Checked values right | Wrong |
+|---|---|---|---|---|
+| In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
+| Proposed, ADR-126 | 221 (72 %) | 252 (80 %) | 152 | 6 |
+| The same, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
+
+- Of the 6 wrong values 4 are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. The other two
+  are the country of a brand, which belongs to the card of the brand and not to a page of a shop.
+- The third row is not proposed: it adds wrong weights and a wrong age, because shops measure another configuration.
+- No product had every required characteristic under the first two rules, two had under the third. The norms of ADR-097 are not reached.
+- Tried and not built, as nothing new came of it: reading the tables of pages by code, finding more pages through the site maps of
+  shops, learned phrases, learned reliability of shops.
+- What stays empty: facts nobody publishes (the angle of the backrest, hand luggage), options of an attribute that do not exclude
+  each other, numbers of different configurations, old models with few pages.
+
 ### What a page may prove [Proposed, 2026-12-27]
 
 A proposal (ADR-120), built in the trial command and waiting for the owner. It replaces the answer "the same product or not"

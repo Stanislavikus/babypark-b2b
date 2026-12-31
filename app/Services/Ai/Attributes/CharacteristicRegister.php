@@ -44,7 +44,7 @@ final class CharacteristicRegister
     /** Keeps the result of a search. A search that was stopped half-way says nothing about what it has not found. */
     public function save(Workspace $workspace, int $productId, AttributeReport $report): void
     {
-        $places = $this->card->places($workspace, array_keys($report->findings), [$productId])[$productId] ?? [];
+        $places = $this->card->places($workspace, [...array_keys($report->findings), ...$report->ofTheShop], [$productId])[$productId] ?? [];
         DB::transaction(function () use ($workspace, $productId, $report, $places): void {
             $kept = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->lockForUpdate()->get()->keyBy('field_definition_id');
             foreach ($report->findings as $code => $finding) {
@@ -58,28 +58,39 @@ final class CharacteristicRegister
                 if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
                     continue;
                 }
-                $value = $finding->value ?? $finding->chosen;
+                // Without a proof enough the best supported value is only offered in the question.
+                $value = $finding->value ?? $finding->policies[AttributeConsensus::BEST_SUPPORTED]['value'] ?? $finding->chosen;
+                $evidence = self::evidence($finding, $value);
                 if (self::isText($place['type'])) {
                     // Texts are compared in small letters and kept as the page wrote them.
                     $value = array_column($finding->candidates, 'shown', 'value')[$value] ?? $value;
                 }
                 $row->fill([
                     'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
-                    'value' => $value, 'level' => $finding->level->value, 'candidates' => self::evidence($finding), 'searched_at' => now(),
+                    'value' => $value, 'level' => $finding->level->value, 'candidates' => $evidence, 'searched_at' => now(),
                 ])->save();
+            }
+            // The time of delivery says nothing about the goods: the shop keeps it itself, and a card is not incomplete without it.
+            foreach (array_intersect_key($places, array_flip($report->ofTheShop)) as $place) {
+                $row = $kept[$place['definition']] ?? new ProductCharacteristic;
+                if ($row->state !== CharacteristicState::Decided) {
+                    $row->fill(['workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => CharacteristicState::NotApplicable, 'searched_at' => now()])->save();
+                }
             }
         });
     }
 
     /**
      * @return array{
-     *     total: int, checked: int, ready: int, unsourced: int, empty: int, unsearched: int,
+     *     total: int, checked: int, ready: int, automatic: int, unsourced: int, empty: int, unsearched: int,
+     *     required: int, required_done: int, judged: int, agreed: int,
      *     products: list<array<string, mixed>>, proposals: list<array<string, mixed>>, questions: array<string, array{field: AttributeField, rows: list<array<string, mixed>>}>, changes: list<array<string, mixed>>
-     * } `empty` counts products without a set of their own, `unsourced` ready ones with a value nobody can say the source of
+     * } `empty` counts products without a set of their own, `unsourced` ready ones with a value nobody can say the source of,
+     * `automatic` ready ones without a single answer of a person, `judged` found values a person has checked, `agreed` those that were right
      */
     public function read(Workspace $workspace): array
     {
-        $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'ready' => 0, 'unsourced' => 0, 'empty' => 0, 'unsearched' => 0, 'products' => [], 'proposals' => [], 'questions' => [], 'changes' => []];
+        $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'ready' => 0, 'automatic' => 0, 'unsourced' => 0, 'empty' => 0, 'unsearched' => 0, 'required' => 0, 'required_done' => 0, 'judged' => 0, 'agreed' => 0, 'products' => [], 'proposals' => [], 'questions' => [], 'changes' => []];
         $types = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->get()->keyBy('id');
         $lists = [];
         foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->with('category')->get(['id', 'sku', 'name', 'product_type_id', 'category_id'])->chunk(self::CHUNK) as $products) {
@@ -232,7 +243,7 @@ final class CharacteristicRegister
     private function readOne(Product $product, ?ProductType $type, array $fields, array $places, mixed $rows, array &$result): void
     {
         $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
-        $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0];
+        $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0, 'by_person' => 0];
         $isSearched = false;
         $missing = [];
         foreach ($fields as $code => $field) {
@@ -243,6 +254,8 @@ final class CharacteristicRegister
                 $result['changes'][] = [...$about, 'row' => $row->id, 'field' => $field->label, 'state' => $row->state, 'before' => self::shown($field, $row->written['before'] ?? null), 'after' => self::shown($field, $row->written['after'] ?? null)];
             }
             if ($row?->state === CharacteristicState::NotApplicable) {
+                $counts['by_person'] += (int) ($row->decided_by_user_id !== null);
+
                 continue;
             }
             $kind = $field->required ? 'required' : 'other';
@@ -251,6 +264,12 @@ final class CharacteristicRegister
             $isSourced = $now !== null && $row !== null && $row->value === $now && in_array($row->state, [CharacteristicState::Proven, CharacteristicState::Decided], true);
             $counts[$kind.'_done'] += (int) ($now !== null);
             $counts['unsourced'] += (int) ($now !== null && ! $isSourced);
+            if ($row?->state === CharacteristicState::Decided) {
+                $counts['by_person']++;
+                $found = array_find($row->candidates ?? [], static fn (array $candidate): bool => $candidate['offered'] ?? false);
+                $result['judged'] += (int) ($found !== null);
+                $result['agreed'] += (int) ($found !== null && in_array($row->value, [$found['value'], $found['shown']], true));
+            }
             if ($now === null) {
                 $missing[] = $field->label;
             }
@@ -271,6 +290,11 @@ final class CharacteristicRegister
         $result['checked']++;
         $result['empty'] += (int) $isEmpty;
         $result['ready'] += (int) ($isReady && $counts['unsourced'] === 0);
+        $result['automatic'] += (int) ($isReady && $counts['unsourced'] === 0 && $counts['by_person'] === 0);
+        if (! $isEmpty) {
+            $result['required'] += $counts['required'];
+            $result['required_done'] += $counts['required_done'];
+        }
         $result['unsourced'] += (int) ($isReady && $counts['unsourced'] > 0);
         $result['unsearched'] += (int) (! $isEmpty && ! $isSearched);
         $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing];
@@ -326,13 +350,13 @@ final class CharacteristicRegister
         return array_map(static fn (array $read): ?array => $read['type'], CategoryByName::in((string) $workspace->id)->read($this->products($workspace)->whereKey($productIds)->get(CategoryByName::COLUMNS)));
     }
 
-    /** @return list<array{value: string, shown: string, usable: bool, sources: list<array{url: string, quote: string}>}> */
-    private static function evidence(AttributeFinding $finding): array
+    /** @return list<array{value: string, shown: string, usable: bool, offered: bool, sources: list<array{url: string, quote: string}>}> */
+    private static function evidence(AttributeFinding $finding, ?string $offered): array
     {
         $source = static fn (array $source): array => ['url' => $source['url'], 'quote' => mb_substr((string) $source['quote'], 0, 300)];
 
         return [
-            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
+            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'offered' => (string) $candidate['value'] === $offered, 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
             ...array_map(static fn (array $item): array => ['value' => (string) $item['value'], 'shown' => (string) $item['value'], 'usable' => false, 'sources' => [$source($item)]], array_slice($finding->unusable, 0, 4)),
         ];
     }

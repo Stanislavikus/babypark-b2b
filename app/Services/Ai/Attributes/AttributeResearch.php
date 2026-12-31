@@ -58,6 +58,7 @@ final class AttributeResearch
         private readonly AttributeJudge $judge,
         private readonly AttributeConsensus $consensus,
         private readonly BrandSourceRegistry $brandSites,
+        private readonly FeatureMemory $features,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -91,11 +92,12 @@ final class AttributeResearch
         $before = $this->memory->spentUsd();
         $case = new ResearchCase((string) $workspace->id, $subject, $fields, array_map(static fn (): FieldPassport => new FieldPassport, array_column($fields, null, 'code')));
         $stopped = null;
-        $chosen = $rounds = [];
+        $chosen = $rounds = $ofTheShop = [];
 
         try {
             $passports = $this->passports->of($workspace, $fields, $reader, $language);
-            $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => $passports[$field->code]->evidence !== AttributeEvidence::Shop));
+            $ofTheShop = array_keys(array_filter($passports, static fn (FieldPassport $passport): bool => $passport->evidence === AttributeEvidence::Shop));
+            $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => ! in_array($field->code, $ofTheShop, true)));
             $case = new ResearchCase((string) $workspace->id, $subject, $fields, $passports);
 
             foreach ([1, 2] as $round) {
@@ -127,10 +129,15 @@ final class AttributeResearch
             $stopped = $failure->reason->value;
         }
 
+        $findings = $this->consensus->withChoice($case->fields, $this->decide($case), $chosen);
+        // A search that was stopped has not read enough to say that nobody mentions something.
+        if ($stopped === null && self::rule() === AttributeConsensus::BEST_SUPPORTED) {
+            $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
+        }
+
         return new AttributeReport(
-            $subject, $reader->model_id.' + '.$judge->model_id,
-            $this->consensus->withChoice($case->fields, $this->decide($case), $chosen),
-            $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped,
+            $subject, $reader->model_id.' + '.$judge->model_id, $findings,
+            $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped, $ofTheShop,
         );
     }
 
@@ -235,7 +242,13 @@ final class AttributeResearch
         $sites = array_map(AttributeConsensus::site(...), array_column(array_filter($confirmed, static fn (array $page): bool => $page['role']->isTheProduct()), 'url'));
         $makers = array_filter(array_column($confirmed, 'url'), static fn (string $url): bool => in_array(AttributeConsensus::site($url), $sites, true));
 
-        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts);
+        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts, self::rule());
+    }
+
+    /** What is taken without a person. The other rules are only counted beside it. */
+    private static function rule(): string
+    {
+        return (string) config('ai_gateway.characteristics_rule');
     }
 
     /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */

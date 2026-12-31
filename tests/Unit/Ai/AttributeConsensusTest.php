@@ -5,7 +5,9 @@ namespace Tests\Unit\Ai;
 use App\Services\Ai\Attributes\AttributeConsensus;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFinding;
+use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\EvidenceReader;
+use App\Services\Ai\Attributes\FeatureMemory;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -160,6 +162,83 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame($proof === 'verified' ? AttributeFinding::CONFIRMED : AttributeFinding::MISSING, $finding->status);
     }
 
+    /** @return iterable<string, array{AttributeField, list<array{string, string}>, ?string, EvidenceLevel}> the field, what each site states, the value, the level */
+    public static function supported(): iterable
+    {
+        $number = new AttributeField('a', 'A', 'decimal');
+        $list = new AttributeField('a', 'A', 'select', options: ['1' => 'Hook', '2' => 'Hook and lock', '3' => 'Rope', '4' => 'Hook 2']);
+        $sites = static fn (array $votes): array => array_merge(...array_map(
+            static fn (string $value, int $times): array => array_map(static fn (int $i): array => [$value, "https://s{$value[0]}{$i}-".md5($value).'.example/x'], range(1, $times)),
+            array_map(strval(...), array_keys($votes)), array_values($votes),
+        ));
+        yield 'three sites against two' => [$list, $sites(['Hook' => 3, 'Rope' => 2]), '1', EvidenceLevel::MostSites];
+        yield 'three numbers against two are only offered' => [$number, $sites(['7' => 3, '9' => 2]), null, EvidenceLevel::None, '7'];
+        yield 'two sites against two that differ' => [$number, $sites(['7' => 2, '8' => 1, '9' => 1]), null, EvidenceLevel::None];
+        yield 'two sites against two' => [$number, $sites(['7' => 2, '9' => 2]), null, EvidenceLevel::None];
+        yield 'one site, nobody else' => [$number, $sites(['7' => 1]), '7', EvidenceLevel::OneSite];
+        yield 'two sites, nobody else' => [$number, $sites(['7' => 2]), '7', EvidenceLevel::TwoSites];
+        yield 'the manufacturer against three shops' => [$list, [['Rope', 'https://nordo.example/x'], ...$sites(['Hook' => 3])], '3', EvidenceLevel::Manufacturer];
+        yield 'the number of the manufacturer is only offered' => [$number, [['5', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None, '5'];
+        yield 'the manufacturer states two numbers' => [$number, [['5', 'https://nordo.example/x'], ['6', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None];
+        yield 'different numbers about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 6, '9' => 1]), null, EvidenceLevel::None];
+        yield 'the manufacturer against a shop about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), [['5', 'https://nordo.example/x'], ...$sites(['7' => 1])], null, EvidenceLevel::None];
+        yield 'one number about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 2]), '7', EvidenceLevel::TwoSites];
+        yield 'more details are no denial' => [$list, $sites(['Hook' => 2, 'Hook and lock' => 2, 'Rope' => 1]), '2', EvidenceLevel::MostSites];
+        yield 'one shop does not make a detail' => [$list, $sites(['Hook' => 1, 'Hook and lock' => 1]), null, EvidenceLevel::None];
+        yield 'a number is another value and no detail' => [$list, $sites(['Hook' => 2, 'Hook 2' => 2]), null, EvidenceLevel::None];
+        yield 'nothing' => [$list, [], null, EvidenceLevel::None];
+    }
+
+    /** @param list<array{string, string}> $stated */
+    #[Test]
+    #[DataProvider('supported')]
+    public function the_best_supported_value_is_taken_when_this_rule_is_in_force(AttributeField $field, array $stated, ?string $value, EvidenceLevel $level, ?string $offered = null): void
+    {
+        $observations = array_map(static fn (array $one): array => self::seen('a', $one[0], $one[1]), $stated);
+        $consensus = new AttributeConsensus(new ValueMatcher);
+
+        $finding = $consensus->decide([$field], $observations, self::pages($observations), ['https://nordo.example/x'], rule: AttributeConsensus::BEST_SUPPORTED)['a'];
+        $this->assertSame([$value, $level], [$finding->value, $finding->level]);
+        // The second model does not overrule what the rule has taken.
+        $this->assertSame($value ?? ($field->safety ? null : '9'), $consensus->withChoice([$field], ['a' => $finding], ['a' => '9'])['a']->chosen);
+        // Beside the rule in force it is only counted.
+        $counted = $consensus->decide([$field], $observations, self::pages($observations), ['https://nordo.example/x'])['a'];
+        $this->assertSame([$value ?? $offered, EvidenceLevel::None], [$counted->policies[AttributeConsensus::BEST_SUPPORTED]['value'], $counted->level]);
+    }
+
+    #[Test]
+    public function what_enough_sites_do_not_mention_is_not_there(): void
+    {
+        $answers = ['1' => 'Так', '2' => 'Ні'];
+        $fields = [
+            new AttributeField('often', 'Often', 'select', options: $answers), new AttributeField('rarely', 'Rarely', 'select', options: $answers),
+            new AttributeField('safety', 'Safety', 'select', options: $answers, safety: true), new AttributeField('named', 'Named', 'select', options: $answers), ...self::numbers('size'),
+        ];
+        $observations = array_map(static fn (int $i): array => self::seen('size', '7', "https://shop{$i}.example/x"), range(1, 5));
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $unproven = self::seen('named', 'Так', 'https://shop1.example/x', 'words that are not on the page');
+        $findings = $consensus->decide($fields, [...$observations, $unproven], self::pages($observations), rule: AttributeConsensus::BEST_SUPPORTED);
+
+        $findings = $consensus->withSilence($fields, $findings, ['often' => 0.5, 'rarely' => 0.2, 'safety' => 0.9, 'named' => 0.9]);
+
+        $this->assertSame(['often' => '2', 'rarely' => null, 'safety' => null, 'named' => null, 'size' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
+        $this->assertSame(EvidenceLevel::NotMentioned, $findings['often']->level);
+    }
+
+    #[Test]
+    public function how_often_sites_name_a_feature_is_learned_from_products_that_have_it(): void
+    {
+        $said = static fn (string $product, string $field, string $value, string ...$sites): array => ['product' => $product, 'field' => $field, 'value' => $value, 'sites' => $sites];
+
+        $shares = FeatureMemory::learn([
+            $said('p1', 'light', 'Yes', 'a', 'b', 'c'), $said('p1', 'size', '7', 'a', 'b', 'c', 'd'),
+            // It has no light: that nobody mentions one says nothing.
+            $said('p2', 'light', 'No', 'a'), $said('p2', 'size', '8', 'b', 'c'),
+        ]);
+
+        $this->assertSame(['light' => 0.5], $shares);
+    }
+
     #[Test]
     public function the_manufacturer_alone_confirms_until_two_sites_say_otherwise(): void
     {
@@ -170,7 +249,7 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$finding->status, $finding->value]);
         // The same collected data under the stricter rules, without a new search.
         $this->assertSame(
-            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE],
+            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE, AttributeConsensus::BEST_SUPPORTED => AttributeFinding::CONFIRMED],
             array_map(static fn (array $verdict): string => $verdict['status'], $finding->policies),
         );
 

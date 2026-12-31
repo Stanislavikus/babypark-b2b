@@ -159,6 +159,60 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'mass', '1,5');
         $state = $this->register()->read($this->workspace);
         $this->assertSame([1, 0], [$state['ready'], $state['unsourced']]);
+        // Ready, but not without a person. Nothing was found to compare the answer with.
+        $this->assertSame([0, 2, 2, 0], [$state['automatic'], $state['required_done'], $state['required'], $state['judged']]);
+    }
+
+    #[Test]
+    public function what_only_the_shop_knows_is_no_gap_of_a_card(): void
+    {
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', [], [], [], '0', ofTheShop: ['case']));
+
+        $this->assertSame([2, 0], array_values(array_intersect_key($this->register()->read($this->workspace)['products'][0], ['required' => 0, 'other' => 0])));
+    }
+
+    #[Test]
+    public function the_answers_of_people_measure_how_often_the_search_was_right(): void
+    {
+        $second = $this->product('Дриль Bosch X2');
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']]);
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']], $second);
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '7');
+        $this->register()->decide($this->actor, $this->workspace, $second->id, 'chuck', '8');
+
+        $state = $this->register()->read($this->workspace);
+
+        $this->assertSame([2, 1], [$state['judged'], $state['agreed']]);
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->assertSee(__('characteristics_page.measures.right', ['count' => 1, 'total' => 2, 'percent' => '50']));
+    }
+
+    #[Test]
+    public function an_answer_is_compared_with_what_was_offered_and_an_exemption_is_work_of_a_person(): void
+    {
+        $candidate = static fn (string $value, string $shown): array => ['value' => $value, 'shown' => $shown, 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => [['url' => 'https://a.example/x1', 'quote' => $shown, 'proof' => 'verified', 'maker' => false]]];
+        $chuck = new AttributeFinding('chuck', AttributeFinding::CONFLICT, null, [$candidate('7', 'Швидкозатискний'), $candidate('8', 'Ключовий')], chosen: '8');
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', ['chuck' => $chuck], [], [], '0'));
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '8');
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([1, 1], [$state['judged'], $state['agreed']]);
+
+        $second = $this->product('Дриль Bosch X2');
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'case' => ['confirmed', 'кейс', 'Кейс']], $second);
+        $this->register()->write($this->actor, $this->workspace);
+        $this->register()->exempt($this->actor, $this->workspace, $second->id, 'mass');
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([1, 0], [$state['ready'], $state['automatic']]);
+    }
+
+    #[Test]
+    public function an_offered_value_is_accepted_with_one_click(): void
+    {
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']]);
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')
+            ->assertSee(__('characteristics_page.accept', ['value' => 'Швидкозатискний']))->call('decide', $this->drill->id, 'chuck', '7');
+
+        $this->assertSame('7', $this->value('chuck'));
     }
 
     #[Test]

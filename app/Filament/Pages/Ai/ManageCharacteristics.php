@@ -99,9 +99,10 @@ class ManageCharacteristics extends Page
         $this->done(__('characteristics_page.written', ['count' => $this->register()->write($this->user(), self::workspace(), [$row])]));
     }
 
-    public function decide(int $product, string $code): void
+    /** @param  ?string  $offered  the value of the button beside the field, taken in one click */
+    public function decide(int $product, string $code, ?string $offered = null): void
     {
-        $value = $this->answers[$product.'-'.$code] ?? null;
+        $value = $offered ?? $this->answers[$product.'-'.$code] ?? null;
         if (! is_scalar($value) || trim((string) $value) === '') {
             Notification::make()->warning()->title(__('characteristics_page.choose'))->send();
 
