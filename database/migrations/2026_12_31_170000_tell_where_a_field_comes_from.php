@@ -1,6 +1,6 @@
 <?php
 
-use App\Models\FieldDefinition;
+use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Services\Sync\SyncConfigurationMutationCoordinator;
 use App\Support\Fields\MeasureUnits;
@@ -65,14 +65,15 @@ return new class extends Migration
             })
             ->leftJoin('connector_schema_snapshot_fields as snapshot', 'snapshot.id', '=', 'attribute.latest_snapshot_field_id')
             ->whereIn('field.data_type', ['number', 'decimal'])
-            ->get(['mapping.id', 'mapping.external_field_key', 'mapping.sync_configuration_id', 'field.id as field_id', 'snapshot.external_label']);
+            ->get(['mapping.id', 'mapping.external_field_key', 'mapping.sync_configuration_id', 'snapshot.external_label']);
         $changed = [];
         foreach ($mappings as $mapping) {
-            $unit = MeasureUnits::fromLabels(['uk' => $mapping->external_label ?? $mapping->external_field_key], (string) $mapping->external_field_key);
+            // The unit of the shipping weight is a setting of the shop.
+            $unit = $mapping->external_field_key === 'weight' ? null
+                : MeasureUnits::fromLabels(['uk' => $mapping->external_label ?? $mapping->external_field_key], (string) $mapping->external_field_key);
             if ($unit !== null) {
                 DB::table('field_mappings')->where('id', $mapping->id)->update(['external_unit' => $unit]);
-                $own = FieldDefinition::withoutGlobalScopes()->find($mapping->field_id)?->measureUnit();
-                if ($own !== null && $own !== $unit) {
+                if (FieldMapping::withoutGlobalScopes()->with(['fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(), 'fieldBinding.fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes()])->find($mapping->id)?->unitConversion() !== null) {
                     $changed[$mapping->sync_configuration_id] = true;
                 }
             }

@@ -6,7 +6,7 @@ final readonly class FieldMappingRevisionEntry
 {
     /**
      * @param  list<FieldOptionMappingRevisionEntry>  $optionMappings
-     * @param  array{from: string, to: string}|null  $unitConversion
+     * @param  array{from: ?string, to: string}|null  $unitConversion
      */
     public function __construct(
         public string $fieldBindingId,
@@ -22,7 +22,7 @@ final readonly class FieldMappingRevisionEntry
      *     external_field_key: string,
      *     attribute_set_scope: ?int,
      *     option_mappings: list<array{internal_option_key: string, external_option_value: string}>,
-     *     unit_conversion?: array{from: string, to: string}
+     *     unit_conversion?: array{from: ?string, to: string}
      * }
      */
     public function toRevisionArray(): array

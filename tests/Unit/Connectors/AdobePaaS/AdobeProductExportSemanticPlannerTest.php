@@ -99,6 +99,9 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $wrong = $send('32.000000', ['from' => 'cm', 'to' => 'kg']);
         $this->assertTrue($wrong->hasBlockingFindings());
         $this->assertTrue($wrong->hasFindingCode('measure_unit_mismatch'));
+        $unknown = $send('32.000000', ['from' => null, 'to' => 'mm']);
+        $this->assertTrue($unknown->hasBlockingFindings());
+        $this->assertTrue($unknown->hasFindingCode('measure_unit_unknown'));
     }
 
     #[Test]

@@ -4,6 +4,7 @@ namespace App\Services\Sync;
 
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
+use App\Models\FieldBinding;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
 use App\Support\Fields\MeasureUnits;
@@ -133,12 +134,18 @@ final class FieldMappingMutationService
             throw new InvalidArgumentException("Unknown unit of measure [{$unit}].");
         }
 
-        return $this->mutateLocked($account, $syncConfigurationId, function (SyncConfiguration $configuration) use ($fieldBindingId, $externalFieldKey, $unit): void {
+        return $this->mutateLocked($account, $syncConfigurationId, function (SyncConfiguration $configuration) use ($account, $fieldBindingId, $externalFieldKey, $unit): void {
             $mappings = FieldMapping::withoutWorkspaceScope()->where('sync_configuration_id', $configuration->id)
                 ->where('field_binding_id', $fieldBindingId)->where('external_field_key', $externalFieldKey)->get();
             if ($mappings->isEmpty()) {
                 throw FieldMappingValidationException::mappingNotFound($configuration->id, $fieldBindingId);
             }
+            $own = $unit === null ? null : FieldBinding::withoutWorkspaceScope()->with(['fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes()])->find($fieldBindingId)?->fieldDefinition?->measureUnit();
+            if ($own !== null && ! MeasureUnits::isConvertible($own, $unit)) {
+                throw new InvalidArgumentException("A number in [{$own}] cannot be sent in [{$unit}].");
+            }
+            // Without a choice the attribute keeps the unit it states itself: «height_mm» never quietly gets centimetres.
+            $unit = $this->units->isSetByShop($externalFieldKey) ? null : $unit ?? $this->units->stated((string) $account->id, $externalFieldKey);
             $mappings->each(static fn (FieldMapping $mapping) => $mapping->update(['external_unit' => $unit]));
         });
     }

@@ -85,6 +85,9 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
 
     public string $platformName = '';
 
+    #[Locked]
+    public ?string $unitSeen = null;
+
     public string $accountName = '';
 
     public bool $discoveryAvailable = false;
@@ -457,7 +460,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             },
         )
             ->label(__('field_card.channel_unit', ['channel' => $this->accountName]))
-            ->visible(static fn (Get $get): bool => filled($get('external_field_key')) && (bool) $field($get)?->isNumeric());
+            ->visible(static fn (Get $get): bool => filled($get('external_field_key')) && ! app(ChannelUnitService::class)->isSetByShop((string) $get('external_field_key')) && (bool) $field($get)?->isNumeric());
     }
 
     private function statedUnit(mixed $externalFieldKey): ?string
@@ -465,11 +468,20 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         return blank($externalFieldKey) ? null : app(ChannelUnitService::class)->stated($this->accountId, (string) $externalFieldKey);
     }
 
+    /** What the dialog starts with: the unit already chosen for this attribute, in any set, else the one it states. */
+    private function startWithUnit(Set $set, mixed $fieldBindingId, mixed $externalFieldKey): void
+    {
+        $this->unitSeen = blank($fieldBindingId) || blank($externalFieldKey) ? null : app(ChannelUnitService::class)->initial(
+            SyncConfiguration::query()->findOrFail($this->configurationId), (string) $fieldBindingId, (string) $externalFieldKey,
+        );
+        $set('external_unit', $this->unitSeen);
+    }
+
     /** @param array<string, mixed> $data */
     private function saveUnitOfAttribute(User $user, string $fieldBindingId, array $data): void
     {
-        // The choice is there only for a number.
-        if (array_key_exists('external_unit', $data)) {
+        // The choice is there only for a number. A new mapping has the unit it started with, so only another one is saved.
+        if (array_key_exists('external_unit', $data) && ($data['external_unit'] ?: null) !== $this->unitSeen) {
             app(FieldMappingAuthorizationService::class)->setExternalUnit(
                 $user, $this->resolveMappingWorkspace()->id, $this->accountId, $this->configurationId,
                 $fieldBindingId, (string) $data['external_field_key'], filled($data['external_unit']) ? (string) $data['external_unit'] : null,
@@ -498,13 +510,14 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                     ->options(fn (Get $get): array => $this->addMappingBindingOptions($get('adobe_product_attribute_set_id')))
                     ->searchable()
                     ->live()
+                    ->afterStateUpdated(fn (Get $get, Set $set, ?string $state) => $this->startWithUnit($set, $state, $get('external_field_key')))
                     ->required(),
                 Select::make('external_field_key')
                     ->label(__('sync_mappings.columns.platform_field', ['platform' => $this->platformName]))
                     ->options(fn (Get $get): array => $this->addMappingExternalFieldOptions($get('adobe_product_attribute_set_id')))
                     ->searchable()
                     ->live()
-                    ->afterStateUpdated(fn (Set $set, ?string $state) => $set('external_unit', $this->statedUnit($state)))
+                    ->afterStateUpdated(fn (Get $get, Set $set, ?string $state) => $this->startWithUnit($set, $get('field_binding_id'), $state))
                     ->required(),
                 $this->unitOfAttribute(),
             ])
@@ -528,7 +541,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                     ->options(fn (): array => $this->externalFieldOptions)
                     ->searchable()
                     ->live()
-                    ->afterStateUpdated(fn (Set $set, ?string $state) => $set('external_unit', $this->statedUnit($state)))
+                    ->afterStateUpdated(fn (Set $set, ?string $state) => $this->startWithUnit($set, $arguments['fieldBindingId'] ?? null, $state))
                     ->required(),
                 $this->unitOfAttribute((string) ($arguments['fieldBindingId'] ?? '')),
             ])
@@ -1302,10 +1315,10 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     private function unitLabel(?FieldMapping $mapping): ?string
     {
         $from = $mapping?->fieldBinding?->fieldDefinition?->measureUnit();
+        $to = $mapping?->unitConversion()['to'] ?? null;
         if ($from === null) {
-            return null;
+            return $to === null ? null : '? → '.MeasureUnits::symbol($to, app()->getLocale());
         }
-        $to = $mapping->unitConversion()['to'] ?? null;
         $symbol = static fn (string $unit): string => MeasureUnits::symbol($unit, app()->getLocale());
 
         return $symbol($from).($to === null ? '' : ' → '.$symbol($to));

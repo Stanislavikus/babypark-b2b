@@ -167,7 +167,27 @@ class FieldDefinition extends Model
     /** @return list<string>|null units in which the label can be measured; null when it does not say */
     public function allowedUnits(): ?array
     {
-        return MeasureUnits::allowed($this->localized_labels ?? [], $this->code);
+        return MeasureUnits::allowed($this->localized_labels ?? [], $this->code, $this->confirmedUnit());
+    }
+
+    /** Why the list of units is short. */
+    public function unitHelp(): ?string
+    {
+        $unit = $this->confirmedUnit();
+
+        return match (true) {
+            $this->allowedUnits() === null => null,
+            $unit !== null && MeasureUnits::fromLabels($this->localized_labels ?? [], $this->code) === null => __('field_measure.only_convertible', ['unit' => MeasureUnits::symbol($unit, app()->getLocale())]),
+            default => __('field_measure.only_compatible'),
+        };
+    }
+
+    /** The unit that is saved, not the one being chosen now. To measure something else, a person first saves «no unit». */
+    public function confirmedUnit(): ?string
+    {
+        $unit = $this->platformUnit() ?? $this->getOriginal('unit');
+
+        return $unit === MeasureUnits::NONE ? null : $unit;
     }
 
     /** «Висота» has centimetres, never kilograms. */

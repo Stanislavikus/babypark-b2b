@@ -411,6 +411,7 @@ final class ProductChannelProblemReadService
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
             SyncPreviewFindingCode::MeasureUnitMismatch,
+            SyncPreviewFindingCode::MeasureUnitUnknown,
             SyncPreviewFindingCode::NoConfigurableDimension => ProductChannelProblemKind::Mapping,
             default => ProductChannelProblemKind::Other,
         };

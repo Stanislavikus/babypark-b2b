@@ -119,6 +119,7 @@ final class SyncPreviewFindingReferenceResolver
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
             SyncPreviewFindingCode::MeasureUnitMismatch,
+            SyncPreviewFindingCode::MeasureUnitUnknown,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => new SyncPreviewFindingReference(
                 code: $code,
                 fieldBindingId: $contextBindingId,

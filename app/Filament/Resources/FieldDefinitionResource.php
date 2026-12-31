@@ -93,7 +93,7 @@ class FieldDefinitionResource extends Resource
             Select::make('unit')
                 ->label(__('field_measure.unit'))
                 ->options(static fn (Get $get, ?FieldDefinition $record): array => [MeasureUnits::NONE => __('field_measure.without'), ...MeasureUnits::options(app()->getLocale(), $field($get, $record)->allowedUnits())])
-                ->helperText(static fn (Get $get, ?FieldDefinition $record): ?string => $field($get, $record)->allowedUnits() === null ? null : __('field_measure.only_compatible'))
+                ->helperText(static fn (Get $get, ?FieldDefinition $record): ?string => $field($get, $record)->unitHelp())
                 ->searchable()
                 ->native(false)
                 ->placeholder(static function (Get $get, ?FieldDefinition $record) use ($field): string {
@@ -137,31 +137,40 @@ class FieldDefinitionResource extends Resource
      * The unit in which an attribute of a channel expects the number. The same in the card of a field and in a new mapping.
      *
      * @param  Closure(): ?FieldDefinition  $field
-     * @param  Closure(): ?string  $stated  the unit the attribute names itself
+     * @param  Closure(): ?string  $stated  the unit the attribute names itself; it is used when nobody chooses another
+     * @param  string|null  $current  the unit saved now
      */
-    public static function channelUnit(string $name, Closure $field, Closure $stated): Select
+    public static function channelUnit(string $name, Closure $field, Closure $stated, ?string $current = null): Select
     {
         $catalogue = static fn (): ?string => $field()?->measureUnit();
         $symbol = static fn (string $unit): string => MeasureUnits::symbol($unit, app()->getLocale());
 
         return Select::make($name)
-            ->options(static fn (): array => ($unit = $catalogue()) === null ? [] : MeasureUnits::options(app()->getLocale(), [$unit, ...MeasureUnits::comparable($unit)]))
+            ->options(static fn (): array => ($unit = $catalogue() ?? $current ?? $stated()) === null ? [] : MeasureUnits::options(app()->getLocale(), [$unit, ...MeasureUnits::comparable($unit)]))
             ->searchable()
             ->native(false)
             ->live()
-            ->placeholder(static fn (): string => ($unit = $catalogue()) === null ? __('field_card.same_unit') : __('field_card.same_unit_named', ['unit' => $symbol($unit)]))
+            ->placeholder(static fn (): string => match (true) {
+                ($says = $stated()) !== null => __('field_card.automatic_unit', ['unit' => $symbol($says)]),
+                ($unit = $catalogue()) !== null => __('field_card.same_unit_named', ['unit' => $symbol($unit)]),
+                default => __('field_card.same_unit'),
+            })
             ->helperText(static function (?string $state) use ($catalogue, $stated, $symbol): string {
                 $from = $catalogue();
                 $says = $stated();
+                $to = filled($state) ? $state : $says;
                 $hint = $says === null ? '' : ' '.__('field_card.stated', ['unit' => $symbol($says)]);
                 if ($from === null) {
-                    return __('field_card.no_unit').$hint;
+                    return __($to === null ? 'field_card.no_unit' : 'field_card.unknown_unit').$hint;
                 }
-                $value = blank($state) || $state === $from ? null : MeasureUnits::convert(32, $from, $state);
+                if ($to !== null && ! MeasureUnits::isConvertible($from, $to)) {
+                    return __('field_card.other_measure', ['unit' => $symbol($to)]);
+                }
+                $value = $to === null || $to === $from ? null : MeasureUnits::convert(32, $from, $to);
 
                 return ($value === null ? __('field_card.sends_same') : __('field_card.sends', [
                     'from' => '32 '.$symbol($from),
-                    'to' => str_replace('.', ',', rtrim(rtrim(number_format($value, 6, '.', ''), '0'), '.')).' '.$symbol($state),
+                    'to' => str_replace('.', ',', rtrim(rtrim(number_format($value, 6, '.', ''), '0'), '.')).' '.$symbol($to),
                 ])).$hint;
             });
     }

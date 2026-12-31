@@ -24,6 +24,7 @@ use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\SyncPreviewConfigurationSnapshotBuilder;
 use App\Support\Fields\FieldAssignmentLevel;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\ConnectorFoundationSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
@@ -32,6 +33,7 @@ use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\ConfiguresSyncSupportProfiles;
@@ -167,10 +169,14 @@ class FieldCardTest extends TestCase
         app(FieldMappingMutationService::class)->setExternalUnit($configuration->connectorAccount, $configuration->id, $value->fieldBindings()->sole()->id, 'height', 'mm');
         $row = md5($configuration->id.'|'.$value->fieldBindings()->sole()->id.'|height');
 
-        $card = Livewire::test(FieldMeasurePanel::class, ['fieldId' => $value->id, 'queue' => [$value->id]])
-            ->set('data.unit', 'kg')->set("data.channels.{$row}", 'mm')->call('save');
+        // A confirmed unit allows only what it can be converted to. To measure something else, «no unit» is saved first.
+        $card = $this->card($value)->set('data.unit', 'kg')->call('save')->assertHasErrors(['data.unit'])
+            ->set('data.unit', MeasureUnits::NONE)->call('save')->assertHasNoErrors();
+        $this->assertNull($value->refresh()->measureUnit());
+
+        $card->set('data.unit', 'kg')->set("data.channels.{$row}", 'mm')->call('save');
         $card->assertHasErrors(["data.channels.{$row}"]);
-        $this->assertSame('cm', $value->refresh()->unit);
+        $this->assertSame(MeasureUnits::NONE, $value->refresh()->unit);
         $card->set("data.channels.{$row}", 'g')->call('save')->assertHasNoErrors();
         $this->assertSame(['kg', 'g'], [$value->refresh()->unit, FieldMapping::query()->sole()->external_unit]);
     }
@@ -263,10 +269,122 @@ class FieldCardTest extends TestCase
         FieldMapping::withoutWorkspaceScope()->create(['workspace_id' => $other->id, 'sync_configuration_id' => $there->id, 'field_binding_id' => $binding->id, 'external_field_key' => 'width_mm', 'external_unit' => 'mm']);
         $this->manager->forceFill(['is_platform_owner' => true])->save();
 
-        app(FieldCardService::class)->save($this->manager, $this->workspace, $width->refresh(), ['label' => 'Ширина складки', 'unit' => 'm'], []);
+        app(FieldCardService::class)->save($this->manager, $this->workspace, $width->refresh(), ['unit' => 'm'], ['unit' => 'cm']);
 
         $this->assertSame('m', $width->refresh()->unit);
         $this->assertNotSame('before', $there->refresh()->configuration_revision);
+    }
+
+    #[Test]
+    public function a_known_unit_allows_only_units_it_can_be_converted_to(): void
+    {
+        // «Ширина» may be a length or the width of a picture, «вага» a mass or a density. The unit that is known settles it.
+        foreach ([
+            ['c_folded_height', 'Висота у складеному вигляді, см', 'mm', ['px', 'mp', 'kg']],
+            ['c_child_limit', 'Максимальна вага дитини, кг', 'lb', ['g_m2', 'cm']],
+            ['c_cable', 'Довжина кабелю, м', 'cm', ['px', 'kg']],
+            ['c_photo_width', 'Ширина зображення, px', null, ['cm', 'mm']],
+        ] as [$code, $label, $possible, $impossible]) {
+            $field = $this->field($code, $label);
+            $this->assertTrue($field->allowsUnit($possible), $label);
+            foreach ($impossible as $unit) {
+                $this->assertFalse($field->allowsUnit($unit), $label.' '.$unit);
+                $this->card($field)->set('data.unit', $unit)->call('save')->assertHasErrors(['data.unit']);
+            }
+        }
+        $width = $this->field('c_fold_gap', 'Ширина складки');
+        $this->assertTrue($width->allowsUnit('px') && $width->allowsUnit('cm'));
+        $width->update(['unit' => 'cm']);
+        $this->assertFalse($width->refresh()->allowsUnit('px'));
+    }
+
+    #[Test]
+    public function two_open_cards_never_undo_each_other(): void
+    {
+        $limit = $this->field('c_child_limit', 'Максимальна вага дитини, кг');
+        [, $configuration] = $this->mapped($limit, 'limit');
+        $row = md5($configuration->id.'|'.$limit->fieldBindings()->sole()->id.'|limit');
+        [$one, $other, $third] = [$this->card($limit), $this->card($limit), $this->card($limit)];
+
+        $one->fillForm(['is_safety' => true, 'other_measures' => ['крісло'], 'bindings.product.is_filterable' => true, 'visibility.b2b' => true])
+            ->set("data.channels.{$row}", 'g')->call('save')->assertHasNoErrors();
+        $other->fillForm(['label' => 'Максимальна вага малюка, кг', 'bindings.product.is_sortable' => true])->call('save')->assertHasNoErrors();
+
+        $limit->refresh();
+        $this->assertSame(['Максимальна вага малюка, кг', true, ['крісло']], [$limit->localizedLabel(), $limit->is_safety, $limit->other_measures]);
+        $this->assertSame('g', FieldMapping::query()->sole()->external_unit);
+        $binding = $limit->fieldBindings()->sole();
+        $this->assertTrue($binding->is_filterable && $binding->is_sortable && $binding->visibility_settings['b2b']);
+
+        // Both have changed the same value: nothing is lost in silence, and the second «save» is a decision.
+        $third->set("data.channels.{$row}", 'lb')->call('save')->assertHasErrors(["data.channels.{$row}"])->assertSee('Зараз збережено: г.');
+        $this->assertSame('g', FieldMapping::query()->sole()->external_unit);
+        $third->call('save')->assertHasNoErrors();
+        $this->assertSame('lb', FieldMapping::query()->sole()->external_unit);
+        $this->assertSame('Максимальна вага малюка, кг', $limit->refresh()->localizedLabel());
+    }
+
+    #[Test]
+    public function an_attribute_with_a_unit_gets_no_number_without_one(): void
+    {
+        $height = $this->field('c_folded', 'Висота у складеному вигляді');
+        [, $configuration] = $this->mapped($height, 'height_mm');
+        $this->assertSame([['from' => null, 'to' => 'mm']], array_column($this->sent($configuration), 'unit_conversion'));
+
+        $this->card($height)->assertSee('число не передаватиметься')->fillForm(['unit' => 'cm'])->call('save')->assertHasNoErrors();
+        $this->assertSame([['from' => 'cm', 'to' => 'mm']], array_column($this->sent($configuration), 'unit_conversion'));
+
+        // Nothing chosen means the unit the attribute states, never the one of the catalogue.
+        $row = md5($configuration->id.'|'.$height->fieldBindings()->sole()->id.'|height_mm');
+        $this->card($height)->set("data.channels.{$row}", null)->assertSee('Автоматично: мм')->call('save')->assertHasNoErrors();
+        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+        $this->card($height)->set("data.channels.{$row}", 'cm')->call('save')->assertHasNoErrors();
+        $this->assertSame([], array_column($this->sent($configuration), 'unit_conversion'));
+
+        // A count needs no unit.
+        $wheels = $this->field('c_wheels', 'Кількість коліс');
+        [, $counted] = $this->mapped($wheels, 'wheels_pcs');
+        $this->assertSame([], array_column($this->sent($counted), 'unit_conversion'));
+    }
+
+    #[Test]
+    public function the_shipping_weight_never_gets_a_unit_in_a_mapping(): void
+    {
+        $weight = $this->field('c_weight', 'Вага, кг');
+        [$account, $configuration] = $this->mapped($weight, 'weight');
+        $binding = $weight->fieldBindings()->sole();
+
+        app(FieldMappingMutationService::class)->setExternalUnit($account, $configuration->id, $binding->id, 'weight', 'g');
+        $this->assertNull(FieldMapping::query()->sole()->external_unit);
+        $this->card($weight)->assertSee('задає сам магазин');
+        Livewire::test(ManageSyncFieldMappings::class, ['account' => $account->id, 'configuration' => $configuration->id])
+            ->mountAction('changeMapping', ['fieldBindingId' => $binding->id, 'externalFieldKey' => 'weight', 'adobeProductAttributeSetId' => null])
+            ->setActionData(['external_field_key' => 'weight'])->assertFormFieldHidden('external_unit');
+    }
+
+    #[Test]
+    public function choosing_the_same_attribute_again_keeps_its_unit(): void
+    {
+        $height = $this->field('c_height', 'Висота, см');
+        [$account, $configuration] = $this->mapped($height, 'height');
+        $binding = $height->fieldBindings()->sole();
+        $page = Livewire::test(ManageSyncFieldMappings::class, ['account' => $account->id, 'configuration' => $configuration->id])
+            ->mountAction('changeMapping', ['fieldBindingId' => $binding->id, 'externalFieldKey' => 'height', 'adobeProductAttributeSetId' => null])
+            ->setActionData(['external_field_key' => 'height']);
+        // Somebody chooses the unit in the card while the dialog is open.
+        app(FieldMappingMutationService::class)->setExternalUnit($account, $configuration->id, $binding->id, 'height', 'mm');
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+
+        $page->mountAction('changeMapping', ['fieldBindingId' => $binding->id, 'externalFieldKey' => 'height', 'adobeProductAttributeSetId' => null])
+            ->setActionData(['external_field_key' => 'height'])->assertSchemaStateSet(['external_unit' => 'mm'])
+            ->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+    }
+
+    private function card(FieldDefinition $field): Testable
+    {
+        return Livewire::test(FieldMeasurePanel::class, ['fieldId' => $field->id, 'queue' => [$field->id]]);
     }
 
     /** @return list<array<string, mixed>> */

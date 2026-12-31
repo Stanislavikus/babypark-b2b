@@ -6,10 +6,10 @@ use App\Enums\AttributeStatus;
 use App\Enums\FieldObjectType;
 use App\Enums\MeasureOrigin;
 use App\Filament\Resources\FieldDefinitionResource;
-use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\User;
+use App\Services\Fields\FieldCardChangedException;
 use App\Services\Fields\FieldCardService;
 use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Sync\ChannelUnitService;
@@ -35,6 +35,7 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -74,6 +75,10 @@ final class FieldMeasurePanel extends Component implements HasActions, HasSchema
 
     /** @var array<string, mixed>|null */
     public ?array $data = [];
+
+    /** @var array<string, mixed> what the card has shown, so that only what a person changes is saved */
+    #[Locked]
+    public array $seen = [];
 
     /** The example compares two sources and is never saved. */
     public string $first = '';
@@ -171,7 +176,7 @@ final class FieldMeasurePanel extends Component implements HasActions, HasSchema
 
                 continue;
             }
-            $components[] = FieldDefinitionResource::channelUnit("channels.{$id}", fn (): ?FieldDefinition => $this->draft(), fn (): ?string => $row['stated'])
+            $components[] = FieldDefinitionResource::channelUnit("channels.{$id}", fn (): ?FieldDefinition => $this->draft(), fn (): ?string => $row['stated'], $row['unit'])
                 ->label(__('field_card.channel_unit', ['channel' => $row['channel']]))
                 ->belowLabel($about)
                 ->disabled(! $this->canMap());
@@ -243,9 +248,20 @@ final class FieldMeasurePanel extends Component implements HasActions, HasSchema
         abort_unless($field !== null && $actor instanceof User && $workspace !== null && ($this->canEdit() || $this->canMap()), 403);
         $wasMissing = $field->measureOrigin() === MeasureOrigin::Missing;
         $data = $this->form->getState();
-        $units = $this->canMap() ? array_map(static fn (mixed $unit): ?string => filled($unit) ? (string) $unit : null, (array) ($data['channels'] ?? [])) : [];
+        $typed = [];
+        foreach (array_keys($this->seen) as $name) {
+            if (Arr::has($data, $name) && ($this->canMap() || ! str_starts_with($name, 'channels.'))) {
+                $typed[$name] = data_get($data, $name);
+            }
+        }
         try {
-            $field = app(FieldCardService::class)->save($actor, $workspace, $field, $data, $units);
+            $field = app(FieldCardService::class)->save($actor, $workspace, $field, $typed, $this->seen, (bool) ($data['unit_confirmed'] ?? false));
+        } catch (FieldCardChangedException $exception) {
+            // The person has seen the new value now, so the second «save» is a decision.
+            $this->seen = [...$this->seen, ...$exception->now];
+            throw ValidationException::withMessages(collect($exception->now)->mapWithKeys(fn (mixed $value, string $name): array => [
+                'data.'.$name => __('field_card.changed_by_other', ['value' => $this->inWords($name, $value)]),
+            ])->all());
         } catch (ValidationException $exception) {
             throw ValidationException::withMessages(array_combine(
                 array_map(static fn (string $name): string => 'data.'.$name, array_keys($exception->errors())),
@@ -306,16 +322,20 @@ final class FieldMeasurePanel extends Component implements HasActions, HasSchema
         }
         // The schema was built for the field shown before.
         $this->cacheSchema('form', null);
-        $bindings = $field->fieldBindings->keyBy(static fn (FieldBinding $binding): string => $binding->object_type->value);
-        $this->form->fill([
-            ...$field->only(FieldDefinitionResource::MEASURE_FIELDS),
-            'label' => $field->localizedLabel(),
-            'unit_confirmed' => false,
-            'channels' => $this->channels()->map(static fn (array $row): ?string => $row['unit'])->all(),
-            'visibility' => array_map(boolval(...), array_intersect_key($bindings->first()?->visibility_settings ?? [], ['admin' => 1, 'b2b' => 1])) + ['admin' => false, 'b2b' => false],
-            'bindings' => $bindings->map(static fn (FieldBinding $binding): array => $binding->only(['is_required', 'is_filterable', 'is_sortable', 'sort_order']))->all(),
-        ]);
+        $this->seen = app(FieldCardService::class)->read($field, (string) app(WorkspaceContext::class)->current()?->id);
+        $this->form->fill([...Arr::undot($this->seen), 'unit_confirmed' => false]);
         $this->example();
+    }
+
+    private function inWords(string $name, mixed $value): string
+    {
+        return match (true) {
+            is_bool($value) => __($value ? 'field_card.yes' : 'field_card.no'),
+            is_array($value) => $value === [] ? '—' : implode(', ', $value),
+            is_float($value) => self::plain($value),
+            is_string($value) && ($name === 'unit' || str_starts_with($name, 'channels.')) => $value === MeasureUnits::NONE ? mb_strtolower(__('field_measure.without')) : MeasureUnits::symbol($value, app()->getLocale()),
+            default => filled($value) ? (string) $value : '—',
+        };
     }
 
     /** «7 кг» against «7000 г», the unit people meet most often first. The smaller unit gets the larger number. */

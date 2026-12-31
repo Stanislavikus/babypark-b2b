@@ -16,10 +16,16 @@ final class ChannelUnitService
     /** The unit of the shipping weight is a setting of the shop itself and is checked before a transfer. */
     private const SET_BY_SHOP = ['weight'];
 
+    /** Such an attribute gets no unit in a mapping, whoever asks for it. */
+    public function isSetByShop(string $externalFieldKey): bool
+    {
+        return in_array($externalFieldKey, self::SET_BY_SHOP, true);
+    }
+
     /** The unit the attribute states in its own label or code. Null when it says nothing. */
     public function stated(string $connectorAccountId, string $externalFieldKey): ?string
     {
-        return in_array($externalFieldKey, self::SET_BY_SHOP, true)
+        return $this->isSetByShop($externalFieldKey)
             ? null
             : MeasureUnits::fromLabels(['uk' => $this->label($connectorAccountId, $externalFieldKey)], $externalFieldKey);
     }
@@ -73,7 +79,7 @@ final class ChannelUnitService
                     'sets' => $mappings->map(static fn (FieldMapping $row): ?string => $row->adobeProductAttributeSet?->name)->filter()->unique()->sort()->values()->all(),
                     'unit' => $mapping->external_unit,
                     'stated' => $this->stated((string) $account->id, (string) $mapping->external_field_key),
-                    'fixed' => in_array($mapping->external_field_key, self::SET_BY_SHOP, true),
+                    'fixed' => $this->isSetByShop((string) $mapping->external_field_key),
                 ];
             })
             ->sortBy(['channel', 'label']);

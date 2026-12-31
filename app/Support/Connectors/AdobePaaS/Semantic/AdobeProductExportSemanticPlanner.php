@@ -809,9 +809,9 @@ final class AdobeProductExportSemanticPlanner
                 $entry['external_value'] = $this->mapPlatformActiveToAdobeStatus($mapped->value);
             } elseif (is_array($mapping['unit_conversion'] ?? null) && is_numeric($mapped->value)) {
                 ['from' => $from, 'to' => $to] = $mapping['unit_conversion'];
-                $converted = MeasureUnits::convert((float) $mapped->value, $from, $to);
+                $converted = $from === null ? null : MeasureUnits::convert((float) $mapped->value, $from, $to);
                 if ($converted === null) {
-                    $findings[] = $this->finding('measure_unit_mismatch', subject: (string) $externalFieldKey, context: ['field_binding_id' => $bindingId, 'from' => $from, 'to' => $to]);
+                    $findings[] = $this->finding($from === null ? 'measure_unit_unknown' : 'measure_unit_mismatch', subject: (string) $externalFieldKey, context: ['field_binding_id' => $bindingId, 'from' => $from, 'to' => $to]);
                 }
                 // As the stored numbers are written: six digits after the point.
                 $entry['external_value'] = $converted === null ? null : number_format($converted, 6, '.', '');

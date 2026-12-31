@@ -328,17 +328,24 @@ The list «Поля товару» shows the last two as the columns «Звід�
 measures, show and order, archive. It is the same component beside the list of fields and over the mapping of a channel. The former
 edit page leads to it. Whoever may not change the field sees why; whoever may only map changes only the units of the channels.
 
-**Only possible units.** `MeasureUnits::allowed()` tells what may be measured by the name and the code of a field. The form offers only
-these, and the service and the model refuse the rest: a height never gets kilograms.
+It saves only what the person has changed since it was opened, so an older tab never undoes a unit or a mark of safety set by somebody else.
+When two people have changed the same value, the second one sees what is saved now and decides.
+
+**Only possible units.** A unit that is known, named by the label or confirmed by a person, allows only units it can be converted to: a field in
+centimetres never gets pixels, one in kilograms never g/m². The words of a label («ширина», «вага») only help while no unit is known. To
+measure something else, a person first saves «Без одиниці». The form offers only these, and the service and the model refuse the
+rest (`MeasureUnits::allowed()`). There is no list of exceptions by category.
 
 **The unit of a channel** is a fact about the attribute of the channel, kept in `field_mappings.external_unit` and read by `ChannelUnitService`.
-Empty means the unit of the field. A new mapping takes the unit the attribute states itself in its label or code. Then, on the way to the channel only:
+A mapping without a choice has the unit the attribute states itself in its label or code; when it states none, the unit of the field.
+Then, on the way to the channel only:
 
 - the number is converted by the factors of CLDR: 32 cm goes to an attribute in millimetres as 320. The stored value never changes;
-- a unit of another measure stops the product with a clear reason (`measure_unit_mismatch`), nothing wrong is sent;
+- nothing doubtful is sent. A unit of another measure (`measure_unit_mismatch`), and an attribute with a unit when the unit of the field
+  is unknown (`measure_unit_unknown`), stop the product with a clear reason. A plain count needs no unit;
 - the conversion is part of the revision of the configuration, so products checked before are checked again. Where nothing is converted, the
   revision stays as it was;
-- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself, and is not chosen here.
+- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself. A mapping never gives it one.
 
 ### Automation of units and tolerances: approved, not built
 

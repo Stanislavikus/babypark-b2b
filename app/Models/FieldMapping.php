@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -23,16 +24,22 @@ class FieldMapping extends Model
     ];
 
     /**
-     * The units of the number on its way into the channel. Null when it goes as it is: the channel expects nothing else, or one
-     * of the two units is unknown.
+     * The units of the number on its way into the channel. Null when it goes as it is. «from» is null when the channel expects a unit
+     * and nobody knows the one of the field: such a number is not sent. A plain count needs no unit.
      *
-     * @return array{from: string, to: string}|null
+     * @return array{from: ?string, to: string}|null
      */
     public function unitConversion(): ?array
     {
-        $from = $this->external_unit === null ? null : $this->fieldBinding?->fieldDefinition?->measureUnit();
+        $field = $this->external_unit === null ? null : $this->fieldBinding?->fieldDefinition;
+        if ($field === null || ! $field->isNumeric()) {
+            return null;
+        }
+        $from = $field->measureUnit();
 
-        return $from === null || $from === $this->external_unit ? null : ['from' => $from, 'to' => $this->external_unit];
+        return $from === $this->external_unit || ($from === null && MeasureUnits::family($this->external_unit) === 'count')
+            ? null
+            : ['from' => $from, 'to' => $this->external_unit];
     }
 
     public function syncConfiguration(): BelongsTo
