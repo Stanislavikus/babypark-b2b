@@ -8,6 +8,7 @@ use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\EvidenceReader;
 use App\Services\Ai\Attributes\FeatureMemory;
+use App\Services\Ai\Attributes\MeasuredPart;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -354,6 +355,42 @@ final class AttributeConsensusTest extends TestCase
         $lines = explode("\n", $text);
 
         $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
+    }
+
+    /** @param list<string> $quotes one site each */
+    #[Test]
+    #[DataProvider('parts')]
+    public function a_size_of_a_part_needs_two_sites_that_name_the_part(array $labels, string $unit, string $value, array $quotes, string $status): void
+    {
+        $field = new AttributeField('a', $labels[0], 'decimal', unit: $unit, part: MeasuredPart::names($labels, $unit, ['Дитячі коляски']));
+        $seen = [];
+        foreach ($quotes as $i => $quote) {
+            preg_match('/=(.*)$/', $quote, $other);
+            $seen[] = ['field' => 'a', 'value' => $other[1] ?? $value, 'url' => "https://shop$i.example/x", 'quote' => (string) preg_replace('/=.*$/', '', $quote)];
+        }
+        $finding = (new AttributeConsensus(new ValueMatcher))->decide([$field], $seen, array_column($seen, 'quote', 'url'), rule: AttributeConsensus::BEST_SUPPORTED)['a'];
+
+        $this->assertSame($status, $finding->status);
+        $this->assertSame($status === AttributeFinding::CONFIRMED ? $value : null, $finding->status === AttributeFinding::CONFIRMED ? $finding->value : null);
+    }
+
+    /** @return array<string, array{list<string>, string, string, list<string>, string}> */
+    public static function parts(): array
+    {
+        $chassis = ['Коляски - Ширина шасі, см', 'Коляски - Ширина шасси, см', 'Strollers - Chassis width, cm'];
+
+        return [
+            'both name it, in two languages' => [$chassis, 'cm', '60', ['Ширина шасі: 60 см', 'Ширина шасси 60 см'], AttributeFinding::CONFIRMED],
+            'the line starts with it' => [$chassis, 'cm', '60', ['Шасі: довжина 90 см, ширина 60 см', 'Chassis width: 600 mm'], AttributeFinding::CONFIRMED],
+            'the wheelbase is another width' => [$chassis, 'cm', '50', ['Ширина шасі: 50 см', 'ширина колесной базы: 50 см'], AttributeFinding::SINGLE],
+            'the whole product is another width' => [$chassis, 'cm', '62', ['Ширина шасі: 62 см', 'Розміри (ДхШхВ): 94х62х67 см'], AttributeFinding::SINGLE],
+            'another width still contradicts' => [$chassis, 'cm', '60', ['Ширина шасі: 60 см', 'Ширина шасси: 60 см', 'ширина колесной базы: 61 см=61'], AttributeFinding::CONFLICT],
+            'the product itself needs no name' => [['Коляски - Вага коляски, кг', 'Strollers - Stroller weight, kg'], 'kg', '9', ['Вага: 9 кг', 'Weight 9 kg'], AttributeFinding::CONFIRMED],
+            'an end of a range is told by the end' => [['Коляски - Максимальна вага дитини, кг'], 'kg', '22', ['до 22 кг', 'максимум 22 кг'], AttributeFinding::CONFIRMED],
+            'net of the whole' => [['Вага нетто, кг'], 'kg', '3', ['Вага: 3 кг', 'Вага 3 кг'], AttributeFinding::CONFIRMED],
+            'another trade' => [['Довжина кабелю, м'], 'm', '5', ['Довжина: 5 м', 'Довжина кабелю 5 м'], AttributeFinding::SINGLE],
+            'a power is one of the whole' => [['Потужність всмоктування, Вт'], 'w', '300', ['Потужність: 300 Вт', 'Потужність 300 Вт'], AttributeFinding::CONFIRMED],
+        ];
     }
 
     #[Test]

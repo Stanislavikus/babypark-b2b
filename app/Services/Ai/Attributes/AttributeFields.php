@@ -29,6 +29,8 @@ final class AttributeFields
         $none = $this->none->codes((string) $type->workspace_id);
         $isUndecided = $type->is_default && ProductType::query()->where('is_default', false)->where('status', 'active')->exists();
 
+        $products = $type->is_default ? [] : array_values(array_filter((array) $type->localized_labels, is_string(...)));
+
         $fields = ProductTypeFieldPlacement::query()
             ->where('product_type_id', $type->id)
             ->whereHas('fieldBinding', static fn ($binding) => $binding->where('field_group', self::GROUP)->where('status', AttributeStatus::Active)
@@ -40,7 +42,7 @@ final class AttributeFields
             // The same order every time: another order would be another request, paid again.
             ->orderBy('id')
             ->get()
-            ->map(static function (ProductTypeFieldPlacement $placement) use ($locale): AttributeField {
+            ->map(static function (ProductTypeFieldPlacement $placement) use ($locale, $products): AttributeField {
                 $definition = $placement->fieldBinding->fieldDefinition;
                 $options = [];
                 foreach ((array) ($definition->validation_rules['options'] ?? []) as $key => $option) {
@@ -50,6 +52,8 @@ final class AttributeFields
                         ? (string) ($labels[$locale ?? app()->getLocale()] ?? reset($labels) ?: ($option['label'] ?? $code))
                         : (string) $option;
                 }
+
+                $isNumber = in_array($definition->data_type, AttributeDataType::measurable(), true);
 
                 return new AttributeField(
                     code: (string) $definition->code,
@@ -61,6 +65,7 @@ final class AttributeFields
                     tolerance: $definition->automaticTolerancePercent(),
                     safety: (bool) $definition->is_safety,
                     otherMeasures: array_values(array_filter((array) $definition->other_measures, is_string(...))),
+                    part: $isNumber && $options === [] ? MeasuredPart::names(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
                 );
             })
             ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))

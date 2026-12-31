@@ -164,6 +164,25 @@ final class NumberMeaning
         return (string) preg_replace('/(?<!\p{L})(?:'.self::words()['without'].')\s+(?:(?:the|a|an|der|die|das|den)\s+)?\p{L}+/iu', ' ', $text);
     }
 
+    /** A word for the whole thing: «загальна», «виробу», «нетто». */
+    public static function isWhole(string $word): bool
+    {
+        return preg_match('/^(?:'.self::words()['whole'].')$/iu', $word) === 1;
+    }
+
+    /**
+     * Whether the page names the measured part at a number: beside it, at the start of its line, or in the heading above.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    public static function namesPart(AttributeField $field, string $line, array $numbers, int $i, string $heading): bool
+    {
+        [$from, $to] = $numbers[$i];
+        $near = self::near($line, $from, $to, $i === 0 ? 0 : $numbers[$i - 1][1], $numbers[$i + 1][0] ?? null).' '.self::withoutExcluded(substr($line, 0, $numbers[0][0]).' '.$heading);
+
+        return array_any($field->part, static fn (string $words): bool => self::namesAll($words, $near));
+    }
+
     /** «Seat width» is not named by «width» alone. */
     private static function namesAll(string $words, string $text): bool
     {

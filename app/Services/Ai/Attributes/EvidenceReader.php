@@ -87,6 +87,13 @@ final class EvidenceReader
         return null;
     }
 
+    /** Whether the page names the part of the product a proven number belongs to; true for a field about the product itself. */
+    public function namesPart(AttributeField $field, string $value, string $quote, string $text): bool
+    {
+        return $field->part === []
+            || array_any(array_slice(self::places($quote, $text), 0, self::PLACES), fn (array $place): bool => $this->states($field, (float) $value, $place, $text, true));
+    }
+
     /** The words for «yes» or «no» in all languages, as a piece of a regular expression; a page writes 0 and 1 for other things too. */
     public static function word(string $answer): string
     {
@@ -158,7 +165,7 @@ final class EvidenceReader
     }
 
     /** @param list<array{int, int}> $place */
-    private function states(AttributeField $field, float $wanted, array $place, string $text): bool
+    private function states(AttributeField $field, float $wanted, array $place, string $text, bool $mustNamePart = false): bool
     {
         // A field without a unit takes the usual ones of what its name measures: a screen in inches, a weight in no pounds.
         $units = $field->unit !== null ? [$field->unit] : MeasureUnits::suggestions([$field->label]);
@@ -174,7 +181,8 @@ final class EvidenceReader
                 $isQuoted = array_any($place, static fn (array $word): bool => $word[0] < $start + $to && $word[1] > $start + $from);
                 if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
                     && ! DenialReader::deniesNumber($line, $from, $to)
-                    && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)) {
+                    && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)
+                    && (! $mustNamePart || NumberMeaning::namesPart($field, $line, $numbers, $i, $heading))) {
                     return true;
                 }
             }
