@@ -66,6 +66,7 @@ final class AttributeFields
                     safety: (bool) $definition->is_safety,
                     otherMeasures: array_values(array_filter((array) $definition->other_measures, is_string(...))),
                     part: $isNumber && $options === [] ? MeasuredPart::names(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
+                    limited: $isNumber && $options === [] ? MeasuredPart::limited(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
                 );
             })
             ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))

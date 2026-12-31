@@ -9,6 +9,7 @@ use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\EvidenceReader;
 use App\Services\Ai\Attributes\FeatureMemory;
 use App\Services\Ai\Attributes\MeasuredPart;
+use App\Services\Ai\Attributes\ProofRules;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -357,6 +358,59 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
     }
 
+    #[Test]
+    public function a_part_in_brackets_is_a_part_and_a_unit_is_not(): void
+    {
+        $this->assertSame([['Ширина шасі'], []], [MeasuredPart::names(['uk' => 'Ширина (шасі), см'], 'cm', []), MeasuredPart::names(['uk' => 'Ширина (см)'], 'cm', [])]);
+    }
+
+    /** Values proven before must not be written under new rules: raise ProofRules::VERSION, then put the new code here. */
+    #[Test]
+    public function a_change_of_the_rules_raises_their_version(): void
+    {
+        $files = array_map(static fn (string $name): string => dirname(__DIR__, 3)."/app/Services/Ai/Attributes/{$name}.php", ['AttributeConsensus', 'DenialReader', 'EvidenceReader', 'MeasuredPart', 'NumberMeaning', 'ValueMatcher']);
+        $code = implode('', array_map(static fn (string $file): string => php_strip_whitespace($file), [...$files, dirname(__DIR__, 3).'/resources/data/number_words.php']));
+
+        $this->assertSame([2, '91e66cda0553'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
+    }
+
+    /**
+     * @param  list<string>  $labels
+     * @param  array<string, string>  $stated  value => quote, all from the page of the manufacturer
+     */
+    #[Test]
+    #[DataProvider('limits')]
+    public function a_size_of_the_product_is_no_limit_of_what_it_carries(array $labels, string $unit, string $page, array $stated, string $status, ?string $value): void
+    {
+        $field = new AttributeField('a', $labels[0], 'decimal', unit: $unit, safety: true, limited: MeasuredPart::limited($labels, $unit, ['Автокрісла']));
+        $url = 'https://maker.example/x';
+        $seen = array_map(static fn (string $number, string $quote): array => ['field' => 'a', 'value' => $number, 'url' => $url, 'quote' => $quote], array_map(strval(...), array_keys($stated)), array_values($stated));
+        foreach ([$seen, array_reverse($seen)] as $order) {
+            $finding = (new AttributeConsensus(new ValueMatcher))->decide([$field], $order, [$url => $page], [$url], rule: AttributeConsensus::BEST_SUPPORTED)['a'];
+            $this->assertSame([$status, $value], [$finding->status, $finding->value]);
+        }
+    }
+
+    /** @return array<string, array{list<string>, string, string, array<int|string, string>, string, ?string}> */
+    public static function limits(): array
+    {
+        $weight = ['Автокрісла - Вага_до (кг)'];
+        $page = "Child weight: up to 21 kg\nChild height: 76 - 125 cm\nWeight: 12 kg\nHeight: 750 mm";
+
+        return [
+            'only its own weight is stated' => [$weight, 'kg', 'Weight: 12 kg', ['12' => 'Weight: 12 kg'], AttributeFinding::SINGLE, '12'],
+            'its own weight beside the limit' => [$weight, 'kg', $page, ['12' => 'Weight: 12 kg'], AttributeFinding::MISSING, null],
+            'both are stated' => [$weight, 'kg', $page, ['21' => 'Child weight: up to 21 kg', '12' => 'Weight: 12 kg'], AttributeFinding::CONFIRMED, '21'],
+            'a height in another unit' => [['Автокрісла - Зріст_до (см)'], 'cm', $page, ['125' => 'Child height: 76 - 125 cm', '75' => 'Height: 750 mm'], AttributeFinding::CONFIRMED, '125'],
+            'a name that says more stays a question' => [$weight, 'kg', "Child weight: up to 18 kg\nWeight incl. base: 15 kg", ['18' => 'Child weight: up to 18 kg', '15' => 'Weight incl. base: 15 kg'], AttributeFinding::CONFLICT, null],
+            'two limits of one name' => [$weight, 'kg', "Child weight: up to 18 kg\nChild weight: 15 kg", ['18' => 'Child weight: up to 18 kg', '15' => 'Child weight: 15 kg'], AttributeFinding::CONFLICT, null],
+            'the limit of another thing' => [['Максимальна вага дитини, кг'], 'kg', 'Максимальна вага кошика: до 5 кг', ['5' => 'Максимальна вага кошика: до 5 кг'], AttributeFinding::SINGLE, '5'],
+            'a limit that names nothing else' => [['Максимальна вага дитини, кг'], 'kg', 'Макс. вага: 22 кг', ['22' => 'Макс. вага: 22 кг'], AttributeFinding::CONFIRMED, '22'],
+            'the field names what is limited' => [['Максимальна вага дитини, кг'], 'kg', "Вага дитини: 22 кг\nВага: 9 кг", ['22' => 'Вага дитини: 22 кг'], AttributeFinding::CONFIRMED, '22'],
+            'another trade' => [['Максимальне навантаження полиці, кг'], 'kg', "Навантаження полиці: до 30 кг\nВага: 24 кг", ['30' => 'Навантаження полиці: до 30 кг', '24' => 'Вага: 24 кг'], AttributeFinding::CONFLICT, null],
+        ];
+    }
+
     /** @param list<string> $quotes one site each */
     #[Test]
     #[DataProvider('parts')]
@@ -393,6 +447,8 @@ final class AttributeConsensusTest extends TestCase
             'the name belongs to the first number only' => [$chassis, 'cm', '50', ['Chassis width: 60 cm; wheelbase width: 50 cm', 'Ширина шасі: 60 см, ширина колісної бази: 50 см'], AttributeFinding::SINGLE],
             'a heading does not cover another part' => [$chassis, 'cm', '50', ['Chassis: length 90 cm, wheelbase width 50 cm', 'Шасі: довжина 90 см, ширина бази 50 см'], AttributeFinding::SINGLE],
             'the same number once more' => [$chassis, 'cm', '60', ['Chassis width: 600 mm (60 cm)', 'Ширина шасі 60 см'], AttributeFinding::CONFIRMED],
+            'the seat on the chassis is another thing' => [$chassis, 'cm', '50', ['Ширина сидіння на шасі: 50 см', 'Seat width on the chassis: 50 cm'], AttributeFinding::SINGLE],
+            'what follows the name makes it exact' => [$chassis, 'cm', '62', ['Ширина шасі по задніх колесах: 62 см', 'Ширина (шасі): 62 см'], AttributeFinding::CONFIRMED],
             'another trade' => [['Довжина кабелю, м'], 'm', '5', ['Довжина: 5 м', 'Довжина кабелю 5 м'], AttributeFinding::SINGLE],
             'a power is one of the whole' => [['Потужність всмоктування, Вт'], 'w', '300', ['Потужність: 300 Вт', 'Потужність 300 Вт'], AttributeFinding::CONFIRMED],
         ];

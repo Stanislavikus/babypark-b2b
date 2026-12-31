@@ -42,6 +42,32 @@ final class MeasuredPart
         return array_values(array_unique($names));
     }
 
+    /** Whether the field keeps the greatest or least size or weight of something else than the product: of the child, of the load. */
+    public static function isLimit(AttributeField $field): bool
+    {
+        return $field->unit !== null && in_array(MeasureUnits::family($field->unit), self::FAMILIES, true) && NumberMeaning::limit($field) !== null;
+    }
+
+    /**
+     * What the field keeps a limit of, when its name says it: «Максимальна вага дитини» is about «вага дитини».
+     *
+     * @param  array<string, string>  $labels
+     * @param  list<string>  $products
+     * @return list<string>
+     */
+    public static function limited(array $labels, ?string $unit, array $products): array
+    {
+        $names = [];
+        foreach ($labels as $label) {
+            $words = array_values(array_filter(self::own($label, $products), static fn (string $word): bool => ! NumberMeaning::isEnd($word)));
+            if (count($words) > 1 && self::isLimit(new AttributeField('', $label, 'decimal', unit: $unit))) {
+                $names[] = implode(' ', $words);
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
     /**
      * The words of a label without those of the product, of the whole thing and without small ones.
      *
@@ -52,7 +78,9 @@ final class MeasuredPart
     {
         // «Strollers - Chassis width, cm»: the group before the dash names the product.
         $pieces = preg_split('/\s+[-–—]\s+/u', $label) ?: [$label];
-        $own = (string) preg_replace('/\([^()]*\)|,[^,]*$/u', '', (string) array_pop($pieces));
+        $own = (string) preg_replace('/,[^,]*$/u', '', (string) array_pop($pieces));
+        // «(кг)» is a unit, «(шасі)» is the part.
+        $own = (string) preg_replace_callback('/\([^()]*\)/u', static fn (array $in): string => MeasureUnits::after('1 '.trim($in[0], '() ')) !== null || MeasureUnits::after(trim($in[0], '() ')) !== null ? '' : $in[0], $own);
         preg_match_all('/\p{L}{3,}/u', $own, $words);
         $about = implode(' ', [...$pieces, ...$products]);
 

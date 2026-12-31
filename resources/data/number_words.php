@@ -32,6 +32,6 @@ return [
     'states' => [
         'folded' => 'складен\p{L}*|сложен\p{L}*|сложён\p{L}*|складанн\p{L}*|складыван\p{L}*|folded|collapsed|zusammengeklappt\p{L}*|gefaltet\p{L}*|złożon\p{L}*|złożeni\p{L}*|plié\p{L}*|chius\p{L}{1,2}|plegad\p{L}{1,2}|ingeklapt\p{L}*|složen\p{L}*',
         'unfolded' => 'розкладен\p{L}*|разложен\p{L}*|розгорнут\p{L}*|развернут\p{L}*|unfolded|aufgeklappt\p{L}*|aufgebaut\p{L}*|rozłożon\p{L}*|déplié\p{L}*|apert\p{L}{1,2}|desplegad\p{L}{1,2}|uitgeklapt\p{L}*|rozložen\p{L}*',
-        'packed' => 'упаков\p{L}*|упакуван\p{L}*|коробк\p{L}*|коробц\p{L}*|брутто|packag\p{L}*|packed|carton|boxed|gross|verpack\p{L}*|opakowan\p{L}*|emballage|imballaggio|embalaje|verpakking|balení',
+        'packed' => 'упаков\p{L}*|у?пакуван\p{L}*|коробк\p{L}*|коробц\p{L}*|брутто|packag\p{L}*|packed|carton|boxed|gross|verpack\p{L}*|opakowan\p{L}*|emballage|imballaggio|embalaje|verpakking|balení',
     ],
 ];

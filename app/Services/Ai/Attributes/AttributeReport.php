@@ -10,6 +10,7 @@ final readonly class AttributeReport
      * @param  list<array{url: string, name: string, role: PageRole, read: bool, found_by: list<string>}>  $pages  every page the model judged
      * @param  list<array{round: int, searches: int, pages_opened: int, answered: int}>  $rounds  how far each round got
      * @param  list<string>  $ofTheShop  fields only the shop itself can fill, like the time of delivery: no page is asked about them
+     * @param  array<string, string>  $provenBy  code of the field => the rules the findings were decided by, see ProofRules
      */
     public function __construct(
         public AttributeSubject $subject,
@@ -20,6 +21,7 @@ final readonly class AttributeReport
         public string $costUsd,
         public ?string $stopped = null,
         public array $ofTheShop = [],
+        public array $provenBy = [],
     ) {}
 
     /** @return array<string, int> status => number of fields */

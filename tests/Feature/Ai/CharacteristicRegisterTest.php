@@ -30,12 +30,14 @@ use App\Models\SourceRecord;
 use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Services\Ai\Attributes\AttributeConsensus;
+use App\Services\Ai\Attributes\AttributeFields;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\FeatureMemory;
+use App\Services\Ai\Attributes\ProofRules;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
@@ -109,7 +111,7 @@ final class CharacteristicRegisterTest extends AiTestCase
                 'value' => $value, 'shown' => $shown, 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => [['url' => 'https://a.example/x1', 'quote' => $shown, 'proof' => 'verified', 'maker' => false]],
             ]], chosen: $value, level: $value === null ? EvidenceLevel::None : EvidenceLevel::TwoSites);
         }
-        $this->register()->save($this->workspace, ($product ?? $this->drill)->id, new AttributeReport(new AttributeSubject('X1'), 'm', $findings, [], [], '0', $stopped));
+        $this->register()->save($this->workspace, ($product ?? $this->drill)->id, new AttributeReport(new AttributeSubject('X1'), 'm', $findings, [], [], '0', $stopped, provenBy: array_map(ProofRules::of(...), array_column(app(AttributeFields::class)->of($this->type), null, 'code'))));
     }
 
     private function register(): CharacteristicRegister
@@ -230,6 +232,26 @@ final class CharacteristicRegisterTest extends AiTestCase
             ->assertSee(__('characteristics_page.accept', ['value' => 'Швидкозатискний']))->call('decide', $this->drill->id, 'chuck', '7');
 
         $this->assertSame('7', $this->value('chuck'));
+    }
+
+    #[Test]
+    public function a_proof_of_older_rules_or_settings_is_offered_and_not_written(): void
+    {
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);
+        $shown = $this->register()->read($this->workspace)['proposals'];
+        ProductCharacteristic::query()->where('value', '7')->update(['proven_by' => null]);
+        $this->bindings['mass']->fieldDefinition->update(['is_safety' => true]);
+
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([2, 0, ['chuck', 'mass']], [count($shown), count($state['proposals']), collect($state['questions'])->keys()->sort()->values()->all()]);
+        $this->assertSame(0, $this->register()->write($this->actor, $this->workspace));
+        $this->assertNull($this->value('mass'));
+
+        // A person still takes the offered value, and a new search proves it again.
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '7');
+        $this->found(['mass' => ['confirmed', '1.8', '1.8']]);
+        $this->assertSame(1, $this->register()->write($this->actor, $this->workspace));
+        $this->assertSame(['7', '1.8'], [$this->value('chuck'), $this->value('mass')]);
     }
 
     #[Test]

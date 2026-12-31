@@ -314,7 +314,7 @@ final class AttributeConsensus
      */
     private static function isPartProven(AttributeField $field, array $candidates): bool
     {
-        return $field->part === [] || in_array(true, array_column($candidates, 'maker'), true)
+        return ($field->part === [] && ! MeasuredPart::isLimit($field)) || in_array(true, array_column($candidates, 'maker'), true)
             || count(array_unique(array_merge([], ...array_column($candidates, 'named')))) >= 2;
     }
 

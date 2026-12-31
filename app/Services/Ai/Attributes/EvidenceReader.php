@@ -46,6 +46,9 @@ final class EvidenceReader
     /** @var array{0: string, 1: ?string} the last text and the sign its decimals are written with */
     private array $decimal = ['', null];
 
+    /** @var array{string, list<list<string>>} the last page and the names of its limits */
+    private array $limits = ['', []];
+
     /**
      * @param  string  $value  as the field keeps it
      * @param  string  $text  the text of the page
@@ -90,7 +93,7 @@ final class EvidenceReader
     /** Whether the page names the part of the product a proven number belongs to; true for a field about the product itself. */
     public function namesPart(AttributeField $field, string $value, string $quote, string $text): bool
     {
-        return $field->part === []
+        return ($field->part === [] && ! MeasuredPart::isLimit($field))
             || array_any(array_slice(self::places($quote, $text), 0, self::PLACES), fn (array $place): bool => $this->states($field, (float) $value, $place, $text, true));
     }
 
@@ -182,13 +185,60 @@ final class EvidenceReader
                 if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
                     && ! DenialReader::deniesNumber($line, $from, $to)
                     && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)
-                    && (! $mustNamePart || NumberMeaning::namesPart($field, $line, $numbers, $i, $heading))) {
+                    && (! $mustNamePart || ($field->part === [] ? NumberMeaning::isLimitHere($field, $line, $numbers, $i) : NumberMeaning::namesPart($field, $line, $numbers, $i, $heading)))
+                    && ! $this->isOfAnotherThing($field, $line, $numbers, $i, $unit, $units, $text)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * «Weight: 12 kg» is no limit when the same page says «Child weight: up to 21 kg»: the plain weight is one of the thing itself.
+     * Only a name that is a part of the longer one tells it; any other plain number stays and disputes.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     * @param  list<string>  $units
+     */
+    private function isOfAnotherThing(AttributeField $field, string $line, array $numbers, int $i, ?string $unit, array $units, string $text): bool
+    {
+        if (! MeasuredPart::isLimit($field) || NumberMeaning::isLimitHere($field, $line, $numbers, $i)) {
+            return false;
+        }
+        $own = NumberMeaning::labelOf($line, $numbers, $i);
+        if ($own === []) {
+            return false;
+        }
+        $names = static fn (array $words, array $other): bool => array_all($words, static fn (string $word): bool => DenialReader::names($word, implode(' ', $other)));
+        $limits = array_filter($this->limits($field, $unit, $units, $text), static fn (array $label): bool => $names($own, $label));
+
+        return $limits !== [] && ! array_any($limits, static fn (array $label): bool => $names($label, $own));
+    }
+
+    /**
+     * @param  list<string>  $units
+     * @return list<list<string>> the names of all numbers of a page that say themselves that they are this end of a range
+     */
+    private function limits(AttributeField $field, ?string $unit, array $units, string $text): array
+    {
+        $key = md5($text).$unit.NumberMeaning::limit($field);
+        if ($this->limits[0] !== $key) {
+            $found = [];
+            foreach (explode("\n", $text) as $line) {
+                if (preg_match('/\d/', $line) !== 1) {
+                    continue;
+                }
+                $numbers = $this->numbers($line, $unit, $units, $text);
+                foreach (array_keys($numbers) as $i) {
+                    $found[] = NumberMeaning::limitedBy($field, $line, $numbers, $i) ?? [];
+                }
+            }
+            $this->limits = [$key, array_values(array_filter($found))];
+        }
+
+        return $this->limits[1];
     }
 
     /**

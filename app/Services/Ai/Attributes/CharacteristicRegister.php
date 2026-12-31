@@ -67,7 +67,8 @@ final class CharacteristicRegister
                 }
                 $row->fill([
                     'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
-                    'value' => $value, 'level' => $finding->level->value, 'candidates' => $evidence, 'searched_at' => now(),
+                    'value' => $value, 'level' => $finding->level->value, 'proven_by' => $state === CharacteristicState::Proven ? $report->provenBy[$code] ?? null : null,
+                    'candidates' => $evidence, 'searched_at' => now(),
                 ])->save();
             }
             // The time of delivery says nothing about the goods: the shop keeps it itself, and a card is not incomplete without it.
@@ -122,7 +123,7 @@ final class CharacteristicRegister
         $this->authorize($actor, $workspace);
         $count = 0;
         foreach ($this->read($workspace)['proposals'] as $proposal) {
-            $count += (int) (($rowIds === null || in_array($proposal['row'], $rowIds, true)) && $this->put($workspace, $proposal['row'], $proposal['value'], $proposal['place']));
+            $count += (int) (($rowIds === null || in_array($proposal['row'], $rowIds, true)) && $this->put($workspace, $proposal['row'], $proposal['value'], $proposal['place'], $proposal['proven_by']));
         }
 
         return $count;
@@ -277,7 +278,9 @@ final class CharacteristicRegister
                 continue;
             }
             $item = [...$about, 'row' => $row->id, 'code' => $code, 'field' => $field->label, 'value' => $row->value, 'shown' => self::shown($field, $row->value), 'level' => $row->level, 'now' => self::shown($field, $now), 'candidates' => $row->candidates ?? [], 'place' => $place];
-            if ($row->state === CharacteristicState::Proven && $now === null) {
+            // Rules or settings have changed since: the value is offered, a person or a new search confirms it.
+            $item['proven_by'] = $row->state === CharacteristicState::Proven && $row->proven_by === ProofRules::of($field) ? $row->proven_by : null;
+            if ($item['proven_by'] !== null && $now === null) {
                 $result['proposals'][] = $item;
             } elseif ($row->state === CharacteristicState::Proven || ($now === null && ($field->required || $row->state === CharacteristicState::Doubtful))) {
                 $result['questions'][$code] ??= ['field' => $field, 'rows' => []];
@@ -310,14 +313,20 @@ final class CharacteristicRegister
         return $value === null ? null : ($field->options[$value] ?? $value);
     }
 
-    /** @param array{target: string, id: int, binding: string, type: string, value: string|null} $place */
-    private function put(Workspace $workspace, string $rowId, string $value, array $place): bool
+    /**
+     * @param  array{target: string, id: int, binding: string, type: string, value: string|null}  $place
+     * @param  string|null  $provenBy  the proof on which a value is put without a decision of a person: it must still be there
+     */
+    private function put(Workspace $workspace, string $rowId, string $value, array $place, ?string $provenBy = null): bool
     {
-        return DB::transaction(function () use ($workspace, $rowId, $value, $place): bool {
+        return DB::transaction(function () use ($workspace, $rowId, $value, $place, $provenBy): bool {
+            $row = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->lockForUpdate()->findOrFail($rowId);
+            if ($provenBy !== null && ($row->state !== CharacteristicState::Proven || $row->value !== $value || $row->proven_by !== $provenBy)) {
+                return false;
+            }
             if (! $this->card->put($workspace, $place, $value)) {
                 return false;
             }
-            $row = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->findOrFail($rowId);
 
             // A second correction goes back to what stood there before the first one.
             return $row->update(['written' => ['place' => $place, 'before' => $row->written === null ? $place['value'] : $row->written['before'], 'after' => $value]]);

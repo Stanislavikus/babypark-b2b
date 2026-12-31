@@ -143,6 +143,7 @@ final class AttributeResearch
         return new AttributeReport(
             $subject, $reader->model_id.' + '.$judge->model_id, $findings,
             $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped, $ofTheShop,
+            array_map(ProofRules::of(...), array_column($fields, null, 'code')),
         );
     }
 
@@ -253,7 +254,7 @@ final class AttributeResearch
     /** What is taken without a person. The other rules are only counted beside it. */
     private static function rule(): string
     {
-        return (string) config('ai_gateway.characteristics_rule');
+        return ProofRules::rule();
     }
 
     /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */

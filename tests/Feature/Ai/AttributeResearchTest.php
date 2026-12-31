@@ -532,6 +532,18 @@ final class AttributeResearchTest extends AiTestCase
     }
 
     #[Test]
+    public function the_button_of_a_part_is_its_heading_and_sizes_in_the_data_are_read_with_their_unit(): void
+    {
+        $page = app(PageReader::class)->read('<html><head><script type="application/ld+json">{"@type":"Product","name":"Billy","height":{"@type":"QuantitativeValue","value":106,"unitCode":"CMT"},"width":40,
+            "isRelatedTo":[{"@type":"Product","name":"Oxberg","width":"39 cm"}]}</script></head><body><h1>Billy</h1><button aria-controls="a">Measurements</button><div id="a"><p>Height: 106 cm</p></div>
+            <div><button aria-controls="b"><span>Packaging</span></button></div><div id="b"><p>Height: 6 cm</p></div><details><summary>Care</summary><p>Wipe with a cloth</p></details></body></html>');
+
+        $this->assertStringContainsString("## Measurements\nHeight: 106 cm\n## Packaging\nHeight: 6 cm\n## Care\nWipe with a cloth", $page->text);
+        $this->assertStringContainsString('height: 106 cm', implode("\n", $page->data));
+        $this->assertStringNotContainsString('width', implode("\n", $page->data));
+    }
+
+    #[Test]
     public function the_command_takes_the_characteristics_from_the_product_type_and_pays_only_when_told(): void
     {
         $ids = ['workspace_id' => $this->workspace->id];
