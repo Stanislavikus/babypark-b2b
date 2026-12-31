@@ -60,13 +60,14 @@ final class CharacteristicRegister
                 }
                 // Without a proof enough the best supported value is only offered in the question.
                 $value = $finding->value ?? $finding->policies[AttributeConsensus::BEST_SUPPORTED]['value'] ?? $finding->chosen;
+                $evidence = self::evidence($finding, $value);
                 if (self::isText($place['type'])) {
                     // Texts are compared in small letters and kept as the page wrote them.
                     $value = array_column($finding->candidates, 'shown', 'value')[$value] ?? $value;
                 }
                 $row->fill([
                     'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
-                    'value' => $value, 'level' => $finding->level->value, 'candidates' => self::evidence($finding), 'searched_at' => now(),
+                    'value' => $value, 'level' => $finding->level->value, 'candidates' => $evidence, 'searched_at' => now(),
                 ])->save();
             }
             // The time of delivery says nothing about the goods: the shop keeps it itself, and a card is not incomplete without it.
@@ -253,6 +254,8 @@ final class CharacteristicRegister
                 $result['changes'][] = [...$about, 'row' => $row->id, 'field' => $field->label, 'state' => $row->state, 'before' => self::shown($field, $row->written['before'] ?? null), 'after' => self::shown($field, $row->written['after'] ?? null)];
             }
             if ($row?->state === CharacteristicState::NotApplicable) {
+                $counts['by_person'] += (int) ($row->decided_by_user_id !== null);
+
                 continue;
             }
             $kind = $field->required ? 'required' : 'other';
@@ -263,9 +266,9 @@ final class CharacteristicRegister
             $counts['unsourced'] += (int) ($now !== null && ! $isSourced);
             if ($row?->state === CharacteristicState::Decided) {
                 $counts['by_person']++;
-                $found = array_find($row->candidates ?? [], static fn (array $candidate): bool => $candidate['usable']);
+                $found = array_find($row->candidates ?? [], static fn (array $candidate): bool => $candidate['offered'] ?? false);
                 $result['judged'] += (int) ($found !== null);
-                $result['agreed'] += (int) ($found !== null && $found['value'] === $row->value);
+                $result['agreed'] += (int) ($found !== null && in_array($row->value, [$found['value'], $found['shown']], true));
             }
             if ($now === null) {
                 $missing[] = $field->label;
@@ -347,13 +350,13 @@ final class CharacteristicRegister
         return array_map(static fn (array $read): ?array => $read['type'], CategoryByName::in((string) $workspace->id)->read($this->products($workspace)->whereKey($productIds)->get(CategoryByName::COLUMNS)));
     }
 
-    /** @return list<array{value: string, shown: string, usable: bool, sources: list<array{url: string, quote: string}>}> */
-    private static function evidence(AttributeFinding $finding): array
+    /** @return list<array{value: string, shown: string, usable: bool, offered: bool, sources: list<array{url: string, quote: string}>}> */
+    private static function evidence(AttributeFinding $finding, ?string $offered): array
     {
         $source = static fn (array $source): array => ['url' => $source['url'], 'quote' => mb_substr((string) $source['quote'], 0, 300)];
 
         return [
-            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
+            ...array_map(static fn (array $candidate): array => ['value' => (string) $candidate['value'], 'shown' => (string) $candidate['shown'], 'usable' => $candidate['sites'] !== [], 'offered' => (string) $candidate['value'] === $offered, 'sources' => array_map($source, array_slice($candidate['sources'], 0, 5))], array_slice($finding->candidates, 0, 6)),
             ...array_map(static fn (array $item): array => ['value' => (string) $item['value'], 'shown' => (string) $item['value'], 'usable' => false, 'sources' => [$source($item)]], array_slice($finding->unusable, 0, 4)),
         ];
     }

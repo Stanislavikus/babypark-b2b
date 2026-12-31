@@ -126,7 +126,8 @@ final class AttributeConsensus
             if ($finding->level !== EvidenceLevel::None) {
                 continue;
             }
-            $value = $chosen[$field->code] ?? null;
+            // Different numbers about safety: not even an offer, the person reads the sources.
+            $value = $field->safety && self::numbersDiffer($field, $finding->candidates) ? null : ($chosen[$field->code] ?? null);
             $level = $this->level($field, $finding->candidates, $value);
             $taken = static fn (EvidenceLevel ...$levels): array => in_array($level, $levels, true)
                 ? ['status' => AttributeFinding::CONFIRMED, 'value' => $value]
@@ -217,8 +218,9 @@ final class AttributeConsensus
         $makers = array_values(array_filter($stated, static fn (array $candidate): bool => $candidate['maker']));
         $isNumbers = self::numbersDiffer($field, $candidates);
         $first = match (true) {
+            $isNumbers && $field->safety => null,
             count($makers) === 1 => $makers[0],
-            $makers !== [] || ($isNumbers && $field->safety) => null,
+            $makers !== [] => null,
             default => self::ahead($stated) ?? self::ahead($this->withDetails($field, $stated)),
         };
         if ($first === null) {

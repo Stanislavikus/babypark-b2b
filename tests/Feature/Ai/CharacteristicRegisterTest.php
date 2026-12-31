@@ -187,6 +187,24 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function an_answer_is_compared_with_what_was_offered_and_an_exemption_is_work_of_a_person(): void
+    {
+        $candidate = static fn (string $value, string $shown): array => ['value' => $value, 'shown' => $shown, 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => [['url' => 'https://a.example/x1', 'quote' => $shown, 'proof' => 'verified', 'maker' => false]]];
+        $chuck = new AttributeFinding('chuck', AttributeFinding::CONFLICT, null, [$candidate('7', 'Швидкозатискний'), $candidate('8', 'Ключовий')], chosen: '8');
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', ['chuck' => $chuck], [], [], '0'));
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '8');
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([1, 1], [$state['judged'], $state['agreed']]);
+
+        $second = $this->product('Дриль Bosch X2');
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'case' => ['confirmed', 'кейс', 'Кейс']], $second);
+        $this->register()->write($this->actor, $this->workspace);
+        $this->register()->exempt($this->actor, $this->workspace, $second->id, 'mass');
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([1, 0], [$state['ready'], $state['automatic']]);
+    }
+
+    #[Test]
     public function an_offered_value_is_accepted_with_one_click(): void
     {
         $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний']]);

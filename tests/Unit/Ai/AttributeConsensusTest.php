@@ -181,6 +181,7 @@ final class AttributeConsensusTest extends TestCase
         yield 'the number of the manufacturer is only offered' => [$number, [['5', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None, '5'];
         yield 'the manufacturer states two numbers' => [$number, [['5', 'https://nordo.example/x'], ['6', 'https://nordo.example/x'], ...$sites(['7' => 3])], null, EvidenceLevel::None];
         yield 'different numbers about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 6, '9' => 1]), null, EvidenceLevel::None];
+        yield 'the manufacturer against a shop about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), [['5', 'https://nordo.example/x'], ...$sites(['7' => 1])], null, EvidenceLevel::None];
         yield 'one number about safety' => [new AttributeField('a', 'A', 'decimal', safety: true), $sites(['7' => 2]), '7', EvidenceLevel::TwoSites];
         yield 'more details are no denial' => [$list, $sites(['Hook' => 2, 'Hook and lock' => 2, 'Rope' => 1]), '2', EvidenceLevel::MostSites];
         yield 'one shop does not make a detail' => [$list, $sites(['Hook' => 1, 'Hook and lock' => 1]), null, EvidenceLevel::None];
@@ -199,7 +200,7 @@ final class AttributeConsensusTest extends TestCase
         $finding = $consensus->decide([$field], $observations, self::pages($observations), ['https://nordo.example/x'], rule: AttributeConsensus::BEST_SUPPORTED)['a'];
         $this->assertSame([$value, $level], [$finding->value, $finding->level]);
         // The second model does not overrule what the rule has taken.
-        $this->assertSame($value ?? '9', $consensus->withChoice([$field], ['a' => $finding], ['a' => '9'])['a']->chosen);
+        $this->assertSame($value ?? ($field->safety ? null : '9'), $consensus->withChoice([$field], ['a' => $finding], ['a' => '9'])['a']->chosen);
         // Beside the rule in force it is only counted.
         $counted = $consensus->decide([$field], $observations, self::pages($observations), ['https://nordo.example/x'])['a'];
         $this->assertSame([$value ?? $offered, EvidenceLevel::None], [$counted->policies[AttributeConsensus::BEST_SUPPORTED]['value'], $counted->level]);
