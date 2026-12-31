@@ -1116,6 +1116,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 ->get()
                 ->keyBy('id');
 
+        $units = app(ChannelUnitService::class)->expectedOf($this->accountId, $mappingsById->values());
         $eligibilityResolver = app(FieldOptionMappingEligibilityResolver::class);
 
         $this->fieldIds = FieldBinding::query()->whereIn('id', array_column($readModel->internalRows, 'fieldBindingId'))->pluck('field_definition_id', 'id')->all();
@@ -1148,6 +1149,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
                 $labelsByKey,
                 $mapping,
                 $mapping !== null && $eligibilityResolver->isEligibleMapping($mapping),
+                $mapping === null ? null : $units[$mapping->id],
             );
         }
 
@@ -1258,6 +1260,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         array $labelsByKey,
         ?FieldMapping $mapping = null,
         bool $optionMappingEligible = false,
+        ?string $expectedUnit = null,
     ): array {
         $externalKey = $row->existingExternalFieldKey
             ?? ($discoveryAvailable ? $row->suggestedExternalFieldKey : null);
@@ -1283,7 +1286,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
             'scope_label' => $scopeLabel,
             'internal_label' => $row->label,
             'field_id' => $mapping?->fieldBinding?->field_definition_id ?? $this->fieldIds[$row->fieldBindingId] ?? null,
-            'unit' => $this->unitLabel($mapping),
+            'unit' => $this->unitLabel($mapping, $expectedUnit),
             'external_key' => $externalKey,
             'external_label' => $presenter->effectiveExternalLabel($row, $discoveryAvailable, $labelsByKey),
             'semantic_state' => $semanticState,
@@ -1304,10 +1307,10 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     }
 
     /** «см → мм», «см», or nothing for what is not a number. */
-    private function unitLabel(?FieldMapping $mapping): ?string
+    private function unitLabel(?FieldMapping $mapping, ?string $expectedUnit): ?string
     {
         $from = $mapping?->fieldBinding?->fieldDefinition?->measureUnit();
-        $to = $mapping?->unitConversion()['to'] ?? null;
+        $to = $mapping?->conversionTo($expectedUnit)['to'] ?? null;
         if ($from === null) {
             return $to === null ? null : '? → '.MeasureUnits::symbol($to, app()->getLocale());
         }
