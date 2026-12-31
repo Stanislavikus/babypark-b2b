@@ -253,7 +253,7 @@ final class AttributeConsensusTest extends TestCase
         $consensus = new AttributeConsensus(new ValueMatcher);
         $findings = $consensus->decide($fields, $observations, self::pages($observations), rule: AttributeConsensus::BEST_SUPPORTED);
 
-        $findings = $consensus->withSingleSites($fields, $findings, ['right' => 0.98, 'wrong' => 0.9, 'safety' => 1.0, 'two' => 0.5]);
+        $findings = $consensus->withSingleSites($fields, $findings, ['right' => ['7' => 0.98], 'wrong' => ['7' => 0.9, '8' => 1.0], 'safety' => ['7' => 1.0], 'two' => ['7' => 0.5]]);
 
         $this->assertSame(['right' => '7', 'wrong' => null, 'unknown' => null, 'safety' => null, 'two' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
         $this->assertSame(['7', AttributeFinding::SINGLE, ['status' => AttributeFinding::SINGLE, 'value' => '7']], [$findings['wrong']->chosen, $findings['wrong']->status, $findings['wrong']->policies[AttributeConsensus::BEST_SUPPORTED]]);
@@ -269,8 +269,10 @@ final class AttributeConsensusTest extends TestCase
         }
 
         $this->assertSame([], FeatureMemory::compare($rows), 'Eighteen comparisons are too few.');
-        // Three right and one wrong; the site with two values is no single word.
-        $this->assertSame(['size' => 21 / 22], FeatureMemory::compare([...$rows, $said(7, '7', 'a', 'b', 'c', 'e'), $said(7, '8', 'd', 'e')]));
+        // The site with two values is no single word, and an answer given once is not known yet.
+        $rows = [...$rows, $said(7, '7', 'a', 'b', 'c', 'e'), $said(7, '8', 'd', 'e')];
+        $this->assertSame(['size' => ['7' => 1.0]], FeatureMemory::compare($rows));
+        $this->assertSame(['size' => ['7' => 21 / 22]], FeatureMemory::compare([...$rows, $said(8, '9', 'a', 'b', 'c'), $said(8, '7', 'd')]));
     }
 
     #[Test]

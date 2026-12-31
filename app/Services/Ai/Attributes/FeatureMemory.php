@@ -12,10 +12,10 @@ class FeatureMemory
     /** What is assumed before anything is known: four sites of which one names the feature. */
     private const array ASSUMED = [1, 4];
 
-    /** Comparisons of one site with the others before anything is said about a characteristic. */
+    /** Comparisons of one site with the others before anything is said about an answer. */
     private const int COMPARED = 20;
 
-    /** @var array<string, array{array<string, float>, array<string, float>}> */
+    /** @var array<string, array{array<string, float>, array<string, array<string, float>>}> */
     private array $learned = [];
 
     /** @return array<string, float> code of a field => share of the sites that name it */
@@ -24,13 +24,13 @@ class FeatureMemory
         return $this->learned($workspaceId)[0];
     }
 
-    /** @return array<string, float> code of a field => how often one site says the same as the others; only where it is known */
+    /** @return array<string, array<string, float>> code of a field => answer => how often one site that gave it said the same as the others; only where it is known */
     public function single(string $workspaceId): array
     {
         return $this->learned($workspaceId)[1];
     }
 
-    /** @return array{array<string, float>, array<string, float>} */
+    /** @return array{array<string, float>, array<string, array<string, float>>} */
     private function learned(string $workspaceId): array
     {
         if (! isset($this->learned[$workspaceId])) {
@@ -60,10 +60,10 @@ class FeatureMemory
 
     /**
      * Every site is compared with what at least two others agree on. A site with two values for one product is left out: it is
-     * a dispute and no single word.
+     * a dispute and no single word. Answers are counted apart: of one characteristic one answer is safe and another a guess.
      *
      * @param  iterable<array{product: string, field: string, value: string, sites: list<string>}>  $stated
-     * @return array<string, float>
+     * @return array<string, array<string, float>>
      */
     public static function compare(iterable $stated): array
     {
@@ -81,15 +81,18 @@ class FeatureMemory
                         $others = array_map(static fn (array $own): int => count(array_diff_key($own, [$site => true])), $byValue);
                         $best = max($others);
                         if ($times[$site] === 1 && $best >= 2 && $best >= AttributeConsensus::AHEAD * (array_sum($others) - $best)) {
-                            $counts[$field][0] = ($counts[$field][0] ?? 0) + (int) ($others[$value] === $best);
-                            $counts[$field][1] = ($counts[$field][1] ?? 0) + 1;
+                            $counts[$field][$value][0] = ($counts[$field][$value][0] ?? 0) + (int) ($others[$value] === $best);
+                            $counts[$field][$value][1] = ($counts[$field][$value][1] ?? 0) + 1;
                         }
                     }
                 }
             }
         }
 
-        return array_map(static fn (array $count): float => $count[0] / $count[1], array_filter($counts, static fn (array $count): bool => $count[1] >= self::COMPARED));
+        return array_filter(array_map(static fn (array $answers): array => array_map(
+            static fn (array $count): float => $count[0] / $count[1],
+            array_filter($answers, static fn (array $count): bool => $count[1] >= self::COMPARED),
+        ), $counts));
     }
 
     /**

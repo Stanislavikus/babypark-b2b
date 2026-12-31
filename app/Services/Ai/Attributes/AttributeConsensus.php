@@ -48,7 +48,7 @@ final class AttributeConsensus
     /** How unlikely it must be that a feature is there and nobody mentions it. */
     private const float UNLIKELY = 0.05;
 
-    /** How often one site alone must have been right about a characteristic before its word is enough. */
+    /** How often one site alone must have been right with an answer before its word is enough. */
     private const float TRUSTED = 0.97;
 
     public const string VERIFIED = 'verified';
@@ -184,19 +184,20 @@ final class AttributeConsensus
     }
 
     /**
-     * One site alone is enough only for a characteristic about which single sites have proved right, and never for safety.
+     * One site alone is enough only with an answer that has proved right, and never for safety.
      * Otherwise its value is offered to a person.
      *
      * @param  list<AttributeField>  $fields
      * @param  array<string, AttributeFinding>  $findings
-     * @param  array<string, float>  $right  code of a field => how often one site alone said the same as the others
+     * @param  array<string, array<string, float>>  $right  code of a field => answer => how often one site that gave it said the same as the others
      * @return array<string, AttributeFinding>
      */
     public function withSingleSites(array $fields, array $findings, array $right): array
     {
         foreach ($fields as $field) {
             $finding = $findings[$field->code];
-            if ($finding->level !== EvidenceLevel::OneSite || $finding->status !== AttributeFinding::CONFIRMED || (! $field->safety && ($right[$field->code] ?? 0.0) >= self::TRUSTED)) {
+            $isTrusted = ! $field->safety && ($right[$field->code][$finding->shown()] ?? 0.0) >= self::TRUSTED;
+            if ($finding->level !== EvidenceLevel::OneSite || $finding->status !== AttributeFinding::CONFIRMED || $isTrusted) {
                 continue;
             }
             $offered = ['status' => AttributeFinding::SINGLE, 'value' => $finding->value];
