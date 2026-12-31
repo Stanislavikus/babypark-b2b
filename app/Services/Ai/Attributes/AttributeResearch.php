@@ -60,6 +60,7 @@ final class AttributeResearch
         private readonly BrandSourceRegistry $brandSites,
         private readonly SpecificationReader $tables,
         private readonly SpecificationMemory $words,
+        private readonly FeatureMemory $features,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -129,9 +130,14 @@ final class AttributeResearch
             $stopped = $failure->reason->value;
         }
 
+        $findings = $this->consensus->withChoice($case->fields, $this->decide($case), $chosen);
+        // A search that was stopped has not read enough to say that nobody mentions something.
+        if ($stopped === null && self::rule() === AttributeConsensus::BEST_SUPPORTED) {
+            $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
+        }
+
         return new AttributeReport(
-            $subject, $reader->model_id.' + '.$judge->model_id,
-            $this->consensus->withChoice($case->fields, $this->decide($case), $chosen),
+            $subject, $reader->model_id.' + '.$judge->model_id, $findings,
             $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped,
         );
     }
@@ -240,7 +246,13 @@ final class AttributeResearch
         $sites = array_map(AttributeConsensus::site(...), array_column(array_filter($confirmed, static fn (array $page): bool => $page['role']->isTheProduct()), 'url'));
         $makers = array_filter(array_column($confirmed, 'url'), static fn (string $url): bool => in_array(AttributeConsensus::site($url), $sites, true));
 
-        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts);
+        return $this->consensus->decide($case->fields, $case->observations(), $case->texts(), array_values($makers), $case->extracts, self::rule());
+    }
+
+    /** What is taken without a person. The other rules are only counted beside it. */
+    private static function rule(): string
+    {
+        return (string) config('ai_gateway.characteristics_rule');
     }
 
     /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */

@@ -30,6 +30,18 @@ final class AttributeConsensus
     /** The choice of the second model when the manufacturer or two sites state it (compared, not in force). */
     public const string CHOSEN_AND_TWO = 'chosen_and_two';
 
+    /**
+     * The manufacturer; without it the value clearly more sites state than any other; one site when nobody says otherwise.
+     * Different numbers about safety still stay a question (ADR-126, compared, not in force).
+     */
+    public const string BEST_SUPPORTED = 'best_supported';
+
+    /** How many times more sites the taken value needs than the next one. */
+    private const float AHEAD = 1.5;
+
+    /** How unlikely it must be that a feature is there and nobody mentions it. */
+    private const float UNLIKELY = 0.05;
+
     public const string VERIFIED = 'verified';
 
     /** The words stand in the extract of a search result; the page itself was not read. */
@@ -45,9 +57,10 @@ final class AttributeConsensus
      * @param  array<string, string>  $pages  address => text of the pages the model read, to check the quotes
      * @param  list<string>  $makers  addresses of pages of the manufacturer; another section of its site may belong to another brand
      * @param  array<string, string>  $extracts  address => extract of the search for pages that were not read
+     * @param  string  $rule  what is taken without a person: the rule in force, or the one that is compared with it
      * @return array<string, AttributeFinding> by the code of the field, in the order of the fields
      */
-    public function decide(array $fields, array $observations, array $pages = [], array $makers = [], array $extracts = []): array
+    public function decide(array $fields, array $observations, array $pages = [], array $makers = [], array $extracts = [], string $rule = self::PRIMARY_OR_TWO): array
     {
         $findings = [];
 
@@ -86,13 +99,12 @@ final class AttributeConsensus
                 $policies[$policy] = self::judge($field, $candidates, $policy);
             }
 
+            $best = $this->best($field, $candidates);
+            $policies[self::BEST_SUPPORTED] = ['status' => $best['status'], 'value' => $best['value']];
+
             $findings[$field->code] = new AttributeFinding(
-                $field->code,
-                $policies[self::PRIMARY_OR_TWO]['status'],
-                $policies[self::PRIMARY_OR_TWO]['value'],
-                $candidates,
-                $unusable,
-                $policies,
+                $field->code, $policies[$rule]['status'], $policies[$rule]['value'], $candidates, $unusable, $policies,
+                $rule === self::BEST_SUPPORTED ? $best['value'] : null, $rule === self::BEST_SUPPORTED ? $best['level'] : EvidenceLevel::None,
             );
         }
 
@@ -104,13 +116,16 @@ final class AttributeConsensus
      *
      * @param  list<AttributeField>  $fields
      * @param  array<string, AttributeFinding>  $findings
-     * @param  array<string, string>  $chosen  code of the field => value
+     * @param  array<string, string>  $chosen  code of the field => value; what the rule has taken already is not chosen again
      * @return array<string, AttributeFinding>
      */
     public function withChoice(array $fields, array $findings, array $chosen): array
     {
         foreach ($fields as $field) {
             $finding = $findings[$field->code];
+            if ($finding->level !== EvidenceLevel::None) {
+                continue;
+            }
             $value = $chosen[$field->code] ?? null;
             $level = $this->level($field, $finding->candidates, $value);
             $taken = static fn (EvidenceLevel ...$levels): array => in_array($level, $levels, true)
@@ -152,6 +167,99 @@ final class AttributeConsensus
             $own['sites'] !== [] => EvidenceLevel::OneSite,
             default => EvidenceLevel::Extract,
         };
+    }
+
+    /**
+     * A feature nobody mentions is not there, when enough sites describe the product: the more often the sites of this shop
+     * name the feature of products that have it, the fewer silent ones are enough.
+     *
+     * @param  array<string, float>  $mentioned  code of a field => share of the sites that name the feature when it is there
+     * @param  array<string, AttributeFinding>  $findings
+     * @param  list<AttributeField>  $fields
+     * @return array<string, AttributeFinding>
+     */
+    public function withSilence(array $fields, array $findings, array $mentioned): array
+    {
+        $sites = [];
+        foreach ($findings as $finding) {
+            $sites += array_flip(array_merge([], ...array_column($finding->candidates, 'sites')));
+        }
+        foreach ($fields as $field) {
+            $finding = $findings[$field->code];
+            $no = $field->answer('no');
+            if ($no === null || $field->safety || $finding->status !== AttributeFinding::MISSING || (1 - ($mentioned[$field->code] ?? 0.0)) ** count($sites) >= self::UNLIKELY) {
+                continue;
+            }
+            $findings[$field->code] = new AttributeFinding(
+                $finding->field, AttributeFinding::CONFIRMED, $no, $finding->candidates, $finding->unusable,
+                [...$finding->policies, self::BEST_SUPPORTED => ['status' => AttributeFinding::CONFIRMED, 'value' => $no]], $no, EvidenceLevel::NotMentioned,
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * What the sites together say. An option with more details also has the votes of the ones it contains: who writes «ISOFIX»
+     * does not deny «ISOFIX and seat belt».
+     *
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $candidates
+     * @return array{status: string, value: ?string, level: EvidenceLevel}
+     */
+    private function best(AttributeField $field, array $candidates): array
+    {
+        $stated = self::together($field, $candidates);
+        if ($stated === []) {
+            return ['status' => AttributeFinding::MISSING, 'value' => null, 'level' => EvidenceLevel::None];
+        }
+        $makers = array_values(array_filter($stated, static fn (array $candidate): bool => $candidate['maker']));
+        $isNumbers = self::numbersDiffer($field, $candidates);
+        $first = match (true) {
+            count($makers) === 1 => $makers[0],
+            $makers !== [] || ($isNumbers && $field->safety) => null,
+            default => self::ahead($stated) ?? self::ahead($this->withDetails($field, $stated)),
+        };
+        if ($first === null) {
+            return ['status' => AttributeFinding::CONFLICT, 'value' => null, 'level' => EvidenceLevel::None];
+        }
+
+        return ['status' => AttributeFinding::CONFIRMED, 'value' => (string) $first['value'], 'level' => match (true) {
+            $first['maker'] => EvidenceLevel::Manufacturer,
+            count($stated) > 1 => EvidenceLevel::MostSites,
+            count($first['sites']) > 1 => EvidenceLevel::TwoSites,
+            default => EvidenceLevel::OneSite,
+        }];
+    }
+
+    /**
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $stated
+     * @return array{value: string, sites: list<string>, maker: bool}|null
+     */
+    private static function ahead(array $stated): ?array
+    {
+        usort($stated, static fn (array $a, array $b): int => count($b['sites']) <=> count($a['sites']));
+
+        return count($stated) < 2 || count($stated[0]['sites']) >= self::AHEAD * count($stated[1]['sites']) ? $stated[0] ?? null : null;
+    }
+
+    /**
+     * @param  list<array{value: string, sites: list<string>, maker: bool}>  $stated
+     * @return list<array{value: string, sites: list<string>, maker: bool}>
+     */
+    private function withDetails(AttributeField $field, array $stated): array
+    {
+        $isContained = [];
+        foreach ($stated as $i => $candidate) {
+            foreach ($stated as $j => $other) {
+                // One shop alone does not make a detail of what all the others say.
+                if (count($candidate['sites']) >= 2 && $this->matcher->details($field, (string) $candidate['value'], (string) $other['value'])) {
+                    $stated[$i]['sites'] = array_values(array_unique([...$stated[$i]['sites'], ...$other['sites']]));
+                    $isContained[$j] = true;
+                }
+            }
+        }
+
+        return array_values(array_diff_key($stated, $isContained));
     }
 
     /** @param list<array{value: string, sites: list<string>}> $candidates */

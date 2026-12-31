@@ -11,6 +11,9 @@ enum EvidenceLevel: string
     /** Two different sites or more. */
     case TwoSites = 'two_sites';
 
+    /** Sites say different things, and clearly more of them state this value than any other. */
+    case MostSites = 'most_sites';
+
     /** One site, nobody says otherwise, and the second model confirmed the words. */
     case OneSite = 'one_site';
 
@@ -19,6 +22,9 @@ enum EvidenceLevel: string
 
     /** Only the extract of a search result: the page itself was not read. */
     case Extract = 'extract';
+
+    /** «No», because so many sites describe the product and none of them mentions the feature. */
+    case NotMentioned = 'not_mentioned';
 
     case None = 'none';
 }

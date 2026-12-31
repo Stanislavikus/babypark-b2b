@@ -58,7 +58,8 @@ final class CharacteristicRegister
                 if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
                     continue;
                 }
-                $value = $finding->value ?? $finding->chosen;
+                // Without a proof enough the best supported value is only offered in the question.
+                $value = $finding->value ?? $finding->policies[AttributeConsensus::BEST_SUPPORTED]['value'] ?? $finding->chosen;
                 if (self::isText($place['type'])) {
                     // Texts are compared in small letters and kept as the page wrote them.
                     $value = array_column($finding->candidates, 'shown', 'value')[$value] ?? $value;
