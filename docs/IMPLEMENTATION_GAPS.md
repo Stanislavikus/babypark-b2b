@@ -1033,14 +1033,14 @@ each value; supported units and conversion are in `MeasureUnits`, see
 [unit and tolerance](02-ATTRIBUTE_DICTIONARY.md#unit-and-tolerance-of-a-number).
 `net_weight` and `gross_weight` are kilograms. Existing values are not changed.
 
-**Found on 2026-12-31 (an independent check of ADR-129), required before the weight is sent to a shop:**
-- a product weight goes to Magento by its own route, `product.weight`. A field mapped to the attribute `weight` is sent as well, as a custom
-  attribute and without a conversion: 1.5 kg and a field of 1500 g give `weight` 1.5 and `custom_attributes.weight` 1500. This was so before ADR-129;
-- to do: keep the one existing route. The check before a transfer stops a mapping to `weight` that conflicts with it, tells the reason and
-  what to do, also when the weight is only in the mapped field. A saved mapping is not deleted by itself;
-- proof: creating and updating, the unit of the shop is still checked, then reading back from Magento on a permitted `B2BTEST-*` product.
+**One route of the weight (found and corrected on 2026-12-31, asked for by the owner):** a field mapped to the attribute `weight` was sent
+beside `product.weight`, without a conversion: 1.5 kg and a field of 1500 g gave two weights in one request. Now only `product.weight` is sent,
+from the gross weight of the product, else the net one, and the unit of the shop is still checked. A value of any other mapped field stops the
+product before the transfer (`shipping_weight_mapped_twice`) with the reason and what to do, also when the product has no weight of its own.
+A saved mapping is not deleted; an empty field stops nothing. Reading the attributes of a set no longer creates a field for `weight`.
 
-**Next task:** The one route of the weight (above), then the packaging level. The conversion to the unit of a channel is built (ADR-129).
+**Next task:** Creating and updating a permitted `B2BTEST-*` product in Magento with reading back; until then the weight of real products is not
+to be sent. Then the packaging level.
 
 **Status:** Partly resolved, blocking dependency for weight-related connector mappings.
 It does not block mappings for unrelated fields.

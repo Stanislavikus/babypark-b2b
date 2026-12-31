@@ -10,6 +10,8 @@ use App\Services\Pricing\ResolvedPrice;
 use App\Support\Connectors\AdobePaaS\AdobeAttributeMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeProductExportExecutionMetadata;
 use App\Support\Connectors\AdobePaaS\AdobeStoreCommerceConfig;
+use App\Support\Connectors\AdobePaaS\Command\AdobeProductCommandRequestFactory;
+use App\Support\Connectors\AdobePaaS\Command\AdobeProductDesiredStateCompiler;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticPlanner;
 use App\Support\Connectors\AdobePaaS\Semantic\AdobeProductExportSemanticResult;
 use App\Support\Sync\Preview\MappedFieldValue;
@@ -102,6 +104,45 @@ class AdobeProductExportSemanticPlannerTest extends TestCase
         $unknown = $send('32.000000', ['from' => null, 'to' => 'mm']);
         $this->assertTrue($unknown->hasBlockingFindings());
         $this->assertTrue($unknown->hasFindingCode('measure_unit_unknown'));
+    }
+
+    #[Test]
+    public function the_shipping_weight_has_one_route_and_a_second_one_stops_the_product(): void
+    {
+        $evaluate = function (string $code, mixed $value, ?float $gross, ?float $net = null, bool $inVariant = false, bool $isRequired = false): AdobeProductExportSemanticResult {
+            $aggregate = $this->simpleAggregateWithWeights($gross, $net);
+            $weight = ['binding-weight' => $this->mappedValue('binding-weight', $code, FieldObjectType::Product, AttributeDataType::Decimal, $value, $isRequired)];
+            $variant = $aggregate->variants[0];
+            $aggregate = new ProductExecutionAggregate(
+                productId: $aggregate->productId, productValues: $inVariant ? $aggregate->productValues : [...$aggregate->productValues, ...$weight],
+                variants: $inVariant ? [new ProductVariantExecutionSlice(variantId: $variant->variantId, values: [...$variant->values, ...$weight], resolvedPrice: $variant->resolvedPrice, priceResolutionStatus: $variant->priceResolutionStatus)] : $aggregate->variants,
+                sellableVariantCount: 1, imageInput: $this->emptyImageInput(), grossWeightKg: $gross, netWeightKg: $net,
+            );
+            $snapshot = $this->snapshotWithCoreMappings();
+            $snapshot['field_mappings'][] = ['field_binding_id' => 'binding-weight', 'external_field_key' => 'weight'];
+
+            return $this->planner->evaluate($aggregate, $snapshot, $this->metadataFixture());
+        };
+
+        // Another field with a value: beside the weight of the product, alone, and in a variant.
+        foreach ([$evaluate('mg_weight', '1500.000000', 1.5), $evaluate('mg_weight', '1500.000000', null), $evaluate('mg_weight', '1.5', 1.5, inVariant: true), $evaluate('net_weight', '1.2', 1.5, 1.2)] as $twice) {
+            $this->assertTrue($twice->hasBlockingFindings());
+            $this->assertSame(['shipping_weight_mapped_twice'], array_map(static fn ($finding): string => $finding->code, $twice->findings));
+        }
+        // An empty field, even a required one, and the own weight of the product stop nothing and are not sent beside it.
+        foreach ([$evaluate('mg_weight', null, 1.5, isRequired: true), $evaluate('gross_weight', '1.500', 1.5), $evaluate('net_weight', '1.500', null, 1.5)] as $once) {
+            $this->assertFalse($once->hasBlockingFindings());
+            $this->assertSame(1.5, $once->operations[0]->context['resolved_shipping_weight']);
+            $this->assertNotContains('weight', array_column($once->operations[0]->context['mapped_product_values'], 'external_field_key'));
+            $desired = (new AdobeProductDesiredStateCompiler)->compileFromSemanticResult($once);
+            $factory = (new \ReflectionClass(AdobeProductCommandRequestFactory::class))->newInstanceWithoutConstructor();
+            foreach ([false, true] as $isUpdate) {
+                $product = json_decode((new \ReflectionMethod($factory, 'encodeProductEnvelope'))->invoke($factory, $desired, true, $isUpdate), true)['product'];
+                $this->assertSame(1.5, $product['weight']);
+                $this->assertNotContains('weight', array_column($product['custom_attributes'], 'attribute_code'));
+            }
+        }
+        $this->assertFalse($evaluate('mg_weight', null, null)->hasBlockingFindings());
     }
 
     #[Test]

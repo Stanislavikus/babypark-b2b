@@ -519,6 +519,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
         return Action::make('addMapping')
             ->label(__('sync_mappings.actions.add_mapping'))
             ->modalHeading(__('sync_mappings.actions.add_mapping_heading'))
+            ->modalSubmitActionLabel(__('sync_mappings.actions.save'))
             ->schema([
                 Select::make('adobe_product_attribute_set_id')
                     ->label(__('sync_mappings.filters.attribute_set'))
@@ -560,6 +561,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     {
         return Action::make('changeMapping')
             ->modalHeading(__('sync_mappings.actions.change_heading'))
+            ->modalSubmitActionLabel(__('sync_mappings.actions.save'))
             ->schema(fn (array $arguments): array => [
                 Select::make('external_field_key')
                     ->label(__('sync_mappings.columns.platform_field', ['platform' => $this->platformName]))
@@ -604,6 +606,7 @@ class ManageSyncFieldMappings extends Page implements HasActions, HasSchemas
     {
         return Action::make('changeSet')
             ->modalHeading(__('sync_mappings.actions.change_set_heading'))
+            ->modalSubmitActionLabel(__('sync_mappings.actions.save'))
             ->modalDescription(function (array $arguments): string {
                 $count = (int) ($arguments['optionMappingCount'] ?? 0);
 

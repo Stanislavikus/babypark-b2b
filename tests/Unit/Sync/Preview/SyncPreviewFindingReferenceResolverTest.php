@@ -182,6 +182,7 @@ class SyncPreviewFindingReferenceResolverTest extends TestCase
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
             SyncPreviewFindingCode::MeasureUnitMismatch,
             SyncPreviewFindingCode::MeasureUnitUnknown,
+            SyncPreviewFindingCode::ShippingWeightMappedTwice,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => [
                 'code' => $code->value,
                 'subject' => 'magento_key',

@@ -32,6 +32,7 @@ use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\FieldOptionMappingMutationService;
 use App\Support\Connectors\AdobePaaS\AdobeMagentoAttributeSetMaterializationPolicy;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeSetMaterializationResult;
+use App\Support\Connectors\AdobePaaS\AdobeProductShippingWeightResolver;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use Illuminate\Support\Facades\DB;
 
@@ -325,6 +326,13 @@ final class AdobeProductAttributeSetFieldMaterializer
                 }
 
                 $this->bump($skipReasonCounts, 'canonical_binding_missing');
+
+                continue;
+            }
+
+            // Filled from the weight of the product itself, so a second field for it would only stop products.
+            if ($externalFieldKey === AdobeProductShippingWeightResolver::EXTERNAL_KEY) {
+                $this->bump($skipReasonCounts, 'system_or_reserved');
 
                 continue;
             }
