@@ -1,5 +1,8 @@
 <?php
 
+use App\Models\FieldDefinition;
+use App\Models\SyncConfiguration;
+use App\Services\Sync\SyncConfigurationMutationCoordinator;
 use App\Support\Fields\MeasureUnits;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -62,12 +65,20 @@ return new class extends Migration
             })
             ->leftJoin('connector_schema_snapshot_fields as snapshot', 'snapshot.id', '=', 'attribute.latest_snapshot_field_id')
             ->whereIn('field.data_type', ['number', 'decimal'])
-            ->get(['mapping.id', 'mapping.external_field_key', 'snapshot.external_label']);
+            ->get(['mapping.id', 'mapping.external_field_key', 'mapping.sync_configuration_id', 'field.id as field_id', 'snapshot.external_label']);
+        $changed = [];
         foreach ($mappings as $mapping) {
             $unit = MeasureUnits::fromLabels(['uk' => $mapping->external_label ?? $mapping->external_field_key], (string) $mapping->external_field_key);
             if ($unit !== null) {
                 DB::table('field_mappings')->where('id', $mapping->id)->update(['external_unit' => $unit]);
+                $own = FieldDefinition::withoutGlobalScopes()->find($mapping->field_id)?->measureUnit();
+                if ($own !== null && $own !== $unit) {
+                    $changed[$mapping->sync_configuration_id] = true;
+                }
             }
         }
+        // Numbers of these configurations are converted from now on, so a check made before is no longer valid.
+        SyncConfiguration::withoutGlobalScopes()->whereKey(array_keys($changed))->get()
+            ->each(fn (SyncConfiguration $configuration) => app(SyncConfigurationMutationCoordinator::class)->refreshConfigurationRevision($configuration));
     }
 };

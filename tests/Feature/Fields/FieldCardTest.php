@@ -19,6 +19,7 @@ use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Fields\CreateFieldData;
+use App\Services\Fields\FieldCardService;
 use App\Services\Fields\FieldDefinitionMutationService;
 use App\Services\Sync\FieldMappingMutationService;
 use App\Services\Sync\SyncPreviewConfigurationSnapshotBuilder;
@@ -232,8 +233,10 @@ class FieldCardTest extends TestCase
         $magento = $this->field('c_from_shop', 'Ширина, см');
         FieldDefinition::withoutWorkspaceScope()->whereKey([$manual->id, $magento->id])->update(['created_via' => null]);
         FieldDefinition::withoutWorkspaceScope()->whereKey($magento->id)->update(['code' => 'mg_width_mm']);
-        $this->mapped($magento, 'width_mm');
+        [, $configuration] = $this->mapped($magento, 'width_mm');
+        $converting = $configuration->refresh()->configuration_revision;
         FieldMapping::query()->update(['external_unit' => null]);
+        $configuration->forceFill(['configuration_revision' => 'before'])->save();
 
         $migration = require database_path('migrations/2026_12_31_170000_tell_where_a_field_comes_from.php');
         foreach (['tellOriginOfFields', 'readUnitsOfAttributes'] as $step) {
@@ -242,6 +245,28 @@ class FieldCardTest extends TestCase
 
         $this->assertSame([FieldOrigin::Unknown, FieldOrigin::Connector], [$manual->refresh()->origin(), $magento->refresh()->origin()]);
         $this->assertSame('mm', FieldMapping::query()->sole()->external_unit);
+        $this->assertSame($converting, $configuration->refresh()->configuration_revision);
+    }
+
+    #[Test]
+    public function a_new_unit_of_a_shared_field_makes_every_shop_check_again(): void
+    {
+        $width = FieldDefinition::withoutWorkspaceScope()->findOrFail($this->field('c_fold_gap', 'Ширина складки', 'cm')->id);
+        [, $here] = $this->mapped($width, 'width_mm');
+        $binding = $width->fieldBindings()->sole();
+        $width->forceFill(['scope' => AttributeScope::PlatformLibrary, 'workspace_id' => null, 'code' => 'fold_gap'])->save();
+        $binding->forceFill(['workspace_id' => null])->save();
+        $other = Workspace::query()->create(['name' => 'Other shop', 'is_default' => false]);
+        $account = $this->createConnectorAccount($other);
+        $there = SyncConfiguration::withoutWorkspaceScope()->create([...$here->only(['data_domain', 'external_context', 'operational_state']), 'enabled_operations' => ['export'],
+            'workspace_id' => $other->id, 'connector_account_id' => $account->id, 'configuration_revision' => 'before']);
+        FieldMapping::withoutWorkspaceScope()->create(['workspace_id' => $other->id, 'sync_configuration_id' => $there->id, 'field_binding_id' => $binding->id, 'external_field_key' => 'width_mm', 'external_unit' => 'mm']);
+        $this->manager->forceFill(['is_platform_owner' => true])->save();
+
+        app(FieldCardService::class)->save($this->manager, $this->workspace, $width->refresh(), ['label' => 'Ширина складки', 'unit' => 'm'], []);
+
+        $this->assertSame('m', $width->refresh()->unit);
+        $this->assertNotSame('before', $there->refresh()->configuration_revision);
     }
 
     /** @return list<array<string, mixed>> */

@@ -2,9 +2,10 @@
 
 namespace App\Services\Fields;
 
-use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
+use App\Models\FieldMapping;
+use App\Models\SyncConfiguration;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Sync\ChannelUnitService;
@@ -61,10 +62,12 @@ final class FieldCardService
                 }
             }
             if ($unit !== $before) {
-                // What was checked for a transfer was checked with the old unit.
-                foreach ($rows->unique('configuration') as $row) {
-                    $this->configurations->mutateLocked(ConnectorAccount::withoutWorkspaceScope()->findOrFail($row['account']), $row['configuration'], static fn () => null);
-                }
+                // What was checked for a transfer was checked with the old unit, in every shop when the field is shared.
+                SyncConfiguration::withoutWorkspaceScope()
+                    ->whereIn('id', FieldMapping::withoutWorkspaceScope()->select('sync_configuration_id')
+                        ->whereIn('field_binding_id', FieldBinding::withoutWorkspaceScope()->select('id')->where('field_definition_id', $definition->id)))
+                    ->orderBy('id')->lockForUpdate()->get()
+                    ->each(fn (SyncConfiguration $configuration) => $this->configurations->refreshConfigurationRevision($configuration));
             }
 
             return $definition->refresh();
