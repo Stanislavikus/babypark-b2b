@@ -12,6 +12,7 @@ use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class AttributeConsensusTest extends TestCase
@@ -225,7 +226,7 @@ final class AttributeConsensusTest extends TestCase
     }
 
     #[Test]
-    public function what_enough_sites_do_not_mention_is_not_there(): void
+    public function what_enough_sites_do_not_mention_is_offered_as_no(): void
     {
         $answers = ['1' => 'Так', '2' => 'Ні'];
         $fields = [
@@ -239,8 +240,57 @@ final class AttributeConsensusTest extends TestCase
 
         $findings = $consensus->withSilence($fields, $findings, ['often' => 0.5, 'rarely' => 0.2, 'safety' => 0.9, 'named' => 0.9]);
 
-        $this->assertSame(['often' => '2', 'rarely' => null, 'safety' => null, 'named' => null, 'size' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
-        $this->assertSame(EvidenceLevel::NotMentioned, $findings['often']->level);
+        $this->assertSame(['often' => '2', 'rarely' => null, 'safety' => null, 'named' => null], array_map(static fn (AttributeFinding $finding): ?string => $finding->chosen, array_slice($findings, 0, 4)));
+        $this->assertSame([EvidenceLevel::NotMentioned, AttributeFinding::SINGLE, null], [$findings['often']->level, $findings['often']->status, $findings['often']->value], 'Silence proves nothing.');
+        $this->assertSame('7', $findings['size']->value);
+    }
+
+    #[Test]
+    public function one_site_is_enough_only_where_single_sites_have_proved_right(): void
+    {
+        $fields = [...self::numbers('right', 'wrong', 'unknown'), new AttributeField('safety', 'A', 'decimal', safety: true), ...self::numbers('two')];
+        $observations = [...array_map(static fn (AttributeField $field): array => self::seen($field->code, '7', 'https://one.example/x'), $fields), self::seen('two', '7', 'https://two.example/x')];
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $findings = $consensus->decide($fields, $observations, self::pages($observations), rule: AttributeConsensus::BEST_SUPPORTED);
+
+        $findings = $consensus->withSingleSites($fields, $findings, ['right' => ['7' => 0.98], 'wrong' => ['7' => 0.9, '8' => 1.0], 'safety' => ['7' => 1.0], 'two' => ['7' => 0.5]]);
+
+        $this->assertSame(['right' => '7', 'wrong' => null, 'unknown' => null, 'safety' => null, 'two' => '7'], array_map(static fn (AttributeFinding $finding): ?string => $finding->value, $findings));
+        $this->assertSame(['7', AttributeFinding::SINGLE, ['status' => AttributeFinding::SINGLE, 'value' => '7']], [$findings['wrong']->chosen, $findings['wrong']->status, $findings['wrong']->policies[AttributeConsensus::BEST_SUPPORTED]]);
+    }
+
+    #[Test]
+    public function how_often_one_site_is_right_is_learned_from_what_two_others_agree_on(): void
+    {
+        $said = static fn (int $product, string $value, string ...$sites): array => ['product' => "p{$product}", 'field' => 'size', 'value' => $value, 'sites' => $sites];
+        $rows = [];
+        foreach (range(1, 6) as $product) {
+            $rows = [...$rows, $said($product, '7', 'a', 'b', 'c')];
+        }
+
+        $this->assertSame([], FeatureMemory::compare($rows), 'Eighteen comparisons are too few.');
+        // The site with two values is no single word, and an answer given once is not known yet.
+        $rows = [...$rows, $said(7, '7', 'a', 'b', 'c', 'e'), $said(7, '8', 'd', 'e')];
+        $this->assertSame(['size' => ['7' => 1.0]], FeatureMemory::compare($rows));
+        $this->assertSame(['size' => ['7' => 21 / 22]], FeatureMemory::compare([...$rows, $said(8, '9', 'a', 'b', 'c'), $said(8, '7', 'd')]));
+    }
+
+    #[Test]
+    #[TestWith(['Вага шасі з люлькою, кг: 13,5', '13.5', false])]
+    #[TestWith(['Вага коляски (шасі + люлька), кг : 13,5 кг', '13.5', false])]
+    #[TestWith(['Вага: 13,5 кг (з люлькою)', '13.5', false])]
+    #[TestWith(['Вага з прогулянковим блоком: 13,1 кг', '13.1', true])]
+    #[TestWith(['Вага: з люлькою 13,5 кг, з прогулянковим блоком 13,1 кг', '13.1', true])]
+    #[TestWith(['Вага: з люлькою 13,5 кг, з прогулянковим блоком 13,1 кг', '13.5', false])]
+    #[TestWith(['Вага: 13,1 кг, з люлькою 13,5 кг', '13.1', true])]
+    #[TestWith(['Коляска має люльку. Вага 13,1 кг', '13.1', true])]
+    #[TestWith(['Вес с люлькой: 13.5 кг', '13.5', false])]
+    public function a_number_beside_words_of_another_measure_is_no_value_of_the_field(string $line, string $number, bool $isProof): void
+    {
+        $field = static fn (array $words): AttributeField => new AttributeField('weight', 'Вага коляски, кг', 'decimal', unit: 'kg', otherMeasures: $words);
+
+        $this->assertNull((new EvidenceReader)->objection($field([]), $number, $line, $line));
+        $this->assertSame($isProof, (new EvidenceReader)->objection($field(['люлька']), $number, $line, $line) === null);
     }
 
     #[Test]

@@ -19,6 +19,7 @@ use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
@@ -39,7 +40,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class FieldDefinitionResource extends Resource
 {
-    public const MEASURE_FIELDS = ['unit', 'tolerance_percent', 'is_safety'];
+    public const MEASURE_FIELDS = ['unit', 'tolerance_percent', 'is_safety', 'other_measures'];
 
     protected static ?string $model = FieldDefinition::class;
 
@@ -131,6 +132,13 @@ class FieldDefinitionResource extends Resource
                 ->required()
                 ->disabled(fn (Get $get): bool => (bool) $get('is_safety'))
                 ->helperText(__('field_measure.tolerance_help'))
+                ->visible($isNumeric),
+
+            TagsInput::make('other_measures')
+                ->label(__('field_measure.other_measures'))
+                ->helperText(__('field_measure.other_measures_help'))
+                ->placeholder(__('field_measure.other_measures_add'))
+                ->nestedRecursiveRules(['string', 'min:3', 'max:60'])
                 ->visible($isNumeric),
 
             Toggle::make('is_safety')

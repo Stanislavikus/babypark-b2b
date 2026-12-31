@@ -33,6 +33,7 @@ class FieldDefinition extends Model
         'unit',
         'tolerance_percent',
         'is_safety',
+        'other_measures',
         'is_localizable',
         'is_multi_value',
         'status',
@@ -45,7 +46,7 @@ class FieldDefinition extends Model
                 return;
             }
             if (! $definition->isNumeric()) {
-                $definition->unit = null;
+                $definition->unit = $definition->other_measures = null;
             } elseif (filled($definition->unit) && $definition->unit !== MeasureUnits::NONE && ! MeasureUnits::has($definition->unit)) {
                 throw new InvalidArgumentException("Unknown unit of measure [{$definition->unit}].");
             }
@@ -101,6 +102,7 @@ class FieldDefinition extends Model
             'validation_rules' => 'array',
             'tolerance_percent' => 'float',
             'is_safety' => 'boolean',
+            'other_measures' => 'array',
             'is_localizable' => 'boolean',
             'is_multi_value' => 'boolean',
         ];

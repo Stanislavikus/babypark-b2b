@@ -123,6 +123,21 @@ class FieldMeasurePanelTest extends TestCase
     }
 
     #[Test]
+    public function words_of_another_measure_are_kept_with_the_field(): void
+    {
+        $weight = $this->field('c_weight', 'Вага, кг');
+
+        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id, 'queue' => [$weight->id]])
+            ->fillForm(['other_measures' => ['люлька', 'carrycot']])->call('save')->assertHasNoErrors();
+        $this->assertSame(['люлька', 'carrycot'], $weight->refresh()->other_measures);
+
+        Livewire::test(FieldMeasurePanel::class, ['fieldId' => $weight->id, 'queue' => [$weight->id]])
+            ->assertSchemaStateSet(['other_measures' => ['люлька', 'carrycot']])
+            ->fillForm(['other_measures' => []])->call('save')->assertHasNoErrors();
+        $this->assertNull($weight->refresh()->other_measures);
+    }
+
+    #[Test]
     public function another_unit_of_filled_numbers_needs_the_word_of_a_person(): void
     {
         $weight = $this->field('c_weight', 'Вага, кг');

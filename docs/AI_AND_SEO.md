@@ -677,9 +677,10 @@ ADR-117 says of lists and of a single site:
 
 - the manufacturer decides when it states exactly one value; otherwise the value that at least one and a half times as many sites
   state as all other values together;
-- one site is enough when nobody says otherwise;
+- one site is enough only with an answer that has proved right: in earlier searches of the shop single sites gave it at least 20 times
+  where two others agreed, and at least 97 % of them were right (`FeatureMemory::single`). Never for safety. Otherwise the value is offered;
 - an option with more details also has the votes of the one it contains, when at least two sites state it: «ISOFIX» does not deny «ISOFIX and seat belt»;
-- a yes/no feature nobody mentions is not there, when enough sites describe the product. How often sites name the feature is learned
+- a yes/no feature nobody mentions is **offered** as «no», when enough sites describe the product: silence is no proof. How often sites name the feature is learned
   from the products that have it (`FeatureMemory`); for a characteristic marked as safety silence says nothing;
 - different numbers are not taken. The best supported one is offered to a person in one click, for safety none is offered.
 
@@ -689,10 +690,18 @@ copy, without a paid request:
 | Rule | Strollers, required filled | Car seats, required filled | Checked values right | Wrong |
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
-| Proposed, ADR-126, the country of the brand from its card | 222 (73 %) | 254 (81 %) | 155 | 4 |
-| The same, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
-| The same, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
+| First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
+| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 215 (68 %), 49 more offered | 150 | 4 |
+| First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
+| First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
+- **One site.** Compared with at least two others that agree, a single site was right in 1,368 of 1,505 cases (91 %), two agreeing ones in
+  98 %. Judged by the characteristic, trusted single sites were right in 95.7 % of 302 cases; judged by the answer, in 97.7 % of 514: «yes,
+  it folds» is safe, the kind of the wheel is a guess. Every product was judged by what the others teach.
+- **Silence.** None of the 14 values «no» taken from silence could be checked, and about 5 of them were probably «yes».
+- **The settings of a field.** No numeric field had a mark of safety, so limits of age, height and weight were treated as any number. With
+  8 marks no number about safety is offered while sites disagree. Words of other measures (the carrycot, the frame, the seat unit)
+  settled 4 numbers; 3 could be checked and were right. A tolerance of 2 % for weight and width would settle more; a person decides.
 - The 4 wrong values are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. Two wrong countries
   of brands were taken from shops before the card of the brand became the only source; the cards were filled by hand in the copy.
 - A shop often fills its filters with other numbers than its text («height up to 74» beside «40 to 83 cm»). Such a site proves

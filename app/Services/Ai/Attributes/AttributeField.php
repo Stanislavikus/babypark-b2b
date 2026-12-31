@@ -10,6 +10,7 @@ final readonly class AttributeField
      * @param  string|null  $unit  the unit its numbers stand in, of App\Support\Fields\MeasureUnits
      * @param  float  $tolerance  by how many percent two numbers may differ and still be one value
      * @param  bool  $safety  wrong is dangerous here: only what nobody contradicts is taken
+     * @param  list<string>  $otherMeasures  words that say a number beside them measures something else: «with the carrycot»
      */
     public function __construct(
         public string $code,
@@ -20,6 +21,7 @@ final readonly class AttributeField
         public ?string $unit = null,
         public float $tolerance = 0.0,
         public bool $safety = false,
+        public array $otherMeasures = [],
     ) {}
 
     /** A list of «yes» and «no»: the code of one of the two answers, or null when the field is another one. */

@@ -29,6 +29,7 @@ use App\Services\Ai\AiCall;
 use App\Services\Ai\AiCallFailed;
 use App\Services\Ai\AiCost;
 use App\Services\Ai\AiGateway;
+use App\Services\Ai\Attributes\AttributeConsensus;
 use App\Services\Ai\Attributes\AttributeField;
 use App\Services\Ai\Attributes\AttributeFields;
 use App\Services\Ai\Attributes\AttributeFinding;
@@ -479,6 +480,20 @@ final class AttributeResearchTest extends AiTestCase
 
         $this->assertSame(AiFailure::BudgetExceeded->value, $report->stopped);
         $this->assertSame([AttributeFinding::SINGLE, null], [$report->findings['weight']->status, $report->findings['weight']->chosen]);
+    }
+
+    #[Test]
+    public function a_search_that_was_stopped_proves_no_more_by_one_site_than_a_finished_one(): void
+    {
+        config(['ai_gateway.characteristics_rule' => AttributeConsensus::BEST_SUPPORTED]);
+        $shop = 'https://shop.example/m185';
+        $model = $this->internet([$shop => 'Logi M185. Weight: 75.2 g. Height: 12 mm. Height: 14 mm'], stated: [$shop => [['weight', '75.2', 'Weight: 75.2 g'], ['height', '12', 'Height: 12 mm'], ['height', '14', 'Height: 14 mm']]]);
+        $this->budget('0.1');
+
+        $report = $this->research([new AttributeField('weight', 'Вага, г', 'decimal', safety: true), new AttributeField('height', 'Висота, мм', 'decimal')], $model);
+
+        $this->assertSame(AiFailure::BudgetExceeded->value, $report->stopped);
+        $this->assertSame([AttributeFinding::SINGLE, null, '75.2'], [$report->findings['weight']->status, $report->findings['weight']->value, $report->findings['weight']->chosen]);
     }
 
     #[Test]

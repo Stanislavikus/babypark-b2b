@@ -26,6 +26,9 @@ final class EvidenceReader
     /** Weight and age are rounded when they are brought from one system to another: 50 lb is 22.7 kg. */
     private const float CONVERTED = 0.012;
 
+    /** Letters before and after a number in which words say what it measures. */
+    private const int BESIDE = 60;
+
     private const string SPACE = '[ \t\x{00A0}\x{202F}\x{2009}]';
 
     /** «1 250», «1'250,5», «7,5», «1.250,50». */
@@ -168,16 +171,42 @@ final class EvidenceReader
             if ($wanted === 0.0 && $this->isZeroInWords($unit, $place, $text)) {
                 return true;
             }
-            foreach ($this->numbers($line, $unit, $units, $text) as [$from, $to, $value, $isWritten]) {
+            $numbers = $this->numbers($line, $unit, $units, $text);
+            foreach ($numbers as $i => [$from, $to, $value, $isWritten]) {
                 $isQuoted = array_any($place, static fn (array $word): bool => $word[0] < $start + $to && $word[1] > $start + $from);
                 if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
-                    && ! DenialReader::deniesNumber($line, $from, $to)) {
+                    && ! DenialReader::deniesNumber($line, $from, $to)
+                    && ! self::measuresAnother($field, $line, $numbers, $i)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * «With the carrycot 13.5 kg» is no weight of the stroller with its seat, when the settings of the field say so. The words
+     * belong to the nearest number: «with the carrycot 13.5 kg, with the seat 13.1 kg».
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    private static function measuresAnother(AttributeField $field, string $line, array $numbers, int $i): bool
+    {
+        if ($field->otherMeasures === []) {
+            return false;
+        }
+        [$from, $to] = $numbers[$i];
+        $start = $i === 0 ? 0 : $numbers[$i - 1][1];
+        // The last piece with words before the number, and the first one after it.
+        $ahead = array_filter(
+            preg_split($i === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $start, max(0, $from - $start))) ?: [],
+            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
+        );
+        $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, isset($numbers[$i + 1]) ? max(0, $numbers[$i + 1][0] - $to) : null)) ?: [''];
+        $near = mb_substr((string) end($ahead), -self::BESIDE).' '.mb_substr($behind[0], 0, self::BESIDE);
+
+        return array_any($field->otherMeasures, static fn (string $words): bool => DenialReader::names($words, $near));
     }
 
     /**

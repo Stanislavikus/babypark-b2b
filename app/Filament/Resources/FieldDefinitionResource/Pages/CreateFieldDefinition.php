@@ -199,6 +199,7 @@ class CreateFieldDefinition extends CreateRecord
             unit: filled($data['unit'] ?? null) ? (string) $data['unit'] : null,
             tolerancePercent: (float) ($data['tolerance_percent'] ?? 0),
             isSafety: (bool) ($data['is_safety'] ?? false),
+            otherMeasures: array_values((array) ($data['other_measures'] ?? [])),
         );
 
         try {

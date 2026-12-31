@@ -131,9 +131,12 @@ final class AttributeResearch
         }
 
         $findings = $this->consensus->withChoice($case->fields, $this->decide($case), $chosen);
-        // A search that was stopped has not read enough to say that nobody mentions something.
-        if ($stopped === null && self::rule() !== AttributeConsensus::PRIMARY_OR_TWO) {
-            $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
+        if (self::rule() !== AttributeConsensus::PRIMARY_OR_TWO) {
+            $findings = $this->consensus->withSingleSites($case->fields, $findings, $this->features->single($case->workspaceId));
+            // A search that was stopped has not read enough to say that nobody mentions something.
+            if ($stopped === null) {
+                $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
+            }
         }
         $findings = $this->consensus->withBrand($case->fields, $findings, $this->brandFacts->of($case->workspaceId, $subject->brandId, $case->fields));
 

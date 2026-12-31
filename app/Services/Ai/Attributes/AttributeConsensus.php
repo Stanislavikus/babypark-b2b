@@ -43,10 +43,13 @@ final class AttributeConsensus
     public const string CLEAR_SITES = 'clear_sites';
 
     /** How many times more sites the taken value needs than all other values together. */
-    private const float AHEAD = 1.5;
+    public const float AHEAD = 1.5;
 
     /** How unlikely it must be that a feature is there and nobody mentions it. */
     private const float UNLIKELY = 0.05;
+
+    /** How often one site alone must have been right with an answer before its word is enough. */
+    private const float TRUSTED = 0.97;
 
     public const string VERIFIED = 'verified';
 
@@ -181,8 +184,35 @@ final class AttributeConsensus
     }
 
     /**
-     * A feature nobody mentions is not there, when enough sites describe the product: the more often the sites of this shop
-     * name the feature of products that have it, the fewer silent ones are enough.
+     * One site alone is enough only with an answer that has proved right, and never for safety.
+     * Otherwise its value is offered to a person.
+     *
+     * @param  list<AttributeField>  $fields
+     * @param  array<string, AttributeFinding>  $findings
+     * @param  array<string, array<string, float>>  $right  code of a field => answer => how often one site that gave it said the same as the others
+     * @return array<string, AttributeFinding>
+     */
+    public function withSingleSites(array $fields, array $findings, array $right): array
+    {
+        foreach ($fields as $field) {
+            $finding = $findings[$field->code];
+            $isTrusted = ! $field->safety && ($right[$field->code][$finding->shown()] ?? 0.0) >= self::TRUSTED;
+            if ($finding->level !== EvidenceLevel::OneSite || $finding->status !== AttributeFinding::CONFIRMED || $isTrusted) {
+                continue;
+            }
+            $offered = ['status' => AttributeFinding::SINGLE, 'value' => $finding->value];
+            $findings[$field->code] = new AttributeFinding(
+                $finding->field, AttributeFinding::SINGLE, null, $finding->candidates, $finding->unusable,
+                [...$finding->policies, self::BEST_SUPPORTED => $offered, self::CLEAR_SITES => $offered], $finding->value, $finding->level,
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * A feature nobody mentions is probably not there, when enough sites describe the product: the more often the sites of this
+     * shop name the feature of products that have it, the fewer silent ones are enough. Silence proves nothing: «no» is offered.
      *
      * @param  array<string, float>  $mentioned  code of a field => share of the sites that name the feature when it is there
      * @param  array<string, AttributeFinding>  $findings
@@ -204,8 +234,8 @@ final class AttributeConsensus
                 continue;
             }
             $findings[$field->code] = new AttributeFinding(
-                $finding->field, AttributeFinding::CONFIRMED, $no, $finding->candidates, $finding->unusable,
-                [...$finding->policies, ...array_fill_keys([self::BEST_SUPPORTED, self::CLEAR_SITES], ['status' => AttributeFinding::CONFIRMED, 'value' => $no])], $no, EvidenceLevel::NotMentioned,
+                $finding->field, AttributeFinding::SINGLE, null, $finding->candidates, $finding->unusable,
+                [...$finding->policies, ...array_fill_keys([self::BEST_SUPPORTED, self::CLEAR_SITES], ['status' => AttributeFinding::SINGLE, 'value' => $no])], $no, EvidenceLevel::NotMentioned,
             );
         }
 
