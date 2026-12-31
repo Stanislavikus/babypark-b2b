@@ -101,7 +101,8 @@ final class AttributeConsensus
             }
 
             $candidates = array_values($candidates);
-            usort($candidates, static fn (array $a, array $b): int => [$b['maker'], count($b['sites'])] <=> [$a['maker'], count($a['sites'])]);
+            // The value comes last, so that the order in which pages were read decides nothing.
+            usort($candidates, static fn (array $a, array $b): int => [$b['maker'], count($b['sites']), $a['value']] <=> [$a['maker'], count($a['sites']), $b['value']]);
 
             $policies = [];
             foreach ([self::PRIMARY_OR_TWO, self::TWO, self::THREE] as $policy) {
