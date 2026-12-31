@@ -440,8 +440,13 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertSame([null, '7'], [$findings['origin']->value, $findings['made']->value]);
         $this->assertSame(['7'], array_column($findings['origin']->candidates, 'value'));
 
+        $statuses = static fn (AttributeFinding $finding): array => array_values(array_unique(array_column($finding->policies, 'status')));
+        $this->assertNotContains(AttributeFinding::CONFIRMED, $statuses($findings['origin']));
+        $this->assertContains(AttributeFinding::CONFIRMED, $statuses($findings['made']));
+
         $brand->update(['country_code' => 'CH']);
-        $this->assertSame(['8', EvidenceLevel::BrandCard], [$search()['origin']->value, $search()['origin']->level]);
+        $origin = $search()['origin'];
+        $this->assertSame(['8', EvidenceLevel::BrandCard, [AttributeFinding::CONFIRMED]], [$origin->value, $origin->level, $statuses($origin)]);
     }
 
     #[Test]

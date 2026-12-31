@@ -228,13 +228,14 @@ final class AttributeConsensus
             $value = $values[$code];
             $isStated = array_any($finding->candidates, static fn (array $candidate): bool => (string) $candidate['value'] === $value);
             $own = $value === null || $isStated ? [] : [['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'extract' => false, 'sources' => []]];
-            $status = match (true) {
+            $status = static fn (string $status): string => match (true) {
                 $value !== null => AttributeFinding::CONFIRMED,
-                $finding->status === AttributeFinding::CONFIRMED => AttributeFinding::SINGLE,
-                default => $finding->status,
+                $status === AttributeFinding::CONFIRMED => AttributeFinding::SINGLE,
+                default => $status,
             };
+            $policies = array_map(static fn (array $verdict): array => ['status' => $status($verdict['status']), 'value' => $value ?? $verdict['value']], $finding->policies);
             $findings[$code] = new AttributeFinding(
-                $code, $status, $value, [...$own, ...$finding->candidates], $finding->unusable, $finding->policies,
+                $code, $status($finding->status), $value, [...$own, ...$finding->candidates], $finding->unusable, $policies,
                 $value ?? $finding->chosen, $value === null ? EvidenceLevel::None : EvidenceLevel::BrandCard,
             );
         }
