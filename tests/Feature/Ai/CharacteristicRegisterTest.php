@@ -37,6 +37,7 @@ use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\FeatureMemory;
+use App\Services\Ai\Attributes\MissingCharacteristicsFile;
 use App\Services\Ai\Attributes\ProofRules;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
@@ -280,6 +281,35 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->assertTrue($this->register()->undo($this->actor, $this->workspace, $row->id));
         $this->assertNull($this->value('chuck'));
         Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')->assertOk();
+    }
+
+    #[Test]
+    public function what_is_missing_goes_to_a_supplier_and_comes_back_in_the_same_file(): void
+    {
+        Product::query()->whereKey($this->drill->id)->update(['barcode_ean' => '0088381682121']);
+        $this->seed(FieldDefinitionSeeder::class);
+        $products = $this->register()->read($this->workspace)['products'];
+        $type = array_key_first(MissingCharacteristicsFile::types($products));
+        $rows = MissingCharacteristicsFile::rows($products, $type);
+        $column = array_search('mass', array_map(mb_strtolower(...), $rows[0]), true);
+        $this->assertIsInt($column);
+        $this->assertSame(['0088381682121', ''], [$rows[1][1], $rows[1][$column]]);
+
+        $path = tempnam(sys_get_temp_dir(), 'missing').'.xlsx';
+        $rows[1][$column] = '1,8 кг';
+        MissingCharacteristicsFile::write($rows, $path);
+        Storage::fake('local');
+        $workbench = app(ProductImportWorkbench::class);
+        $session = $workbench->begin($this->actor, $this->workspace, $path, 'xlsx', 'back.xlsx');
+        $preview = $workbench->preview($this->actor, $this->workspace, $session['id'], $session['sheets'][0], 1, 'UTF-8', ',');
+        $this->assertSame($rows[0], $preview['headers']);
+        $this->assertSame('0088381682121', $preview['sample'][0][1] ?? $preview['sample'][0]['values'][1] ?? null);
+        $targets = $workbench->suggestMappings($preview['headers']);
+        $this->assertSame($this->bindings['mass']->id, $targets[$column]);
+        $this->assertCount(4, array_filter([$targets[0] ?? null, $targets[1] ?? null, $targets[2] ?? null, $targets[3] ?? null]));
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->callAction('missingFile', ['type' => $type])->assertHasNoActionErrors()->assertFileDownloaded();
+        unlink($path);
     }
 
     #[Test]

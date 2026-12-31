@@ -96,7 +96,7 @@ final class CharacteristicRegister
         $result = ['total' => $this->products($workspace)->count(), 'checked' => 0, 'ready' => 0, 'automatic' => 0, 'unsourced' => 0, 'empty' => 0, 'unsearched' => 0, 'required' => 0, 'required_done' => 0, 'judged' => 0, 'agreed' => 0, 'products' => [], 'proposals' => [], 'questions' => [], 'changes' => []];
         $types = ProductType::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->get()->keyBy('id');
         $lists = [];
-        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->with('category')->get(['id', 'sku', 'name', 'product_type_id', 'category_id'])->chunk(self::CHUNK) as $products) {
+        foreach ($this->products($workspace)->latest('id')->limit(self::CHECKED)->with(['category', 'brand'])->get(['id', 'sku', 'barcode_ean', 'name', 'product_type_id', 'category_id', 'brand_id'])->chunk(self::CHUNK) as $products) {
             $ids = $products->modelKeys();
             foreach ($products->pluck('product_type_id')->unique() as $typeId) {
                 $lists[$typeId] ??= isset($types[$typeId]) ? array_column($this->fields->of($types[$typeId]), null, 'code') : [];
@@ -294,7 +294,7 @@ final class CharacteristicRegister
         $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
         $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0, 'by_person' => 0];
         $isSearched = false;
-        $missing = [];
+        $missing = $values = [];
         foreach ($fields as $code => $field) {
             $place = $places[$code] ?? null;
             $row = $place === null ? null : $rows?->get($place['definition']);
@@ -321,6 +321,8 @@ final class CharacteristicRegister
             }
             if ($now === null) {
                 $missing[] = $field->label;
+            } else {
+                $values[$field->label] = self::shown($field, $now);
             }
             if ($isSourced || $row === null) {
                 continue;
@@ -348,7 +350,7 @@ final class CharacteristicRegister
         }
         $result['unsourced'] += (int) ($isReady && $counts['unsourced'] > 0);
         $result['unsearched'] += (int) (! $isEmpty && ! $isSearched);
-        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing];
+        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing, 'values' => $values, 'type_id' => $isEmpty ? null : (string) $type->id, 'barcode' => (string) $product->barcode_ean, 'brand' => $product->brand?->name];
     }
 
     private static function isText(string $type): bool
