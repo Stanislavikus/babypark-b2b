@@ -1389,6 +1389,8 @@
     "product_channels.workbench.new_products.submit": "Сохранить",
     "product_channels.workbench.new_products.saved": "Правило для новых товаров сохранено",
     "sync.preview.findings.price_owned_by_source": "Цена: ведёт Odoo (в Magento создаётся выключенный товар с технической ценой; реальную цену задаёт обмен Odoo → Magento)",
+    "sync.preview.findings.measure_unit_mismatch": "Единица поля и единица атрибута Magento измеряют разное, поэтому число не передаётся. Откройте поле и выберите совместимую единицу.",
+    "sync.preview.findings.measure_unit_unknown": "Атрибут Magento ждёт число в определённой единице, а единица поля неизвестна, поэтому число не передаётся. Откройте поле и выберите его единицу.",
     "sync.preview.findings.adobe_weight_unit_mismatch": "Вес в Magento настроен не в килограммах (в платформе вес хранится в кг). Измените единицу веса в Magento или исправьте данные перед экспортом.",
     "sync.preview.findings.missing_category_mapping": "Отсутствует сопоставление категории",
     "sync.preview.findings.unknown_attribute_set": "неизвестный",

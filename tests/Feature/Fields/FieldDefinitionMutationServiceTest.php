@@ -132,7 +132,7 @@ class FieldDefinitionMutationServiceTest extends TestCase
     }
 
     #[Test]
-    public function filament_create_and_edit_pages_are_forbidden_without_structure_rights(): void
+    public function without_structure_rights_a_field_is_not_created_and_its_card_is_only_read(): void
     {
         [$w1] = $this->twoWorkspaces();
         $user = User::factory()->create(['role' => UserRole::Manager, 'is_active' => true]);
@@ -145,7 +145,8 @@ class FieldDefinitionMutationServiceTest extends TestCase
         $global = $this->existingGlobalField();
 
         $this->get(FieldDefinitionResource::getUrl('create'))->assertForbidden();
-        $this->get(FieldDefinitionResource::getUrl('edit', ['record' => $global]))->assertForbidden();
+        // The old address leads to the one card of a field, which is closed for changes.
+        $this->get(FieldDefinitionResource::getUrl('edit', ['record' => $global]))->assertRedirect(FieldDefinitionResource::getUrl('index', ['field' => $global]));
         $this->assertFalse(CreateFieldDefinition::canAccess());
         $this->assertFalse(FieldDefinitionResource::getEditAuthorizationResponse($global)->allowed());
     }

@@ -7,6 +7,7 @@ use App\Enums\AttributeScope;
 use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
 use App\Enums\FieldObjectType;
+use App\Enums\FieldOrigin;
 use App\Models\AttributeGroup;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
@@ -23,6 +24,7 @@ use App\Services\ProductStructure\ProductStructureMutationService;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Catalog\Exceptions\ProductVariantStructureException;
 use App\Support\Fields\FieldDefinitionGovernance;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Sync\Exceptions\FieldDefinitionReferencedByFieldMappingException;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -66,11 +68,14 @@ final class FieldDefinitionMutationService
                     $data->confirmDistinctField,
                 );
 
+                $this->assertUnitFits(new FieldDefinition(['code' => $data->code, 'localized_labels' => $data->localizedLabels, 'data_type' => $data->dataType]), $data->unit);
+
                 $definition = FieldDefinition::withoutWorkspaceScope()->create([
                     'workspace_id' => $workspaceId,
                     'code' => $data->code,
                     'data_type' => $data->dataType,
                     'scope' => $data->scope,
+                    'created_via' => $data->scope === AttributeScope::WorkspaceCustom ? FieldOrigin::Manual : null,
                     'localized_labels' => $data->localizedLabels,
                     'description' => null,
                     'validation_rules' => null,
@@ -111,14 +116,16 @@ final class FieldDefinitionMutationService
      *
      * @param  list<string>|null  $otherMeasures
      */
-    public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false, ?array $otherMeasures = null): FieldDefinition
+    public function setMeasure(User $actor, Workspace $workspace, FieldDefinition $definition, ?string $unit, float $tolerancePercent, bool $isSafety, bool $isUnitConfirmed = false, ?array $otherMeasures = null, ?string $label = null): FieldDefinition
     {
-        return DB::transaction(function () use ($actor, $workspace, $definition, $unit, $tolerancePercent, $isSafety, $isUnitConfirmed, $otherMeasures): FieldDefinition {
+        return DB::transaction(function () use ($actor, $workspace, $definition, $unit, $tolerancePercent, $isSafety, $isUnitConfirmed, $otherMeasures, $label): FieldDefinition {
             $definition = FieldDefinition::withoutWorkspaceScope()->whereKey($definition->id)->lockForUpdate()->firstOrFail();
             if (! $this->governance->canEdit($actor, $workspace, $definition)) {
                 throw new AuthorizationException('This action is unauthorized.');
             }
             $before = $definition->measureUnit();
+            $this->rename($definition, $label);
+            $this->assertUnitFits($definition, $unit);
             $definition->fill(['unit' => $unit, 'tolerance_percent' => $tolerancePercent, 'is_safety' => $isSafety, 'other_measures' => $otherMeasures ?: null]);
             if ($definition->measureUnit() !== $before && ! $isUnitConfirmed && $this->filledCount($definition) > 0) {
                 throw ValidationException::withMessages(['unit_confirmed' => __('field_measure.confirm_required')]);
@@ -129,6 +136,28 @@ final class FieldDefinitionMutationService
         });
     }
 
+    /** The code stays: values, mappings and names of products point at it. */
+    private function rename(FieldDefinition $definition, ?string $label): void
+    {
+        $label = $label === null ? $definition->localizedLabel() : trim($label);
+        if ($label === $definition->localizedLabel()) {
+            return;
+        }
+        if ($label === '') {
+            throw ValidationException::withMessages(['label' => __('field_card.name_required')]);
+        }
+        $this->duplicateGuard->assertNameFree($definition, $label);
+        $definition->localized_labels = [...$definition->localized_labels ?? [], app()->getLocale() => $label];
+    }
+
+    /** A height has no kilograms, whoever sends them. */
+    private function assertUnitFits(FieldDefinition $definition, ?string $unit): void
+    {
+        if ($definition->isNumeric() && ! $definition->allowsUnit($unit)) {
+            throw ValidationException::withMessages(['unit' => __('field_measure.incompatible', ['unit' => MeasureUnits::has($unit) ? MeasureUnits::symbol($unit, app()->getLocale()) : $unit])]);
+        }
+    }
+
     /** How many products and variants have a number in this field. */
     public function filledCount(FieldDefinition $definition): int
     {
@@ -136,6 +165,18 @@ final class FieldDefinitionMutationService
 
         return ProductFieldValue::withoutWorkspaceScope()->whereIn('field_binding_id', $bindings)->whereNotNull('value_num')->count()
             + VariantFieldValue::withoutWorkspaceScope()->whereIn('field_binding_id', $bindings)->whereNotNull('value_num')->count();
+    }
+
+    /** Products of a company with any value in this field, their variants included. */
+    public function productCount(FieldDefinition $definition, string $workspaceId): int
+    {
+        $bindings = FieldBinding::withoutWorkspaceScope()->where('field_definition_id', $definition->id)->pluck('id');
+        $has = static fn ($query) => $query->where('workspace_id', $workspaceId)->whereIn('field_binding_id', $bindings)
+            ->where(static fn ($query) => $query->whereNotNull('value_num')->orWhereNotNull('value_text')->orWhereNotNull('value_jsonb'));
+
+        return $has(ProductFieldValue::withoutWorkspaceScope())->distinct()->pluck('product_id')
+            ->concat($has(VariantFieldValue::withoutWorkspaceScope())->with('variant:id,product_id')->get()->map(static fn (VariantFieldValue $value) => $value->variant?->product_id))
+            ->filter()->unique()->count();
     }
 
     public function archive(User $actor, Workspace $workspace, FieldDefinition $definition): void

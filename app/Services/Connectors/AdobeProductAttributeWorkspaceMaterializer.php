@@ -8,6 +8,7 @@ use App\Enums\AttributeStatus;
 use App\Enums\AttributeStorageType;
 use App\Enums\ConnectorSchemaFieldDisposition;
 use App\Enums\FieldObjectType;
+use App\Enums\FieldOrigin;
 use App\Models\AdobeProductAttributeLineage;
 use App\Models\AdobeProductAttributeMaterialization;
 use App\Models\AdobeProductAttributeOptionLineage;
@@ -245,6 +246,8 @@ final class AdobeProductAttributeWorkspaceMaterializer
                     'code' => $this->resolveInternalCode($account, $lineage),
                     'data_type' => AttributeDataType::Select,
                     'scope' => AttributeScope::WorkspaceCustom,
+                    'created_via' => FieldOrigin::Connector,
+                    'created_by_connector_account_id' => $account->id,
                     'localized_labels' => ['uk' => $field->external_label ?: $externalFieldKey],
                     'description' => null,
                     'validation_rules' => $validationRules,

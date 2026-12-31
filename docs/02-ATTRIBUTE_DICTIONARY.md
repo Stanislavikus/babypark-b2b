@@ -313,6 +313,43 @@ shop compares, how suppliers write them, and the words by which a label tells wh
   and «Гарантія, год» name nothing.
 - Units of different measures are never converted, nor months to days.
 
+### Where a field comes from, its one card and the unit of a channel
+
+ADR-129. Three facts about a field are different things and are shown apart:
+
+- **who may change it**: `scope` (the platform, its library, the shop);
+- **how it appeared**: `created_via` and `created_by_connector_account_id`, read with `FieldDefinition::origin()`. A field created from the
+  structure of a channel names that channel, one created by a person says so, and an older field that left no trace says «Невідомо». It is never guessed;
+- **where it goes**: the mappings of fields. One field may go to many channels.
+
+The list «Поля товару» shows the last two as the columns «Звідки поле» and «Канали», both can be sorted and filtered.
+
+**One card** (`FieldMeasurePanel`) holds everything a person may change in a field: name, unit, the unit in each channel, tolerance, safety, other
+measures, show and order, archive. It is the same component beside the list of fields and over the mapping of a channel. The former
+edit page leads to it. Whoever may not change the field sees why; whoever may only map changes only the units of the channels.
+
+It saves only what the person has changed since it was opened, so an older tab never undoes a unit or a mark of safety set by somebody else.
+When two people have changed the same value, the second one sees what is saved now and decides. The mapping of a channel follows the same rule
+(`OpenForm`) under the same lock, and saves an attribute together with its unit or neither of them.
+
+**Only possible units.** A unit that is known, named by the label or confirmed by a person, allows only units it can be converted to: a field in
+centimetres never gets pixels, one in kilograms never g/m². The words of a label («ширина», «вага») only help while no unit is known. To
+measure something else, a person first saves «Без одиниці». The form offers only these, and the service and the model refuse the
+rest (`MeasureUnits::allowed()`). There is no list of exceptions by category.
+
+**The unit of a channel** is a fact about the attribute of the channel. Only the choice of a person is stored, in `field_mappings.external_unit`.
+Without a choice it is the unit the attribute states itself in its label or code now; when it states none, the unit of the field. The card,
+the mapping, the check and the transfer all ask `ChannelUnitService`. When the structure of the shop is read again and an attribute states another
+unit, mappings without a choice follow it at once, a choice stays, and what was checked with the old unit is checked again.
+Then, on the way to the channel only:
+
+- the number is converted by the factors of CLDR: 32 cm goes to an attribute in millimetres as 320. The stored value never changes;
+- nothing doubtful is sent. A unit of another measure (`measure_unit_mismatch`), and an attribute with a unit when the unit of the field
+  is unknown (`measure_unit_unknown`), stop the product with a clear reason. A plain count needs no unit;
+- the conversion is part of the revision of the configuration, so products checked before are checked again. Where nothing is converted, the
+  revision stays as it was;
+- the attribute `weight` of Magento has the unit of the whole shop, set in Magento itself. A mapping never gives it one.
+
 ### Automation of units and tolerances: approved, not built
 
 Approved by the owner on 2026-12-30 (ADR-016). A person works only with exceptions and answers once for a characteristic. None of this holds

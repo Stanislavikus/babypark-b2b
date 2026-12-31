@@ -88,6 +88,8 @@ final class SyncPreviewFindingPresenter
             ),
             SyncPreviewFindingCode::RoutingFieldMappingNotSupported,
             SyncPreviewFindingCode::InvalidConfigurableAttribute,
+            SyncPreviewFindingCode::MeasureUnitMismatch,
+            SyncPreviewFindingCode::MeasureUnitUnknown,
             SyncPreviewFindingCode::EffectiveMappingExternalKeyConflict => $this->presentFieldMappingFinding(
                 $code,
                 $fieldContext,

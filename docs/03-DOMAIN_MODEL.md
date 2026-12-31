@@ -5244,6 +5244,7 @@ is finalized.
 | `sync_configuration_id` | UUID NOT NULL | Owned child of `SyncConfiguration` |
 | `field_binding_id` | UUID NOT NULL | Internal semantic target |
 | `external_field_key` | string NOT NULL | Stable external **logical** identity |
+| `external_unit` | string NULL | The unit a person chose for the external attribute (2026-12-31, ADR-129). Empty means no choice: the unit the attribute states itself in the latest structure, else the unit of the field |
 | `created_at` / `updated_at` | timestamps | |
 
 **Not in the minimum table** (unless a separate, already-Resolved invariant
@@ -5368,7 +5369,8 @@ each scope row is merchant-confirmed.
 does not enter the hash). Sort: `field_binding_id` → `attribute_set_scope` (null
 first, then ascending) → `external_field_key`. Preview snapshot
 (`platform.sync-run-input.v1` unchanged) carries the same field; absent key in
-old snapshots means global.
+old snapshots means global. Since 2026-12-31 an entry also has `unit_conversion` (`from`, `to`), only when the units
+of the field and of the attribute differ; without it the revision is the same as before.
 
 **Master data unchanged:** `FieldDefinition` / `FieldBinding` remain
 workspace-global; scope lives only in the connector FieldMapping layer.

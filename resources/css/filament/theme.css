@@ -1201,6 +1201,11 @@ button.bp-category-tree-header-cell {
 .bp-measure-dictionary h3 { margin-bottom: 0.25rem; font-weight: 600; }
 .bp-measure-dictionary section > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--gray-200); font-size: 0.875rem; }
 .bp-measure-dictionary section > div > strong { font-weight: 500; overflow-wrap: anywhere; }
+/* The same card over another page, in its own window. */
+.bp-brand-review.bp-measure.is-embedded:not(.is-empty) { position: static; display: block; width: auto; overflow: visible; box-shadow: none; }
+.bp-measure.is-embedded section { max-height: none; min-height: 0; border: 0; }
+.bp-measure.is-embedded .bp-brand-review-body { padding: 0 0 1.25rem; overflow: visible; }
+.bp-measure.is-embedded .bp-brand-review-foot { position: sticky; bottom: 0; z-index: 1; padding-inline: 0; border-radius: 0; }
 .dark .bp-measure-name strong { color: var(--primary-400); }
 .dark .bp-measure-check label, .dark .bp-measure-words > em { color: var(--gray-400); }
 .dark .bp-measure-verdict { background: color-mix(in oklab, var(--success-500) 15%, transparent); color: var(--success-300); }

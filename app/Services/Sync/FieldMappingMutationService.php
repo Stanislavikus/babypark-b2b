@@ -4,8 +4,12 @@ namespace App\Services\Sync;
 
 use App\Models\AdobeProductAttributeSet;
 use App\Models\ConnectorAccount;
+use App\Models\FieldBinding;
 use App\Models\FieldMapping;
 use App\Models\SyncConfiguration;
+use App\Services\Fields\FieldCardChangedException;
+use App\Support\Fields\MeasureUnits;
+use App\Support\Fields\OpenForm;
 use App\Support\Sync\EffectiveFieldMappingResolver;
 use App\Support\Sync\Exceptions\FieldMappingConflictException;
 use App\Support\Sync\Exceptions\FieldMappingValidationException;
@@ -13,6 +17,7 @@ use App\Support\Sync\FieldMappingGlobalScopeExternalKeyPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 final class FieldMappingMutationService
 {
@@ -20,6 +25,7 @@ final class FieldMappingMutationService
         private readonly SyncConfigurationMutationCoordinator $mutationCoordinator,
         private readonly FieldMappingBindingValidator $bindingValidator,
         private readonly FieldMappingConstraintViolationClassifier $constraintViolationClassifier,
+        private readonly ChannelUnitService $units,
     ) {}
 
     public function confirm(
@@ -118,6 +124,58 @@ final class FieldMappingMutationService
                 $this->createMapping($configuration, $targetBindingId, $targetExternalFieldKey, $adobeProductAttributeSetId);
             },
         );
+    }
+
+    /**
+     * The unit a person chose for the attribute, for all its sets: an attribute is one in the whole shop. Null means no choice: the attribute
+     * gets the unit it states itself.
+     *
+     * @param  string|false|null  $seen  the choice the person saw before making a new one; false when nobody was looking
+     *
+     * @throws FieldCardChangedException when somebody else has chosen another unit meanwhile
+     */
+    public function setExternalUnit(ConnectorAccount $account, string $syncConfigurationId, string $fieldBindingId, string $externalFieldKey, ?string $unit, string|false|null $seen = false): SyncConfiguration
+    {
+        if ($unit !== null && ! MeasureUnits::has($unit)) {
+            throw new InvalidArgumentException("Unknown unit of measure [{$unit}].");
+        }
+
+        return $this->mutateLocked($account, $syncConfigurationId, function (SyncConfiguration $configuration) use ($fieldBindingId, $externalFieldKey, $unit, $seen): void {
+            $mappings = FieldMapping::withoutWorkspaceScope()->where('sync_configuration_id', $configuration->id)
+                ->where('field_binding_id', $fieldBindingId)->where('external_field_key', $externalFieldKey)->lockForUpdate()->get();
+            if ($mappings->isEmpty()) {
+                throw FieldMappingValidationException::mappingNotFound($configuration->id, $fieldBindingId);
+            }
+            if ($seen !== false) {
+                $changedByOthers = OpenForm::conflicts(['external_unit' => $unit], ['external_unit' => $seen], ['external_unit' => $mappings->first()->external_unit]);
+                if ($changedByOthers !== []) {
+                    throw new FieldCardChangedException($changedByOthers);
+                }
+            }
+            $own = $unit === null ? null : FieldBinding::withoutWorkspaceScope()->with(['fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes()])->find($fieldBindingId)?->fieldDefinition?->measureUnit();
+            if ($own !== null && ! MeasureUnits::isConvertible($own, $unit)) {
+                throw new InvalidArgumentException("A number in [{$own}] cannot be sent in [{$unit}].");
+            }
+            $unit = $this->units->isSetByShop($externalFieldKey) ? null : $unit;
+            $mappings->each(static fn (FieldMapping $mapping) => $mapping->update(['external_unit' => $unit]));
+        });
+    }
+
+    /**
+     * Maps a field to an attribute, or moves its mapping to another one, together with the unit the person chose. All of it or nothing.
+     *
+     * @param  array{unit: ?string, seen: ?string}|null  $choice  null when the person left the unit as it was
+     */
+    public function link(ConnectorAccount $account, string $syncConfigurationId, string $fieldBindingId, ?string $currentExternalFieldKey, string $externalFieldKey, ?string $adobeProductAttributeSetId, ?array $choice): SyncConfiguration
+    {
+        return $this->mutateLocked($account, $syncConfigurationId, function () use ($account, $syncConfigurationId, $fieldBindingId, $currentExternalFieldKey, $externalFieldKey, $adobeProductAttributeSetId, $choice): void {
+            $currentExternalFieldKey === null
+                ? $this->confirm($account, $syncConfigurationId, $fieldBindingId, $externalFieldKey, $adobeProductAttributeSetId)
+                : $this->replace($account, $syncConfigurationId, $fieldBindingId, $currentExternalFieldKey, newExternalFieldKey: $externalFieldKey, adobeProductAttributeSetId: $adobeProductAttributeSetId);
+            if ($choice !== null) {
+                $this->setExternalUnit($account, $syncConfigurationId, $fieldBindingId, $externalFieldKey, $choice['unit'], $choice['seen']);
+            }
+        });
     }
 
     public function remove(
@@ -482,6 +540,7 @@ final class FieldMappingMutationService
                 'sync_configuration_id' => $configuration->id,
                 'field_binding_id' => $fieldBindingId,
                 'external_field_key' => $externalFieldKey,
+                'external_unit' => $this->units->chosen($configuration->id, $fieldBindingId, $externalFieldKey),
                 'adobe_product_attribute_set_id' => $adobeProductAttributeSetId,
             ]);
         } catch (QueryException $exception) {

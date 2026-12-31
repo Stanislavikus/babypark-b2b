@@ -71,7 +71,7 @@ return [
         ['швидк|скорост|speed|geschwindigkeit|prędkoś', ['speed', 'rotation', 'data_rate', 'rate', 'flow', 'operations']],
         ['частот|frequen|frequenz|częstotl', ['frequency', 'rate', 'rotation']],
         ['оберт|оборот|обертанн|вращен|rotation|drehzahl|obrot', ['rotation', 'frequency']],
-        ['продуктивн|производительн|витрат|расход|flow', ['flow', 'volume', 'power', 'mass']],
+        ['продуктивн|производительн|витрат|расход|flow', ['flow', 'volume', 'power', 'mass', 'length', 'area']],
         ['тиск|давлен|pressure|druck(?!\p{L})|ciśnien', ['pressure']],
         ['крутн|крутящ|момент|torque|drehmoment', ['torque']],
         ['сил[аиу](?!\p{L})|зусилл|усили|force|kraft(?!\p{L})', ['force']],

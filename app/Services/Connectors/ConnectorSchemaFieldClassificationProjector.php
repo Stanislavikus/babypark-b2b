@@ -7,6 +7,7 @@ use App\Models\ConnectorSchemaFieldClassification;
 use App\Models\ConnectorSchemaSnapshot;
 use App\Models\ConnectorSchemaSnapshotField;
 use App\Models\ConnectorSchemaSource;
+use App\Services\Sync\SyncConfigurationMutationCoordinator;
 use App\Support\Connectors\AdobePaaS\AdobeProductAttributeClassifier;
 use Illuminate\Support\Str;
 
@@ -14,6 +15,7 @@ final class ConnectorSchemaFieldClassificationProjector
 {
     public function __construct(
         private readonly AdobeProductAttributeClassifier $adobeProductAttributeClassifier,
+        private readonly SyncConfigurationMutationCoordinator $configurations,
     ) {}
 
     public function project(
@@ -92,5 +94,7 @@ final class ConnectorSchemaFieldClassificationProjector
         foreach (array_chunk($removedIds, 250) as $chunk) {
             ConnectorSchemaFieldClassification::withoutWorkspaceScope()->whereIn('id', $chunk)->delete();
         }
+
+        $this->configurations->refreshAfterStructureChange($account);
     }
 }

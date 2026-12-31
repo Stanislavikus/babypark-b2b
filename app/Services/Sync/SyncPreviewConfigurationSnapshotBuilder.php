@@ -33,6 +33,7 @@ final class SyncPreviewConfigurationSnapshotBuilder
                     static fn (FieldOptionMappingRevisionEntry $option): array => $option->toRevisionArray(),
                     $entry->optionMappings,
                 ),
+                ...($entry->unitConversion === null ? [] : ['unit_conversion' => $entry->unitConversion]),
             ],
             $this->mutationCoordinator->effectiveMappingPayload($configuration),
         );

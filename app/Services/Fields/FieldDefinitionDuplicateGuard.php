@@ -112,6 +112,17 @@ final class FieldDefinitionDuplicateGuard
         }
     }
 
+    /** Another name of a field that exists: it must not repeat the name of a second one. */
+    public function assertNameFree(FieldDefinition $definition, string $label): void
+    {
+        $needles = $this->normalizedTitleNeedles(['uk' => $label]);
+        $same = FieldDefinition::query()->whereKeyNot($definition->id)->get()
+            ->first(fn (FieldDefinition $other): bool => array_intersect($needles, $this->normalizedTitleNeedles($other->localized_labels ?? [])) !== []);
+        if ($same !== null) {
+            throw ValidationException::withMessages(['label' => __('field_card.name_taken', ['code' => $same->code])]);
+        }
+    }
+
     private function assertCodeFormat(AttributeScope $scope, string $code): void
     {
         if ($scope === AttributeScope::WorkspaceCustom) {

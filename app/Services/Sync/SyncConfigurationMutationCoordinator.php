@@ -18,6 +18,7 @@ final class SyncConfigurationMutationCoordinator
     public function __construct(
         private readonly SyncConfigurationRevisionHasher $revisionHasher,
         private readonly SyncProductSelectionStore $selectionStore,
+        private readonly ChannelUnitService $units,
     ) {}
 
     /**
@@ -55,6 +56,14 @@ final class SyncConfigurationMutationCoordinator
         return $configuration;
     }
 
+    /** The structure of the shop has been read again: an attribute may state another unit now, so what was checked with the old one is checked again. */
+    public function refreshAfterStructureChange(ConnectorAccount $account): void
+    {
+        SyncConfiguration::withoutWorkspaceScope()->where('workspace_id', $account->workspace_id)->where('connector_account_id', $account->id)
+            ->orderBy('id')->lockForUpdate()->get()
+            ->each(fn (SyncConfiguration $configuration) => $this->refreshConfigurationRevision($configuration));
+    }
+
     public function refreshConfigurationRevision(SyncConfiguration $configuration): void
     {
         $configuration->configuration_revision = $this->revisionHasher->hash(
@@ -76,6 +85,8 @@ final class SyncConfigurationMutationCoordinator
             ->where('sync_configuration_id', $configuration->id)
             ->with([
                 'adobeProductAttributeSet',
+                'fieldBinding' => static fn ($query) => $query->withoutGlobalScopes(),
+                'fieldBinding.fieldDefinition' => static fn ($query) => $query->withoutGlobalScopes(),
                 'optionMappings' => static function ($query): void {
                     $query->orderBy('internal_option_key');
                 },
@@ -115,8 +126,10 @@ final class SyncConfigurationMutationCoordinator
             })
             ->values();
 
+        $units = $this->units->expectedOf((string) $configuration->connector_account_id, $mappings);
+
         return $mappings
-            ->map(static function (FieldMapping $mapping): FieldMappingRevisionEntry {
+            ->map(static function (FieldMapping $mapping) use ($units): FieldMappingRevisionEntry {
                 $optionMappings = $mapping->optionMappings
                     ->map(static fn (FieldOptionMapping $option): FieldOptionMappingRevisionEntry => new FieldOptionMappingRevisionEntry(
                         internalOptionKey: $option->internal_option_key,
@@ -133,6 +146,7 @@ final class SyncConfigurationMutationCoordinator
                     externalFieldKey: $mapping->external_field_key,
                     optionMappings: $optionMappings,
                     attributeSetScope: $attributeSetScope,
+                    unitConversion: $mapping->conversionTo($units[$mapping->id]),
                 );
             })
             ->all();
