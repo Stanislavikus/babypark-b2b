@@ -8,6 +8,9 @@ enum EvidenceLevel: string
     /** A confirmed site of the brand states it, and no two other sites agree on something else. */
     case Manufacturer = 'manufacturer';
 
+    /** The card of the brand has it: a fact about the brand, not about the product. */
+    case BrandCard = 'brand_card';
+
     /** Two different sites or more. */
     case TwoSites = 'two_sites';
 

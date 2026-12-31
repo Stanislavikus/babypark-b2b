@@ -59,6 +59,7 @@ final class AttributeResearch
         private readonly AttributeConsensus $consensus,
         private readonly BrandSourceRegistry $brandSites,
         private readonly FeatureMemory $features,
+        private readonly BrandFacts $brandFacts,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -131,9 +132,10 @@ final class AttributeResearch
 
         $findings = $this->consensus->withChoice($case->fields, $this->decide($case), $chosen);
         // A search that was stopped has not read enough to say that nobody mentions something.
-        if ($stopped === null && self::rule() === AttributeConsensus::BEST_SUPPORTED) {
+        if ($stopped === null && self::rule() !== AttributeConsensus::PRIMARY_OR_TWO) {
             $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
         }
+        $findings = $this->consensus->withBrand($case->fields, $findings, $this->brandFacts->of($case->workspaceId, $subject->brandId, $case->fields));
 
         return new AttributeReport(
             $subject, $reader->model_id.' + '.$judge->model_id, $findings,

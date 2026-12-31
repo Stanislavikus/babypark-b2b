@@ -207,6 +207,24 @@ final class AttributeConsensusTest extends TestCase
     }
 
     #[Test]
+    public function a_site_that_contradicts_itself_disputes_nothing_under_its_own_rule(): void
+    {
+        $consensus = new AttributeConsensus(new ValueMatcher);
+        $take = static function (array $stated, string $rule, bool $safety = false) use ($consensus): ?string {
+            $observations = array_map(static fn (array $one): array => self::seen('a', $one[0], "https://{$one[1]}.example/x"), $stated);
+
+            return $consensus->decide([new AttributeField('a', 'A', 'decimal', safety: $safety)], $observations, self::pages($observations), rule: $rule)['a']->value;
+        };
+        $said = [['75', 'one'], ['75', 'two'], ['75', 'three'], ['105', 'three']];
+
+        $this->assertSame(['75', null, null], [$take($said, AttributeConsensus::CLEAR_SITES), $take($said, AttributeConsensus::BEST_SUPPORTED), $take($said, AttributeConsensus::PRIMARY_OR_TWO)]);
+        $this->assertNull($take($said, AttributeConsensus::CLEAR_SITES, safety: true));
+        // One site is too few, and a site that says only the other number is a dispute as before.
+        $this->assertNull($take([['75', 'one'], ['75', 'three'], ['105', 'three']], AttributeConsensus::CLEAR_SITES));
+        $this->assertNull($take([...$said, ['105', 'four']], AttributeConsensus::CLEAR_SITES));
+    }
+
+    #[Test]
     public function what_enough_sites_do_not_mention_is_not_there(): void
     {
         $answers = ['1' => 'Так', '2' => 'Ні'];
@@ -249,7 +267,7 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame([AttributeFinding::CONFIRMED, '7'], [$finding->status, $finding->value]);
         // The same collected data under the stricter rules, without a new search.
         $this->assertSame(
-            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE, AttributeConsensus::BEST_SUPPORTED => AttributeFinding::CONFIRMED],
+            [AttributeConsensus::PRIMARY_OR_TWO => AttributeFinding::CONFIRMED, AttributeConsensus::TWO => AttributeFinding::SINGLE, AttributeConsensus::THREE => AttributeFinding::SINGLE, AttributeConsensus::BEST_SUPPORTED => AttributeFinding::CONFIRMED, AttributeConsensus::CLEAR_SITES => AttributeFinding::CONFIRMED],
             array_map(static fn (array $verdict): string => $verdict['status'], $finding->policies),
         );
 

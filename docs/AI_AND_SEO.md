@@ -608,10 +608,14 @@ these goods" is said for one product or for its type of goods, is kept in the na
 **What is asked.** Only facts about the goods: `NoCharacteristics` leaves out what the store fills itself, prices, labels of pictures and
 page layouts, by the classification of store attributes that exists (CH-010), and fields the platform already feeds, such as the brand.
 
+**A fact about the brand** comes from the card of the brand (`BrandFacts`): a field whose name has the words of the platform field
+«Brand: Country» takes the country of the card. While the card has none nothing is taken, and what pages say is shown to a person.
+When a channel maps this attribute to the field of the brand, it is no question at all.
+
 **When a product is ready.** It has a set of characteristics of its own, all required ones and at least 90% of the others are filled, and
 every value has a known source. A product that has only the common fields of the platform is shown as one without a set, never as ready.
 
-**Not built**: a stored result per model (it is per product), facts about a brand (its country belongs to the card of the brand), scans
+**Not built**: a stored result per model (it is per product), scans
 without text, sets of characteristics for goods whose shop has none.
 
 ### One rule for every field [Approved, 2026-12-26]
@@ -668,7 +672,7 @@ nothing about it, and «forward-facing» concluded from «reversible seat: no».
 
 ### The best supported value [Proposed, 2026-12-31]
 
-A proposal (ADR-126), built and switched off (`characteristics_rule`). It leaves ADR-124 for numbers as it is and changes only what
+A proposal (ADR-126), chosen with `characteristics_rule` and on trial on the stand since 2026-12-31. It leaves ADR-124 for numbers as it is and changes only what
 ADR-117 says of lists and of a single site:
 
 - the manufacturer decides when it states exactly one value; otherwise the value that at least one and a half times as many sites
@@ -685,13 +689,16 @@ copy, without a paid request:
 | Rule | Strollers, required filled | Car seats, required filled | Checked values right | Wrong |
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
-| Proposed, ADR-126 | 221 (72 %) | 252 (80 %) | 152 | 6 |
+| Proposed, ADR-126, the country of the brand from its card | 222 (73 %) | 254 (81 %) | 155 | 4 |
+| The same, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | The same, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
-- Of the 6 wrong values 4 are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. The other two
-  are the country of a brand, which belongs to the card of the brand and not to a page of a shop.
-- The third row is not proposed: it adds wrong weights and a wrong age, because shops measure another configuration.
-- No product had every required characteristic under the first two rules, two had under the third. The norms of ADR-097 are not reached.
+- The 4 wrong values are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. Two wrong countries
+  of brands were taken from shops before the card of the brand became the only source; the cards were filled by hand in the copy.
+- A shop often fills its filters with other numbers than its text («height up to 74» beside «40 to 83 cm»). Such a site proves
+  neither number. Leaving it out (ADR-128) gives 15 more required values, 9 of the 19 new ones could be checked and all were right.
+- The last row is not proposed: it adds wrong weights and a wrong age, because shops measure another configuration.
+- No product had every required characteristic under the first three rules, two had under the last. The norms of ADR-097 are not reached.
 - Tried and not built, as nothing new came of it: reading the tables of pages by code, finding more pages through the site maps of
   shops, learned phrases, learned reliability of shops.
 - What stays empty: facts nobody publishes (the angle of the backrest, hand luggage), options of an attribute that do not exclude

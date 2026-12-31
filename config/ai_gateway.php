@@ -119,5 +119,6 @@ return [
 
     // Which characteristics are proven without a person: `primary_or_two` is in force (ADR-117, ADR-124), `best_supported` is
     // proposed and compared (ADR-126). The owner decides.
+    // `clear_sites` also leaves out sites that contradict themselves (ADR-128).
     'characteristics_rule' => env('CHARACTERISTICS_RULE', 'primary_or_two'),
 ];
