@@ -68,6 +68,9 @@
                                                 @foreach ($candidate['sources'] as $source)
                                                     <x-filament::link :href="$source['url']" target="_blank" rel="noopener noreferrer" :title="$source['quote']">{{ parse_url($source['url'], PHP_URL_HOST) }}</x-filament::link>
                                                 @endforeach
+                                                @foreach (collect($candidate['sources'])->filter(fn (array $source): bool => $source['other_part'] ?? false)->unique('quote')->take(2) as $source)
+                                                    <span class="block {{ $muted }}">{{ __('characteristics_page.other_part', ['quote' => $source['quote']]) }}</span>
+                                                @endforeach
                                             </span>
                                         @empty
                                             <span class="{{ $muted }}">{{ __('characteristics_page.nobody') }}</span>

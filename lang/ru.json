@@ -2537,6 +2537,7 @@
     "characteristics_page.required": "Обязательная характеристика",
     "characteristics_page.optional": "Необязательная характеристика",
     "characteristics_page.in_card": "Сейчас в карточке: :value",
+    "characteristics_page.other_part": "Не подтверждает: здесь измерено другое или не сказано, что именно: «:quote»",
     "characteristics_page.nobody": "Никто не указывает это значение",
     "characteristics_page.choose": "Выберите или введите значение",
     "characteristics_page.save": "Сохранить",

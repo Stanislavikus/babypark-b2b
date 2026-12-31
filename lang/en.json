@@ -2556,6 +2556,7 @@
     "characteristics_page.required": "Required characteristic",
     "characteristics_page.optional": "Optional characteristic",
     "characteristics_page.in_card": "In the card now: :value",
+    "characteristics_page.other_part": "No proof: something else is measured here, or it is not said what: “:quote”",
     "characteristics_page.nobody": "Nobody states this value",
     "characteristics_page.choose": "Choose or enter a value",
     "characteristics_page.save": "Save",

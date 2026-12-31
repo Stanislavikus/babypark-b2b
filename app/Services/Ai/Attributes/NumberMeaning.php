@@ -32,12 +32,25 @@ final class NumberMeaning
         $ends = [];
         foreach ([self::LEAST, self::MOST] as $end) {
             // «Вік_від (міс)»: such a short word says it only at the end of a name.
-            if (preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})|[\s_-](?:'.self::words()[$end.'_from_here'].')\s*(?:[(,\[]|$)/iu', $label) === 1) {
+            if (preg_match(self::inName($end), $label) === 1) {
                 $ends[] = $end;
             }
         }
 
         return count($ends) === 1 ? $ends[0] : null;
+    }
+
+    /** The name of a field but for the end of the range and the unit: the same for «Вік_від (міс)» and «Вік_до (років)». */
+    public static function withoutEnd(AttributeField $field): string
+    {
+        $name = (string) preg_replace([self::inName(self::LEAST), self::inName(self::MOST)], ' ', $field->label);
+
+        return ValueMatcher::words((string) preg_replace('/[(\[][^()\[\]]*[)\]]?|,[^,]*$/u', ' ', $name));
+    }
+
+    private static function inName(string $end): string
+    {
+        return '/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})|[\s_-](?:'.self::words()[$end.'_from_here'].')\s*(?=[(,\[]|$)/iu';
     }
 
     /**

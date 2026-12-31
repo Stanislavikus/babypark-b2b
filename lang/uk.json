@@ -2721,6 +2721,7 @@
     "characteristics_page.required": "Обов’язкова характеристика",
     "characteristics_page.optional": "Необов’язкова характеристика",
     "characteristics_page.in_card": "Зараз у картці: :value",
+    "characteristics_page.other_part": "Не підтверджує: тут виміряно інше або не сказано, що саме: «:quote»",
     "characteristics_page.nobody": "Ніхто не вказує цього значення",
     "characteristics_page.choose": "Виберіть або введіть значення",
     "characteristics_page.save": "Зберегти",

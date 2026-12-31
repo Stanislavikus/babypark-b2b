@@ -60,6 +60,7 @@ final class AttributeResearch
         private readonly BrandSourceRegistry $brandSites,
         private readonly FeatureMemory $features,
         private readonly BrandFacts $brandFacts,
+        private readonly StatedRanges $ranges,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
@@ -118,6 +119,8 @@ final class AttributeResearch
             if ($open !== []) {
                 $case->add($this->reading->extracts($workspace, $subject, $open, $passports, $case->closedExtracts(), $reader));
             }
+
+            $case->add($this->ranges->missed($fields, $this->decide($case), $case->textsOfTheProduct()));
 
             $findings = $this->decide($case);
             $chosen = self::sure($fields, $findings, $this->consensus);
