@@ -691,7 +691,8 @@ copy, without a paid request:
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
 | First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
-| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
+| ADR-126 before the size of a part had to be named | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
+| **ADR-126 as it is now** | 173 (57 %), 74 more offered | 219 (70 %), 45 more offered | 150 | 1 |
 | First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
@@ -711,9 +712,20 @@ copy, without a paid request:
   «from birth» beside words of another measure. The words are data (`resources/data/number_words.php`). Measured on the ranges of the car seats: of 540
   exchanged bounds 393 were taken as proven before and 4 are now, while 516 right ones are proven instead of 509. On 33 ranges of the saved pages that
   nobody had quoted: 64 of 66 exchanged bounds before, none now, and the same 64 right ones.
+- **What was measured** (`MeasuredPart`, since 2026-12-31). A field may ask for a size or a weight of a part or of a state («width of the
+  chassis», «suction power» against the power of the motor). Its name says so: words are left after the type of the product and words for the whole thing.
+  Then a number is a proof only when the page names that part, and the value is proven by the manufacturer or by two sites that name it. A
+  number without the name still contradicts, and the question shows its words («something else is measured here, or it is not said what»). One
+  field of the 33 products was affected: 3 wrong widths are no longer taken, 1 right one stays, 3 without a reference
+  are offered instead. No list of products or fields is behind it; the cases of the test are also cables, vacuum cleaners and packages.
+- **A second look at opened pages by code** (`StatedRanges`). When both ends of a range are already found somewhere, every opened page about
+  the product is searched for the same range. It proposes no new value. It gave 58 more sources in the car seats, 3 more proven values and the word
+  of the manufacturer for 2; no checked value was lost. Searching the pages for any number of a field was tried too: 146 numbers, no
+  right new value, only more noise, so it is not built.
 - The order in which pages are read decides nothing: of values with equal support the same one is always chosen.
 - The columns «Checked values right» count all compared fields of a product, required or not; a table by attribute counts the required ones.
-- The 4 wrong values are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. Two wrong countries
+- The wrong value that is left is a lowest age: every saved page says 6 months, the reference says from birth, which holds with a carrycot. No rule can see a
+  contradiction that no page states; a person decides. The three wrong widths before were off by at most 1.5 cm. Two wrong countries
   of brands were taken from shops before the card of the brand became the only source; the cards were filled by hand in the copy.
 - A shop often fills its filters with other numbers than its text («height up to 74» beside «40 to 83 cm»). Such a site proves
   neither number. Leaving it out (ADR-128) gives 15 more required values, 9 of the 19 new ones could be checked and all were right.

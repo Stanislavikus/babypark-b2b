@@ -29,6 +29,7 @@ use App\Models\ProductTypeGroupPlacement;
 use App\Models\SourceRecord;
 use App\Models\SyncConfiguration;
 use App\Models\User;
+use App\Services\Ai\Attributes\AttributeConsensus;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeSubject;
@@ -229,6 +230,19 @@ final class CharacteristicRegisterTest extends AiTestCase
             ->assertSee(__('characteristics_page.accept', ['value' => 'Швидкозатискний']))->call('decide', $this->drill->id, 'chuck', '7');
 
         $this->assertSame('7', $this->value('chuck'));
+    }
+
+    #[Test]
+    public function a_question_shows_what_else_a_source_has_measured(): void
+    {
+        $source = static fn (string $proof, string $quote): array => ['url' => 'https://a.example/x1', 'quote' => $quote, 'proof' => $proof, 'maker' => false];
+        $finding = new AttributeFinding('mass', AttributeFinding::SINGLE, null, [['value' => '1.8', 'shown' => '1.8', 'sites' => ['a.example', 'b.example'], 'maker' => false, 'extract' => false,
+            'sources' => [$source('verified', 'mass of the drill 1.8 kg'), $source(AttributeConsensus::UNNAMED, 'with the case 1.8 kg')]]], chosen: '1.8', level: EvidenceLevel::OneSite);
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', ['mass' => $finding], [], [], '0', null));
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')
+            ->assertSee(__('characteristics_page.other_part', ['quote' => 'with the case 1.8 kg']))
+            ->assertDontSee(__('characteristics_page.other_part', ['quote' => 'mass of the drill 1.8 kg']));
     }
 
     #[Test]
