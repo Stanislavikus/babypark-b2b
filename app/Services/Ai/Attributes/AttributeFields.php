@@ -83,13 +83,13 @@ final class AttributeFields
         $family = static fn (AttributeField $field): ?string => $field->isNumber() && $field->options === [] && $field->unit !== null ? MeasureUnits::family($field->unit) : null;
         $ends = [];
         foreach ($fields as $field) {
-            $end = NumberMeaning::limit($field->label);
+            $end = NumberMeaning::limit($field);
             if ($end !== null && $family($field) !== null) {
                 $ends[$family($field)][$end] = $end;
             }
         }
 
-        return array_map(static fn (AttributeField $field): AttributeField => NumberMeaning::limit($field->label) === null && isset($ends[$family($field) ?? ''])
+        return array_map(static fn (AttributeField $field): AttributeField => NumberMeaning::limit($field) === null && isset($ends[$family($field) ?? ''])
             ? $field->withEndsElsewhere(array_values($ends[$family($field)])) : $field, $fields);
     }
 }

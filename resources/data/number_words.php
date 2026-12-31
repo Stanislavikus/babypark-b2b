@@ -19,6 +19,9 @@ return [
     'least_signs' => '≥|>=|>',
     'most_signs' => '≤|<=|<',
 
+    // The next word names what is left out of the number.
+    'without' => 'без|without|excluding|excl\.?|ohne|bez|sans|senza|sin|sem|zonder|utan|uden',
+
     // One thing has other sizes and weights in each of them.
     'states' => [
         'folded' => 'складен\p{L}*|сложен\p{L}*|сложён\p{L}*|складанн\p{L}*|складыван\p{L}*|folded|collapsed|zusammengeklappt\p{L}*|gefaltet\p{L}*|złożon\p{L}*|złożeni\p{L}*|plié\p{L}*|chius\p{L}{1,2}|plegad\p{L}{1,2}|ingeklapt\p{L}*|složen\p{L}*',

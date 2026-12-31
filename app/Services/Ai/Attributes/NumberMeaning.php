@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Support\Fields\MeasureUnits;
+
 /**
  * What a number on a page says besides its value: the lower or the upper end of a range, a limit, or the size of a thing that
  * is folded or packed. A page is right about 105 cm and still says nothing about the smallest height.
@@ -22,8 +24,11 @@ final class NumberMeaning
     private static ?array $words = null;
 
     /** Which end of a range a field keeps, as its name says it; null for a plain value and for a name with both. */
-    public static function limit(string $label): ?string
+    public static function limit(AttributeField $field): ?string
     {
+        // «Runtime, min» names minutes, «Вага (мін)» in kilograms the lower end.
+        $label = $field->unit !== null && preg_match('/^(.*?)[\s,(\[]+([^\s,()\[\]]+)[)\].]*\s*$/us', $field->label, $part) === 1
+            && in_array($field->unit, MeasureUnits::after($part[2], [$field->unit]) ?? [], true) ? $part[1] : $field->label;
         $ends = [];
         foreach ([self::LEAST, self::MOST] as $end) {
             // «Вік_від (міс)»: such a short word says it only at the end of a name.
@@ -65,12 +70,12 @@ final class NumberMeaning
             }
         }
 
-        return self::limit($field->label) === self::MOST || self::isOfAnother($field, $line, $from, $to, $previous, $next, $heading);
+        return self::limit($field) === self::MOST || self::isOfAnother($field, $line, $from, $to, $previous, $next, $heading);
     }
 
     private static function isOtherEnd(AttributeField $field, ?string $end): bool
     {
-        $wanted = self::limit($field->label);
+        $wanted = self::limit($field);
 
         // «Load» may well be «up to 120 kg». But when the product has a field for the greatest weight, «max. 22 kg» is a value of
         // that field and not the weight of the thing itself.
@@ -132,7 +137,7 @@ final class NumberMeaning
         if (array_any($field->otherMeasures, static fn (string $words): bool => self::namesAll($words, $near))) {
             return true;
         }
-        $state = self::state($near) ?? self::state($heading);
+        $state = self::state($near) ?? self::state(self::withoutExcluded($heading));
 
         return $state !== null && $state !== self::state($field->label) && ($state !== 'unfolded' || self::state($field->label) !== null);
     }
@@ -150,7 +155,13 @@ final class NumberMeaning
         $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, $next === null ? null : max(0, $next - $to))) ?: [''];
 
         // «З люлькою від народження» is a zero with words of its own.
-        return mb_substr((string) end($ahead), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE);
+        return self::withoutExcluded(mb_substr((string) end($ahead), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE));
+    }
+
+    /** «Weight without packaging» is no weight of the package. */
+    private static function withoutExcluded(string $text): string
+    {
+        return (string) preg_replace('/(?<!\p{L})(?:'.self::words()['without'].')\s+(?:(?:the|a|an|der|die|das|den)\s+)?\p{L}+/iu', ' ', $text);
     }
 
     /** «Seat width» is not named by «width» alone. */
