@@ -128,12 +128,6 @@ final class ResearchCase
         return array_map(static fn (WebPage $page): string => $page->full(), $this->opened);
     }
 
-    /** @return array<string, string> address => text of the opened pages about the product itself, also of those no model has read */
-    public function textsOfTheProduct(): array
-    {
-        return array_filter($this->texts(), fn (string $url): bool => ($this->sorted[$url]['role'] ?? null)?->isTheProduct() ?? false, ARRAY_FILTER_USE_KEY);
-    }
-
     /** @return array<string, string> extracts of pages that did not open and that name the model */
     public function closedExtracts(): array
     {

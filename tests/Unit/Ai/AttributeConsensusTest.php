@@ -9,7 +9,6 @@ use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\EvidenceReader;
 use App\Services\Ai\Attributes\FeatureMemory;
 use App\Services\Ai\Attributes\MeasuredPart;
-use App\Services\Ai\Attributes\StatedRanges;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -356,29 +355,6 @@ final class AttributeConsensusTest extends TestCase
         $lines = explode("\n", $text);
 
         $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
-    }
-
-    #[Test]
-    public function a_range_found_elsewhere_is_looked_for_on_every_open_page(): void
-    {
-        $fields = [new AttributeField('low', 'Зріст_від (см)', 'decimal', unit: 'cm', safety: true, rangeOf: MeasuredPart::ofRange(['uk' => 'Автокрісла - Зріст_від (см)', 'en' => 'Car seats - Height from (cm)'], 'cm', ['Автокрісла'])),
-            new AttributeField('high', 'Зріст_до (см)', 'decimal', unit: 'cm', safety: true, rangeOf: ['зріст', 'height']),
-            new AttributeField('width', 'Ширина, см', 'decimal', unit: 'cm')];
-        $seen = [['field' => 'low', 'value' => '40', 'url' => 'https://shop.example/x', 'quote' => 'Зріст: 40-83 см'], ['field' => 'high', 'value' => '83', 'url' => 'https://shop.example/x', 'quote' => 'Зріст: 40-83 см']];
-        $pages = [
-            'https://shop.example/x' => 'Зріст: 40-83 см',
-            'https://maker.example/manual' => "Safety first.\nFor a child of 40 to 83 cm in height. Width 44 cm.",
-            'https://other.example/x' => "Height 45 – 83 cm.\nWidth 44 cm",
-            'https://table.example/x' => "Height: 40 - 83 cm\nWidth: 40 - 44 cm",
-            'https://width.example/x' => 'Adjustable width: 40-83 cm',
-            'https://bare.example/x' => '40 - 83 cm',
-        ];
-        $findings = (new AttributeConsensus(new ValueMatcher))->decide($fields, $seen, $pages);
-        $missed = (new StatedRanges(new EvidenceReader))->missed($fields, $findings, $pages);
-
-        $this->assertSame([['low', '40', 'https://maker.example/manual'], ['low', '40', 'https://table.example/x'], ['high', '83', 'https://maker.example/manual'], ['high', '83', 'https://table.example/x']],
-            collect($missed)->map(fn (array $one): array => [$one['field'], $one['value'], $one['url']])->sortBy(fn (array $one): string => ($one[0] === 'low' ? '0' : '1').$one[2])->values()->all());
-        $this->assertSame('40 to 83 cm', $missed[0]['quote']);
     }
 
     /** @param list<string> $quotes one site each */

@@ -43,27 +43,6 @@ final class MeasuredPart
     }
 
     /**
-     * What an end of a range is an end of: «Вага_від (кг)» is one of «вага».
-     *
-     * @param  array<string, string>  $labels
-     * @param  list<string>  $products
-     * @return list<string>
-     */
-    public static function ofRange(array $labels, ?string $unit, array $products): array
-    {
-        $names = [];
-        foreach ($labels as $label) {
-            $pieces = preg_split('/\s+[-–—]\s+/u', $label) ?: [$label];
-            $field = new AttributeField('', (string) array_pop($pieces), 'decimal', unit: $unit);
-            if (NumberMeaning::limit($field) !== null) {
-                $names[] = implode(' ', self::own(NumberMeaning::withoutEnd($field), [...$products, ...$pieces]));
-            }
-        }
-
-        return array_values(array_unique(array_filter($names)));
-    }
-
-    /**
      * The words of a label without those of the product, of the whole thing and without small ones.
      *
      * @param  list<string>  $products

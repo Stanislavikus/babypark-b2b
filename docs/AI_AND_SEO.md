@@ -692,7 +692,7 @@ copy, without a paid request:
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
 | First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
 | ADR-126 before the size of a part had to be named | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
-| **ADR-126 as it is now** | 173 (57 %), 74 more offered | 219 (70 %), 45 more offered | 150 | 1 |
+| **ADR-126 as it is now** | 173 (57 %), 74 more offered | 216 (69 %), 48 more offered | 150 | 1 |
 | First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
@@ -718,10 +718,9 @@ copy, without a paid request:
   number without the name still contradicts, and the question shows its words («something else is measured here, or it is not said what»). One
   field of the 33 products was affected: 3 wrong widths are no longer taken, 1 right one stays, 3 without a reference
   are offered instead. No list of products or fields is behind it; the cases of the test are also cables, vacuum cleaners and packages.
-- **A second look at opened pages by code** (`StatedRanges`). When both ends of a range are already found somewhere, every opened page about
-  the product is searched for the same range. It proposes no new value. It gave 58 more sources in the car seats, 3 more proven values and the word
-  of the manufacturer for 2; no checked value was lost. Searching the pages for any number of a field was tried too: 146 numbers, no
-  right new value, only more noise, so it is not built.
+- **Searching the opened pages once more by code** was tried and is not built. Any number of a field: 146 found, no right new value, more
+  noise. Ranges already found elsewhere: when the page has to name what the range is one of, no value more is proven; without that
+  condition «0–13 kg» of a group or the width of a thing would become a proof about the child.
 - The order in which pages are read decides nothing: of values with equal support the same one is always chosen.
 - The columns «Checked values right» count all compared fields of a product, required or not; a table by attribute counts the required ones.
 - The wrong value that is left is a lowest age: every saved page says 6 months, the reference says from birth, which holds with a carrycot. No rule can see a
