@@ -691,7 +691,7 @@ copy, without a paid request:
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
 | First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
-| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 215 (68 %), 49 more offered | 150 | 4 |
+| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
 | First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
