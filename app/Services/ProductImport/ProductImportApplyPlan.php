@@ -16,10 +16,11 @@ final class ProductImportApplyPlan
         public readonly int $brandUnresolved,
         public readonly int $categoryUnresolved,
         public readonly array $notAppliedFieldCodes,
+        public readonly int $willFill = 0,
     ) {}
 
-    public function canCreate(): bool
+    public function canApply(): bool
     {
-        return $this->willCreate > 0;
+        return $this->willCreate + $this->willFill > 0;
     }
 }

@@ -4,6 +4,7 @@ namespace App\Services\Ai\Attributes;
 
 use App\Enums\AttributeDataType;
 use App\Enums\AttributeStatus;
+use App\Models\FieldDefinition;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Services\ProductStructure\NoCharacteristics;
@@ -42,33 +43,7 @@ final class AttributeFields
             // The same order every time: another order would be another request, paid again.
             ->orderBy('id')
             ->get()
-            ->map(static function (ProductTypeFieldPlacement $placement) use ($locale, $products): AttributeField {
-                $definition = $placement->fieldBinding->fieldDefinition;
-                $options = [];
-                foreach ((array) ($definition->validation_rules['options'] ?? []) as $key => $option) {
-                    $code = (string) (is_array($option) ? ($option['code'] ?? $key) : $key);
-                    $labels = is_array($option) ? (array) ($option['labels'] ?? []) : [];
-                    $options[$code] = is_array($option)
-                        ? (string) ($labels[$locale ?? app()->getLocale()] ?? reset($labels) ?: ($option['label'] ?? $code))
-                        : (string) $option;
-                }
-
-                $isNumber = in_array($definition->data_type, AttributeDataType::measurable(), true);
-
-                return new AttributeField(
-                    code: (string) $definition->code,
-                    label: $definition->localizedLabel($locale),
-                    type: $definition->data_type->value,
-                    required: (bool) $placement->required_for_completeness,
-                    options: $options,
-                    unit: $definition->measureUnit(),
-                    tolerance: $definition->automaticTolerancePercent(),
-                    safety: (bool) $definition->is_safety,
-                    otherMeasures: array_values(array_filter((array) $definition->other_measures, is_string(...))),
-                    part: $isNumber && $options === [] ? MeasuredPart::names(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
-                    limited: $isNumber && $options === [] ? MeasuredPart::limited(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
-                );
-            })
+            ->map(static fn (ProductTypeFieldPlacement $placement): AttributeField => self::field($placement->fieldBinding->fieldDefinition, (bool) $placement->required_for_completeness, $products, $locale))
             ->reject(static fn (AttributeField $field): bool => $field->options === [] && in_array($field->type, [AttributeDataType::Select->value, AttributeDataType::MultiSelect->value], true))
             ->reject(static fn (AttributeField $field): bool => isset($none[$field->code]))
             ->unique('code')
@@ -76,6 +51,35 @@ final class AttributeFields
             ->all();
 
         return self::withEnds($fields);
+    }
+
+    /** @param list<string> $products names of the product type */
+    public static function field(FieldDefinition $definition, bool $isRequired, array $products, ?string $locale = null): AttributeField
+    {
+        $options = [];
+        foreach ((array) ($definition->validation_rules['options'] ?? []) as $key => $option) {
+            $code = (string) (is_array($option) ? ($option['code'] ?? $key) : $key);
+            $labels = is_array($option) ? (array) ($option['labels'] ?? []) : [];
+            $options[$code] = is_array($option)
+                ? (string) ($labels[$locale ?? app()->getLocale()] ?? reset($labels) ?: ($option['label'] ?? $code))
+                : (string) $option;
+        }
+
+        $isNumber = in_array($definition->data_type, AttributeDataType::measurable(), true);
+
+        return new AttributeField(
+            code: (string) $definition->code,
+            label: $definition->localizedLabel($locale),
+            type: $definition->data_type->value,
+            required: $isRequired,
+            options: $options,
+            unit: $definition->measureUnit(),
+            tolerance: $definition->automaticTolerancePercent(),
+            safety: (bool) $definition->is_safety,
+            otherMeasures: array_values(array_filter((array) $definition->other_measures, is_string(...))),
+            part: $isNumber && $options === [] ? MeasuredPart::names(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
+            limited: $isNumber && $options === [] ? MeasuredPart::limited(array_filter((array) $definition->localized_labels, is_string(...)), $definition->measureUnit(), $products) : [],
+        );
     }
 
     /**

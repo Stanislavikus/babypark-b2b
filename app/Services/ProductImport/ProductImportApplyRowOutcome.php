@@ -6,6 +6,9 @@ final class ProductImportApplyRowOutcome
 {
     public const RESULT_CREATED = 'created';
 
+    /** The product was there already: its empty characteristics were filled. */
+    public const RESULT_FILLED = 'filled';
+
     public const RESULT_SKIPPED = 'skipped';
 
     public const RESULT_CREATED_WITH_WARNINGS = 'created_with_warnings';
@@ -20,5 +23,6 @@ final class ProductImportApplyRowOutcome
         public readonly string $reason,
         public readonly array $warnings = [],
         public readonly ?int $productId = null,
+        public readonly int $filled = 0,
     ) {}
 }

@@ -8,6 +8,7 @@ use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
 use App\Services\Catalog\Brands\BrandFieldPath;
 use App\Support\CanonicalRegistry\CanonicalRegistryReader;
+use App\Support\Fields\MeasureUnits;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Csv\CharsetConverter;
@@ -87,7 +88,7 @@ final class ProductImportWorkbench
         $path = $this->sourcePath($workspace, $user, $meta);
         $headers = [];
         $sample = [];
-        foreach ($this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter) as $record) {
+        foreach ($this->tableRows($user, $workspace, $id, $meta, $path, $sheet, $headerRow, $encoding, $delimiter) as $record) {
             if ($record['line'] === $headerRow) {
                 $headers = $this->cleanHeaders($record['values']);
                 if (count($headers) > self::MAX_COLUMNS) {
@@ -410,6 +411,7 @@ final class ProductImportWorkbench
         $directory = $this->directory($workspace, $user, $id);
         $path = $this->sourcePath($workspace, $user, $meta);
         $structurePreview = $this->preview($user, $workspace, $id, $sheet, $headerRow, $encoding, $delimiter);
+        $meta['packed'] = $this->session($user, $workspace, $id)['packed'] ?? [];
         $structureSignature = $this->mappingStructureSignature($sheet, $headerRow, $encoding, $delimiter, $structurePreview['headers']);
         if ($mappingStructureSignature !== null && ! hash_equals($structureSignature, $mappingStructureSignature)) {
             throw new RuntimeException(__('product_import.errors.source_changed'));
@@ -433,7 +435,7 @@ final class ProductImportWorkbench
         $headers = [];
         $count = 0;
         try {
-            foreach ($this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter) as $record) {
+            foreach ($this->tableRows($user, $workspace, $id, $meta, $path, $sheet, $headerRow, $encoding, $delimiter) as $record) {
                 if ($record['line'] === $headerRow) {
                     $headers = $this->cleanHeaders($record['values']);
                     if (count($headers) > self::MAX_COLUMNS) {
@@ -762,7 +764,7 @@ final class ProductImportWorkbench
             return $bool;
         }
 
-        $numeric = $this->decimal($value, $decimalSeparator);
+        $numeric = $this->decimal($value, $decimalSeparator) ?? $this->measured($value, $definition, $decimalSeparator);
         $unit = (string) ($definition['unit'] ?? 'none');
         $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
 
@@ -819,7 +821,7 @@ final class ProductImportWorkbench
                 }
             }
 
-            $numeric = $value === '' ? null : $this->decimal($value, $meta['decimal_separator'] ?? '.');
+            $numeric = $value === '' ? null : $this->decimal($value, $meta['decimal_separator'] ?? '.') ?? $this->measured($value, $definition, $meta['decimal_separator'] ?? '.');
             $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
             if ($value !== '' && $dataType !== 'boolean' && ($numericType || $unit !== 'none') && $numeric === null) {
                 $errors[] = __('product_import.validation.number', ['field' => $definition['label'] ?? $code, 'value' => $value]);
@@ -848,6 +850,24 @@ final class ProductImportWorkbench
         $row['_warning_count'] = count($row['_warnings']);
 
         return $row;
+    }
+
+    /**
+     * «5,2 кг» or «600 mm» in the unit of the field; null when the unit is unknown or of another measure.
+     *
+     * @param  array<string, mixed>  $definition
+     */
+    private function measured(string $value, array $definition, string $separator): ?string
+    {
+        $unit = $definition['measure'] ?? null;
+        if (! is_string($unit) || ($definition['unit'] ?? 'none') !== 'none' || preg_match('/^(-?\d[\d\s.,\x{00A0}]*?)\s*(\p{L}[^\d]*|["″\'].*)$/u', trim($value), $parts) !== 1) {
+            return null;
+        }
+        $number = $this->decimal($parts[1], $separator);
+        $stated = MeasureUnits::after($parts[2], [$unit]) ?? [];
+        $converted = $number === null || $stated === [] ? null : MeasureUnits::convert((float) $number, $stated[0], $unit);
+
+        return $converted === null ? null : rtrim(rtrim(number_format($converted, 6, '.', ''), '0'), '.');
     }
 
     private function decimal(string $value, string $separator): ?string
@@ -1072,6 +1092,45 @@ final class ProductImportWorkbench
         }
 
         return $best;
+    }
+
+    /**
+     * Rows of the table with characteristics that are packed in cells as columns of their own.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return \Generator<int, array{line: int, values: array<int, mixed>}>
+     */
+    private function tableRows(User $user, Workspace $workspace, string $id, array $meta, string $path, string $sheet, int $headerRow, string $encoding, string $delimiter): \Generator
+    {
+        $rows = fn (): \Generator => $this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter);
+        $packed = new PackedColumns;
+        $key = hash('sha256', json_encode([$sheet, $headerRow, $encoding, $delimiter], JSON_THROW_ON_ERROR));
+        $headers = [];
+        foreach ($rows() as $record) {
+            if ($record['line'] >= $headerRow) {
+                $headers = $record['line'] === $headerRow ? $this->cleanHeaders($record['values']) : [];
+                break;
+            }
+        }
+        $steps = $meta['packed'][$key] ?? null;
+        if ($steps === null) {
+            $steps = $packed->find($headers, (function () use ($rows, $headerRow): \Generator {
+                foreach ($rows() as $record) {
+                    if ($record['line'] > $headerRow) {
+                        yield $record['values'];
+                    }
+                }
+            })());
+            $this->writeSessionMeta($user, $workspace, $id, ['packed' => [$key => $steps]]);
+        }
+        foreach ($rows() as $record) {
+            if ($record['line'] === $headerRow) {
+                $record['values'] = $packed->headers($headers, $steps);
+            } elseif ($record['line'] > $headerRow && ! $this->blankRow($record['values'])) {
+                $record['values'] = $packed->values($record['values'], $steps, count($headers));
+            }
+            yield $record;
+        }
     }
 
     private function rawRows(string $path, string $extension, ?string $sheet, string $encoding, string $delimiter): \Generator

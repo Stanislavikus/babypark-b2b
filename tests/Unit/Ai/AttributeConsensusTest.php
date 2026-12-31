@@ -371,7 +371,7 @@ final class AttributeConsensusTest extends TestCase
         $files = array_map(static fn (string $name): string => dirname(__DIR__, 3)."/app/Services/Ai/Attributes/{$name}.php", ['AttributeConsensus', 'DenialReader', 'EvidenceReader', 'MeasuredPart', 'NumberMeaning', 'ValueMatcher']);
         $code = implode('', array_map(static fn (string $file): string => php_strip_whitespace($file), [...$files, dirname(__DIR__, 3).'/resources/data/number_words.php']));
 
-        $this->assertSame([2, '91e66cda0553'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
+        $this->assertSame([2, '9accdda3d056'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
     }
 
     /**

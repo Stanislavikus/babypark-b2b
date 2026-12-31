@@ -5,6 +5,7 @@ namespace App\Services\Ai\Attributes;
 use App\Enums\AttributeDataType;
 use App\Enums\CharacteristicState;
 use App\Enums\ProductLifecycleStatus;
+use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\ProductCharacteristic;
 use App\Models\ProductType;
@@ -20,6 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 /**
  * What a search has found is kept here with its sources, shown to a person and put into cards. Only a proven value is put by the
@@ -143,6 +145,52 @@ final class CharacteristicRegister
                 throw ValidationException::withMessages(['value' => __('characteristics_page.changed_meanwhile')]);
             }
         });
+    }
+
+    /**
+     * Fills empty characteristics from a file somebody has chosen for it. A value that is there, a decision of a person and a
+     * characteristic without sense stay; every filled value remembers the file and can be taken back.
+     *
+     * @param  array<string, string>  $values  code of the field => value as the file has it
+     * @param  string  $file  name of the file and the line
+     * @return array{filled: list<string>, different: list<string>, unknown: list<string>} names of the fields: `different` ones keep their value, for `unknown` ones the value or the field does not fit the product
+     */
+    public function fillFromFile(User $actor, Workspace $workspace, int $productId, array $values, string $file): array
+    {
+        $this->authorize($actor, $workspace);
+        $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->with('productType')->findOrFail($productId);
+        $fields = $product->productType === null ? [] : array_column($this->fields->of($product->productType), null, 'code');
+        $places = $this->card->places($workspace, array_map(strval(...), array_keys($values)), [$productId])[$productId] ?? [];
+        $definitions = FieldDefinition::withoutWorkspaceScope()->whereKey(array_column($places, 'definition'))->get()->keyBy('code');
+        $done = ['filled' => [], 'different' => [], 'unknown' => []];
+        foreach ($values as $code => $given) {
+            $field = $fields[$code] ?? null;
+            $place = $places[$code] ?? null;
+            $value = $field === null || $place === null ? null : (self::isText($field->type) ? $given : $this->matcher->matchAnyLanguage($definitions[$code], $given));
+            if ($value === null) {
+                $done['unknown'][] = $field?->label ?? (string) $code;
+
+                continue;
+            }
+            if ($place['value'] !== null) {
+                $done['different'] = $place['value'] === $value ? $done['different'] : [...$done['different'], $field->label];
+
+                continue;
+            }
+            $isFilled = DB::transaction(function () use ($actor, $workspace, $productId, $place, $value, $given, $file): bool {
+                $row = $this->row($workspace, $productId, $place['definition']);
+                if (in_array($row->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)) {
+                    return false;
+                }
+                $seen = ['value' => $value, 'shown' => $given, 'usable' => true, 'sources' => [['url' => '', 'file' => $file, 'quote' => $given, 'verified' => true]]];
+                $row->fill(['state' => CharacteristicState::Decided, 'value' => $value, 'decided_by_user_id' => $actor->id, 'candidates' => [$seen, ...$row->candidates ?? []]])->save();
+
+                return $this->put($workspace, $row->id, $value, $place) ?: throw new RuntimeException('The card has changed meanwhile.');
+            });
+            $done[$isFilled ? 'filled' : 'different'][] = $field->label;
+        }
+
+        return $done;
     }
 
     /** The characteristic makes no sense for this product, or for every product of the same type of goods, now and later. */

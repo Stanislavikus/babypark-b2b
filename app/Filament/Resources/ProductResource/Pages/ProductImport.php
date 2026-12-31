@@ -635,6 +635,7 @@ class ProductImport extends ResourcePage implements HasForms
                 'object_type' => $binding->object_type?->value ?? (string) $binding->object_type,
                 'required' => (bool) $binding->is_required,
                 'unit' => $this->data['unit_conversions'][$column] ?? 'none',
+                'measure' => $field->measureUnit(),
             ];
         }
 
@@ -893,7 +894,7 @@ class ProductImport extends ResourcePage implements HasForms
 
         $this->refreshApplyPlan();
         $plan = $this->applyPlanSnapshot ?? [];
-        if ((int) ($plan['will_create'] ?? 0) < 1) {
+        if ((int) ($plan['will_create'] ?? 0) + (int) ($plan['will_fill'] ?? 0) < 1) {
             throw ValidationException::withMessages([
                 'confirm_apply_catalog' => __('product_import.apply.errors.nothing_to_create'),
             ]);
@@ -958,7 +959,7 @@ class ProductImport extends ResourcePage implements HasForms
         }
 
         $plan = $this->applyPlanSnapshot ?? [];
-        if ((int) ($plan['will_create'] ?? 0) < 1) {
+        if ((int) ($plan['will_create'] ?? 0) + (int) ($plan['will_fill'] ?? 0) < 1) {
             return false;
         }
 
@@ -994,6 +995,7 @@ class ProductImport extends ResourcePage implements HasForms
     {
         return [
             'will_create' => $plan->willCreate,
+            'will_fill' => $plan->willFill,
             'skip_errors' => $plan->skipErrors,
             'skip_no_sku' => $plan->skipNoSku,
             'skip_sku_exists' => $plan->skipSkuExists,

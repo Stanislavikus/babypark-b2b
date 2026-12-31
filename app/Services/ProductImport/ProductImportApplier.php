@@ -76,6 +76,7 @@ final class ProductImportApplier
             'apply_progress' => [
                 'processed' => 0,
                 'created' => 0,
+                'filled' => 0,
                 'skipped' => 0,
                 'warnings' => 0,
                 'total' => $rowCount,
@@ -121,16 +122,19 @@ final class ProductImportApplier
             $processed = 0;
             $created = 0;
             $skipped = 0;
+            $filled = 0;
             $warnings = 0;
             $lastProgressWrite = microtime(true);
             $seenSkus = [];
 
             try {
                 foreach ($this->workbench->stagedApplyRows($user, $workspace, $sessionId) as $row) {
-                    $outcome = $this->engine->applySingleRow($workspace, $context, $row, $seenSkus);
+                    $outcome = $this->engine->applySingleRow($workspace, $context, $row, $seenSkus, $user, (string) ($meta['original_name'] ?? ''));
                     $processed++;
                     if ($outcome->result === ProductImportApplyRowOutcome::RESULT_SKIPPED) {
                         $skipped++;
+                    } elseif ($outcome->result === ProductImportApplyRowOutcome::RESULT_FILLED) {
+                        $filled++;
                     } else {
                         $created++;
                         if ($outcome->result === ProductImportApplyRowOutcome::RESULT_CREATED_WITH_WARNINGS) {
@@ -169,6 +173,7 @@ final class ProductImportApplier
                             'apply_progress' => [
                                 'processed' => $processed,
                                 'created' => $created,
+                                'filled' => $filled,
                                 'skipped' => $skipped,
                                 'warnings' => $warnings,
                                 'total' => (int) ($meta['row_count'] ?? $processed),
@@ -189,6 +194,7 @@ final class ProductImportApplier
                 'apply_progress' => [
                     'processed' => $processed,
                     'created' => $created,
+                    'filled' => $filled,
                     'skipped' => $skipped,
                     'warnings' => $warnings,
                     'total' => (int) ($meta['row_count'] ?? $processed),
@@ -251,6 +257,7 @@ final class ProductImportApplier
             'progress' => [
                 'processed' => (int) ($progress['processed'] ?? 0),
                 'created' => (int) ($progress['created'] ?? 0),
+                'filled' => (int) ($progress['filled'] ?? 0),
                 'skipped' => (int) ($progress['skipped'] ?? 0),
                 'warnings' => (int) ($progress['warnings'] ?? 0),
                 'total' => (int) ($progress['total'] ?? ($meta['row_count'] ?? 0)),
@@ -312,6 +319,7 @@ final class ProductImportApplier
         return match ($result) {
             ProductImportApplyRowOutcome::RESULT_CREATED => __('product_import.apply.result.created'),
             ProductImportApplyRowOutcome::RESULT_CREATED_WITH_WARNINGS => __('product_import.apply.result.created_with_warnings'),
+            ProductImportApplyRowOutcome::RESULT_FILLED => __('product_import.apply.result.filled'),
             default => __('product_import.apply.result.skipped'),
         };
     }

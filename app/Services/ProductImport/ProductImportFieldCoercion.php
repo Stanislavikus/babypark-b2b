@@ -24,6 +24,8 @@ final class ProductImportFieldCoercion
         AttributeDataType::Decimal,
         AttributeDataType::Boolean,
         AttributeDataType::Url,
+        AttributeDataType::Select,
+        AttributeDataType::MultiSelect,
     ];
 
     public static function storageUnitForCode(string $code): ?string

@@ -13,6 +13,12 @@ use App\Services\Catalog\CategoryHierarchyService;
 
 final class ProductImportApplyContext
 {
+    /** @var array<string, array<int, true>> article or barcode in small letters => products */
+    private array $productsBySku = [];
+
+    /** @var array<string, array<int, true>> */
+    private array $productsByGtin = [];
+
     /** @var array<string, true> */
     private array $existingSkus;
 
@@ -44,6 +50,26 @@ final class ProductImportApplyContext
     public function skuExists(string $sku): bool
     {
         return isset($this->existingSkus[mb_strtolower($sku)]);
+    }
+
+    /**
+     * The product a row is about: by the article, then by the barcode. Null when there is none, or when they name different products.
+     */
+    public function existingProduct(?string $sku, ?string $gtin): ?int
+    {
+        $byGtin = $this->productsByGtin[self::gtin((string) $gtin) ?? ''] ?? [];
+        $found = $this->productsBySku[mb_strtolower((string) $sku)] ?? [];
+        $found = $found === [] || $byGtin === [] ? $found + $byGtin : array_intersect_key($found, $byGtin);
+
+        return count($found) === 1 ? array_key_first($found) : null;
+    }
+
+    /** A barcode without leading zeros: a spreadsheet drops them, and an UPC is an EAN with a zero before it. */
+    private static function gtin(string $value): ?string
+    {
+        $digits = ltrim((string) preg_replace('/\.0+$|\s+/', '', $value), '0');
+
+        return preg_match('/^\d{7,14}$/', $digits) === 1 ? $digits : null;
     }
 
     public function registerSku(string $sku): void
@@ -171,6 +197,7 @@ final class ProductImportApplyContext
                     'object_type' => $binding->object_type?->value ?? (string) $binding->object_type,
                     'storage_type' => $binding->storage_type,
                     'data_type' => $fieldDefinition->data_type?->value ?? (string) $fieldDefinition->data_type,
+                    'definition' => $fieldDefinition,
                 ];
 
                 continue;
@@ -186,23 +213,15 @@ final class ProductImportApplyContext
     private function loadExistingSkus(Workspace $workspace): array
     {
         $skus = [];
-        $productSkus = Product::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->whereNotNull('sku')
-            ->pluck('sku');
-        foreach ($productSkus as $sku) {
-            if (is_string($sku) && $sku !== '') {
-                $skus[mb_strtolower($sku)] = true;
-            }
-        }
-
-        $variantSkus = ProductVariant::withoutWorkspaceScope()
-            ->where('workspace_id', $workspace->id)
-            ->whereNotNull('sku')
-            ->pluck('sku');
-        foreach ($variantSkus as $sku) {
-            if (is_string($sku) && $sku !== '') {
-                $skus[mb_strtolower($sku)] = true;
+        foreach ([[Product::class, 'id'], [ProductVariant::class, 'product_id']] as [$model, $owner]) {
+            foreach ($model::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->toBase()->select([$owner.' as product', 'sku', 'barcode_ean'])->cursor() as $row) {
+                if ((string) $row->sku !== '') {
+                    $skus[mb_strtolower($row->sku)] = true;
+                    $this->productsBySku[mb_strtolower($row->sku)][(int) $row->product] = true;
+                }
+                if (($gtin = self::gtin((string) $row->barcode_ean)) !== null) {
+                    $this->productsByGtin[$gtin][(int) $row->product] = true;
+                }
             }
         }
 

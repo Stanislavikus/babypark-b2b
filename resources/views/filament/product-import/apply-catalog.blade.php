@@ -17,6 +17,7 @@
         <p class="text-sm text-gray-800 dark:text-gray-200">
             {{ __('product_import.apply.plan_summary', [
                 'create' => $plan['will_create'] ?? 0,
+                'fill' => $plan['will_fill'] ?? 0,
                 'errors' => $plan['skip_errors'] ?? 0,
                 'no_sku' => $plan['skip_no_sku'] ?? 0,
                 'sku_exists' => $plan['skip_sku_exists'] ?? 0,
@@ -39,7 +40,7 @@
             wire:model.live="confirm_apply_catalog"
             @disabled($this->applyIsRunning() || $this->applyIsDone())
         >
-        <span>{{ __('product_import.apply.confirm', ['count' => $plan['will_create'] ?? 0]) }}</span>
+        <span>{{ __('product_import.apply.confirm', ['count' => $plan['will_create'] ?? 0, 'fill' => $plan['will_fill'] ?? 0]) }}</span>
     </label>
 
     <div class="flex flex-wrap items-center gap-3">
@@ -68,6 +69,7 @@
                 'processed' => $progress['processed'] ?? 0,
                 'total' => $progress['total'] ?? 0,
                 'created' => $progress['created'] ?? 0,
+                'filled' => $progress['filled'] ?? 0,
                 'skipped' => $progress['skipped'] ?? 0,
                 'warnings' => $progress['warnings'] ?? 0,
             ]) }}
@@ -76,6 +78,7 @@
         <p class="text-sm text-success-800 dark:text-success-200" role="status">
             {{ __('product_import.apply.done', [
                 'created' => $progress['created'] ?? 0,
+                'filled' => $progress['filled'] ?? 0,
                 'skipped' => $progress['skipped'] ?? 0,
                 'warnings' => $progress['warnings'] ?? 0,
             ]) }}

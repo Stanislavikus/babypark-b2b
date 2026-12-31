@@ -26,7 +26,7 @@ return [
     'whole' => 'загальн\p{L}*|общ\p{L}{2,3}|габаритн\p{L}*|вироб\p{L}*|товар\p{L}*|издели\p{L}*|нетто|чист\p{L}*|total|overall|product|item|gesamt\p{L}*|produkt\p{L}*|całkowit\p{L}*',
 
     // Words of three letters and more in a name that name nothing.
-    'small' => 'від|для|при|над|под|під|без|the|for|and|with|from|von|und|der|die|das|für|mit|per|les|des|pour|avec|del|della|con|para|dla|voor|van|het|een|met',
+    'small' => 'від|для|при|над|под|під|без|the|for|and|with|from|von|und|der|die|das|für|mit|per|les|des|pour|avec|del|della|con|para|dla|voor|van|het|een|met|допустим\p{L}*|дозволен\p{L}*|разрешен\p{L}*|рекомендован\p{L}*|allowed|permitted|permissible|recommended|zulässig\p{L}*|empfohlen\p{L}*',
 
     // One thing has other sizes and weights in each of them.
     'states' => [

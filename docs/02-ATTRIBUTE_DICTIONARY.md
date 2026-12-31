@@ -475,6 +475,16 @@ The ImportHeaderNormalizer service strips formatting discrepancies before compar
 
 - Normalize Unicode strings. 
 
+### A file fills products that are there [Proposed, 2026-12-31]
+
+ADR-130, CAT-011. Suppliers and manufacturers give characteristics in files. Before, a row with a known article was skipped.
+
+- **Whose product it is.** The article, then the barcode without leading zeros. When one of them fits several products, nothing is filled and the row says why.
+- **What is written.** Only empty characteristics, through `CharacteristicRegister::fillFromFile`, so the page of characteristics shows the file and the row as the source and can undo it. Different values are counted and shown, not written.
+- **Packed characteristics** (`PackedColumns`). A column whose cells are pairs («Weight: 5 kg; Width: 60 cm», `color=Red,size=M`, a list with one pair in a line) gives a column for each name when at least 90% of the sampled cells are packed the same way. Columns «name / unit / value», also repeated for every characteristic, are read the same way. The way of finding them is taken from the module SmartImport of [UnoPim](https://github.com/unopim/unopim) (MIT).
+- **Units.** «1800 g» in a field in kilograms becomes 1.8. A number without a unit is taken in the unit of the field. A unit of another measure makes the row an error.
+- **Not built:** loading files by a schedule from an address or a folder, XML and YML.
+
 ### Import Aliases Setup
 
 

@@ -2,9 +2,14 @@
 
 namespace App\Services\ProductImport;
 
+use App\Enums\AttributeDataType;
 use App\Enums\FieldObjectType;
+use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Ai\Attributes\CharacteristicRegister;
+use App\Services\Ai\Attributes\ValueMatcher;
 use App\Services\Catalog\MasterProductDraftCreator;
 use App\Services\Fields\Exceptions\FieldBindingArchivedException;
 use App\Services\Fields\Exceptions\FieldBindingNotFoundException;
@@ -33,6 +38,8 @@ final class ProductImportApplyEngine
     public function __construct(
         private readonly MasterProductDraftCreator $draftCreator,
         private readonly GovernedDynamicFieldValueWriter $dynamicFieldWriter,
+        private readonly CharacteristicRegister $characteristics,
+        private readonly ValueMatcher $matcher,
     ) {}
 
     /**
@@ -41,6 +48,7 @@ final class ProductImportApplyEngine
     public function plan(ProductImportApplyContext $context, iterable $rows): ProductImportApplyPlan
     {
         $willCreate = 0;
+        $willFill = 0;
         $skipErrors = 0;
         $skipNoSku = 0;
         $skipSkuExists = 0;
@@ -53,6 +61,7 @@ final class ProductImportApplyEngine
             $decision = $this->classifyRow($context, $row, $seenSkus);
             match ($decision['kind']) {
                 'create' => $willCreate++,
+                'fill' => $willFill++,
                 'skip_errors' => $skipErrors++,
                 'skip_no_sku' => $skipNoSku++,
                 'skip_sku_exists' => $skipSkuExists++,
@@ -80,6 +89,7 @@ final class ProductImportApplyEngine
             brandUnresolved: $brandUnresolved,
             categoryUnresolved: $categoryUnresolved,
             notAppliedFieldCodes: array_values(array_keys($context->notAppliedFieldCodes())),
+            willFill: $willFill,
         );
     }
 
@@ -124,10 +134,16 @@ final class ProductImportApplyEngine
         ProductImportApplyContext $context,
         array $row,
         array &$seenSkus,
+        ?User $actor = null,
+        string $file = '',
     ): ProductImportApplyRowOutcome {
         $decision = $this->classifyRow($context, $row, $seenSkus);
         $sourceRow = (int) $row['source_row'];
         $fields = $row['fields'];
+
+        if ($decision['kind'] === 'fill' && $actor !== null) {
+            return $this->fill($actor, $workspace, $context, $sourceRow, $decision['product'], $fields, $file);
+        }
 
         if ($decision['kind'] !== 'create') {
             return new ProductImportApplyRowOutcome(
@@ -137,7 +153,7 @@ final class ProductImportApplyEngine
                 reason: match ($decision['kind']) {
                     'skip_errors' => __('product_import.apply.reason.errors'),
                     'skip_no_sku' => __('product_import.apply.reason.no_sku'),
-                    'skip_sku_exists' => __('product_import.apply.reason.sku_exists'),
+                    'fill', 'skip_sku_exists' => __('product_import.apply.reason.sku_exists'),
                     'skip_file_duplicate' => __('product_import.apply.reason.file_duplicate', ['row' => $decision['first_row']]),
                     'skip_unit_mismatch' => __('product_import.apply.reason.unit_mismatch'),
                     default => __('product_import.apply.reason.unknown'),
@@ -199,9 +215,37 @@ final class ProductImportApplyEngine
     }
 
     /**
+     * The product is in the catalogue: only its empty characteristics are filled, with the file as their source.
+     *
+     * @param  array<string, mixed>  $fields
+     */
+    private function fill(User $actor, Workspace $workspace, ProductImportApplyContext $context, int $sourceRow, int $productId, array $fields, string $file): ProductImportApplyRowOutcome
+    {
+        $values = [];
+        foreach ($this->dynamicPayload($context, $fields) as $item) {
+            $values[$item['code']] = is_bool($item['value']) ? ($item['value'] ? '1' : '0') : (string) $item['value'];
+        }
+        $done = $this->characteristics->fillFromFile($actor, $workspace, $productId, $values, $file.', '.$sourceRow);
+        $notes = array_values(array_filter([
+            $done['filled'] === [] ? '' : __('product_import.apply.fill.filled', ['fields' => implode(', ', $done['filled'])]),
+            $done['different'] === [] ? '' : __('product_import.apply.fill.different', ['fields' => implode(', ', $done['different'])]),
+            $done['unknown'] === [] ? '' : __('product_import.apply.fill.unknown', ['fields' => implode(', ', $done['unknown'])]),
+        ]));
+
+        return new ProductImportApplyRowOutcome(
+            sourceRow: $sourceRow,
+            sku: $this->stringField($fields, 'sku'),
+            result: $done['filled'] === [] ? ProductImportApplyRowOutcome::RESULT_SKIPPED : ProductImportApplyRowOutcome::RESULT_FILLED,
+            reason: $notes === [] ? __('product_import.apply.fill.nothing') : implode(' | ', $notes),
+            productId: $productId,
+            filled: count($done['filled']),
+        );
+    }
+
+    /**
      * @param  array{source_row: int, error_count: int, fields: array<string, mixed>}  $row
      * @param  array<string, int>  $seenSkus
-     * @return array{kind: string, sku?: string, first_row?: int, brand_unresolved?: bool, category_unresolved?: bool}
+     * @return array{kind: string, product?: int, sku?: string, first_row?: int, brand_unresolved?: bool, category_unresolved?: bool}
      */
     private function classifyRow(ProductImportApplyContext $context, array $row, array $seenSkus): array
     {
@@ -215,6 +259,11 @@ final class ProductImportApplyEngine
         }
 
         $sku = trim((string) ($row['fields']['sku'] ?? ''));
+        $existing = $context->existingProduct($sku, $this->stringField($row['fields'], 'gtin'));
+        if ($existing !== null) {
+            return $this->dynamicPayload($context, $row['fields']) === [] ? ['kind' => 'skip_sku_exists'] : ['kind' => 'fill', 'product' => $existing];
+        }
+
         if ($sku === '') {
             return ['kind' => 'skip_no_sku'];
         }
@@ -276,7 +325,7 @@ final class ProductImportApplyEngine
 
     /**
      * @param  array<string, mixed>  $fields
-     * @return list<array{code: string, binding_id: string, object_type: string, value: mixed}>
+     * @return list<array{code: string, binding_id: string, object_type: string, value: mixed, definition: FieldDefinition}>
      */
     private function dynamicPayload(ProductImportApplyContext $context, array $fields): array
     {
@@ -296,6 +345,7 @@ final class ProductImportApplyEngine
                 'binding_id' => $binding['binding_id'],
                 'object_type' => $binding['object_type'],
                 'value' => $value,
+                'definition' => $binding['definition'],
             ];
         }
 
@@ -303,7 +353,21 @@ final class ProductImportApplyEngine
     }
 
     /**
-     * @param  list<array{code: string, binding_id: string, object_type: string, value: mixed}>  $dynamicValues
+     * The code of an option a file names by its words, in any language of the field; null when the field is no list or no option fits.
+     *
+     * @param  array{definition: FieldDefinition, value: mixed}  $item
+     * @return string|list<string>|null
+     */
+    private function ofList(array $item): string|array|null
+    {
+        $type = $item['definition']->data_type;
+        $code = in_array($type, [AttributeDataType::Select, AttributeDataType::MultiSelect], true) ? $this->matcher->matchAnyLanguage($item['definition'], (string) $item['value']) : null;
+
+        return $code === null || $type === AttributeDataType::Select ? $code : (str_starts_with($code, '[') ? json_decode($code, true) : [$code]);
+    }
+
+    /**
+     * @param  list<array{code: string, binding_id: string, object_type: string, value: mixed, definition: FieldDefinition}>  $dynamicValues
      * @param  list<string>  $warnings
      */
     private function writeDynamicValues(Workspace $workspace, Product $product, array $dynamicValues, array &$warnings): void
@@ -331,7 +395,7 @@ final class ProductImportApplyEngine
                     $targetType,
                     $targetId,
                     $item['binding_id'],
-                    $item['value'],
+                    $this->ofList($item) ?? $item['value'],
                 );
             } catch (
                 InvalidSelectOptionException|
