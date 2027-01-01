@@ -1,6 +1,7 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.3-fpm-alpine3.22
 
 RUN apk add --no-cache \
+    rsvg-convert \
     bash \
     curl \
     git \
@@ -10,6 +11,7 @@ RUN apk add --no-cache \
     libwebp-dev \
     freetype-dev \
     icu-dev \
+    icu-data-full \
     oniguruma-dev \
     libxml2-dev \
     libzip-dev \

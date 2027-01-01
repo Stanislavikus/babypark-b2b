@@ -6,6 +6,9 @@
 *.md diff=markdown
 *.php diff=php
 
+# Keep the genuine Windows-1251 acceptance fixture byte-preserving and out of text diff checks.
+tests/e2e/fixtures/product-import-acceptance/BabyPark_Quoted_CP1251_Acceptance.csv -text -diff
+
 /.github export-ignore
 CHANGELOG.md export-ignore
 .styleci.yml export-ignore

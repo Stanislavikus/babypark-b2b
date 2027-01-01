@@ -15,6 +15,8 @@ return [
 
     'name' => env('APP_NAME', 'Laravel'),
 
+    'version' => env('APP_VERSION', '1.0.0'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Environment
@@ -53,6 +55,9 @@ return [
     */
 
     'url' => env('APP_URL', 'http://localhost'),
+
+    // Where the code of the platform can be read, for its owner.
+    'source_url' => env('APP_SOURCE_URL', 'https://github.com/Stanislavikus/babypark-b2b'),
 
     /*
     |--------------------------------------------------------------------------

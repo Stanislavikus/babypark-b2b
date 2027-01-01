@@ -1,0 +1,20 @@
+{
+    "contract_version": "odoo_saas_magento_v1",
+    "description": "Example 7: record absent from three full reconcile listings becomes missing.",
+    "seed": {
+        "id": 701,
+        "name": "Gone",
+        "default_code": "SKU-701",
+        "barcode": false,
+        "active": true,
+        "write_date": "2026-12-05 10:00:00",
+        "create_date": "2026-12-01 08:00:00",
+        "categ_id": [1, "C"],
+        "weight": 1,
+        "volume": 1,
+        "uom_id": [1, "U"],
+        "type": "product",
+        "list_price": 1,
+        "product_variant_count": 1
+    }
+}
