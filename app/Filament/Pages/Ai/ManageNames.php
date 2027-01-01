@@ -485,10 +485,11 @@ class ManageNames extends ProcessPage
 
     private function composer(): NameComposer
     {
-        return new NameComposer($this->edited(), $this->levelWorkspace() === null ? [] : $this->once(
-            'brands',
-            static fn (): array => app(NameCatalog::class)->brands(self::workspace()),
-        ));
+        return $this->levelWorkspace() === null ? new NameComposer($this->edited()) : new NameComposer(
+            $this->edited(),
+            $this->once('brands', static fn (): array => app(NameCatalog::class)->brands(self::workspace())),
+            $this->once('neighbours', static fn (): array => app(NameCatalog::class)->neighbours(self::workspace())),
+        );
     }
 
     /** @return array<string, NameProduct> */

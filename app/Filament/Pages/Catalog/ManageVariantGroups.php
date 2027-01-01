@@ -257,7 +257,7 @@ class ManageVariantGroups extends ProcessPage
             $names = $this->nameSettings();
             $items = app(GroupCatalog::class)->items(self::workspace(), $this->edited(), $names, GroupNames::fields($names), static::CHECKED);
 
-            return (new GroupFinder($this->edited(), $this->fields()))->find($items);
+            return (new GroupFinder($this->edited(), $this->fields()))->find($items, array_keys($this->rejections()));
         });
     }
 
@@ -288,7 +288,7 @@ class ManageVariantGroups extends ProcessPage
     /** @return array{common: NameResult, variants: array<int, NameResult>} */
     protected function names(GroupProposal $proposal): array
     {
-        $names = $this->once('composer', fn (): GroupNames => new GroupNames($this->nameSettings(), app(NameCatalog::class)->brands(self::workspace())));
+        $names = $this->once('composer', fn (): GroupNames => new GroupNames($this->nameSettings(), app(NameCatalog::class)->brands(self::workspace()), app(NameCatalog::class)->neighbours(self::workspace())));
 
         return $names->of($proposal);
     }

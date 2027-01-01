@@ -4,7 +4,6 @@ namespace App\Services\Catalog\Preparation;
 
 use App\Enums\AiNameAction;
 use App\Enums\AiNameBlock;
-use App\Enums\AiNameProblem;
 use App\Enums\AiProcessVersionStatus;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
@@ -41,11 +40,6 @@ final class ProductPreparationService
     private const string CATEGORY = 'category';
 
     private const string BRAND = 'brand';
-
-    /** Remarks that say where a part of the name came from, not that the name may be wrong. */
-    private const array HARMLESS = [
-        AiNameProblem::BrandFromName, AiNameProblem::ModelFromName, AiNameProblem::ColorUnconfirmed, AiNameProblem::ColorFieldDiffers,
-    ];
 
     public function __construct(
         private readonly NameCatalog $catalog,
@@ -98,13 +92,16 @@ final class ProductPreparationService
         $categories = Category::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id')->flip();
         $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id', 'name');
         $codes = array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($settings))));
-        $composer = new NameComposer($settings, $brands->keys()->map(strval(...))->all());
+        $composer = new NameComposer($settings, $brands->keys()->map(strval(...))->all(), $this->catalog->neighbours($workspace, $products->pluck('brand_id')->filter()->unique()->all()));
         $results = NameResult::markSameNames(array_map(
             $composer->compose(...),
             $this->catalog->products($workspace, count($ids), $products->modelKeys(), $codes),
         ));
-        // What a doubtful name states is doubtful too.
-        $fields = $this->fields->plan($workspace, array_values(array_filter($results, $this->isCertain(...))));
+        // What a doubtful name states is doubtful too; a doubt about a translation is not about the facts.
+        $fields = $this->fields->plan($workspace, array_values(array_filter(
+            $results,
+            static fn (NameResult $result): bool => $result->isCertainIn(NameSettings::languages()[0]),
+        )));
         $byName = CategoryByName::in((string) $workspace->id);
         $plans = [];
 
@@ -261,19 +258,10 @@ final class ProductPreparationService
         });
     }
 
-    private function isCertain(NameResult $result): bool
-    {
-        return array_all($result->problems, static fn (array $item): bool => in_array($item['problem'], self::HARMLESS, true));
-    }
-
     /** @return array<string, string> language => name nothing speaks against */
     private function certainNames(NameResult $result): array
     {
-        if (! $this->isCertain($result)) {
-            return [];
-        }
-
-        return array_filter(array_intersect_key($result->names, $result->product->values), static fn (?string $name, string $locale): bool => in_array(
+        return array_filter(array_intersect_key($result->names, $result->product->values), static fn (?string $name, string $locale): bool => $result->isCertainIn($locale) && in_array(
             $result->action($locale, true),
             [AiNameAction::Create, AiNameAction::Update, AiNameAction::Replace],
             true,

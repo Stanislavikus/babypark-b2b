@@ -34,6 +34,8 @@ final class NameCatalog
         AttributeDataType::Text, AttributeDataType::Number, AttributeDataType::Decimal, AttributeDataType::Select, AttributeDataType::MultiSelect,
     ];
 
+    private const NEIGHBOURS = 2000;
+
     public function __construct(
         private readonly ContentLocaleResolver $locales,
         private readonly FieldDefinitionOptionCatalog $options,
@@ -78,8 +80,7 @@ final class NameCatalog
             ->limit($limit)
             ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations', 'product_type_id']);
         $keys = $products->modelKeys();
-        $models = $this->values('model', static fn (array $bindings): Collection => ProductFieldValue::query()
-            ->whereIn('field_binding_id', $bindings)->whereIn('product_id', $keys)->pluck('value_text', 'product_id'));
+        $models = $this->models($keys);
         $colors = $this->colors($keys, $this->locales->primary($workspace));
         $choices = $this->choices($keys);
         $chosen = $choices->flatten(1)->filter(static fn (FieldBinding $binding): bool => $binding->fieldDefinition->code !== 'color');
@@ -126,6 +127,46 @@ final class NameCatalog
             $colors,
             $choices->get($product->id, collect())->pluck('fieldDefinition.code')->all(),
         ))->values()->all();
+    }
+
+    /**
+     * Products whose names show where a model ends: only what is needed to read them.
+     *
+     * @param  list<int|string>|null  $brands  products of these brands and without a brand; null for all
+     * @return list<NameProduct> newest first
+     */
+    public function neighbours(Workspace $workspace, ?array $brands = null): array
+    {
+        $products = Product::query()
+            ->where('workspace_id', $workspace->id)
+            ->when($brands !== null, static fn ($query) => $query->where(static fn ($query) => $query->whereIn('brand_id', $brands)->orWhereNull('brand_id')))
+            ->with('brand:id,name')
+            ->latest('id')
+            ->limit(self::NEIGHBOURS)
+            ->get(['id', 'name', 'sku', 'brand_id', 'barcode_ean']);
+        $keys = $products->modelKeys();
+        $models = $this->models($keys);
+        $sources = $this->sources($keys);
+
+        return $products->map(static fn (Product $product): NameProduct => new NameProduct(
+            key: (string) $product->id,
+            name: (string) $product->name,
+            brand: $product->brand?->name,
+            model: $models->get($product->id),
+            sku: $product->sku,
+            codes: array_values(array_filter([$product->barcode_ean, ...($sources[$product->id]['codes'] ?? [])], filled(...))),
+            source: $sources[$product->id]['name'] ?? null,
+        ))->values()->all();
+    }
+
+    /**
+     * @param  list<int>  $products
+     * @return Collection<int, mixed> by product
+     */
+    private function models(array $products): Collection
+    {
+        return $this->values('model', static fn (array $bindings): Collection => ProductFieldValue::query()
+            ->whereIn('field_binding_id', $bindings)->whereIn('product_id', $products)->pluck('value_text', 'product_id'));
     }
 
     /**

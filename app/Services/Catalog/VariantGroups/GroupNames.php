@@ -17,10 +17,11 @@ final class GroupNames
     /**
      * @param  array<string, mixed>  $settings  rule and dictionary of names
      * @param  list<string>  $brands
+     * @param  list<NameProduct>  $neighbours  other products of the shop
      */
-    public function __construct(private readonly array $settings, private readonly array $brands)
+    public function __construct(private readonly array $settings, private readonly array $brands, array $neighbours = [])
     {
-        $this->composer = new NameComposer($settings, $brands);
+        $this->composer = new NameComposer($settings, $brands, $neighbours);
     }
 
     /** @return array{common: NameResult, variants: array<int, NameResult>} variants by their id */
@@ -65,8 +66,16 @@ final class GroupNames
         $settings['type_blocks'] = array_map($without, $settings['type_blocks']);
 
         $product = $proposal->items[0]->product;
+        $common = ['colors' => [], 'axes' => [], 'differing' => [], 'variants' => []];
+        if ($proposal->beginning !== null) {
+            // The rest of a name belongs to one of the variants.
+            $common += ['model' => null, 'source' => trim(($proposal->items[0]->facts->type['found'] ?? '').' '.$proposal->beginning)];
+        } elseif (blank($product->model)) {
+            // The names are already told apart into a model and a colour.
+            $common += ['model' => $proposal->items[0]->facts->model];
+        }
 
-        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), 'colors' => [], 'axes' => [], 'differing' => [], 'variants' => []]));
+        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), ...$common]));
     }
 
     /** @return list<string> fields the rules of names use */

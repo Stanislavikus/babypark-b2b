@@ -17,13 +17,17 @@ final class NameComposer
 
     private readonly WordList $values;
 
+    private readonly SiblingModels $siblings;
+
     /**
      * @param  array<string, mixed>  $settings
      * @param  list<string>  $brands  brands the shop already has
+     * @param  list<NameProduct>  $neighbours  other products of the shop: they show where a model ends and its colour begins
      */
-    public function __construct(private readonly array $settings, array $brands = [])
+    public function __construct(private readonly array $settings, array $brands = [], array $neighbours = [])
     {
         $this->parser = new NameParser($settings, $brands);
+        $this->siblings = SiblingModels::read($this->parser, $neighbours);
         $this->values = new WordList(array_values(array_filter(
             $settings['values'],
             static fn (array $row): bool => $row['kind'] !== AiNameWordKind::Service->value,
@@ -34,12 +38,14 @@ final class NameComposer
     {
         $original = $product->original();
         $facts = $this->parser->parse((string) $original, $product, $this->knownValues($product));
+        $facts = $this->siblings->settle($facts, $product);
         if ($original === null) {
             return new NameResult($product, $facts, array_fill_keys(NameSettings::languages(), null), [['problem' => AiNameProblem::NoSource, 'detail' => '']]);
         }
         $problems = [];
-        $report = static function (AiNameProblem $problem, string $detail = '') use (&$problems): void {
-            $problems[] = ['problem' => $problem, 'detail' => $detail];
+        // A remark about some languages does not hold the name in the others.
+        $report = static function (AiNameProblem $problem, string $detail = '', array $locales = []) use (&$problems): void {
+            $problems[] = ['problem' => $problem, 'detail' => $detail, ...($locales === [] ? [] : ['locales' => $locales])];
         };
 
         $brand = filled($product->brand) ? $product->brand : $facts->brand;
@@ -115,7 +121,7 @@ final class NameComposer
         $blocked = $problems !== [];
         if (in_array('color', $used, true)) {
             if ($color === null && $keepsSpelling) {
-                $report(AiNameProblem::ColorUnknown, $ownColor);
+                $report(self::isNameOfColor($ownColor) ? AiNameProblem::ColorKept : AiNameProblem::ColorUnknown, $ownColor);
             }
             if (! $trusted && $label !== null && $facts->originalColor === null) {
                 $report(AiNameProblem::ColorUnconfirmed, $label);
@@ -124,7 +130,7 @@ final class NameComposer
             }
         }
         if (($facts->type['note'] ?? '') !== '') {
-            $report(AiNameProblem::TypeDisputed, self::form($facts->type, NameSettings::languages()[0]));
+            $report(AiNameProblem::TypeDisputed, self::form($facts->type, NameSettings::languages()[0]), self::languagesOfNote($facts->type));
         }
         foreach ($unchosen as $code) {
             $report(AiNameProblem::FieldDiffers, $code);
@@ -139,7 +145,7 @@ final class NameComposer
 
         $names = [];
         $untranslated = ['type' => [], 'color' => []];
-        $wordsUntranslated = [];
+        $wordsUntranslated = $localesUntranslated = [];
         foreach ($orders as $locale => $order) {
             $texts = [
                 'type' => $facts->type === null ? '' : self::form($facts->type, $locale),
@@ -163,6 +169,7 @@ final class NameComposer
                 $translated = array_map(fn (NameField $value): ?string => $this->translated($value, $locale), $values);
                 foreach (array_keys($translated, null, true) as $index) {
                     $wordsUntranslated[$values[$index]->text] = true;
+                    $localesUntranslated[$locale] = $locale;
                     $complete = false;
                 }
                 $texts[$block] = implode($block === 'extra' ? ' ' : ', ', $translated);
@@ -190,11 +197,12 @@ final class NameComposer
                 $report(
                     $block === 'type' ? AiNameProblem::TypeUntranslated : AiNameProblem::ColorUntranslated,
                     implode(', ', array_map(static fn (string $locale): string => __('ai.language.'.$locale), $locales)),
+                    $locales,
                 );
             }
         }
         if ($wordsUntranslated !== [] && ! $blocked) {
-            $report(AiNameProblem::WordsUntranslated, implode(', ', array_keys($wordsUntranslated)));
+            $report(AiNameProblem::WordsUntranslated, implode(', ', array_keys($wordsUntranslated)), array_values($localesUntranslated));
         }
         $longest = max(array_map(static fn (?string $name): int => mb_strlen((string) $name), $names));
         if ($longest > $this->settings['max_length']) {
@@ -206,7 +214,11 @@ final class NameComposer
         if (blank($product->model) && $facts->model !== null) {
             $report(AiNameProblem::ModelFromName, $facts->model);
         }
-        $outside = filled($product->model) && $facts->model !== null ? [$facts->model, ...$facts->extra] : $facts->extra;
+        // A name in quotes is written as it stands: nobody has to say what it means.
+        $outside = array_values(array_filter($facts->extra, static fn (string $word): bool => ! NameParser::isQuoted($word)));
+        if (filled($product->model) && $facts->model !== null && ! self::isPartOf($facts->model, $product->model)) {
+            array_unshift($outside, $facts->model);
+        }
         if ($severalColors && $facts->originalColor !== null) {
             $outside[] = $facts->originalColor;
         }
@@ -215,6 +227,35 @@ final class NameComposer
         }
 
         return new NameResult($product, $facts, $names, $problems, array_map($this->compose(...), $product->variants));
+    }
+
+    /** «Petrol Blue» and «Elvie» are written as the supplier does, «BL» is a code nobody can read. */
+    private static function isNameOfColor(string $color): bool
+    {
+        return preg_match('/\p{L}{4}/u', $color) === 1;
+    }
+
+    /** All its words stand in the model of the card: «AX-04/L (SG)» of «AX-04/L GREEN (SG)». */
+    private static function isPartOf(string $words, string $model): bool
+    {
+        $split = static fn (string $text): array => preg_split('/[^\p{L}\p{N}\/.-]+/u', mb_strtolower($text), flags: PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_diff($split($words), $split($model)) === [];
+    }
+
+    /**
+     * A note that quotes the word of some languages, «Footmuff», doubts that translation only. Any other is about the type itself.
+     *
+     * @param  array<string, mixed>  $type
+     * @return list<string> empty for every language
+     */
+    private static function languagesOfNote(array $type): array
+    {
+        preg_match_all('/«([^»]+)»|"([^"]+)"|“([^”]+)”/u', $type['note'], $matches);
+        $quoted = array_map(mb_strtolower(...), array_filter(array_merge($matches[1], $matches[2], $matches[3]), static fn (string $word): bool => mb_strlen($word) > 3));
+        $about = static fn (string $words): bool => array_any($quoted, static fn (string $word): bool => str_contains(mb_strtolower($words), $word));
+
+        return array_values(array_filter(NameSettings::languages(), static fn (string $locale): bool => $about($type['words'][$locale])));
     }
 
     /** @param array<string, mixed>|null $row colour of the dictionary */

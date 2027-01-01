@@ -145,9 +145,9 @@ final class ProductNamesTest extends AiTestCase
         yield 'field is not used without the supplier name' => ['Коляска Cybex Priam', ['Синій'], [], 'Коляска Cybex Priam', ['color_unconfirmed']];
         yield 'supplier name wins over the field' => ['Коляска Cybex Priam - кавовий', ['Синій'], [], 'Коляска Cybex Priam, кавова', ['color_field_differs']];
         yield 'shade agrees with its filter colour' => ['Коляска Cybex Priam, антрацит', ['Сірий'], [], 'Коляска Cybex Priam антрацит', ['color_unconfirmed', 'words_untranslated', 'extra_words']];
-        yield 'commercial name' => ['Коляска Cybex Priam – Petrol Blue', ['Синій'], [], 'Коляска Cybex Priam, Petrol Blue', ['color_unknown']];
-        yield 'commercial name of two words without a dash' => ['Коляска Cybex Priam Grey Lime', ['Синій'], [], 'Коляска Cybex Priam, Grey Lime', ['color_unknown']];
-        yield 'after the article number' => ['Коляска Cybex Priam MD-01 SHEA, 4006381333931', [], ['MD-01', '4006381333931'], 'Коляска Cybex Priam, SHEA', ['color_unknown']];
+        yield 'commercial name' => ['Коляска Cybex Priam – Petrol Blue', ['Синій'], [], 'Коляска Cybex Priam, Petrol Blue', ['color_kept']];
+        yield 'commercial name of two words without a dash' => ['Коляска Cybex Priam Grey Lime', ['Синій'], [], 'Коляска Cybex Priam, Grey Lime', ['color_kept']];
+        yield 'after the article number' => ['Коляска Cybex Priam MD-01 SHEA, 4006381333931', [], ['MD-01', '4006381333931'], 'Коляска Cybex Priam, SHEA', ['color_kept']];
         yield 'sizes and months between dashes' => ['Коляска Cybex Priam - чорний - M – 9-12 місяці', [], [], 'Коляска Cybex Priam, чорна, розмір M, 9–12 місяців', []];
         yield 'dark shade' => ['Коляска Cybex Priam MD-01 DARK BROWN', ['Коричневий'], ['MD-01'], 'Коляска Cybex Priam, темно-коричнева', []];
     }

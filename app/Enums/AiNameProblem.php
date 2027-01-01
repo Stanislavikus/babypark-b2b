@@ -23,6 +23,8 @@ enum AiNameProblem: string
     case TypeDisputed = 'type_disputed';
     /** A commercial colour name that is not in the dictionary yet. */
     case ColorUnknown = 'color_unknown';
+    /** A commercial colour name in Latin letters, written as the supplier does. */
+    case ColorKept = 'color_kept';
     /** The field has a colour the supplier name does not confirm. */
     case ColorUnconfirmed = 'color_unconfirmed';
     case ColorFieldDiffers = 'color_field_differs';
@@ -56,11 +58,17 @@ enum AiNameProblem: string
         return in_array($this, [self::NoField, self::FieldDiffers, self::ChoiceOutsideRule], true);
     }
 
+    /** Says where a part of the name came from, not that the name may be wrong. */
+    public function isHarmless(): bool
+    {
+        return in_array($this, [self::BrandFromName, self::ModelFromName, self::ColorUnconfirmed, self::ColorFieldDiffers, self::ColorKept], true);
+    }
+
     /** Some data is missing, so there is no name in at least one language. */
     public function isMissingData(): bool
     {
         return ! in_array($this, [
-            self::TypeDisputed, self::ColorUnknown, self::ColorUnconfirmed, self::ColorFieldDiffers,
+            self::TypeDisputed, self::ColorUnknown, self::ColorKept, self::ColorUnconfirmed, self::ColorFieldDiffers,
             self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong,
             self::WordsUntranslated, self::TypeShortened, self::SameName,
             self::FieldDiffers, self::ChoiceOutsideRule,

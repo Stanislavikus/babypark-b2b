@@ -11,7 +11,7 @@ final readonly class NameResult
 {
     /**
      * @param  array<string, string|null>  $names  language => composed name, null where it cannot be composed
-     * @param  list<array{problem: AiNameProblem, detail: string}>  $problems
+     * @param  list<array{problem: AiNameProblem, detail: string, locales?: list<string>}>  $problems  locales when it is about some languages only
      * @param  list<self>  $variants
      */
     public function __construct(
@@ -72,6 +72,13 @@ final readonly class NameResult
             $value->state === TranslationState::Outdated, $value->origin === LocalizedValueOrigin::AiAccepted => AiNameAction::Update,
             default => AiNameAction::Replace,
         };
+    }
+
+    /** Nothing speaks against the name in this language, so it can be used without a person. */
+    public function isCertainIn(string $locale): bool
+    {
+        return array_all($this->problems, static fn (array $item): bool => $item['problem']->isHarmless()
+            || (isset($item['locales']) && ! in_array($locale, $item['locales'], true)));
     }
 
     public function isReady(): bool

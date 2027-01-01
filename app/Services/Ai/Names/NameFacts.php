@@ -29,4 +29,10 @@ final readonly class NameFacts
         public array $values = [],
         public array $removed = [],
     ) {}
+
+    /** The same name with another border between the model and the colour; the new colour is not in the dictionary. */
+    public function withModel(string $model, ?string $originalColor): self
+    {
+        return new self(...[...get_object_vars($this), 'model' => $model, 'originalColor' => $originalColor, 'color' => null]);
+    }
 }

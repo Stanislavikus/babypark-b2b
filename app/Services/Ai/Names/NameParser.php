@@ -16,6 +16,11 @@ final class NameParser
 
     private const NUMBER = '\d+(?:[.,]\d+)?';
 
+    private const LATIN = [
+        'а' => 'a', 'е' => 'e', 'і' => 'i', 'о' => 'o', 'р' => 'p', 'с' => 'c', 'у' => 'y', 'х' => 'x',
+        'А' => 'A', 'В' => 'B', 'Е' => 'E', 'І' => 'I', 'К' => 'K', 'М' => 'M', 'Н' => 'H', 'О' => 'O', 'Р' => 'P', 'С' => 'C', 'Т' => 'T', 'Х' => 'X',
+    ];
+
     private readonly WordList $types;
 
     private readonly WordList $colors;
@@ -89,7 +94,7 @@ final class NameParser
         $text = str_replace('ё', 'е', self::withoutLatinLookalikes(self::oneApostrophe(Str::squish($original))));
         // A name in quotes or asterisks may hold any word, so types, colours and sizes are not looked for in it.
         $quoted = [];
-        $text = (string) preg_replace_callback('/«[^»]*»|"[^"]*"|“[^”]*”|\*[^*]+\*/u', static function (array $match) use (&$quoted): string {
+        $text = (string) preg_replace_callback('/«[^»]*»|(?<!\d)"[^"]*"|“[^”]*”|\*[^*]+\*/u', static function (array $match) use (&$quoted): string {
             $quoted[] = $match[0];
 
             return ' ';
@@ -178,9 +183,16 @@ final class NameParser
     {
         return (string) preg_replace_callback(
             '/[\p{L}\']*\p{Cyrillic}[\p{L}\']*/u',
-            static fn (array $match): string => strtr($match[0], ['i' => 'і', 'I' => 'І', 'a' => 'а', 'e' => 'е', 'o' => 'о', 'p' => 'р', 'c' => 'с', 'x' => 'х', 'y' => 'у']),
+            static fn (array $match): string => self::isLatinWithLookalikes($match[0]) ? strtr($match[0], self::LATIN) : strtr($match[0], ['i' => 'і', 'I' => 'І', 'a' => 'а', 'e' => 'е', 'o' => 'о', 'p' => 'р', 'c' => 'с', 'x' => 'х', 'y' => 'у']),
             $text,
         );
+    }
+
+    /** «Сruiserfix» with a Cyrillic first letter is a Latin word, «сiтка» is not. */
+    private static function isLatinWithLookalikes(string $word): bool
+    {
+        return preg_match_all('/\p{Latin}/u', $word) > preg_match_all('/\p{Cyrillic}/u', $word)
+            && preg_match('/\p{Cyrillic}/u', strtr($word, self::LATIN)) !== 1;
     }
 
     private static function oneApostrophe(string $text): string
@@ -209,6 +221,13 @@ final class NameParser
             return null;
         }
         $color = $found['found'];
+        // «Orange/Silver» is one value: a half of it must not stay with the model.
+        if (preg_match('/(?<![\p{L}\p{N}\/])(?:[\p{L}-]+\/)*'.preg_quote($color, '/').'(?:\/[\p{L}-]+)*(?![\p{L}\p{N}\/])/iu', $before, $pair, PREG_OFFSET_CAPTURE) === 1
+            && str_contains($pair[0][0], '/')) {
+            $text = substr($before, 0, $pair[0][1]).' '.substr($before, $pair[0][1] + strlen($pair[0][0]));
+
+            return $pair[0][0];
+        }
         // «Petrol Blue» and «Grey Lime» are names of their own, not blue and grey.
         $latin = '\p{Latin}[\p{Latin}\'-]*';
         $compounds = [
@@ -275,7 +294,7 @@ final class NameParser
         $size = static fn (array $match): array => [
             'uk' => 'розмір '.$match[1], 'ru' => 'размер '.$match[1], 'en' => 'size '.$match[1], 'de' => 'Größe '.$match[1],
         ];
-        $take('/(?<!\p{L})(?:розмір|размер|size|größe)\s+(\p{L}{1,4}|\p{L}*\d[\p{L}\p{N}\/-]*)(?![\p{L}\p{N}])/iu', $size);
+        $take('/(?<![\p{L}-])(?:розмір|размер|size|größe)\s+([xsmlхсмл]{1,4}|\p{L}*\d[\p{L}\p{N}\/-]*)(?![\p{L}\p{N}])/iu', $size);
         // A letter size standing alone between commas or dashes.
         $take('/(?<=[,;]\s|\s[-–—]\s)(XXS|XS|S|M|L|XL|XXL|XXXL)(?=\s*(?:$|[,;]|\s[-–—]\s))/u', $size);
         foreach ($this->units as $spellings => $unit) {
@@ -293,7 +312,7 @@ final class NameParser
             );
         }
         // A double size: «92/98».
-        $take('/(?<=\s)(\d{1,3}\/\d{1,3})(?=\s|$|[,;)])/u', static fn (array $match): array => array_fill_keys(NameSettings::languages(), $match[1]));
+        $take('/(?<=\s)(\d{2,3}\/\d{2,3})(?=\s|$|[,;)])/u', static fn (array $match): array => array_fill_keys(NameSettings::languages(), $match[1]));
         usort($found, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
 
         return array_column($found, 'texts');
