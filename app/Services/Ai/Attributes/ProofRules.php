@@ -9,7 +9,7 @@ namespace App\Services\Ai\Attributes;
 final class ProofRules
 {
     /** Raise it with every change of what proves a value; a test fails when the code of the rules changes without it. */
-    public const int VERSION = 2;
+    public const int VERSION = 3;
 
     public static function of(AttributeField $field): string
     {

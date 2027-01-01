@@ -155,16 +155,22 @@ final class EvidenceReader
         ), $matches);
     }
 
-    /** «Рама: сталь» does not state «Алюміній»: the quote names exactly one option of the list, and it is another one. */
+    /**
+     * «Рама: сталь» does not state «Алюміній»: the quote names exactly one option of the list, and it is another one.
+     * An option with a slash is named by each of its sides: «EVA» is «EVA / plastic» and not «Polyurethane».
+     */
     private function namesAnother(AttributeField $field, string $shown, string $quote): bool
     {
         if (DenialReader::names($shown, $quote)) {
             return false;
         }
         $words = ' '.ValueMatcher::words($quote).' ';
-        $named = array_filter($field->options, static fn (string $label): bool => preg_match('/\p{L}{3}/u', $label) === 1 && str_contains($words, ' '.ValueMatcher::words($label).' '));
+        $named = array_filter($field->options, static fn (string $label): bool => array_any(
+            [$label, ...explode('/', $label)],
+            static fn (string $name): bool => preg_match('/\p{L}{3}/u', $name) === 1 && str_contains($words, ' '.ValueMatcher::words($name).' '),
+        ));
 
-        return count($named) === 1;
+        return count($named) === 1 && ValueMatcher::words(reset($named)) !== ValueMatcher::words($shown);
     }
 
     /** @param list<array{int, int}> $place */

@@ -358,6 +358,32 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
     }
 
+    /** @return array<string, array{list<string>, string, string, bool}> options, the value, the words of the page, whether they prove it */
+    public static function sidesOfAnOption(): array
+    {
+        $wheels = ['Air / rubber', 'EVA / plastic', 'Polyurethane'];
+
+        return [
+            'one side names the option' => [$wheels, 'EVA / plastic', 'Wheels: EVA foam', true],
+            'one side names another option' => [$wheels, 'Polyurethane', 'Wheels: EVA foam', false],
+            'two options are named' => [$wheels, 'Polyurethane', 'Wheels: EVA and polyurethane', true],
+            'no option is named' => [$wheels, 'Polyurethane', 'Wheels: PU foam', true],
+            'a side inside a longer word' => [$wheels, 'Polyurethane', 'Wheels made by Evanson', true],
+            'a side of two options names neither' => [['Steel / wood', 'Steel / glass', 'Oak'], 'Oak', 'Table: steel', true],
+            'sides without words' => [['110 / 220', '12 / 24'], '110 / 220', 'Voltage 12', true],
+        ];
+    }
+
+    /** @param list<string> $options */
+    #[Test]
+    #[DataProvider('sidesOfAnOption')]
+    public function a_quote_that_names_a_side_of_another_option_proves_nothing(array $options, string $value, string $quote, bool $isProof): void
+    {
+        $field = new AttributeField('x', 'X', 'select', options: $options);
+
+        $this->assertSame($isProof, (new EvidenceReader)->objection($field, (string) array_search($value, $options, true), $quote, $quote) === null);
+    }
+
     #[Test]
     public function a_part_in_brackets_is_a_part_and_a_unit_is_not(): void
     {
@@ -371,7 +397,7 @@ final class AttributeConsensusTest extends TestCase
         $files = array_map(static fn (string $name): string => dirname(__DIR__, 3)."/app/Services/Ai/Attributes/{$name}.php", ['AttributeConsensus', 'DenialReader', 'EvidenceReader', 'MeasuredPart', 'NumberMeaning', 'ValueMatcher']);
         $code = implode('', array_map(static fn (string $file): string => php_strip_whitespace($file), [...$files, dirname(__DIR__, 3).'/resources/data/number_words.php']));
 
-        $this->assertSame([2, '9accdda3d056'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
+        $this->assertSame([3, '606b1ca00920'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
     }
 
     /**
