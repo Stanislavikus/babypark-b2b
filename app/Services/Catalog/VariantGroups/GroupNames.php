@@ -8,6 +8,7 @@ use App\Services\Ai\Names\NameComposer;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
+use Illuminate\Support\Str;
 
 /** Names of a proposed common product and of its variants, composed by the rule of names. Nothing is stored. */
 final class GroupNames
@@ -68,8 +69,9 @@ final class GroupNames
         $product = $proposal->items[0]->product;
         $common = ['colors' => [], 'axes' => [], 'differing' => [], 'variants' => []];
         if ($proposal->beginning !== null) {
-            // The rest of a name belongs to one of the variants.
-            $common += ['model' => null, 'source' => trim(($proposal->items[0]->facts->type['found'] ?? '').' '.$proposal->beginning)];
+            // The rest of a name belongs to one of the variants. A brand known from the name only is kept in it.
+            $facts = $proposal->items[0]->facts;
+            $common += ['model' => null, 'source' => Str::squish(implode(' ', [$facts->type['found'] ?? '', blank($product->brand) ? $facts->brand : '', $proposal->beginning]))];
         } elseif (blank($product->model)) {
             // The names are already told apart into a model and a colour.
             $common += ['model' => $proposal->items[0]->facts->model];

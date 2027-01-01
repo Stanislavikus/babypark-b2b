@@ -276,6 +276,27 @@ final class ProductNamesTest extends AiTestCase
     }
 
     #[Test]
+    public function a_colour_left_in_the_model_is_not_written_twice(): void
+    {
+        $compose = fn (NameProduct $product, bool $trusted = false): NameResult => $this->compose($product, ['trust_color_field' => $trusted]);
+        $name = 'Коляска Tune Flex Black';
+
+        $same = $compose(new NameProduct('1', $name, 'Cybex', colors: ['Чорний']), true);
+        $this->assertSame('Коляска Cybex Tune Flex Black', $same->names['uk']);
+        $this->assertFalse($same->facts->isModelClear);
+        $this->assertContains('color_conflict', self::problems($compose(new NameProduct('1', $name, 'Cybex', colors: ['Білий']), true)));
+        $this->assertNotContains('color_unconfirmed', self::problems($compose(new NameProduct('1', $name, 'Cybex', colors: ['Чорний']))));
+        $this->assertContains('color_field_differs', self::problems($compose(new NameProduct('1', $name, 'Cybex', colors: ['Білий']))));
+
+        // The supplier named one variant: its colour is in no other name.
+        $axes = ['color' => ['Чорний', 'Білий']];
+        $this->assertSame('Коляска Cybex Tune Flex', $compose(new NameProduct('1', $name, 'Cybex', colors: $axes['color'], axes: $axes))->names['uk']);
+        $white = $compose(new NameProduct('1', $name, 'Cybex', colors: ['Білий'], axes: ['color' => ['Білий']], isVariant: true));
+        $this->assertSame('Коляска Cybex Tune Flex, біла', $white->names['uk']);
+        $this->assertFalse($white->facts->isModelClear);
+    }
+
+    #[Test]
     public function only_an_article_number_of_the_product_is_dropped(): void
     {
         $extra = fn (string $name, ?string $sku = null): string => $this->compose(new NameProduct('1', $name, 'Cybex', 'Priam', sku: $sku))->problems[0]['detail'] ?? '';

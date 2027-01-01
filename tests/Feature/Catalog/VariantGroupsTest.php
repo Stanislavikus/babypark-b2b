@@ -91,6 +91,13 @@ final class VariantGroupsTest extends AiTestCase
         $this->assertEqualsCanonicalizing(array_column([...$exact, $added], 'id'), $proposals[1]->productIds());
         $this->assertSame('Помада Alpha Matte Ink', $this->names($proposals[0])['common']);
 
+        // A brand the cards do not have is read from the names and stays in the common one.
+        Product::query()->whereKey(array_column($matte, 'id'))->update(['brand_id' => null]);
+        Product::query()->whereKey($matte[0]->id)->update(['name' => 'Помада Alpha Matte Ink Ruler']);
+        Product::query()->whereKey($matte[1]->id)->update(['name' => 'Помада Alpha Matte Ink Pioneer']);
+        $read = array_values(array_filter($this->find()->proposals, static fn (GroupProposal $group): bool => $group->beginning === 'Matte Ink'));
+        $this->assertSame('Помада Alpha Matte Ink', $this->names($read[0])['common']);
+
         // After a "no" the exact part is proposed again.
         $page = Livewire::actingAs($this->manager)->test(ManageVariantGroups::class)->assertOk()->call('reject', $proposals[1]->fingerprint);
         $page->assertOk();

@@ -37,4 +37,9 @@ final readonly class NameFacts
     {
         return new self(...[...get_object_vars($this), 'model' => $model, 'originalColor' => $originalColor, 'color' => null, 'isModelClear' => $originalColor !== null]);
     }
+
+    public function withUnclearModel(): self
+    {
+        return new self(...[...get_object_vars($this), 'isModelClear' => false]);
+    }
 }

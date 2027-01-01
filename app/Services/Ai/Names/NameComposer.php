@@ -37,8 +37,8 @@ final class NameComposer
     public function compose(NameProduct $product): NameResult
     {
         $original = $product->original();
-        $facts = $this->parser->parse((string) $original, $product, $this->knownValues($product));
-        $facts = $this->siblings->settle($facts, $product);
+        $parsed = $this->parser->parse((string) $original, $product, $this->knownValues($product));
+        $facts = $this->siblings->settle($parsed, $product);
         if ($original === null) {
             return new NameResult($product, $facts, array_fill_keys(NameSettings::languages(), null), [['problem' => AiNameProblem::NoSource, 'detail' => '']]);
         }
@@ -57,17 +57,26 @@ final class NameComposer
         // The colour field takes part only when the shop says it can be relied on, or when it tells one variant from another.
         $isAxis = $product->isVariant && isset($product->axes['color']);
         $trusted = $this->settings['trust_color_field'] || $isAxis;
+        // The words of a colour stayed in the model, so the name already has them.
+        $isJoined = $parsed->originalColor !== null && $facts->originalColor === null;
+        if ($isJoined && ($severalColors || $isAxis)) {
+            // The colour of one variant does not belong to the name of the others.
+            $facts = $parsed->withUnclearModel();
+            $model = $facts->model;
+            $isJoined = false;
+        }
+        $read = $isJoined ? $parsed : $facts;
         $color = $facts->color;
         $ownColor = $facts->originalColor;
         if ($severalColors) {
             $color = $ownColor = null;
-        } elseif ($isAxis || ($trusted && $ownColor === null)) {
+        } elseif ($isAxis || ($trusted && $ownColor === null && ! $isJoined)) {
             $color = $fieldColor;
             $ownColor = $label;
         }
         // A commercial name in Latin letters is the same in every language.
         $keepsSpelling = $ownColor !== null && ! self::isCyrillic($ownColor);
-        $differs = ! $isAxis && $facts->color !== null && $label !== null && self::filterColor($facts->color) !== self::filterColor($fieldColor);
+        $differs = ! $isAxis && $read->color !== null && $label !== null && self::filterColor($read->color) !== self::filterColor($fieldColor);
 
         $orders = NameSettings::ordersFor($this->settings, $facts->type['id'] ?? null);
         $used = array_values(array_unique(array_merge(...array_values($orders))));
@@ -79,7 +88,7 @@ final class NameComposer
             'type' => $facts->type !== null,
             'brand' => $brand !== null,
             'model' => $model !== null,
-            'color' => $color !== null || $ownColor !== null,
+            'color' => $color !== null || $ownColor !== null || $isJoined,
             'tail' => $facts->tail !== [],
             'sku' => filled($product->sku),
         ];
@@ -113,7 +122,7 @@ final class NameComposer
         }
         if (in_array('color', $used, true)) {
             if ($trusted && $differs) {
-                $report(AiNameProblem::ColorConflict, $facts->originalColor.' / '.$label);
+                $report(AiNameProblem::ColorConflict, $read->originalColor.' / '.$label);
             } elseif ($color === null && $ownColor !== null && ! $keepsSpelling) {
                 $report(AiNameProblem::ColorUntranslated, $ownColor);
             }
@@ -123,10 +132,10 @@ final class NameComposer
             if ($color === null && $keepsSpelling) {
                 $report(self::isNameOfColor($ownColor) ? AiNameProblem::ColorKept : AiNameProblem::ColorUnknown, $ownColor);
             }
-            if (! $trusted && $label !== null && $facts->originalColor === null) {
+            if (! $trusted && $label !== null && $read->originalColor === null) {
                 $report(AiNameProblem::ColorUnconfirmed, $label);
             } elseif (! $trusted && $differs) {
-                $report(AiNameProblem::ColorFieldDiffers, $facts->originalColor.' / '.$label);
+                $report(AiNameProblem::ColorFieldDiffers, $read->originalColor.' / '.$label);
             }
         }
         if (($facts->type['note'] ?? '') !== '') {
