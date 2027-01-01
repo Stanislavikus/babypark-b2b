@@ -39,6 +39,7 @@ use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\PageReader;
 use App\Services\Ai\Attributes\PdfPageReader;
+use App\Services\Ai\Attributes\ResearchMemory;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
@@ -152,6 +153,19 @@ final class AttributeResearchTest extends AiTestCase
     private static function prompt(Request $request): array
     {
         return json_decode($request['messages'][0]['content'][0]['text'] ?? $request['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    public function test_an_address_hidden_by_the_search_engine_is_no_page(): void
+    {
+        $this->budget('10');
+        AiConnection::query()->create(['driver' => 'serper', 'label' => 'Search', 'credentials' => ['api_key' => 'k'], 'is_enabled' => true]);
+        Http::fake([self::SEARCH => Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url, 'title' => 'Mouse'], [
+            'https://www.google.com/goto?url=CAESa', 'https://google.com/goto?url=CAESb', 'https://www.google.com.ua/url?q=x', 'https://shop.google/product/1', 'https://desk.example/mouse',
+        ])])]);
+
+        $found = app(ResearchMemory::class)->search($this->workspace, 'Logi M185', 'UA', 'uk');
+
+        $this->assertSame(['https://shop.google/product/1', 'https://desk.example/mouse'], array_column($found, 'url'));
     }
 
     /** @param list<AttributeField> $fields */

@@ -68,7 +68,7 @@ final class ResearchMemory
 
             $found = [];
             foreach ((array) ($answer['organic'] ?? []) as $item) {
-                if (! is_array($item) || preg_match('#^https?://#i', (string) ($item['link'] ?? '')) !== 1) {
+                if (! is_array($item) || preg_match('#^https?://#i', (string) ($item['link'] ?? '')) !== 1 || self::isWrapped((string) $item['link'])) {
                     continue;
                 }
                 $facts = array_filter((array) ($item['attributes'] ?? []), is_scalar(...));
@@ -99,6 +99,12 @@ final class ResearchMemory
     public static function searchConnection(Workspace $workspace): ?AiConnection
     {
         return AiConnection::usableBy((string) $workspace->id)->where('driver', DataEndpoint::WebSearch->driver())->where('is_enabled', true)->first();
+    }
+
+    /** An address of the search engine itself hides the page: all such results would count as one site. */
+    private static function isWrapped(string $url): bool
+    {
+        return preg_match('#^https?://(?:www\.)?google\.[a-z.]+/(?:goto|url)\?#i', $url) === 1;
     }
 
     /** One page has one address: without the place on it and without the marks the search adds for its statistics. */

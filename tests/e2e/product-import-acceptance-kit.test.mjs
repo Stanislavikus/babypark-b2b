@@ -220,6 +220,12 @@ async function waitForGridIdle(page) {
 
 async function editCell(page, sku, field, value) {
   const row = await searchRow(page, sku);
+  // The search is delayed: the row can be seen before the table is drawn again, and an editor opened then is lost.
+  await page.waitForFunction(sku => {
+    const rows = [...document.querySelectorAll('.tabulator-row')];
+    return rows.length > 0 && rows.every(item => item.textContent.includes(sku));
+  }, sku, { timeout: 20_000 });
+  await waitForGridIdle(page);
   await page.waitForLoadState('networkidle');
   const cell = row.locator('[tabulator-field="' + field + '"]');
   await cell.dblclick();
