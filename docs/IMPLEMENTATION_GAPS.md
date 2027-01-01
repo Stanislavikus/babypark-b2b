@@ -1786,6 +1786,16 @@ The platform owner is `users.is_platform_owner`, not a role: a company **Admin**
 
 **References:** `docs/02-ATTRIBUTE_DICTIONARY.md` → Editing Permissions & Roles (Resolved — Field creation governance and role tiers, 2026-12-12); `docs/CONNECTOR_INTEGRATION_UX_CONTRACT.md` (GAP-026 transitional role evidence).
 
+## GAP-031 — A number of a generated text is checked without its unit
+
+**Status:** Open (2027-01-01). AI-007.
+
+`ProductTextWriter::numbersAreFrom` asks only whether the number stands somewhere in the data of the product. «4 kg» passes because of a
+thickness of «4 mm». Texts are not written by themselves and nothing of them is sent, so no product is affected today.
+
+**Next task:** compare the number together with its unit and the characteristic it belongs to, and use an unapplied draft again while its data
+has not changed instead of paying for a second one. Required before texts are written without a person looking at them.
+
 ## Pending Minor Documentation Fixes
 
 Small, low-effort textual corrections identified during review but not

@@ -772,8 +772,7 @@ and counted by the same code as the run of 2026-12-27.
 | Compared with a reference: right, wrong | 148, 1 | 133, 1 | 146, 0 |
 
 - **One run is no better than the other.** The wider search opened more pages, yet half of the pages read in the second run were new ones: every search
-  finds others. So a later search begins with the pages that proved something in the earlier ones (`AttributeSubject::$knownPages`, at
-  most 12), reads them with the new ones, and a search that finds nothing about a field does not erase what an earlier one has found.
+  finds others. So nothing a page has said is thrown away, see [the next section](#evidence-is-kept-page-by-page-proposed-2027-01-01).
 - **One wrong word of a model emptied a field for a whole type.** The safety standard had no value in any of 15 car seats, though in 14 of them two or more read
   sites name it. The likely cause is the passport of the field: when it says «result of a laboratory», a result counts only if the name of the field names
   the laboratory. Now the code checks that at once, and a field that names no laboratory is an ordinary characteristic. Checked by a test, not by
@@ -783,6 +782,51 @@ and counted by the same code as the run of 2026-12-27.
 - The second model is still not asked about a value of two sites: in the trial it never contradicted one of them, only the words of the label differed.
 - What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).
   The norm of 95 % is not reached by searching the internet.
+
+### Evidence is kept page by page [Proposed, 2027-01-01]
+
+A proposal (ADR-132), built. The danger is not an empty field but a filled one that is wrong: nobody looks at it again.
+
+- **What is kept.** For every page: the product, the goods it was read for, the fields it was asked about, what it stated and with which words
+  (`product_characteristic_pages`, `PageTestimonies`). A search begins with all of it, adds its own pages, and the value is decided anew
+  from everything. A site that contradicted once goes on contradicting, one that proved goes on proving, a new rule is applied without a new search.
+- **The goods, not the card.** Evidence is found by barcode, article and the words of the model. After a change of the model in the same card the old
+  evidence is not used and an unfinished result of the old model is not saved; with the old model back it is there again.
+- **Words must say the answer** (`QuoteCheck`). That a quote stands on the page does not mean that the conclusion follows from it: «perfect for a holiday» is no hand
+  luggage. Code recognises words that name the answer; every other quote is shown to another model, which sees the quote and the conclusion and nothing else.
+- **What fails the check still contradicts.** Words nobody has checked, and refused ones about a number or safety, prove nothing, but a value is taken only when it wins
+  with them on the other side. Otherwise a refused «from birth» would leave a wrong «6 months» without a contradiction.
+- **The place of production** is proven only by the manufacturer: shops copy the country of the brand. **A laboratory result** needs the name of
+  that laboratory. **A guess** that a field does not concern the product hides no required field and is asked again.
+
+**Measured** without a paid request on the saved pages of both runs, 33 products, 621 required fields. All 450 values taken before were read by eye beside
+their quotes: no wrong number was seen; what was wrong or unsupported were choices, yes/no answers and countries of production. Then 2,044 different quotes
+that code cannot recognise were judged by hand: 193 (9 %) do not say the answer. These judgements stand here for the second model.
+
+| | Every quote believed | Only quotes that say the answer |
+|---|---|---|
+| Required filled, rule in force | 383 (62 %) | 370 (60 %) |
+| Required filled, ADR-126 | 412 (66 %) | 399 (64 %) |
+| The same with values offered for one click | 521 (84 %) | 503 (81 %) |
+| Compared with a reference, ADR-126: right, wrong | 147, 1 | 145, 1 |
+
+- The unsupported values found by eye are no longer taken, with one exception: a stroller sold in several sets is «2-in-1» for most shops.
+  The wrong value of the last row is the name of an option («3-in-1»), not a fact about the product.
+- When the second model refuses every quote, 6 compared values were wrong before refused words could contradict and 2 are now, both of them less exact names
+  of an option. A failure of the check therefore empties fields and does not fill them wrongly.
+- The second run read 285 pages instead of 431, because the others were known.
+- The same answers give the same value in any order of pages; a test proves it. The two runs replayed the other way round gave 402 and not 412, because a page read in both
+  was read once, by the other run, and a model does not read a page twice in the same way.
+- No product has all required fields. The norms of ADR-097 are not reached, and 145 compared values cannot prove «at most 5 errors in 1,000»: about 600 checked ones without an error are needed.
+- Not measured: how well a real second model judges the quotes. The hand judgements are there to compare it with.
+
+**Where it comes from.** Knowledge-Based Trust of Google keeps what every source says apart from how it was read and decides from all of it together; it found far more
+errors of reading than of the sources ([paper](https://arxiv.org/pdf/1502.03519v1)). Of claims with an exact quote 21–66 % were not fully supported by it, and a separate
+judge that sees only claim and quote is recommended ([paper](https://arxiv.org/pdf/2609.15964)). Akeneo lets a person approve values of AI and marks them; sources
+of single values are not described in its help ([help](https://help.akeneo.com/ai-enhanced-enrichment-in-the-pim)).
+
+**Next, not built:** a random sample of the values written without a person is shown to an employee, a few a day. When the errors of a field exceed the norm,
+the field is not written any more until somebody has looked. This is the only way to learn the real share of errors and to keep knowing it.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
