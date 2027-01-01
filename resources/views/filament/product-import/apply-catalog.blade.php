@@ -19,6 +19,7 @@
                 'fill' => $plan['will_fill'] ?? 0,
                 'questions' => $plan['questions'] ?? 0,
                 'held' => $plan['held_values'] ?? 0,
+                'foreign' => $plan['foreign'] ?? 0,
                 'uncertain' => $plan['skip_uncertain'] ?? 0,
                 ($this->creates_new ? 'create' : 'create_off') => $plan['will_create'] ?? 0,
                 'errors' => $plan['skip_errors'] ?? 0,

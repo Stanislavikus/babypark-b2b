@@ -108,7 +108,8 @@ return [
         'fill' => [
             'filled' => 'Filled: :fields',
             'different' => 'Another value in the card, not changed: :fields',
-            'unknown' => 'Does not fit the product: :fields',
+            'foreign' => 'Not in the set of characteristics of the product, check its category: :fields',
+            'unknown' => 'No such choice in the list: :fields',
             'asked' => 'Your answer is needed on the page of characteristics: :fields',
             'changed' => 'Changed since the file was checked, not written: :fields',
             'nothing' => 'Nothing to add',
@@ -131,6 +132,7 @@ return [
             'questions' => 'Values about safety that you confirm: :count',
             'held' => 'Values left out because they are not clear: :count',
             'uncertain' => 'Rows where the product is not certain: :count',
+            'foreign' => 'Characteristics that are not in the set of the product: :count. Check the categories of these products',
             'create' => 'New products in the file: :count',
             'create_off' => 'New products in the file, no drafts are made: :count',
             'errors' => 'Rows with errors: :count',

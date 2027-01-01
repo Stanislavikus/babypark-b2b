@@ -25,6 +25,7 @@ final class ProductImportApplyPlan
         public readonly int $skipUncertain = 0,
         public readonly int $heldValues = 0,
         public readonly int $questions = 0,
+        public readonly int $foreign = 0,
         public readonly array $seen = ['fields' => [], 'rows' => []],
     ) {}
 
@@ -42,6 +43,6 @@ final class ProductImportApplyPlan
 
     public function canApply(): bool
     {
-        return $this->willCreate + $this->willFill > 0;
+        return $this->willCreate + $this->willFill + $this->questions > 0;
     }
 }

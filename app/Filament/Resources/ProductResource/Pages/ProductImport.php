@@ -1045,6 +1045,7 @@ class ProductImport extends ResourcePage implements HasForms
             'skip_uncertain' => $plan->skipUncertain,
             'held_values' => $plan->heldValues,
             'questions' => $plan->questions,
+            'foreign' => $plan->foreign,
             'stamp' => $plan->stamp(),
             'skip_errors' => $plan->skipErrors,
             'skip_no_sku' => $plan->skipNoSku,

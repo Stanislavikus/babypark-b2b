@@ -167,7 +167,7 @@ final class CharacteristicRegister
      * @param  array<string, string>  $values  code of a field => value in the unit of the field
      * @param  string  $file  name of the file and the row, shown as the source
      * @param  array<string, string>  $stamps  code of a field => ProductImportApplyContext::stampOfField() at the time the file was read
-     * @return array{filled: list<string>, asked: list<string>, different: list<string>, unknown: list<string>, changed: list<string>} names of the characteristics; `different` are answered otherwise
+     * @return array{filled: list<string>, asked: list<string>, different: list<string>, foreign: list<string>, unknown: list<string>, changed: list<string>} names of the characteristics; `different` are answered otherwise, `foreign` are not in the set of the product
      */
     public function fillFromFile(User $actor, Workspace $workspace, int $productId, array $values, string $file, array $stamps = []): array
     {
@@ -176,7 +176,7 @@ final class CharacteristicRegister
         $fields = $product->productType === null ? [] : array_column($this->fields->of($product->productType), null, 'code');
         $places = $this->card->places($workspace, array_map(strval(...), array_keys($values)), [$productId])[$productId] ?? [];
         $definitions = FieldDefinition::withoutWorkspaceScope()->whereKey(array_column($places, 'definition'))->get()->keyBy('code');
-        $done = ['filled' => [], 'asked' => [], 'different' => [], 'unknown' => [], 'changed' => []];
+        $done = ['filled' => [], 'asked' => [], 'different' => [], 'foreign' => [], 'unknown' => [], 'changed' => []];
         foreach ($values as $code => $given) {
             $field = $fields[$code] ?? null;
             $place = $places[$code] ?? null;
@@ -186,9 +186,14 @@ final class CharacteristicRegister
 
                 continue;
             }
-            $value = $field === null || $place === null ? null : (self::isText($field->type) ? $given : $this->matcher->matchAnyLanguage($definition, $given));
+            if ($field === null || $place === null || $definition === null) {
+                $done['foreign'][] = $field?->label ?? $definition?->localizedLabel(app()->getLocale()) ?? (string) $code;
+
+                continue;
+            }
+            $value = self::isText($field->type) ? $given : $this->matcher->matchAnyLanguage($definition, $given);
             if ($value === null) {
-                $done['unknown'][] = $field?->label ?? (string) $code;
+                $done['unknown'][] = $field->label;
 
                 continue;
             }
@@ -225,6 +230,40 @@ final class CharacteristicRegister
         }
 
         return $done;
+    }
+
+    /**
+     * What a file can still tell about products, so that a person sees before the writing what will really happen.
+     *
+     * @param  array<int, list<string>>  $claims  product => codes of the characteristics the file names
+     * @param  string  $file  name of the file: what it has asked already is not counted again
+     * @return array<int, array{open: list<string>, foreign: list<string>}> `open` have no answer yet, `foreign` are not in the set of the product
+     */
+    public function openOf(Workspace $workspace, array $claims, string $file): array
+    {
+        $result = $lists = [];
+        foreach (array_chunk(array_keys($claims), self::CHUNK) as $ids) {
+            $products = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($ids)->with('productType')->get();
+            $places = $this->card->places($workspace, array_map(strval(...), array_values(array_unique(array_merge(...array_values(array_intersect_key($claims, array_flip($ids))))))), $ids);
+            $rows = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $ids)->get()->groupBy('product_id')->map->keyBy('field_definition_id');
+            foreach ($products as $product) {
+                $fields = $lists[$product->product_type_id] ??= $product->productType === null ? [] : array_flip(array_column($this->fields->of($product->productType), 'code'));
+                $result[$product->id] = ['open' => [], 'foreign' => []];
+                foreach ($claims[$product->id] as $code) {
+                    $place = $places[$product->id][$code] ?? null;
+                    $row = $place === null ? null : $rows->get($product->id)?->get($place['definition']);
+                    $isAnswered = $place !== null && ($place['value'] !== null || in_array($row?->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)
+                        || array_any($row?->candidates ?? [], static fn (array $candidate): bool => array_any($candidate['sources'] ?? [], static fn (array $source): bool => str_starts_with((string) ($source['file'] ?? ''), $file.', '))));
+                    if (! isset($fields[$code]) || $place === null) {
+                        $result[$product->id]['foreign'][] = (string) $code;
+                    } elseif (! $isAnswered) {
+                        $result[$product->id]['open'][] = (string) $code;
+                    }
+                }
+            }
+        }
+
+        return $result;
     }
 
     /**

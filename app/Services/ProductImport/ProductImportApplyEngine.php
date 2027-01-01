@@ -46,7 +46,7 @@ final class ProductImportApplyEngine
     /**
      * @param  iterable<int, array{source_row: int, error_count: int, fields: array<string, mixed>}>  $rows
      */
-    public function plan(ProductImportApplyContext $context, iterable $rows): ProductImportApplyPlan
+    public function plan(ProductImportApplyContext $context, iterable $rows, string $file = ''): ProductImportApplyPlan
     {
         $counts = ['create' => 0, 'skip_errors' => 0, 'skip_no_sku' => 0, 'skip_sku_exists' => 0, 'skip_file_duplicate' => 0, 'skip_uncertain' => 0];
         $brandUnresolved = $categoryUnresolved = $held = $questions = 0;
@@ -71,13 +71,17 @@ final class ProductImportApplyEngine
             }
         }
 
-        $willFill = 0;
+        $willFill = $foreign = 0;
+        $open = $this->characteristics->openOf($context->workspace, array_map(array_keys(...), $claimed), $file);
         foreach ($claimed as $productId => $fields) {
+            $foreign += count($open[$productId]['foreign'] ?? []);
+            $fields = array_intersect_key($fields, array_flip($open[$productId]['open'] ?? []));
             $clear = array_filter($fields, static fn (string $code): bool => $context->conflict($productId, $code) === null, ARRAY_FILTER_USE_KEY);
             $asked = count(array_filter($clear, static fn (FieldDefinition $definition): bool => $definition->is_safety));
             $held += count($fields) - count($clear);
             $questions += $asked;
             $willFill += (int) (count($clear) > $asked);
+            $counts['skip_sku_exists'] += (int) ($fields === []);
         }
 
         return new ProductImportApplyPlan(
@@ -93,6 +97,7 @@ final class ProductImportApplyEngine
             skipUncertain: $counts['skip_uncertain'],
             heldValues: $held,
             questions: $questions,
+            foreign: $foreign,
             seen: ['fields' => $context->fieldStamps(), 'rows' => $seen],
         );
     }
@@ -311,7 +316,7 @@ final class ProductImportApplyEngine
         if ($done === null) {
             return new ProductImportApplyRowOutcome($sourceRow, $this->stringField($row['fields'], 'sku'), ProductImportApplyRowOutcome::RESULT_SKIPPED, __('product_import.apply.reason.changed'), productId: $productId);
         }
-        foreach (['filled', 'asked', 'different', 'unknown', 'changed'] as $kind) {
+        foreach (['filled', 'asked', 'different', 'foreign', 'unknown', 'changed'] as $kind) {
             if ($done[$kind] !== []) {
                 $notes[] = __('product_import.apply.fill.'.$kind, ['fields' => implode(', ', $done[$kind])]);
             }

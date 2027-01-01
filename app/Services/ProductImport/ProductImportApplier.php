@@ -34,6 +34,7 @@ final class ProductImportApplier
         $plan = $this->engine->plan(
             $context,
             $this->workbench->stagedApplyRows($user, $workspace, $sessionId),
+            (string) ($meta['original_name'] ?? ''),
         );
         // A page opened again while the file is being applied must not change what the run is compared with.
         if (! in_array($meta['apply_status'] ?? 'none', ['running', 'done'], true)) {

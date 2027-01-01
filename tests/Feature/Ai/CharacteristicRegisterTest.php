@@ -377,6 +377,21 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function the_plan_tells_what_will_really_happen_to_known_values_and_products_without_a_set(): void
+    {
+        $other = $this->product('Дриль без набору', ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'bare', 'localized_labels' => ['uk' => 'Інше'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]));
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $other->update(['barcode_ean' => '4016428014969']);
+        $file = [['sku', 'gtin', 'name', 'mass'], ['A', '4006381333931', 'Drill', '1.8 kg'], ['B', '4016428014969', 'Drill', '2 kg']];
+        $done = $this->upload($file);
+        $this->assertSame([1, 1, 1], [$done['plan']->willFill, $done['plan']->foreign, $done['filled']]);
+        $this->assertStringContainsString('перевірте його категорію: mass', $done['report']);
+        $this->assertNull($this->value('mass', $other));
+        $again = $this->upload($file);
+        $this->assertSame([0, false, 0], [$again['plan']->willFill, $again['plan']->canApply(), $again['filled']]);
+    }
+
+    #[Test]
     public function rows_that_disagree_fill_nothing_in_any_order_and_the_other_characteristics_go_on(): void
     {
         $this->drill->update(['barcode_ean' => '4006381333931']);
