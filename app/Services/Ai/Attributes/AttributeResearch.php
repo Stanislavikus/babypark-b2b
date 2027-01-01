@@ -82,7 +82,7 @@ final class AttributeResearch
             bcmul(AiCost::of($reader, $page, 6_000), (string) $pages, 6),
             bcmul(AiCost::of($judge, 45_000, 14_000), '6', 6),
             AiCost::of($judge, 45_000, 4_000),
-            bcmul(AiCost::of($judge, 45_000, 6_000), (string) (4 * intdiv(QuoteCheck::MOST, QuoteCheck::PORTION)), 6),
+            bcmul(AiCost::of($judge, 15_000, 4_000), (string) (4 * intdiv(QuoteCheck::MOST, QuoteCheck::PORTION)), 6),
             AiCost::of($reader, 45_000, 6_000),
         ], static fn (string $sum, string $cost): string => bcadd($sum, $cost, 6), '0');
     }

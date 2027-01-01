@@ -140,7 +140,7 @@ final class AttributeResearchTest extends AiTestCase
                     isset($prompt['wanted']['name'], $prompt['pages']) => ['model' => 'M185', 'pages' => array_map(static fn (array $page): array => [
                         'page' => $page['page'], 'role' => $roles[$page['url']][0] ?? 'same', 'name' => $roles[$page['url']][1] ?? 'Logi M185',
                     ], $prompt['pages'])],
-                    isset($prompt['quotes']) => ['said' => array_column(array_filter($prompt['quotes'], static fn (array $item): bool => ! str_contains($item['quote'], 'holiday')), 'item')],
+                    isset($prompt['quotes']) => ['verdicts' => array_map(static fn (array $item): array => ['item' => $item['item'], 'is_said' => ! str_contains($item['quote'], 'holiday')], array_values(array_filter($prompt['quotes'], static fn (array $item): bool => ! str_contains($item['quote'], 'forgotten'))))],
                     isset($prompt['items']) => ['decisions' => array_map(static fn (array $item): array => ['field' => $item['field'], 'choice' => $choices[$item['field']] ?? 0], $prompt['items'])],
                     default => ['values' => array_merge(...array_map(static fn (array $page): array => array_map(
                         static fn (array $seen): array => ['field' => $seen[0], 'value' => $seen[1], 'page' => $page['page'], 'quote' => $seen[2], 'laboratory' => $seen[3] ?? ''],
@@ -539,6 +539,20 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertEqualsCanonicalizing(['not_said', 'not_said', 'verified'], array_column($finding->candidates[0]['sources'], 'proof'));
         $asked = collect(Http::recorded())->map(static fn (array $pair): array => isset($pair[0]['messages']) ? self::prompt($pair[0])['quotes'] ?? [] : [])->flatten(1);
         $this->assertSame(['ideal for a holiday', 'the best for every holiday trip'], $asked->pluck('quote')->sort()->values()->all());
+    }
+
+    #[Test]
+    public function a_quote_the_second_model_forgot_to_judge_still_speaks_against_the_others(): void
+    {
+        $pages = ['https://one.example/m185' => 'Logi M185. Folding: book', 'https://two.example/m185' => 'M185, folding: book', 'https://three.example/m185' => 'Logi M185 closes like a cane, forgotten words', 'https://four.example/m185' => 'Logi M185 is shut like a stick, forgotten words'];
+        $model = $this->internet($pages, stated: [
+            'https://one.example/m185' => [['fold', 'Book', 'Folding: book']], 'https://two.example/m185' => [['fold', 'Book', 'folding: book']],
+            'https://three.example/m185' => [['fold', 'Umbrella', 'closes like a cane, forgotten words']], 'https://four.example/m185' => [['fold', 'Umbrella', 'is shut like a stick, forgotten words']],
+        ]);
+        $finding = $this->again($this->goods(), [new AttributeField('fold', 'Folding', 'select', options: ['1' => 'Book', '2' => 'Umbrella'])], $model, array_keys($pages))['fold'];
+
+        $this->assertFalse($finding->isConfirmed());
+        $this->assertEqualsCanonicalizing(['verified', 'verified', 'not_checked', 'not_checked'], array_merge(...array_map(static fn (array $candidate): array => array_column($candidate['sources'], 'proof'), $finding->candidates)));
     }
 
     #[Test]
