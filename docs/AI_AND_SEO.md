@@ -532,8 +532,9 @@ nothing into products.
    page that refuses or answers with a check against robots stays unread. The text keeps every label with its value.
 5. **The first model sorts and reads.** It gives every page its role ([what a page may prove](#what-a-page-may-prove-proposed-2026-12-27)),
    then reads the pages one by one and copies the words that state each value.
-6. **What has no proven value is searched once more**: with the words of the missing fields, in English, for the manual, on the
-   confirmed sites of the brand, and for the page of the other side of a compatibility or a test.
+6. **What is not proven is searched once more** ([what exactly](#the-second-search-proposed-2027-01-01)): the product in other countries, the
+   words of the fields, in English, for the manual, on the confirmed sites of the brand, and for the page of the other side of a
+   compatibility or a test.
 7. **The second model reads all pages of the product together**, best one of another provider. In the trial 25 of 550 values came
    only from it.
 8. **Code checks every statement**: the words stand on the page, a number is in the words (also in another unit), the value
@@ -734,6 +735,36 @@ copy, without a paid request:
   shops, learned phrases, learned reliability of shops.
 - What stays empty: facts nobody publishes (the angle of the backrest, hand luggage), options of an attribute that do not exclude
   each other, numbers of different configurations, old models with few pages.
+
+### The second search [Proposed, 2027-01-01]
+
+A proposal (ADR-131), built. Until then the second search looked only for fields nobody stated; a value of one site never got its second one.
+
+- **What is searched**, in this order: fields nobody states, values of one site, options on which the sites are divided. Different numbers
+  are not searched: under ADR-124 a person decides however many pages agree. The search is not told what was found, so that it
+  does not bring only pages that agree, and the rule of proof stays the same.
+- **Where.** Besides the earlier searches: the barcode in the country where it was registered (GS1 prefix, `VoiceMarket::ofBarcode`) and in
+  English, and the name with the word for characteristics in the language of that country. Catalogues there keep tables with fields
+  that shops of the home country leave out.
+- **A side of an option.** «EVA» names «EVA / plastic» and no other option, so its quote is no proof of «Polyurethane». A side that
+  two options share, a part of a longer word and sides without words say nothing.
+
+**Measured** on the 33 products with the saved pages, the confirmed sites of 29 brands and 242 more addresses found by hand with such
+searches in an ordinary search engine (half of them opened; 214 statements with exact quotes on 69 pages, all checked by the same code):
+
+| | Before | With the further pages |
+|---|---|---|
+| Required filled, ADR-126 | 388 of 621 (62 %) | 421 (68 %) |
+| The same with values offered for one click | 510 (82 %) | 526 (85 %) |
+| Required filled, rule in force | 352 (57 %) | 379 (61 %) |
+| Compared with a reference: right, wrong | 148, 1 | 154, 0 |
+
+- This shows what the pages of the internet can give, not what the models will find: the pages were chosen and the quotes copied by hand. Only
+  a paid run shows the share the platform reaches by itself.
+- The last 25 addresses gave no value more: the free internet is used up for these products. The code alone, without new pages, changes no value.
+- The second model is still not asked about a value of two sites: in the trial it never contradicted one of them, only the words of the label differed.
+- What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).
+  The norm of 95 % is not reached by searching the internet.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
