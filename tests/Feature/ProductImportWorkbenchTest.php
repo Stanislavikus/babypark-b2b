@@ -788,7 +788,7 @@ class ProductImportWorkbenchTest extends TestCase
             1 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
             2 => ['binding_id' => 'fixture-width', 'code' => 'width_mm', 'label' => 'Width', 'data_type' => 'number', 'required' => false, 'object_type' => 'product', 'unit' => 'none'],
         ];
-        $csv = "SKU;Name;Width\r\nW-1;Chair;250\r\n";
+        $csv = "SKU;Name;Width, mm\r\nW-1;Chair;250\r\n";
         $path = $this->temporaryFile($csv);
         $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'width.csv');
         $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);

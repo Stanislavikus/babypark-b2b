@@ -159,6 +159,51 @@ final class MeasureUnits
         return null;
     }
 
+    /**
+     * The unit a text consists of, for a field in the unit given: «кг», «(mm)». False when it is a unit of another measure, null when the
+     * text says anything else or may mean two units: «кг з пакуванням».
+     */
+    public static function only(string $text, string $unit): string|false|null
+    {
+        $found = self::unitsOf(trim((string) preg_replace('/^[\s\x{00A0}\x{202F}(\[]+|[\s\x{00A0}\x{202F})\].]+$/u', '', $text)));
+        $own = array_values(array_filter($found, static fn (string $one): bool => self::isConvertible($one, $unit)));
+
+        return match (count($own)) {
+            0 => $found === [] ? null : false,
+            1 => $own[0],
+            default => in_array($unit, $own, true) ? $unit : null,
+        };
+    }
+
+    /**
+     * The heading of a column without its unit, and the unit: «Вага, г», «Weight (g)», «weight_g». The unit is null when none is named,
+     * and false when the heading names one of another measure or two different ones.
+     *
+     * @return array{string, string|false|null}
+     */
+    public static function ofHeading(string $heading, string $unit): array
+    {
+        $parts = preg_split('/,\s*|\s*[(\[]|[)\]](?=\W|$)|[:;]\s*|\s[-–—\/]\s/u', trim($heading)) ?: [];
+        $kept = [(string) array_shift($parts)];
+        $units = [];
+        foreach (array_filter(array_map(trim(...), $parts), static fn (string $part): bool => $part !== '') as $part) {
+            $found = self::only($part, $unit);
+            // One letter of another measure is a side or a size: «Висота (В), см».
+            if ($found === null || ($found === false && mb_strlen($part) === 1)) {
+                $kept[] = $part;
+            } else {
+                $units[] = $found;
+            }
+        }
+        if ($units === [] && preg_match('/^(.+?)[\s_](\S+)$/u', $kept[0], $last) === 1 && is_string($found = self::only($last[2], $unit))) {
+            $units = [$found];
+            $kept[0] = $last[1];
+        }
+        $units = array_unique($units, SORT_REGULAR);
+
+        return [implode(' ', $kept), count($units) > 1 ? false : ($units[0] ?? null)];
+    }
+
     /** @return list<string> units a word may mean in any language of pages */
     private static function unitsOf(string $word): array
     {

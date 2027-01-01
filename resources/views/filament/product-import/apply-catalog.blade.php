@@ -14,23 +14,37 @@
     <p class="text-sm text-gray-600 dark:text-gray-300">{{ __('product_import.apply.section_help') }}</p>
 
     @if ($plan !== [])
-        <p class="text-sm text-gray-800 dark:text-gray-200">
-            {{ __('product_import.apply.plan_summary', [
-                'create' => $plan['will_create'] ?? 0,
+        <ul class="space-y-1 text-sm text-gray-800 dark:text-gray-200">
+            @foreach ([
                 'fill' => $plan['will_fill'] ?? 0,
+                'questions' => $plan['questions'] ?? 0,
+                'held' => $plan['held_values'] ?? 0,
+                'uncertain' => $plan['skip_uncertain'] ?? 0,
+                ($this->creates_new ? 'create' : 'create_off') => $plan['will_create'] ?? 0,
                 'errors' => $plan['skip_errors'] ?? 0,
                 'no_sku' => $plan['skip_no_sku'] ?? 0,
                 'sku_exists' => $plan['skip_sku_exists'] ?? 0,
                 'file_dup' => $plan['skip_file_duplicate'] ?? 0,
-                'brand' => $plan['brand_unresolved'] ?? 0,
-                'category' => $plan['category_unresolved'] ?? 0,
-            ]) }}
-        </p>
+                'brand' => $this->creates_new ? ($plan['brand_unresolved'] ?? 0) : 0,
+                'category' => $this->creates_new ? ($plan['category_unresolved'] ?? 0) : 0,
+            ] as $kind => $count)
+                @if ($count > 0)
+                    <li>{{ __('product_import.apply.plan.'.$kind, ['count' => $count]) }}</li>
+                @endif
+            @endforeach
+        </ul>
         @if ($notApplied !== [])
             <p class="text-xs text-gray-600 dark:text-gray-400">
                 {{ __('product_import.apply.not_applied', ['fields' => implode(', ', $notApplied)]) }}
             </p>
         @endif
+    @endif
+
+    @if (($plan['will_create'] ?? 0) > 0)
+        <label class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
+            <input type="checkbox" class="mt-1 rounded border-gray-300 text-primary-600 shadow-sm focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800" wire:model.live="creates_new" @disabled($this->applyIsRunning() || $this->applyIsDone())>
+            <span>{{ __('product_import.apply.creates_new', ['count' => $plan['will_create']]) }}</span>
+        </label>
     @endif
 
     <label class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
@@ -40,7 +54,7 @@
             wire:model.live="confirm_apply_catalog"
             @disabled($this->applyIsRunning() || $this->applyIsDone())
         >
-        <span>{{ __('product_import.apply.confirm', ['count' => $plan['will_create'] ?? 0, 'fill' => $plan['will_fill'] ?? 0]) }}</span>
+        <span>{{ __('product_import.apply.confirm') }}</span>
     </label>
 
     <div class="flex flex-wrap items-center gap-3">
@@ -70,6 +84,7 @@
                 'total' => $progress['total'] ?? 0,
                 'created' => $progress['created'] ?? 0,
                 'filled' => $progress['filled'] ?? 0,
+                'asked' => $progress['asked'] ?? 0,
                 'skipped' => $progress['skipped'] ?? 0,
                 'warnings' => $progress['warnings'] ?? 0,
             ]) }}
@@ -79,6 +94,7 @@
             {{ __('product_import.apply.done', [
                 'created' => $progress['created'] ?? 0,
                 'filled' => $progress['filled'] ?? 0,
+                'asked' => $progress['asked'] ?? 0,
                 'skipped' => $progress['skipped'] ?? 0,
                 'warnings' => $progress['warnings'] ?? 0,
             ]) }}

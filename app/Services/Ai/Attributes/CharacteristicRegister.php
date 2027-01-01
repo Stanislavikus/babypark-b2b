@@ -13,14 +13,18 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\ProductImport\ProductImportApplyContext;
 use App\Services\ProductStructure\CategoryByName;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use PDOException;
 use RuntimeException;
 
 /**
@@ -63,6 +67,15 @@ final class CharacteristicRegister
                 // Without a proof enough the best supported value is only offered in the question.
                 $value = $finding->value ?? $finding->policies[AttributeConsensus::BEST_SUPPORTED]['value'] ?? $finding->chosen;
                 $evidence = self::evidence($finding, $value);
+                $ofFiles = array_values(array_filter($row->candidates ?? [], static fn (array $candidate): bool => array_filter($candidate['sources'] ?? [], static fn (array $source): bool => isset($source['file'])) !== []));
+                if ($ofFiles !== []) {
+                    // A file said something before the search: it stays a source, and a proof it contradicts is a question again.
+                    $definition = FieldDefinition::withoutWorkspaceScope()->findOrFail($place['definition']);
+                    $isDisputed = $value === null || array_any($ofFiles, static fn (array $candidate): bool => self::contradicts($definition, (string) $candidate['value'], (string) $value));
+                    $state = $state === CharacteristicState::Proven && ! $isDisputed ? $state : CharacteristicState::Doubtful;
+                    $value ??= $ofFiles[0]['value'];
+                    $evidence = [...$evidence, ...$ofFiles];
+                }
                 if (self::isText($place['type'])) {
                     // Texts are compared in small letters and kept as the page wrote them.
                     $value = array_column($finding->candidates, 'shown', 'value')[$value] ?? $value;
@@ -148,49 +161,136 @@ final class CharacteristicRegister
     }
 
     /**
-     * Fills empty characteristics from a file somebody has chosen for it. A value that is there, a decision of a person and a
-     * characteristic without sense stay; every filled value remembers the file and can be taken back.
+     * Fills empty characteristics of a product from a file, which becomes the source of each value. A value about safety and a value that
+     * contradicts what is already known are not written: they become questions, and the file is one of the sources shown.
      *
-     * @param  array<string, string>  $values  code of the field => value as the file has it
-     * @param  string  $file  name of the file and the line
-     * @return array{filled: list<string>, different: list<string>, unknown: list<string>} names of the fields: `different` ones keep their value, for `unknown` ones the value or the field does not fit the product
+     * @param  array<string, string>  $values  code of a field => value in the unit of the field
+     * @param  string  $file  name of the file and the row, shown as the source
+     * @param  array<string, string>  $stamps  code of a field => ProductImportApplyContext::stampOfField() at the time the file was read
+     * @return array{filled: list<string>, asked: list<string>, different: list<string>, unknown: list<string>, changed: list<string>} names of the characteristics; `different` are answered otherwise
      */
-    public function fillFromFile(User $actor, Workspace $workspace, int $productId, array $values, string $file): array
+    public function fillFromFile(User $actor, Workspace $workspace, int $productId, array $values, string $file, array $stamps = []): array
     {
         $this->authorize($actor, $workspace);
         $product = Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->with('productType')->findOrFail($productId);
         $fields = $product->productType === null ? [] : array_column($this->fields->of($product->productType), null, 'code');
         $places = $this->card->places($workspace, array_map(strval(...), array_keys($values)), [$productId])[$productId] ?? [];
         $definitions = FieldDefinition::withoutWorkspaceScope()->whereKey(array_column($places, 'definition'))->get()->keyBy('code');
-        $done = ['filled' => [], 'different' => [], 'unknown' => []];
+        $done = ['filled' => [], 'asked' => [], 'different' => [], 'unknown' => [], 'changed' => []];
         foreach ($values as $code => $given) {
             $field = $fields[$code] ?? null;
             $place = $places[$code] ?? null;
-            $value = $field === null || $place === null ? null : (self::isText($field->type) ? $given : $this->matcher->matchAnyLanguage($definitions[$code], $given));
+            $definition = $definitions[$code] ?? null;
+            if ($definition !== null && isset($stamps[$code]) && $stamps[$code] !== ProductImportApplyContext::stampOfField($definition)) {
+                $done['changed'][] = $field?->label ?? (string) $code;
+
+                continue;
+            }
+            $value = $field === null || $place === null ? null : (self::isText($field->type) ? $given : $this->matcher->matchAnyLanguage($definition, $given));
             if ($value === null) {
                 $done['unknown'][] = $field?->label ?? (string) $code;
 
                 continue;
             }
             if ($place['value'] !== null) {
-                $done['different'] = $place['value'] === $value ? $done['different'] : [...$done['different'], $field->label];
+                $done['different'] = self::contradicts($definition, $place['value'], $value) ? [...$done['different'], $field->label] : $done['different'];
 
                 continue;
             }
-            $isFilled = DB::transaction(function () use ($actor, $workspace, $productId, $place, $value, $given, $file): bool {
-                $row = $this->row($workspace, $productId, $place['definition']);
-                if (in_array($row->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)) {
-                    return false;
-                }
-                $seen = ['value' => $value, 'shown' => $given, 'usable' => true, 'sources' => [['url' => '', 'file' => $file, 'quote' => $given, 'verified' => true]]];
-                $row->fill(['state' => CharacteristicState::Decided, 'value' => $value, 'decided_by_user_id' => $actor->id, 'candidates' => [$seen, ...$row->candidates ?? []]])->save();
+            try {
+                $result = DB::transaction(function () use ($actor, $workspace, $productId, $place, $definition, $value, $given, $file): ?string {
+                    $row = $this->row($workspace, $productId, $place['definition']);
+                    if (in_array($row->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)) {
+                        return $row->state === CharacteristicState::Decided && $row->value === $value ? null : 'different';
+                    }
+                    $isKnownOtherwise = array_any($row->candidates ?? [], static fn (array $candidate): bool => ($candidate['usable'] ?? false) && self::contradicts($definition, (string) $candidate['value'], $value));
+                    // Many files have a zero where nobody knows the weight or the size.
+                    $isZero = $definition->isNumeric() && (float) $value === 0.0 && $definition->measureUnit() !== null;
+                    if ($definition->is_safety || $isKnownOtherwise || $isZero) {
+                        return $this->ask($row, $definition, $value, $given, $file) ? 'asked' : null;
+                    }
+                    $row->fill(['state' => CharacteristicState::Decided, 'value' => $value, 'decided_by_user_id' => $actor->id, 'candidates' => self::withFile($row->candidates ?? [], $value, $given, $file)])->save();
 
-                return $this->put($workspace, $row->id, $value, $place) ?: throw new RuntimeException('The card has changed meanwhile.');
-            });
-            $done[$isFilled ? 'filled' : 'different'][] = $field->label;
+                    return $this->put($workspace, $row->id, $value, $place) ? 'filled' : throw new RuntimeException('The card has changed meanwhile.');
+                });
+            } catch (RuntimeException $exception) {
+                if ($exception instanceof PDOException && ! $exception instanceof UniqueConstraintViolationException) {
+                    throw $exception;
+                }
+                $result = 'changed';
+            }
+            if ($result !== null) {
+                $done[$result][] = $field->label;
+            }
         }
 
         return $done;
+    }
+
+    /**
+     * Values of a file a person has to confirm, for a product that has just been made from the file.
+     *
+     * @param  array<string, string>  $values  code of a field => value
+     * @return list<string> names of the characteristics
+     */
+    public function askFromFile(User $actor, Workspace $workspace, int $productId, array $values, string $file): array
+    {
+        $this->authorize($actor, $workspace);
+        $places = $this->card->places($workspace, array_map(strval(...), array_keys($values)), [$productId])[$productId] ?? [];
+        $asked = [];
+        foreach (FieldDefinition::withoutWorkspaceScope()->whereKey(array_column($places, 'definition'))->get() as $definition) {
+            $given = $values[$definition->code];
+            $value = self::isText($definition->data_type->value) ? $given : $this->matcher->matchAnyLanguage($definition, $given);
+            if ($value !== null && $this->ask($this->row($workspace, $productId, (string) $definition->id), $definition, $value, $given, $file)) {
+                $asked[] = $definition->localizedLabel(app()->getLocale());
+            }
+        }
+
+        return $asked;
+    }
+
+    /** False when the same file has already said the same. What is proven stays proven while the file agrees with it. */
+    private function ask(ProductCharacteristic $row, FieldDefinition $definition, string $value, string $given, string $file): bool
+    {
+        $isAgreed = $row->state === CharacteristicState::Proven && ! self::contradicts($definition, (string) $row->value, $value);
+        $candidates = self::withFile($row->candidates ?? [], $value, $given, $file);
+        if ($candidates === ($row->candidates ?? [])) {
+            return false;
+        }
+
+        return $row->fill(['state' => $isAgreed ? CharacteristicState::Proven : CharacteristicState::Doubtful, 'value' => $row->value ?? $value, 'candidates' => $candidates])->save();
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $candidates
+     * @return list<array<string, mixed>>
+     */
+    private static function withFile(array $candidates, string $value, string $given, string $file): array
+    {
+        $source = ['url' => '', 'file' => $file, 'quote' => $given, 'verified' => true];
+        foreach ($candidates as $i => $candidate) {
+            if ((string) $candidate['value'] !== $value) {
+                continue;
+            }
+            $sources = $candidate['sources'] ?? [];
+            if (! in_array($file, array_column($sources, 'file'), true)) {
+                $candidates[$i] = [...$candidate, 'usable' => true, 'sources' => array_slice([$source, ...$sources], 0, 5)];
+            }
+
+            return $candidates;
+        }
+
+        return [['value' => $value, 'shown' => $given, 'usable' => true, 'sources' => [$source]], ...$candidates];
+    }
+
+    /** Numbers may differ by the tolerance of the field, which is none for data about safety. */
+    private static function contradicts(FieldDefinition $definition, string $one, string $other): bool
+    {
+        return match (true) {
+            is_numeric($one) && is_numeric($other) => MeasureUnits::differencePercent((float) $one, (float) $other) > $definition->automaticTolerancePercent(),
+            self::isText($definition->data_type->value) => ValueMatcher::plain($one) !== ValueMatcher::plain($other),
+            default => $one !== $other,
+        };
     }
 
     /** The characteristic makes no sense for this product, or for every product of the same type of goods, now and later. */
@@ -277,10 +377,11 @@ final class CharacteristicRegister
         });
     }
 
-    /** @return Builder<Product> products of sources */
+    /** @return Builder<Product> products of sources, and those a file has said something about */
     public function products(Workspace $workspace): Builder
     {
-        return Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('lifecycle_status', '!=', ProductLifecycleStatus::Archived)->whereNotNull('data_source_id');
+        return Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('lifecycle_status', '!=', ProductLifecycleStatus::Archived)
+            ->where(static fn (Builder $query) => $query->whereNotNull('data_source_id')->orWhereExists(static fn ($rows) => $rows->from('product_characteristics')->whereColumn('product_characteristics.product_id', 'products.id')));
     }
 
     /**
@@ -294,7 +395,7 @@ final class CharacteristicRegister
         $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
         $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0, 'by_person' => 0];
         $isSearched = false;
-        $missing = $values = [];
+        $missing = $units = [];
         foreach ($fields as $code => $field) {
             $place = $places[$code] ?? null;
             $row = $place === null ? null : $rows?->get($place['definition']);
@@ -320,9 +421,8 @@ final class CharacteristicRegister
                 $result['agreed'] += (int) ($found !== null && in_array($row->value, [$found['value'], $found['shown']], true));
             }
             if ($now === null) {
-                $missing[] = $field->label;
-            } else {
-                $values[$field->label] = self::shown($field, $now);
+                $missing[$code] = $field->label;
+                $units[$code] = $field->unit;
             }
             if ($isSourced || $row === null) {
                 continue;
@@ -350,7 +450,7 @@ final class CharacteristicRegister
         }
         $result['unsourced'] += (int) ($isReady && $counts['unsourced'] > 0);
         $result['unsearched'] += (int) (! $isEmpty && ! $isSearched);
-        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing, 'values' => $values, 'type_id' => $isEmpty ? null : (string) $type->id, 'barcode' => (string) $product->barcode_ean, 'brand' => $product->brand?->name];
+        $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing, 'units' => $units, 'type_id' => $isEmpty ? null : (string) $type->id, 'barcode' => (string) $product->barcode_ean, 'brand' => $product->brand?->name];
     }
 
     private static function isText(string $type): bool

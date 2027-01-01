@@ -146,6 +146,10 @@
                                     <td class="{{ $cell }}">
                                         {{ $item['field'] }}: <strong>{{ $item['shown'] }}</strong>
                                         @foreach ($item['candidates'][0]['sources'] ?? [] as $source)
+                                            @if (isset($source['file']))
+                                                <span class="{{ $muted }}">{{ $source['file'] }}</span>
+                                                @continue
+                                            @endif
                                             <x-filament::link :href="$source['url']" target="_blank" rel="noopener noreferrer" :title="$source['quote']">{{ parse_url($source['url'], PHP_URL_HOST) }}</x-filament::link>
                                         @endforeach
                                     </td>

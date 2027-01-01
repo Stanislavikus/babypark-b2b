@@ -9,6 +9,9 @@ namespace App\Services\ProductImport;
  */
 final class PackedColumns
 {
+    /** Stands between two values one product has under the same name. The person sees both, and nothing is taken until they are equal. */
+    public const string CONFLICT = ' ≠ ';
+
     /** More names than this in one column are free text, not characteristics. */
     private const int NAMES = 150;
 
@@ -119,7 +122,8 @@ final class PackedColumns
                 foreach ($step['pairs'] as $pair) {
                     $value = trim((string) ($row[$pair['value']] ?? ''));
                     $unit = $value === '' || $pair['unit'] === null ? '' : trim((string) ($row[$pair['unit']] ?? ''));
-                    $found[mb_strtolower(trim((string) ($row[$pair['name']] ?? '')))] ??= trim($value.' '.$unit);
+                    $key = mb_strtolower(trim((string) ($row[$pair['name']] ?? '')));
+                    $found[$key] = self::both($found[$key] ?? '', trim($value.' '.$unit));
                 }
             } else {
                 $found = array_map(static fn (array $pair): string => $pair[1], $this->read(trim((string) ($row[$step['column']] ?? '')), $step['items'], $step['between']) ?? []);
@@ -184,9 +188,15 @@ final class PackedColumns
             if (! str_contains($part, $between) || mb_strlen($label) > 60 || str_starts_with($value, '//') || preg_match('/^\p{L}[\p{L}\d ,._\-\/()\'’ʼ]*$/u', $label) !== 1) {
                 return null;
             }
-            $pairs[mb_strtolower($label)] ??= [$label, $value];
+            $key = mb_strtolower($label);
+            $pairs[$key] = [$pairs[$key][0] ?? $label, self::both($pairs[$key][1] ?? '', $value)];
         }
 
         return $pairs;
+    }
+
+    private static function both(string $one, string $other): string
+    {
+        return $one === '' || $other === '' || in_array($other, explode(self::CONFLICT, $one), true) ? ($one === '' ? $other : $one) : $one.self::CONFLICT.$other;
     }
 }
