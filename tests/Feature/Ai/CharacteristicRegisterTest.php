@@ -546,6 +546,20 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function a_later_search_begins_with_the_pages_of_the_earlier_one_and_does_not_erase_what_it_found(): void
+    {
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);
+        $this->assertSame(['https://a.example/x1'], AttributeSubject::ofProduct($this->drill)->knownPages);
+        $this->assertSame([], AttributeSubject::ofProduct($this->product('Дриль Bosch X2'))->knownPages);
+
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['missing', null, '']]);
+
+        $rows = ProductCharacteristic::query()->get()->keyBy('field_definition_id');
+        $this->assertSame([CharacteristicState::Proven, '1.8'], [$rows[$this->bindings['mass']->field_definition_id]->state, $rows[$this->bindings['mass']->field_definition_id]->value]);
+        $this->assertSame(CharacteristicState::Proven, $rows[$this->bindings['chuck']->field_definition_id]->state);
+    }
+
+    #[Test]
     public function a_characteristic_that_makes_no_sense_is_answered_once_for_the_type_of_goods(): void
     {
         $versions = ProcessVersions::of(NameSettings::class);

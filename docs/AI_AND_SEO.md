@@ -759,8 +759,26 @@ searches in an ordinary search engine (half of them opened; 214 statements with 
 | Required filled, rule in force | 352 (57 %) | 379 (61 %) |
 | Compared with a reference: right, wrong | 148, 1 | 154, 0 |
 
-- This shows what the pages of the internet can give, not what the models will find: the pages were chosen and the quotes copied by hand. Only
-  a paid run shows the share the platform reaches by itself.
+- This shows what the pages of the internet can give: the pages were chosen and the quotes copied by hand.
+
+**The paid run of 2027-01-01** on the same 33 products: the platform searched, opened and read by itself. It was asked for the same fields
+and counted by the same code as the run of 2026-12-27.
+
+| | First run, 2026-12-27 | Second run | Both together |
+|---|---|---|---|
+| Required filled, ADR-126 | 388 of 621 (62 %) | 378 (61 %) | 411 (66 %) |
+| The same with values offered for one click | 510 (82 %) | 500 (81 %) | 522 (84 %) |
+| Required filled, rule in force | 352 (57 %) | 352 (57 %) | 378 (61 %) |
+| Compared with a reference: right, wrong | 148, 1 | 133, 1 | 146, 0 |
+
+- **One run is no better than the other.** The wider search opened more pages, yet half of the pages read in the second run were new ones: every search
+  finds others. So a later search begins with the pages that proved something in the earlier ones (`AttributeSubject::$knownPages`, at
+  most 12), reads them with the new ones, and a search that finds nothing about a field does not erase what an earlier one has found.
+- **One wrong word of a model emptied a field for a whole type.** The safety standard had no value in any of 15 car seats, though in 14 of them two or more read
+  sites name it. The likely cause is the passport of the field: when it says «result of a laboratory», a result counts only if the name of the field names
+  the laboratory. Now the code checks that at once, and a field that names no laboratory is an ordinary characteristic. Checked by a test, not by
+  another paid run.
+- The search service may return addresses of the search engine instead of pages. They all look like one site, so they are left out.
 - The last 25 addresses gave no value more: the free internet is used up for these products. The code alone, without new pages, changes no value.
 - The second model is still not asked about a value of two sites: in the trial it never contradicted one of them, only the words of the label differed.
 - What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).

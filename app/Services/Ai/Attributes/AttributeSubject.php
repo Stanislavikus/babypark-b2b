@@ -3,12 +3,17 @@
 namespace App\Services\Ai\Attributes;
 
 use App\Models\Product;
+use App\Models\ProductCharacteristic;
 use App\Models\SourceRecord;
 use App\Support\Fields\Gs1Gtin;
 
 /** What is known about the product before the search. A code is given only when the supplier or the manufacturer gave it. */
 final readonly class AttributeSubject
 {
+    /** Pages of earlier searches that are read again. */
+    public const int KNOWN_PAGES = 12;
+
+    /** @param list<string> $knownPages addresses that proved something about this product in an earlier search */
     public function __construct(
         public string $name,
         public ?string $brand = null,
@@ -18,6 +23,7 @@ final readonly class AttributeSubject
         public ?int $productId = null,
         public ?string $brandId = null,
         public ?int $categoryId = null,
+        public array $knownPages = [],
     ) {}
 
     public static function ofProduct(Product $product): self
@@ -27,7 +33,27 @@ final readonly class AttributeSubject
             ->orderBy('first_seen_at')->orderBy('id')->first(['id', 'source_snapshot'])?->source_snapshot;
         $code = ((array) $snapshot)['origin_supplier_code'] ?? null;
 
-        return new self($product->name, $product->brand?->name, $product->barcode_ean, is_string($code) && filled($code) ? $code : null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id);
+        return new self($product->name, $product->brand?->name, $product->barcode_ean, is_string($code) && filled($code) ? $code : null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id, self::pagesOf($product));
+    }
+
+    /**
+     * Every search finds other pages, so a new one begins with what the last one has proven: it adds to it and does not replace it.
+     *
+     * @return list<string> those that proved most characteristics first
+     */
+    private static function pagesOf(Product $product): array
+    {
+        $times = [];
+        foreach (ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $product->workspace_id)->where('product_id', $product->id)->orderBy('id')->pluck('candidates') as $candidates) {
+            foreach (array_merge(...array_column((array) $candidates, 'sources')) as $source) {
+                if (($source['verified'] ?? false) && isset($source['url'])) {
+                    $times[$source['url']] = ($times[$source['url']] ?? 0) + 1;
+                }
+            }
+        }
+        arsort($times);
+
+        return array_slice(array_keys($times), 0, self::KNOWN_PAGES);
     }
 
     /**

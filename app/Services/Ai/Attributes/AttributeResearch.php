@@ -69,9 +69,9 @@ final class AttributeResearch
     public static function highestCost(AiModel $reader, AiModel $judge, int $fields): string
     {
         $page = 14_000 + $fields * 120;
-        $pages = array_sum(array_merge(...self::READ));
+        $pages = array_sum(array_merge(...self::READ)) + AttributeSubject::KNOWN_PAGES;
         $further = self::ABROAD + self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
-        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2];
+        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2] + AttributeSubject::KNOWN_PAGES;
 
         return array_reduce([
             bcmul(DataEndpoint::WebSearch->cost(1), (string) (self::FIRST_QUERIES + $further), 6),
@@ -163,6 +163,16 @@ final class AttributeResearch
         $new = [];
         // The shop's own site repeats what the shop wrote itself: it proves nothing.
         $own = ConnectorAccount::query()->where('workspace_id', $workspace->id)->pluck('base_url')->filter()->map(AttributeConsensus::site(...))->all();
+        $known = array_filter($round === 1 ? $case->subject->knownPages : [], static fn (string $url): bool => ! in_array(AttributeConsensus::site($url), $own, true));
+        foreach ($known as $url) {
+            $page = $this->memory->page($workspace, $url);
+            if ($page !== null) {
+                $case->extracts[$url] = '';
+                $case->foundBy[$url]['known'] = true;
+                $new[$url] = $case->opened[$url] = $page;
+            }
+        }
+        $ofKnown = count($new);
         foreach ($queries as [$query, $country, $language, $about]) {
             $found = array_filter($this->memory->search($workspace, $query, $country, $language), static fn (array $result): bool => ! in_array(AttributeConsensus::site($result['url']), $own, true));
             $sites = [];
@@ -185,7 +195,7 @@ final class AttributeResearch
         if ($new !== []) {
             $case->learn($this->sorter->sort($workspace, $case->subject, $new, $reader));
         }
-        foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
+        foreach ($case->toRead($fields, self::READ[$round][0] + $ofKnown, self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
             $case->add($this->reading->one($workspace, $case->subject, $provable, $case->passports, $url, $case->opened[$url], $case->sorted[$url]['role'], $reader));
         }
     }

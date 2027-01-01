@@ -155,7 +155,8 @@ final class AttributeResearchTest extends AiTestCase
         return json_decode($request['messages'][0]['content'][0]['text'] ?? $request['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
     }
 
-    public function test_an_address_hidden_by_the_search_engine_is_no_page(): void
+    #[Test]
+    public function an_address_hidden_by_the_search_engine_is_no_page(): void
     {
         $this->budget('10');
         AiConnection::query()->create(['driver' => 'serper', 'label' => 'Search', 'credentials' => ['api_key' => 'k'], 'is_enabled' => true]);
@@ -395,7 +396,7 @@ final class AttributeResearchTest extends AiTestCase
                 // The accessory of the next generation, once under the wrong role and once under the right one.
                 $next => [['hub', 'Yes', 'Dock and hub for M185 2']], $other => [['hub', 'Yes', 'Hub for M185 2']],
             ],
-            ['dock' => ['from' => 'compatibility'], 'hub' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+            ['dock' => ['from' => 'compatibility'], 'hub' => ['from' => 'compatibility'], 'score' => ['from' => 'test', 'laboratory' => 'LAB']],
         );
 
         $findings = $this->research([
@@ -424,7 +425,7 @@ final class AttributeResearchTest extends AiTestCase
                 $wrongDock => [['dock', 'Yes', 'Dock for M185 Kid']], $dock => [['dock', 'Yes', 'Dock for M185 black']], $mistaken => [['weight', '60', 'weight 60 g']],
                 self::SHOP => [['score', '1.8', 'LAB score 1.8', 'LAB'], ['score', '5.8', 'Other Institute score 5.8', 'Other Institute']],
             ],
-            ['dock' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+            ['dock' => ['from' => 'compatibility'], 'score' => ['from' => 'test', 'laboratory' => 'LAB']],
         );
 
         $findings = $this->research([
@@ -436,6 +437,34 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertSame(['three.example'], $findings['dock']->candidates[0]['sites']);
         $this->assertSame([], $findings['weight']->candidates);
         $this->assertSame(['1.8'], array_column($findings['score']->candidates, 'value'));
+    }
+
+    #[Test]
+    public function a_standard_taken_for_a_result_of_a_laboratory_is_still_read_from_the_page_of_the_product(): void
+    {
+        $model = $this->internet(
+            [self::SHOP => 'Safety standard: ECE R129'],
+            stated: [self::SHOP => [['standard', 'ECE R129', 'Safety standard: ECE R129']]],
+            passports: ['standard' => ['from' => 'test', 'laboratory' => 'ECE']],
+        );
+
+        $finding = $this->research([new AttributeField('standard', 'Стандарт безпеки', 'select', options: ['1' => 'ECE R129', '2' => 'ECE R44/04'])], $model)->findings['standard'];
+
+        $this->assertSame(['1'], array_column($finding->candidates, 'value'));
+    }
+
+    #[Test]
+    public function a_page_of_an_earlier_search_is_read_together_with_the_new_ones(): void
+    {
+        [$old, $new] = ['https://old.example/m185', 'https://new.example/m185'];
+        $stated = [['weight', '75.2', 'Weight: 75.2 g']];
+        $model = $this->internet([$old => 'Logi M185. Weight: 75.2 g', $new => 'Logi M185. Weight: 75.2 g'], stated: [$old => $stated, $new => $stated], results: ['Миша' => [$new]]);
+        $sites = fn (array $known): array => app(AttributeResearch::class)->run(
+            $this->workspace, new AttributeSubject('Миша Logi M185 чорна', 'Logi', '5099206027299', knownPages: $known), [new AttributeField('weight', 'Вага, г', 'decimal')], $model, $model,
+        )->findings['weight']->candidates[0]['sites'];
+
+        $this->assertSame(['new.example'], $sites([]));
+        $this->assertEqualsCanonicalizing(['old.example', 'new.example'], $sites([$old]));
     }
 
     #[Test]

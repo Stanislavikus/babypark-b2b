@@ -64,6 +64,12 @@ final class CharacteristicRegister
                 if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
                     continue;
                 }
+                if ($state === CharacteristicState::Missing && in_array($row->state, [CharacteristicState::Proven, CharacteristicState::Doubtful], true)) {
+                    // The pages of this search say nothing about it. That does not disprove what an earlier one has found with its sources.
+                    $row->update(['searched_at' => now()]);
+
+                    continue;
+                }
                 // Without a proof enough the best supported value is only offered in the question.
                 $value = $finding->value ?? $finding->policies[AttributeConsensus::BEST_SUPPORTED]['value'] ?? $finding->chosen;
                 $evidence = self::evidence($finding, $value);
