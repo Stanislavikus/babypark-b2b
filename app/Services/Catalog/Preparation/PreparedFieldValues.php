@@ -117,7 +117,7 @@ final class PreparedFieldValues
         $facts = $result->facts;
         $words = [];
 
-        if (filled($facts->model)) {
+        if (filled($facts->model) && $facts->isModelClear) {
             $words[self::MODEL][] = ['found' => $facts->model, 'id' => '', 'words' => []];
         }
         if ($facts->color !== null) {

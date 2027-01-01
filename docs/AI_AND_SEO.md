@@ -102,7 +102,8 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Dictionary.** The built-in standard holds common colours only. Types belong to a workspace. A row has a system id, a
   name shown to buyers per language and, apart from it, supplier spellings (`also`) by which it is recognised. A type may
   have no model (`without_model`) and carries a gender per language, so a colour agrees with it («коляска, чорна»). A `note`
-  marks a disputed translation: products of the type wait until a person clears it. Brand and model are never translated.
+  marks a disputed translation: products of the type wait until a person clears it. A note that quotes the word of some languages
+  holds the names in these languages only. Brand and model are never translated.
 - **Words of the shop** (`values`) are recognised in the language of the original and have one of three treatments:
   translate (patterns, materials, descriptive words), keep as written (brands, collections, maker's colours) or service note
   (removed from the name and shown as removed). There is no rule "Latin letters are not translated". A word may name the field
@@ -118,9 +119,13 @@ A name is composed from product fields by a rule. No AI and no request is involv
 - **Type of a product** is a dictionary word at the start of the name; Latin words may stand before a Cyrillic type. The
   Magento attribute set is too coarse for this and is not used as a guess.
 - **Colour has two meanings.** The supplier colour is taken exactly as written («Petrol Blue», «SHEA»). The filter colour
-  is a separate dictionary value (`base` of a shade). An unknown Latin name keeps its spelling in all languages and waits for
-  a check. The colour field is only compared with the name, unless the shop marks it as reliable (`trust_color_field`);
+  is a separate dictionary value (`base` of a shade). An unknown Latin name keeps its spelling in all languages and does not hold
+  the name (`color_kept`, since 2027-01-01); a code without a readable word («BL») waits for a check (`color_unknown`). The colour field is only compared with the name, unless the shop marks it as reliable (`trust_color_field`);
   a value found only in the field never enters a name. Colours of several variants stay out of the common name.
+- **Where a model ends and a colour begins** (`SiblingModels`, ADR-134). «Cruiserfix 3 Ruby Red» has no sign between them, so
+  other products of the same brand and type decide: one model in several colours ends before the colour; the same two words after
+  different models are the name of a colour and are kept as written; the model of a card decides first. Without such proof
+  the words stay together as the supplier wrote them, in the name only: this model is not written into the field.
 - **Only known numbers are dropped:** a code is removed when it equals the SKU, supplier code or barcode of the product.
   Everything else («3D», «2») is shown as words outside the rule.
 - **Never invented** (`AiNameProblem`): without a required field or a translation, or with a contradiction, there is no name.
@@ -140,15 +145,35 @@ A name is composed from product fields by a rule. No AI and no request is involv
 
 - **Category:** a row of the types dictionary names a category of the shop. It is filled only when it is empty.
 - **Brand:** an active brand of the shop found in the supplier name, only when it is empty.
-- **Name:** every language that can be composed, when the only remarks say where a part came from (`brand_from_name`,
-  `model_from_name`, `color_unconfirmed`, `color_field_differs`). Any other remark leaves the name to a person.
+- **Name:** every language that can be composed, when the only remarks about it say where a part came from (`brand_from_name`,
+  `model_from_name`, `color_unconfirmed`, `color_field_differs`, `color_kept`). Any other remark leaves the name to a person. A
+  remark about some languages (a missing translation, a disputed one) does not hold the others. A commercial name in quotes
+  and words that stand in the model of the card are no remark.
 - **Characteristics:** the model, the colour and every word of the values dictionary that has a field, only when the field is empty
-  and the name passed the same check as above. A colour of a choice list is the filter colour of the shade; the platform list has
+  and the name in the language of the original passed the same check as above. A colour of a choice list is the filter colour of the shade; the platform list has
   the basic colours. A value missing in a list is left out, two values for one text are left to a person. A field of variants is
   filled only when the product has one variant. The attribute set of a channel needs nothing here: it follows from the category (CH-004).
 - `product_preparations` keeps the values before and after. A field in it is never filled again, also after an undo.
 - A name the source gave is stored as `import`; only a name typed by a person at the intake is `manual`.
 - `php artisan products:prepare {ids}` shows what would be filled, `--apply=<user>` writes, `--undo=<user>` takes it back.
+
+### Measurement of names and groups, 2027-01-01
+
+The same products and the same answers before and after ADR-134, no AI and no request. The answers were made by a model, not by staff.
+Set A: 108 products of a source on which the dictionary was tuned. Set B: 274 car seats of the same source on which nothing was tuned
+before; the rules of ADR-134 were written after looking at it. Set C: 73 names of phones, headphones, shoes, tools, cosmetics
+and furniture, composed from models on sale, labelled before the run; two rules were corrected after it.
+
+| | A before | A after | B before | B after | C before | C after |
+|---|---|---|---|---|---|---|
+| Ukrainian name without a person | 45 (42%) | 71 (66%) | 160 (58%) | 172 (63%) | 61 (84%) | 67 (92%) |
+| of them a part of the colour left in the model | 0 | 0 | 34 | 6 | 19 | 1 |
+| Products in right groups | 15 of 28 | 24 of 28 | 139 of 256 | 242 of 256 | 20 of 61 | 60 of 61 |
+| Groups of the rule, mixed | 0 of 7 | 0 of 7 | 0 of 26 | 0 of 23 | 0 of 8 | 0 of 8 |
+| Questions by the same beginning, mixed | | 0 of 3 | | 2 of 25 | | 1 of 17 |
+
+The norms of ADR-097 (95% without a person, 5 errors per 1,000) are not reached. What holds the rest: names without a type of
+goods, clothes whose translation is disputed in general, words and shades missing in the dictionary.
 
 ### Before names of other products are written (not built, needs the owner's separate approval)
 

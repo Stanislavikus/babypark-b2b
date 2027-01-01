@@ -73,6 +73,37 @@ final class VariantGroupsTest extends AiTestCase
     }
 
     #[Test]
+    public function names_that_begin_alike_are_a_question_and_never_an_answer(): void
+    {
+        $this->dictionary(['помада']);
+        $product = fn (string $name): Product => $this->product('Помада '.$name, 'Alpha');
+        $matte = [$product('Matte Ink Ruler'), $product('Matte Ink Pioneer')];
+        $product('Matte Ink 2 Lover');
+        $product('Matte Ink XL Lover');
+        $exact = [$product('Velvet White'), $product('Velvet Black')];
+        $added = $product('Velvet Peachy');
+        $this->product('Помада Matte Ink Coy', 'Beta');
+
+        $proposals = array_reverse($this->find()->proposals);
+        $this->assertSame(['Matte Ink', 'Velvet'], array_column($proposals, 'beginning'));
+        $this->assertSame(['decide', 'decide'], array_map(static fn (GroupProposal $group): string => $group->state(), $proposals));
+        $this->assertEqualsCanonicalizing(array_column($matte, 'id'), $proposals[0]->productIds(), 'A number and a short code name another model, another brand is another product.');
+        $this->assertEqualsCanonicalizing(array_column([...$exact, $added], 'id'), $proposals[1]->productIds());
+        $this->assertSame('Помада Alpha Matte Ink', $this->names($proposals[0])['common']);
+
+        // After a "no" the exact part is proposed again.
+        $page = Livewire::actingAs($this->manager)->test(ManageVariantGroups::class)->assertOk()->call('reject', $proposals[1]->fingerprint);
+        $page->assertOk();
+        $settings = GroupSettings::normalize([]);
+        $catalog = app(GroupCatalog::class);
+        $after = (new GroupFinder($settings, $catalog->fields($this->workspace)))
+            ->find($catalog->items($this->workspace, $settings, $this->nameSettings(), [], 100), VariantGroupRejection::query()->pluck('fingerprint')->all())->proposals;
+        $rule = array_values(array_filter($after, static fn (GroupProposal $group): bool => $group->beginning === null));
+        $this->assertCount(1, $rule);
+        $this->assertEqualsCanonicalizing(array_column($exact, 'id'), $rule[0]->productIds());
+    }
+
+    #[Test]
     public function a_product_without_a_value_the_rule_needs_is_never_grouped_by_itself(): void
     {
         $this->dictionary(['іграшка']);

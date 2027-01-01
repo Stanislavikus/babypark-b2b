@@ -136,6 +136,21 @@ final class ProductPreparationTest extends AiTestCase
     }
 
     #[Test]
+    public function a_model_that_may_hold_a_colour_is_written_into_the_name_only(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $unclear = $this->card('Дриль Flex Ruby Red, т.м. Bosch');
+        $clear = [$this->card('Дриль Max Pro White, т.м. Bosch'), $this->card('Дриль Max Pro Black, т.м. Bosch')];
+
+        $this->prepare();
+        $this->assertSame('Дриль Bosch Flex Ruby Red', $unclear->refresh()->name);
+        $this->assertNull($this->productValue($unclear, 'model'));
+        $this->assertSame('Дриль Bosch Max Pro, білий', $clear[0]->refresh()->name);
+        $this->assertSame('Max Pro', $this->productValue($clear[0], 'model'));
+    }
+
+    #[Test]
     public function an_undo_returns_the_values_and_they_are_not_filled_again(): void
     {
         $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));

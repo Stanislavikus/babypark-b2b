@@ -167,6 +167,85 @@ final class ProductNamesTest extends AiTestCase
         $this->assertSame($problems, self::problems($result));
     }
 
+    /** @return iterable<string, array{string, string, string}> */
+    public static function supplierSpellings(): iterable
+    {
+        yield 'two colours are one value' => ['Коляска Cybex Priam Orange/Silber', 'Коляска Cybex Priam, Orange/Silber', 'Orange/Silber'];
+        yield 'a Latin word with one Cyrillic letter' => ['Коляска Cybex Сruiser Pro', 'Коляска Cybex Cruiser Pro', ''];
+        yield 'a word of a colour is no size' => ['Коляска Cybex Priam i-Size Lime Green', 'Коляска Cybex Priam i-Size Lime Green', ''];
+        yield 'a letter size' => ['Коляска Cybex Priam розмір XL', 'Коляска Cybex Priam, розмір XL', ''];
+        yield 'parts of a set are no double size' => ['Коляска Cybex Priam 180 2/2', 'Коляска Cybex Priam 180 2/2', ''];
+        yield 'an article number is no voltage' => ['Коляска Cybex GSB 18V-50', 'Коляска Cybex GSB 18V-50', ''];
+        yield 'inches are no quotes' => ['Коляска Cybex Priam 24" Full 27"', 'Коляска Cybex Priam 24" Full 27"', ''];
+    }
+
+    #[Test]
+    #[DataProvider('supplierSpellings')]
+    public function a_part_of_a_name_is_not_torn_out_of_its_word(string $original, string $expected, string $color): void
+    {
+        $result = $this->compose(new NameProduct('1', $original, 'Cybex'));
+
+        $this->assertSame([$expected, $color], [$result->names['uk'], (string) $result->facts->originalColor]);
+    }
+
+    #[Test]
+    public function other_products_of_the_brand_show_where_a_model_ends(): void
+    {
+        $product = static fn (string $name, ?string $model = null): NameProduct => new NameProduct($name, 'Навушники '.$name, 'Sony', $model);
+        $compose = static function (string $name, array $others) use ($product): array {
+            $settings = app(DemoNames::class)->settings(NameSettings::normalize([]));
+            $settings['types'][] = [...NameSettings::newWord('навушники'), 'words' => array_fill_keys(NameSettings::languages(), 'навушники')];
+            $result = (new NameComposer($settings, [], array_map(static fn (array|string $other): NameProduct => $product(...(array) $other), [$name, ...$others])))->compose($product($name));
+
+            return [$result->names['uk'], $result->facts->isModelClear];
+        };
+
+        // Nobody can say whether «Flex» or «Ruby» belongs to the colour: the words stay as the supplier wrote them.
+        $this->assertSame(['Навушники Sony Tune Flex Black', false], $compose('Tune Flex Black', []));
+        $this->assertSame(['Навушники Sony Tune Ruby Red', false], $compose('Tune Ruby Red', ['Tune Onyx Black']));
+        // One model in several colours.
+        $this->assertSame(['Навушники Sony Tune Flex, чорний', true], $compose('Tune Flex Black', ['Tune Flex White']));
+        // One colour of several models.
+        $this->assertSame(['Навушники Sony Tune 3, Ruby Red', true], $compose('Tune 3 Ruby Red', ['Tune 3 Night Blue', 'Live 2 Ruby Red']));
+        // «Flex» ends another model, so it is no colour here either.
+        $this->assertSame(['Навушники Sony Live Flex Black', false], $compose('Live Flex Black', ['Live Pro Black', 'Tune Flex Black', 'Tune Flex White']));
+        // What a person wrote into a card decides.
+        $this->assertSame(['Навушники Sony Tune, Ruby Red', true], $compose('Tune Ruby Red', [['Tune White', 'Tune']]));
+        // A number never begins a colour.
+        $this->assertSame(['Навушники Sony Tune 3, червоний', true], $compose('Tune 3 Red', []));
+    }
+
+    #[Test]
+    public function a_doubt_about_one_language_does_not_hold_the_others(): void
+    {
+        $type = static fn (string $note): array => ['types' => [[
+            ...NameSettings::newWord('мішок'), 'without_model' => true, 'note' => $note,
+            'words' => ['uk' => 'мішок', 'ru' => 'мешок', 'en' => 'footmuff', 'de' => 'Fußsack'],
+        ]]];
+        $certain = static fn (NameResult $result): array => array_values(array_filter(NameSettings::languages(), $result->isCertainIn(...)));
+        $compose = static fn (string $name, string $note = ''): NameResult => (new NameComposer(NameSettings::normalize($type($note))))->compose(new NameProduct('1', $name, 'Cybex'));
+
+        $this->assertEqualsCanonicalizing(['uk', 'ru', 'de'], $certain($compose('Мішок Cybex', '«Footmuff» це конверт у коляску.')));
+        $this->assertSame([], $certain($compose('Мішок Cybex', 'Правильно лише для зимового.')), 'A note without a word of a language is about the type itself.');
+        $this->assertEqualsCanonicalizing(['ru', 'de'], $certain($compose('Мішок Cybex', '«Мішок» може бути конвертом, а «footmuff» ні.')));
+
+        // A name in quotes needs no explanation, only a translation in the other languages.
+        $quoted = $compose('Мішок Cybex *Теплий Ведмедик*');
+        $this->assertSame('Мішок Cybex «Теплий Ведмедик»', $quoted->names['uk']);
+        $this->assertSame(['uk'], $certain($quoted));
+        $this->assertNull($quoted->names['de']);
+        $this->assertSame([], $certain($compose('Мішок Cybex незрозуміло')));
+    }
+
+    #[Test]
+    public function words_the_model_of_the_card_has_are_no_surprise(): void
+    {
+        $problems = fn (string $name): array => self::problems($this->compose(new NameProduct('1', $name, 'Cybex', 'AX-04/L (SG)')));
+
+        $this->assertSame([], $problems('Коляска Cybex AX-04/L GREEN (SG)'));
+        $this->assertSame(['extra_words'], $problems('Коляска Cybex AX-05/L GREEN (SG)'));
+    }
+
     #[Test]
     public function months_agree_with_the_last_number_of_a_range(): void
     {
