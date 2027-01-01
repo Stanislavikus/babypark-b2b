@@ -55,8 +55,13 @@ final class FileCellTest extends TestCase
         $this->assertSame([2, null], $read('2000 г', ['data_type' => 'number', 'measure' => 'kg']));
         $this->assertSame([null, 'fraction'], $read('1800 г', ['data_type' => 'number', 'measure' => 'kg']));
         $this->assertSame(['1.5', null], $read('1,5', ['data_type' => 'decimal']));
-        $this->assertSame([null, 'number'], $read('1,5 кг', ['data_type' => 'decimal']));
         $this->assertSame([false, null], $read('-', ['data_type' => 'boolean']));
+        // Nobody knows the unit of the field, so grams and kilograms must not meet in it.
+        $this->assertSame([null, 'field_unit'], $read('1,5 кг', ['data_type' => 'decimal']));
+        $this->assertSame([null, 'field_unit'], $read('1500', ['data_type' => 'decimal', 'heading' => false]));
+        $this->assertSame([null, 'number'], $read('1,5 штуковини', ['data_type' => 'decimal']));
+        $this->assertSame(['170', null], $read('170°', ['data_type' => 'decimal']));
+        $this->assertSame([4, null], $read('4 шт', ['data_type' => 'number']));
         $this->assertSame([null, 'boolean'], $read('можливо', ['data_type' => 'boolean']));
         $this->assertSame([null, null], $read('-', ['data_type' => 'text']));
         $this->assertSame(['red', null], $read('Red'.PackedColumns::CONFLICT.'red', ['data_type' => 'select']));
@@ -76,5 +81,22 @@ final class FileCellTest extends TestCase
     public function the_unit_of_a_heading(string $heading, string $unit, string $name, string|false|null $stated): void
     {
         $this->assertSame([$name, $stated], MeasureUnits::ofHeading($heading, $unit));
+    }
+
+    #[Test]
+    #[TestWith(['Weight, g', true])]
+    #[TestWith(['Вага (г)', true])]
+    #[TestWith(['Вага г', true])]
+    #[TestWith(['weight_g', true])]
+    #[TestWith(['Довжина, м', true])]
+    #[TestWith(['Weight', false])]
+    #[TestWith(['Висота (В)', false])]
+    #[TestWith(['Кількість, шт', false])]
+    #[TestWith(['Кут нахилу, °', false])]
+    #[TestWith(['Ціна за кг', false])]
+    #[TestWith(['Ціна, грн', false])]
+    public function a_heading_states_a_unit(string $heading, bool $isStated): void
+    {
+        $this->assertSame($isStated, MeasureUnits::isStated($heading, true));
     }
 }

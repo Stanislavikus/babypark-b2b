@@ -385,7 +385,7 @@ final class CharacteristicRegisterTest extends AiTestCase
         $file = [['sku', 'gtin', 'name', 'mass'], ['A', '4006381333931', 'Drill', '1.8 kg'], ['B', '4016428014969', 'Drill', '2 kg']];
         $done = $this->upload($file);
         $this->assertSame([1, 1, 1], [$done['plan']->willFill, $done['plan']->foreign, $done['filled']]);
-        $this->assertStringContainsString('перевірте його категорію: mass', $done['report']);
+        $this->assertStringContainsString(__('product_import.apply.fill.foreign', ['fields' => 'mass']), $done['report']);
         $this->assertNull($this->value('mass', $other));
         $again = $this->upload($file);
         $this->assertSame([0, false, 0], [$again['plan']->willFill, $again['plan']->canApply(), $again['filled']]);

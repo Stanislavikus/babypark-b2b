@@ -459,6 +459,9 @@ final class ProductImportWorkbench
             $measure = ProductImportFieldCoercion::measureOf($definition);
             if (is_string($measure)) {
                 $mapping[$column] = [...$definition, 'measure' => $measure, 'heading' => MeasureUnits::ofHeading((string) ($structurePreview['headers'][$column] ?? ''), $measure)[1]];
+            } elseif (MeasureUnits::isStated((string) ($structurePreview['headers'][$column] ?? ''), true)) {
+                // «Вага, г» for a field that says nothing about its unit: nobody can tell what the numbers of the field mean.
+                $mapping[$column] = [...$definition, 'heading' => false];
             }
         }
 

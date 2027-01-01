@@ -52,7 +52,7 @@ final class ProductImportFieldCoercion
     /**
      * What is written in the cells of one column into one field.
      *
-     * @param  array<string, mixed>  $definition  `measure` is the unit of the field, `unit` the one a person has chosen for the file, `heading` the one of the heading
+     * @param  array<string, mixed>  $definition  `measure` is the unit of the field, `unit` the one a person has chosen for the file, `heading` the one of the heading; false when it is of another measure or the unit of the field is not known
      * @return array{value: mixed, reason: string|null} a reason instead of a value; neither for an empty cell
      */
     public static function read(string $raw, array $definition, string $separator): array
@@ -97,8 +97,17 @@ final class ProductImportFieldCoercion
             // The unit beside the number says more than the heading, unless the heading measures something else.
             $unit = $unit === false ? false : $own;
         }
+        if ($number === null && $measure === null && preg_match('/^(-?\d[\d\s.,\x{00A0}\x{202F}]*?)[\s\x{00A0}\x{202F}]*([^\d\s.,].*)$/us', $raw, $parts) === 1) {
+            if (MeasureUnits::isStated($parts[2])) {
+                return ['value' => null, 'reason' => 'field_unit'];
+            }
+            $number = is_string(MeasureUnits::only($parts[2], 'pcs') ?: MeasureUnits::only($parts[2], 'deg') ?: MeasureUnits::only($parts[2], 'percent')) ? self::decimal($parts[1], $separator) : null;
+        }
         if ($number === null) {
             return ['value' => null, 'reason' => 'number'];
+        }
+        if ($measure === null && ($definition['heading'] ?? null) === false) {
+            return ['value' => null, 'reason' => 'field_unit'];
         }
         if (is_string($measure)) {
             // «1,250 кг» may be a little more than one kilogram or more than a ton.

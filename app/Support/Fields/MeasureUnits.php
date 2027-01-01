@@ -183,7 +183,7 @@ final class MeasureUnits
      */
     public static function ofHeading(string $heading, string $unit): array
     {
-        $parts = preg_split('/,\s*|\s*[(\[]|[)\]](?=\W|$)|[:;]\s*|\s[-–—\/]\s/u', trim($heading)) ?: [];
+        $parts = self::partsOf($heading);
         $kept = [(string) array_shift($parts)];
         $units = [];
         foreach (array_filter(array_map(trim(...), $parts), static fn (string $part): bool => $part !== '') as $part) {
@@ -202,6 +202,34 @@ final class MeasureUnits
         $units = array_unique($units, SORT_REGULAR);
 
         return [implode(' ', $kept), count($units) > 1 ? false : ($units[0] ?? null)];
+    }
+
+    /**
+     * A heading or the words after a number name a unit that changes the number, for a field nobody knows the unit of: «Вага, г», «12 кг».
+     * Pieces, degrees and percents are written in one way only.
+     */
+    public static function isStated(string $text, bool $isHeading = false): bool
+    {
+        $parts = $isHeading ? self::partsOf($text) : [trim($text)];
+        $name = $isHeading ? (string) array_shift($parts) : '';
+        if ($isHeading && preg_match('/^(?:\S+\s|.+_)(\S+)$/u', $name, $last) === 1) {
+            $parts[] = $last[1];
+        }
+        foreach ($parts as $part) {
+            $units = array_diff(self::unitsOf(trim((string) preg_replace('/^[\s\x{00A0}\x{202F}(\[]+|[\s\x{00A0}\x{202F})\].]+$/u', '', $part))), ['pcs', 'deg', 'percent']);
+            // One capital letter in a heading is a side or a size: «Висота (В)».
+            if ($units !== [] && ! ($isHeading && preg_match('/^\p{Lu}$/u', trim($part)) === 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> the name of a heading, then what stands after a comma, in brackets or after a dash */
+    private static function partsOf(string $heading): array
+    {
+        return preg_split('/,\s*|\s*[(\[]|[)\]](?=\W|$)|[:;]\s*|\s[-–—\/]\s/u', trim($heading)) ?: [];
     }
 
     /** @return list<string> units a word may mean in any language of pages */
