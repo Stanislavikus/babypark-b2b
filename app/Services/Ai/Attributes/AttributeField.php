@@ -12,6 +12,8 @@ final readonly class AttributeField
      * @param  bool  $safety  wrong is dangerous here: only what nobody contradicts is taken
      * @param  list<string>  $otherMeasures  words that say a number beside them measures something else: «with the carrycot»
      * @param  list<string>  $endsElsewhere  ends of a range that other fields of the product keep in the same measure, see NumberMeaning
+     * @param  list<string>  $part  the measured part of the product in several languages, see MeasuredPart; empty when it is the product itself
+     * @param  list<string>  $limited  what the field keeps a limit of, in several languages: «вага дитини»; empty when its name does not say it
      */
     public function __construct(
         public string $code,
@@ -24,6 +26,8 @@ final readonly class AttributeField
         public bool $safety = false,
         public array $otherMeasures = [],
         public array $endsElsewhere = [],
+        public array $part = [],
+        public array $limited = [],
     ) {}
 
     /** A list of «yes» and «no»: the code of one of the two answers, or null when the field is another one. */
@@ -44,7 +48,7 @@ final readonly class AttributeField
     /** @param list<string> $ends */
     public function withEndsElsewhere(array $ends): self
     {
-        return new self($this->code, $this->label, $this->type, $this->required, $this->options, $this->unit, $this->tolerance, $this->safety, $this->otherMeasures, $ends);
+        return new self($this->code, $this->label, $this->type, $this->required, $this->options, $this->unit, $this->tolerance, $this->safety, $this->otherMeasures, $ends, $this->part, $this->limited);
     }
 
     public function isNumber(): bool

@@ -31,10 +31,17 @@ final class ProductImportApplier
         $this->assertDraftWithMapping($meta);
         $context = new ProductImportApplyContext($workspace, is_array($meta['mapping'] ?? null) ? $meta['mapping'] : []);
 
-        return $this->engine->plan(
+        $plan = $this->engine->plan(
             $context,
             $this->workbench->stagedApplyRows($user, $workspace, $sessionId),
+            (string) ($meta['original_name'] ?? ''),
         );
+        // A page opened again while the file is being applied must not change what the run is compared with.
+        if (! in_array($meta['apply_status'] ?? 'none', ['running', 'done'], true)) {
+            Storage::disk('local')->put($this->planPath($workspace, $user, $sessionId), json_encode($plan->seen, JSON_THROW_ON_ERROR));
+        }
+
+        return $plan;
     }
 
     public function applyStatus(User $user, Workspace $workspace, string $sessionId): array
@@ -50,6 +57,7 @@ final class ProductImportApplier
         string $sessionId,
         string $mappingStructureSignature,
         string $mappingContextFingerprint,
+        ?bool $createsNew = null,
     ): void {
         $this->assertCanManageProducts($user, $workspace);
         $meta = $this->reconcileInterruptedRunningApply($user, $workspace, $sessionId);
@@ -64,9 +72,14 @@ final class ProductImportApplier
             throw new RuntimeException(__('product_import.apply.errors.already_done'));
         }
 
+        if (! Storage::disk('local')->exists($this->planPath($workspace, $user, $sessionId))) {
+            $this->plan($user, $workspace, $sessionId);
+        }
+
         $rowCount = (int) ($meta['row_count'] ?? 0);
         $now = now()->toIso8601String();
         $this->workbench->writeSessionMeta($user, $workspace, $sessionId, [
+            'create_new' => $createsNew,
             'apply_status' => 'running',
             'apply_started_at' => $now,
             'apply_progress_at' => $now,
@@ -76,6 +89,8 @@ final class ProductImportApplier
             'apply_progress' => [
                 'processed' => 0,
                 'created' => 0,
+                'filled' => 0,
+                'asked' => 0,
                 'skipped' => 0,
                 'warnings' => 0,
                 'total' => $rowCount,
@@ -111,6 +126,10 @@ final class ProductImportApplier
 
             $directory = $this->sessionDirectory($workspace, $user, $sessionId);
             $context = new ProductImportApplyContext($workspace, is_array($meta['mapping'] ?? null) ? $meta['mapping'] : []);
+            $plan = json_decode((string) Storage::disk('local')->get($this->planPath($workspace, $user, $sessionId)), true);
+            $context->expect(is_array($plan) ? $plan : null);
+            $this->engine->learn($context, $this->workbench->stagedApplyRows($user, $workspace, $sessionId));
+            $createsNew = (bool) ($meta['create_new'] ?? ($plan['rows'] ?? []) === []);
             $reportPath = $directory.'/apply_report.jsonl';
             $reportAbsolute = Storage::disk('local')->path($reportPath);
             $reportHandle = fopen($reportAbsolute, 'ab');
@@ -121,17 +140,22 @@ final class ProductImportApplier
             $processed = 0;
             $created = 0;
             $skipped = 0;
+            $filled = 0;
+            $asked = 0;
             $warnings = 0;
             $lastProgressWrite = microtime(true);
             $seenSkus = [];
 
             try {
                 foreach ($this->workbench->stagedApplyRows($user, $workspace, $sessionId) as $row) {
-                    $outcome = $this->engine->applySingleRow($workspace, $context, $row, $seenSkus);
+                    $outcome = $this->engine->applySingleRow($workspace, $context, $row, $seenSkus, $user, (string) ($meta['original_name'] ?? ''), $createsNew);
                     $processed++;
+                    $asked += $outcome->asked;
                     if ($outcome->result === ProductImportApplyRowOutcome::RESULT_SKIPPED) {
                         $skipped++;
-                    } else {
+                    } elseif ($outcome->result === ProductImportApplyRowOutcome::RESULT_FILLED) {
+                        $filled++;
+                    } elseif ($outcome->result !== ProductImportApplyRowOutcome::RESULT_ASKED) {
                         $created++;
                         if ($outcome->result === ProductImportApplyRowOutcome::RESULT_CREATED_WITH_WARNINGS) {
                             $warnings++;
@@ -169,6 +193,8 @@ final class ProductImportApplier
                             'apply_progress' => [
                                 'processed' => $processed,
                                 'created' => $created,
+                                'filled' => $filled,
+                                'asked' => $asked,
                                 'skipped' => $skipped,
                                 'warnings' => $warnings,
                                 'total' => (int) ($meta['row_count'] ?? $processed),
@@ -189,6 +215,8 @@ final class ProductImportApplier
                 'apply_progress' => [
                     'processed' => $processed,
                     'created' => $created,
+                    'filled' => $filled,
+                    'asked' => $asked,
                     'skipped' => $skipped,
                     'warnings' => $warnings,
                     'total' => (int) ($meta['row_count'] ?? $processed),
@@ -251,6 +279,8 @@ final class ProductImportApplier
             'progress' => [
                 'processed' => (int) ($progress['processed'] ?? 0),
                 'created' => (int) ($progress['created'] ?? 0),
+                'filled' => (int) ($progress['filled'] ?? 0),
+                'asked' => (int) ($progress['asked'] ?? 0),
                 'skipped' => (int) ($progress['skipped'] ?? 0),
                 'warnings' => (int) ($progress['warnings'] ?? 0),
                 'total' => (int) ($progress['total'] ?? ($meta['row_count'] ?? 0)),
@@ -312,6 +342,8 @@ final class ProductImportApplier
         return match ($result) {
             ProductImportApplyRowOutcome::RESULT_CREATED => __('product_import.apply.result.created'),
             ProductImportApplyRowOutcome::RESULT_CREATED_WITH_WARNINGS => __('product_import.apply.result.created_with_warnings'),
+            ProductImportApplyRowOutcome::RESULT_FILLED => __('product_import.apply.result.filled'),
+            ProductImportApplyRowOutcome::RESULT_ASKED => __('product_import.apply.result.asked'),
             default => __('product_import.apply.result.skipped'),
         };
     }
@@ -329,6 +361,11 @@ final class ProductImportApplier
     private function reportLinesPath(Workspace $workspace, User $user, string $sessionId): string
     {
         return $this->sessionDirectory($workspace, $user, $sessionId).'/apply_report.jsonl';
+    }
+
+    private function planPath(Workspace $workspace, User $user, string $sessionId): string
+    {
+        return $this->sessionDirectory($workspace, $user, $sessionId).'/plan.json';
     }
 
     private function assertCanManageProducts(User $user, Workspace $workspace): void

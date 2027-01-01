@@ -14,7 +14,7 @@ final class ProductCharacteristic extends Model
     use HasUuids;
 
     protected $fillable = [
-        'workspace_id', 'product_id', 'field_definition_id', 'state', 'value', 'level', 'candidates', 'written', 'decided_by_user_id', 'searched_at',
+        'workspace_id', 'product_id', 'field_definition_id', 'state', 'value', 'level', 'proven_by', 'candidates', 'written', 'decided_by_user_id', 'searched_at',
     ];
 
     protected function casts(): array

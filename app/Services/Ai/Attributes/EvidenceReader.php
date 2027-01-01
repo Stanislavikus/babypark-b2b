@@ -46,6 +46,9 @@ final class EvidenceReader
     /** @var array{0: string, 1: ?string} the last text and the sign its decimals are written with */
     private array $decimal = ['', null];
 
+    /** @var array{string, list<list<string>>} the last page and the names of its limits */
+    private array $limits = ['', []];
+
     /**
      * @param  string  $value  as the field keeps it
      * @param  string  $text  the text of the page
@@ -85,6 +88,13 @@ final class EvidenceReader
         }
 
         return null;
+    }
+
+    /** Whether the page names the part of the product a proven number belongs to; true for a field about the product itself. */
+    public function namesPart(AttributeField $field, string $value, string $quote, string $text): bool
+    {
+        return ($field->part === [] && ! MeasuredPart::isLimit($field))
+            || array_any(array_slice(self::places($quote, $text), 0, self::PLACES), fn (array $place): bool => $this->states($field, (float) $value, $place, $text, true));
     }
 
     /** The words for «yes» or «no» in all languages, as a piece of a regular expression; a page writes 0 and 1 for other things too. */
@@ -145,20 +155,26 @@ final class EvidenceReader
         ), $matches);
     }
 
-    /** «Рама: сталь» does not state «Алюміній»: the quote names exactly one option of the list, and it is another one. */
+    /**
+     * «Рама: сталь» does not state «Алюміній»: the quote names exactly one option of the list, and it is another one.
+     * An option with a slash is named by each of its sides: «EVA» is «EVA / plastic» and not «Polyurethane».
+     */
     private function namesAnother(AttributeField $field, string $shown, string $quote): bool
     {
         if (DenialReader::names($shown, $quote)) {
             return false;
         }
         $words = ' '.ValueMatcher::words($quote).' ';
-        $named = array_filter($field->options, static fn (string $label): bool => preg_match('/\p{L}{3}/u', $label) === 1 && str_contains($words, ' '.ValueMatcher::words($label).' '));
+        $named = array_filter($field->options, static fn (string $label): bool => array_any(
+            [$label, ...explode('/', $label)],
+            static fn (string $name): bool => preg_match('/\p{L}{3}/u', $name) === 1 && str_contains($words, ' '.ValueMatcher::words($name).' '),
+        ));
 
-        return count($named) === 1;
+        return count($named) === 1 && ValueMatcher::words(reset($named)) !== ValueMatcher::words($shown);
     }
 
     /** @param list<array{int, int}> $place */
-    private function states(AttributeField $field, float $wanted, array $place, string $text): bool
+    private function states(AttributeField $field, float $wanted, array $place, string $text, bool $mustNamePart = false): bool
     {
         // A field without a unit takes the usual ones of what its name measures: a screen in inches, a weight in no pounds.
         $units = $field->unit !== null ? [$field->unit] : MeasureUnits::suggestions([$field->label]);
@@ -174,13 +190,61 @@ final class EvidenceReader
                 $isQuoted = array_any($place, static fn (array $word): bool => $word[0] < $start + $to && $word[1] > $start + $from);
                 if ($isQuoted && (self::same($value, $wanted) || (! $isWritten && abs($value - $wanted) <= self::CONVERTED * abs($wanted)))
                     && ! DenialReader::deniesNumber($line, $from, $to)
-                    && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)) {
+                    && ! NumberMeaning::contradicts($field, $line, $numbers, $i, $heading)
+                    && (! $mustNamePart || ($field->part === [] ? NumberMeaning::isLimitHere($field, $line, $numbers, $i) : NumberMeaning::namesPart($field, $line, $numbers, $i, $heading)))
+                    && ! $this->isOfAnotherThing($field, $line, $numbers, $i, $unit, $units, $text)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * «Weight: 12 kg» is no limit when the same page says «Child weight: up to 21 kg»: the plain weight is one of the thing itself.
+     * Only a name that is a part of the longer one tells it; any other plain number stays and disputes.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     * @param  list<string>  $units
+     */
+    private function isOfAnotherThing(AttributeField $field, string $line, array $numbers, int $i, ?string $unit, array $units, string $text): bool
+    {
+        if (! MeasuredPart::isLimit($field) || NumberMeaning::isLimitHere($field, $line, $numbers, $i)) {
+            return false;
+        }
+        $own = NumberMeaning::labelOf($line, $numbers, $i);
+        if ($own === []) {
+            return false;
+        }
+        $names = static fn (array $words, array $other): bool => array_all($words, static fn (string $word): bool => DenialReader::names($word, implode(' ', $other)));
+        $limits = array_filter($this->limits($field, $unit, $units, $text), static fn (array $label): bool => $names($own, $label));
+
+        return $limits !== [] && ! array_any($limits, static fn (array $label): bool => $names($label, $own));
+    }
+
+    /**
+     * @param  list<string>  $units
+     * @return list<list<string>> the names of all numbers of a page that say themselves that they are this end of a range
+     */
+    private function limits(AttributeField $field, ?string $unit, array $units, string $text): array
+    {
+        $key = md5($text).$unit.NumberMeaning::limit($field);
+        if ($this->limits[0] !== $key) {
+            $found = [];
+            foreach (explode("\n", $text) as $line) {
+                if (preg_match('/\d/', $line) !== 1) {
+                    continue;
+                }
+                $numbers = $this->numbers($line, $unit, $units, $text);
+                foreach (array_keys($numbers) as $i) {
+                    $found[] = NumberMeaning::limitedBy($field, $line, $numbers, $i) ?? [];
+                }
+            }
+            $this->limits = [$key, array_values(array_filter($found))];
+        }
+
+        return $this->limits[1];
     }
 
     /**

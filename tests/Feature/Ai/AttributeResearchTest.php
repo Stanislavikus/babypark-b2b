@@ -307,6 +307,34 @@ final class AttributeResearchTest extends AiTestCase
     }
 
     #[Test]
+    public function the_second_search_looks_for_what_one_site_says_and_not_for_numbers_that_differ(): void
+    {
+        [$second, $abroad] = ['https://second.example/m185', 'https://abroad.example/m185'];
+        $model = $this->internet(
+            [
+                self::MAKER => 'Logi M185. Weight: 75.2 g. Wireless', self::SHOP => 'Logi M185. Weight: 90 g',
+                $second => 'Logi M185. Wireless connection', $abroad => 'Logi M185. Made in China. Made in China for Logi',
+            ],
+            stated: [
+                self::MAKER => [['weight', '75.2', 'Weight: 75.2 g'], ['connection', 'Wireless', 'Wireless']], self::SHOP => [['weight', '90', 'Weight: 90 g']],
+                $second => [['connection', 'Wireless', 'Wireless connection']], $abroad => [['country', 'China', 'Made in China']],
+            ],
+            passports: ['cost' => ['from' => 'shop']],
+            results: ['Миша' => [self::MAKER, self::SHOP], 'слово connection' => [$second], '8001234567897' => [$abroad]],
+        );
+
+        $report = app(AttributeResearch::class)->run($this->workspace, new AttributeSubject('Миша Logi M185', 'Logi', '8001234567897'), $this->fields(), $model, $model);
+
+        $this->assertSame(['weight' => 'conflict', 'connection' => 'confirmed', 'country' => 'single'], array_map(static fn (AttributeFinding $finding): string => $finding->status, $report->findings));
+        $asked = collect(Http::recorded())->map(static fn (array $pair): array => $pair[0]->data())->filter(static fn (array $sent): bool => isset($sent['q']));
+        // The differing weight is named in no search, and what was found is told to none.
+        $this->assertSame([], $asked->filter(static fn (array $sent): bool => str_contains($sent['q'], 'weight') || str_contains($sent['q'], 'Wireless'))->all());
+        // The product is looked up where its barcode was registered and in English.
+        $this->assertSame(['ua', 'it', 'gb'], $asked->where('q', '8001234567897')->pluck('gl')->map(strtolower(...))->values()->all());
+        $this->assertContains('Logi M185 caratteristiche', $asked->pluck('q')->map(static fn (string $query): string => str_replace('Миша ', '', $query))->all());
+    }
+
+    #[Test]
     public function used_up_searches_are_named_as_no_money(): void
     {
         $model = $this->internet([self::MAKER => 'Logi M185'], stated: []);
@@ -529,6 +557,18 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertStringContainsString('Color: grey', $page->text);
         $this->assertStringNotContainsString('Chairs', $page->text);
         $this->assertStringContainsString('Logi M185', implode(' ', $page->data));
+    }
+
+    #[Test]
+    public function the_button_of_a_part_is_its_heading_and_sizes_in_the_data_are_read_with_their_unit(): void
+    {
+        $page = app(PageReader::class)->read('<html><head><script type="application/ld+json">{"@type":"Product","name":"Billy","height":{"@type":"QuantitativeValue","value":106,"unitCode":"CMT"},"width":40,
+            "isRelatedTo":[{"@type":"Product","name":"Oxberg","width":"39 cm"}]}</script></head><body><h1>Billy</h1><button aria-controls="a">Measurements</button><div id="a"><p>Height: 106 cm</p></div>
+            <div><button aria-controls="b"><span>Packaging</span></button></div><div id="b"><p>Height: 6 cm</p></div><details><summary>Care</summary><p>Wipe with a cloth</p></details></body></html>');
+
+        $this->assertStringContainsString("## Measurements\nHeight: 106 cm\n## Packaging\nHeight: 6 cm\n## Care\nWipe with a cloth", $page->text);
+        $this->assertStringContainsString('height: 106 cm', implode("\n", $page->data));
+        $this->assertStringNotContainsString('width', implode("\n", $page->data));
     }
 
     #[Test]

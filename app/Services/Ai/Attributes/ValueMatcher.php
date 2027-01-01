@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Attributes;
 
+use App\Models\FieldDefinition;
 use Locale;
 use ResourceBundle;
 
@@ -49,6 +50,23 @@ final class ValueMatcher
     public static function words(string $text): string
     {
         return trim((string) preg_replace('/[^\p{L}\d]+/u', ' ', mb_strtolower($text)));
+    }
+
+    /** A file names the options in its own language, whatever language the person works in. */
+    public function matchAnyLanguage(FieldDefinition $definition, string $value): ?string
+    {
+        $languages = [];
+        foreach ((array) ($definition->validation_rules['options'] ?? []) as $option) {
+            $languages += is_array($option) ? (array) ($option['labels'] ?? []) : [];
+        }
+        foreach ([app()->getLocale(), ...array_keys($languages)] as $language) {
+            $found = $this->match(AttributeFields::field($definition, false, [], (string) $language), $value);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+
+        return null;
     }
 
     /**

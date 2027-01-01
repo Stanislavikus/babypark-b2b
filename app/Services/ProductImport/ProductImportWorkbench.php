@@ -6,12 +6,15 @@ use App\Models\FieldBinding;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceImportAlias;
+use App\Services\Ai\Attributes\MissingCharacteristicsFile;
 use App\Services\Catalog\Brands\BrandFieldPath;
 use App\Support\CanonicalRegistry\CanonicalRegistryReader;
+use App\Support\Fields\MeasureUnits;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Csv\CharsetConverter;
 use League\Csv\Reader as CsvReader;
+use OpenSpout\Reader\XLSX\Options as XlsxOptions;
 use OpenSpout\Reader\XLSX\Reader as XlsxReader;
 use RuntimeException;
 use ZipArchive;
@@ -87,16 +90,16 @@ final class ProductImportWorkbench
         $path = $this->sourcePath($workspace, $user, $meta);
         $headers = [];
         $sample = [];
-        foreach ($this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter) as $record) {
+        foreach ($this->tableRows($user, $workspace, $id, $meta, $path, $sheet, $headerRow, $encoding, $delimiter) as $record) {
             if ($record['line'] === $headerRow) {
                 $headers = $this->cleanHeaders($record['values']);
                 if (count($headers) > self::MAX_COLUMNS) {
                     throw new RuntimeException(__('product_import.errors.columns'));
                 }
-            } elseif ($record['line'] > $headerRow && count($sample) < 5) {
+            } elseif ($record['line'] > $headerRow && ! $this->blankRow($record['values'])) {
                 $sample[] = ['source_row' => $record['line'], 'values' => $record['values']];
             }
-            if ($record['line'] > $headerRow + 5) {
+            if (count($sample) === 5) {
                 break;
             }
         }
@@ -154,6 +157,16 @@ final class ProductImportWorkbench
         return [self::PRICE_TARGET_ID => __('product_import.price_target').' · '.__('product_import.variant')] + $fields;
     }
 
+    /**
+     * The file is our own table that came back from a supplier.
+     *
+     * @param  array<int, string>  $headers
+     */
+    public function hasOwnArticles(array $headers): bool
+    {
+        return array_any($headers, static fn (string $header): bool => str_ends_with(trim($header), MissingCharacteristicsFile::OUR_ARTICLE));
+    }
+
     public function suggestMappings(array $headers, array $profileMapping = []): array
     {
         $bindings = $this->eligibleBindings();
@@ -162,8 +175,21 @@ final class ProductImportWorkbench
         $globalAliases = collect($this->verifiedGlobalAliases());
         $aliases = WorkspaceImportAlias::query()->get()
             ->filter(fn (WorkspaceImportAlias $alias): bool => $bindingsById->has((string) $alias->field_binding_id));
+        $measured = [];
+        foreach ($bindings as $binding) {
+            $unit = $binding->fieldDefinition?->measureUnit();
+            foreach ($unit === null ? [] : [(string) $binding->fieldDefinition->code, ...array_values($binding->fieldDefinition->localized_labels ?? [])] as $label) {
+                $measured[$unit][$this->normalizeLabel(MeasureUnits::ofHeading((string) $label, $unit)[0])][(string) $binding->fieldDefinition->id] = $binding;
+            }
+        }
         $result = [];
         foreach ($headers as $index => $header) {
+            // Our own table for suppliers names the code beside a label that several fields have.
+            if (preg_match('/\[([a-z0-9_]+)\]\s*$/', $header, $code) === 1 && $bindingsByCode->has($code[1])) {
+                $result[$index] = $bindingsByCode->get($code[1])->first()->getKey();
+
+                continue;
+            }
             $needle = $this->normalizeLabel($header);
             if ($needle === $this->normalizeLabel('price')) {
                 $result[$index] = self::PRICE_TARGET_ID;
@@ -194,8 +220,10 @@ final class ProductImportWorkbench
                 }
             }
             if ($match === null) {
-                $match = $bindings->first(fn (FieldBinding $binding): bool => collect($binding->fieldDefinition?->localized_labels ?? [])
+                $named = $bindings->filter(fn (FieldBinding $binding): bool => collect($binding->fieldDefinition?->localized_labels ?? [])
                     ->contains(fn ($label): bool => $this->normalizeLabel((string) $label) === $needle));
+                // Two fields with one name: a person says which one is meant.
+                $match = $named->unique('field_definition_id')->count() === 1 ? $named->first() : null;
             }
             if ($match === null) {
                 $alias = $aliases->first(fn (WorkspaceImportAlias $alias): bool => $this->normalizeLabel((string) $alias->alias_name) === $needle);
@@ -211,6 +239,16 @@ final class ProductImportWorkbench
                 $match = $bindingsById->get($profileTarget);
             }
             $result[$index] = $match?->getKey();
+        }
+        // «Вага, г» is the field «Вага, кг» in another unit, unless a column named exactly so is there.
+        foreach ($headers as $index => $header) {
+            $found = [];
+            foreach ($result[$index] === null ? $measured : [] as $unit => $labels) {
+                [$name, $stated] = MeasureUnits::ofHeading($header, $unit);
+                $found += is_string($stated) ? $labels[$this->normalizeLabel($name)] ?? [] : [];
+            }
+            $target = count($found) === 1 ? reset($found)->getKey() : null;
+            $result[$index] ??= in_array($target, $result, true) ? null : $target;
         }
 
         return $result;
@@ -397,6 +435,7 @@ final class ProductImportWorkbench
                 : null,
             'mapping' => $settings['mapping'] ?? [],
             'unit_conversions' => $settings['unit_conversions'] ?? [],
+            'own_articles' => (bool) ($settings['own_articles'] ?? false),
             'updated_at' => now()->toIso8601String(),
         ];
         $this->writeJson($this->profilePath($workspace, $user), $profiles);
@@ -410,9 +449,20 @@ final class ProductImportWorkbench
         $directory = $this->directory($workspace, $user, $id);
         $path = $this->sourcePath($workspace, $user, $meta);
         $structurePreview = $this->preview($user, $workspace, $id, $sheet, $headerRow, $encoding, $delimiter);
+        $meta['packed'] = $this->session($user, $workspace, $id)['packed'] ?? [];
         $structureSignature = $this->mappingStructureSignature($sheet, $headerRow, $encoding, $delimiter, $structurePreview['headers']);
         if ($mappingStructureSignature !== null && ! hash_equals($structureSignature, $mappingStructureSignature)) {
             throw new RuntimeException(__('product_import.errors.source_changed'));
+        }
+
+        foreach ($mapping as $column => $definition) {
+            $measure = ProductImportFieldCoercion::measureOf($definition);
+            if (is_string($measure)) {
+                $mapping[$column] = [...$definition, 'measure' => $measure, 'heading' => MeasureUnits::ofHeading((string) ($structurePreview['headers'][$column] ?? ''), $measure)[1]];
+            } elseif (MeasureUnits::isStated((string) ($structurePreview['headers'][$column] ?? ''), true)) {
+                // «Вага, г» for a field that says nothing about its unit: nobody can tell what the numbers of the field mean.
+                $mapping[$column] = [...$definition, 'heading' => false];
+            }
         }
 
         $preserveCorrections = ($meta['draft_ready'] ?? false)
@@ -430,10 +480,10 @@ final class ProductImportWorkbench
         if ($file === false) {
             throw new RuntimeException(__('product_import.errors.stage'));
         }
-        $headers = [];
+        $headers = $unitless = [];
         $count = 0;
         try {
-            foreach ($this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter) as $record) {
+            foreach ($this->tableRows($user, $workspace, $id, $meta, $path, $sheet, $headerRow, $encoding, $delimiter) as $record) {
                 if ($record['line'] === $headerRow) {
                     $headers = $this->cleanHeaders($record['values']);
                     if (count($headers) > self::MAX_COLUMNS) {
@@ -458,6 +508,11 @@ final class ProductImportWorkbench
                 ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
                 fwrite($file, $line.PHP_EOL);
                 $count++;
+                foreach ($mapping as $column => $definition) {
+                    if (isset($definition['measure']) && ! isset($unitless[$column]) && ProductImportFieldCoercion::read((string) ($record['values'][$column] ?? ''), $definition, $decimalSeparator)['reason'] === 'no_unit') {
+                        $unitless[$column] = $definition['label'] ?? $definition['code'];
+                    }
+                }
             }
         } finally {
             fclose($file);
@@ -477,6 +532,9 @@ final class ProductImportWorkbench
         $meta['delimiter'] = $delimiter;
         $meta['decimal_separator'] = $decimalSeparator;
         $meta['mapping'] = $mapping;
+        $meta['unitless'] = $unitless;
+        unset($meta['create_new']);
+        Storage::disk('local')->delete($directory.'/plan.json');
         $meta['row_count'] = $count;
         $meta['draft_ready'] = true;
         $meta['parse_metrics'] = [
@@ -638,7 +696,7 @@ final class ProductImportWorkbench
     }
 
     /**
-     * @return \Generator<int, array{source_row: int, row_key: string, error_count: int, fields: array<string, mixed>}>
+     * @return \Generator<int, array{source_row: int, row_key: string, error_count: int, fields: array<string, mixed>, held: array<string, string>}>
      */
     public function stagedApplyRows(User $user, Workspace $workspace, string $id): \Generator
     {
@@ -651,14 +709,14 @@ final class ProductImportWorkbench
             $fixesForRow = $fixes[$record['row_key']] ?? [];
             $formatted = $this->formatRecord($record, $meta, $fixesForRow);
 
-            [$fields, $unitMismatchCodes] = $this->mappedFieldValuesWithMeta($record, $meta, $fixesForRow);
+            [$fields, $held] = $this->fieldsOf($record, $meta, $fixesForRow);
 
             yield [
                 'source_row' => (int) $formatted['source_row'],
                 'row_key' => (string) $formatted['row_key'],
                 'error_count' => (int) $formatted['_error_count'],
                 'fields' => $fields,
-                'unit_mismatch_codes' => $unitMismatchCodes,
+                'held' => $held,
             ];
         }
     }
@@ -710,74 +768,31 @@ final class ProductImportWorkbench
         return (string) $csv;
     }
 
-    /**
-     * @return array{0: array<string, mixed>, 1: list<string>}
-     */
-    private function mappedFieldValuesWithMeta(array $record, array $meta, array $fixes): array
+    /** @return array{array<string, mixed>, array<string, string>} values by the code of a field, and why the others cannot be taken */
+    private function fieldsOf(array $record, array $meta, array $fixes): array
     {
-        $values = [];
-        $unitMismatchCodes = [];
-
+        $values = $held = [];
         foreach ($meta['mapping'] as $column => $definition) {
-            $raw = trim((string) ($fixes[$column] ?? $record['original'][$column] ?? ''));
-            if ($raw === '') {
-                continue;
-            }
-
             $code = (string) ($definition['code'] ?? '');
-            if ($code === '') {
-                continue;
+            $read = $code === '' ? null : $this->readCell((string) ($fixes[$column] ?? $record['original'][$column] ?? ''), $definition, $meta);
+            if (($read['reason'] ?? null) !== null) {
+                $held[$code] = $read['reason'];
+            } elseif (($read['value'] ?? null) !== null) {
+                $values[$code] = $read['value'];
             }
-
-            $unit = (string) ($definition['unit'] ?? 'none');
-            if (! ProductImportFieldCoercion::isUnitPresetCompatible($code, $unit)) {
-                $unitMismatchCodes[] = $code;
-
-                continue;
-            }
-
-            $scalar = $this->applyScalarValue($raw, $definition, (string) ($meta['decimal_separator'] ?? '.'));
-            if ($scalar === null) {
-                continue;
-            }
-
-            $values[$code] = $scalar;
         }
 
-        return [$values, array_values(array_unique($unitMismatchCodes))];
+        return [$values, $held];
     }
 
-    /**
-     * @param  array<string, mixed>  $definition
-     */
-    private function applyScalarValue(string $value, array $definition, string $decimalSeparator): mixed
+    /** @return array{value: mixed, reason: string|null} */
+    private function readCell(string $raw, array $definition, array $meta): array
     {
-        $dataType = (string) ($definition['data_type'] ?? '');
-        if ($dataType === 'boolean') {
-            [$parsed, $bool] = ProductImportFieldCoercion::parseBoolean($value);
-            if (! $parsed) {
-                return null;
-            }
+        $isCompatible = ProductImportFieldCoercion::isUnitPresetCompatible((string) ($definition['code'] ?? ''), (string) ($definition['unit'] ?? 'none'));
 
-            return $bool;
-        }
-
-        $numeric = $this->decimal($value, $decimalSeparator);
-        $unit = (string) ($definition['unit'] ?? 'none');
-        $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
-
-        if ($numeric !== null && ($numericType || $unit !== 'none')) {
-            if ($unit !== 'none') {
-                [$factor] = ProductImportFieldCoercion::conversion($unit);
-                $scaled = (float) $numeric * $factor;
-
-                return $dataType === 'integer' || $dataType === 'number' ? (int) round($scaled) : $scaled;
-            }
-
-            return $dataType === 'integer' || $dataType === 'number' ? (int) round((float) $numeric) : $numeric;
-        }
-
-        return $value;
+        return $isCompatible || ProductImportFieldCoercion::isEmpty(trim($raw))
+            ? ProductImportFieldCoercion::read($raw, $definition, (string) ($meta['decimal_separator'] ?? '.'))
+            : ['value' => null, 'reason' => 'unit_mismatch'];
     }
 
     private function formatRecord(array $record, array $meta, array $fixes): array
@@ -809,34 +824,23 @@ final class ProductImportWorkbench
                 ]);
             }
 
-            $dataType = (string) ($definition['data_type'] ?? '');
-            if ($value !== '' && $dataType === 'boolean') {
-                [$parsed, $bool] = ProductImportFieldCoercion::parseBoolean($value);
-                if (! $parsed) {
-                    $errors[] = __('product_import.validation.boolean', ['field' => $definition['label'] ?? $code, 'value' => $value]);
-                } else {
-                    $normalized[] = ($definition['label'] ?? $code).': '.($bool ? 'true' : 'false');
-                }
-            }
-
-            $numeric = $value === '' ? null : $this->decimal($value, $meta['decimal_separator'] ?? '.');
-            $numericType = in_array($dataType, ['decimal', 'integer', 'number', 'float'], true);
-            if ($value !== '' && $dataType !== 'boolean' && ($numericType || $unit !== 'none') && $numeric === null) {
-                $errors[] = __('product_import.validation.number', ['field' => $definition['label'] ?? $code, 'value' => $value]);
-            } elseif ($value !== '' && $dataType !== 'boolean' && $numeric !== null && $unit !== 'none' && ProductImportFieldCoercion::isUnitPresetCompatible($code, $unit)) {
-                [$factor, $unitLabel] = ProductImportFieldCoercion::conversion($unit);
-                if ($factor !== 1.0) {
-                    $displayUnit = $unitLabel === 'm3' ? 'm³' : $unitLabel;
-                    $normalized[] = ($definition['label'] ?? $code).': '.$this->formatNumber((float) $numeric * $factor).' '.$displayUnit;
-                }
-            } elseif ($value !== '' && $numeric !== null && $numericType) {
-                $normalized[] = ($definition['label'] ?? $code).': '.$numeric;
+            $read = $this->readCell($value, $definition, $meta);
+            $label = $definition['label'] ?? $code;
+            if ($read['reason'] !== null && $read['reason'] !== 'unit_mismatch') {
+                $errors[] = __('product_import.validation.'.$read['reason'], ['field' => $label, 'value' => $value]);
+            } elseif (is_bool($read['value'])) {
+                $normalized[] = $label.': '.($read['value'] ? 'true' : 'false');
+            } elseif ($read['value'] !== null && ((string) $read['value'] !== $value || in_array($definition['data_type'] ?? '', ['decimal', 'integer', 'number', 'float'], true))) {
+                $measure = $definition['measure'] ?? null;
+                $normalized[] = $label.': '.$read['value'].(is_string($measure) ? ' '.MeasureUnits::symbol($measure, app()->getLocale()) : '');
             }
             if ($value !== '' && in_array($code, ['sku', 'gtin'], true) && preg_match('/^\d+(\.0+)?$/', $value)) {
                 $warnings[] = __('product_import.validation.identifier_text', ['field' => strtoupper($code)]);
             }
         }
-        if (trim((string) ($mapped['name'] ?? '')) === '') {
+        // Without a column of names the file can only fill products that are there.
+        $isForExisting = ! isset($mapped['name']) && (isset($mapped['sku']) || isset($mapped['gtin']));
+        if (! $isForExisting && trim((string) ($mapped['name'] ?? '')) === '') {
             $errors[] = __('product_import.validation.name');
         }
         $row['_errors'] = array_values(array_unique($errors));
@@ -848,62 +852,6 @@ final class ProductImportWorkbench
         $row['_warning_count'] = count($row['_warnings']);
 
         return $row;
-    }
-
-    private function decimal(string $value, string $separator): ?string
-    {
-        $value = preg_replace('/[\x{00A0}\s]+/u', '', trim($value)) ?? '';
-        if ($value === '' || preg_match('/[^0-9,.\-]/u', $value) || substr_count($value, '-') > 1 || (str_contains($value, '-') && ! str_starts_with($value, '-'))) {
-            return null;
-        }
-        $negative = str_starts_with($value, '-');
-        $unsigned = ltrim($value, '-');
-        if ($separator === ',') {
-            if (str_contains($unsigned, ',') && str_contains($unsigned, '.')) {
-                [$whole, $fraction] = explode(',', $unsigned, 2);
-                if (! preg_match('/^\d{1,3}(?:\.\d{3})+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
-                    return null;
-                }
-                $unsigned = str_replace('.', '', $whole).'.'.$fraction;
-            } elseif (str_contains($unsigned, ',')) {
-                if (substr_count($unsigned, ',') !== 1) {
-                    return null;
-                }
-                [$whole, $fraction] = explode(',', $unsigned, 2);
-                if (! preg_match('/^\d+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
-                    return null;
-                }
-                $unsigned = $whole.'.'.$fraction;
-            } elseif (str_contains($unsigned, '.')) {
-                if (! preg_match('/^\d{1,3}(?:\.\d{3})+$/', $unsigned)) {
-                    return null;
-                }
-                $unsigned = str_replace('.', '', $unsigned);
-            }
-        } else {
-            if (str_contains($unsigned, '.') && str_contains($unsigned, ',')) {
-                [$whole, $fraction] = explode('.', $unsigned, 2);
-                if (! preg_match('/^\d{1,3}(?:,\d{3})+$/', $whole) || ! preg_match('/^\d+$/', $fraction)) {
-                    return null;
-                }
-                $unsigned = str_replace(',', '', $whole).'.'.$fraction;
-            } elseif (str_contains($unsigned, ',')) {
-                if (! preg_match('/^\d{1,3}(?:,\d{3})+$/', $unsigned)) {
-                    return null;
-                }
-                $unsigned = str_replace(',', '', $unsigned);
-            } elseif (substr_count($unsigned, '.') > 1) {
-                return null;
-            }
-        }
-        $normalized = ($negative ? '-' : '').$unsigned;
-
-        return preg_match('/^-?\d+(?:\.\d+)?$/', $normalized) ? $normalized : null;
-    }
-
-    private function formatNumber(float $value): string
-    {
-        return rtrim(rtrim(number_format($value, 6, '.', ''), '0'), '.');
     }
 
     private function storageUnitLabel(string $unit): string
@@ -1074,35 +1022,81 @@ final class ProductImportWorkbench
         return $best;
     }
 
+    /**
+     * Rows of the table with characteristics that are packed in cells as columns of their own.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return \Generator<int, array{line: int, values: array<int, mixed>}>
+     */
+    private function tableRows(User $user, Workspace $workspace, string $id, array $meta, string $path, string $sheet, int $headerRow, string $encoding, string $delimiter): \Generator
+    {
+        $rows = fn (): \Generator => $this->rawRows($path, $meta['extension'], $sheet, $encoding, $delimiter);
+        $packed = new PackedColumns;
+        $key = hash('sha256', json_encode([$sheet, $headerRow, $encoding, $delimiter], JSON_THROW_ON_ERROR));
+        $headers = [];
+        foreach ($rows() as $record) {
+            if ($record['line'] >= $headerRow) {
+                $headers = $record['line'] === $headerRow ? $this->cleanHeaders($record['values']) : [];
+                break;
+            }
+        }
+        $steps = $meta['packed'][$key] ?? null;
+        if ($steps === null) {
+            $steps = $packed->find($headers, (function () use ($rows, $headerRow): \Generator {
+                foreach ($rows() as $record) {
+                    if ($record['line'] > $headerRow) {
+                        yield $record['values'];
+                    }
+                }
+            })());
+            $this->writeSessionMeta($user, $workspace, $id, ['packed' => [$key => $steps]]);
+        }
+        foreach ($rows() as $record) {
+            if ($record['line'] === $headerRow) {
+                $record['values'] = $packed->headers($headers, $steps);
+            } elseif ($record['line'] > $headerRow && ! $this->blankRow($record['values'])) {
+                $record['values'] = $packed->values($record['values'], $steps, count($headers));
+            }
+            yield $record;
+        }
+    }
+
     private function rawRows(string $path, string $extension, ?string $sheet, string $encoding, string $delimiter): \Generator
     {
         if ($extension === 'csv') {
             $reader = CsvReader::from($path);
             $reader->setDelimiter($delimiter);
+            $reader->includeEmptyRecords();
             if (strcasecmp($encoding, 'UTF-8') !== 0) {
                 CharsetConverter::addTo($reader, $encoding, 'UTF-8');
             }
-            $line = 0;
+            $line = $filled = 0;
             foreach ($reader->getRecords() as $values) {
                 yield ['line' => ++$line, 'values' => array_values($values)];
-                if ($line > self::MAX_ROWS + 100) {
+                $filled += (int) ! $this->blankRow($values);
+                if ($filled > self::MAX_ROWS + 100) {
                     throw new RuntimeException(__('product_import.errors.rows'));
                 }
             }
 
             return;
         }
-        $reader = new XlsxReader;
+        // Empty rows are counted, so that a row has the number the person sees in the file.
+        $options = new XlsxOptions;
+        $options->SHOULD_PRESERVE_EMPTY_ROWS = true;
+        $reader = new XlsxReader($options);
         $reader->open($path);
         try {
             foreach ($reader->getSheetIterator() as $current) {
                 if ($sheet !== null && $current->getName() !== $sheet) {
                     continue;
                 }
-                $line = 0;
+                $line = $filled = 0;
                 foreach ($current->getRowIterator() as $row) {
-                    yield ['line' => ++$line, 'values' => array_map([$this, 'cellValue'], $row->toArray())];
-                    if ($line > self::MAX_ROWS + 100) {
+                    $values = array_map([$this, 'cellValue'], $row->toArray());
+                    yield ['line' => ++$line, 'values' => $values];
+                    $filled += (int) ! $this->blankRow($values);
+                    if ($filled > self::MAX_ROWS + 100) {
                         throw new RuntimeException(__('product_import.errors.rows'));
                     }
                 }

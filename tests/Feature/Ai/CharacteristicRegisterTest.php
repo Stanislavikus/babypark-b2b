@@ -29,22 +29,32 @@ use App\Models\ProductTypeGroupPlacement;
 use App\Models\SourceRecord;
 use App\Models\SyncConfiguration;
 use App\Models\User;
+use App\Services\Ai\Attributes\AttributeConsensus;
+use App\Services\Ai\Attributes\AttributeFields;
 use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\AttributeReport;
 use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\FeatureMemory;
+use App\Services\Ai\Attributes\MissingCharacteristicsFile;
+use App\Services\Ai\Attributes\ProofRules;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Connectors\ConnectorDiscoverySourceResolver;
+use App\Services\ProductImport\ProductImportApplier;
+use App\Services\ProductImport\ProductImportApplyContext;
+use App\Services\ProductImport\ProductImportApplyEngine;
+use App\Services\ProductImport\ProductImportWorkbench;
 use App\Services\ProductStructure\ProductCompletenessService;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\CanonicalActiveFieldSeeder;
 use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -108,7 +118,7 @@ final class CharacteristicRegisterTest extends AiTestCase
                 'value' => $value, 'shown' => $shown, 'sites' => ['a.example'], 'maker' => false, 'extract' => false, 'sources' => [['url' => 'https://a.example/x1', 'quote' => $shown, 'proof' => 'verified', 'maker' => false]],
             ]], chosen: $value, level: $value === null ? EvidenceLevel::None : EvidenceLevel::TwoSites);
         }
-        $this->register()->save($this->workspace, ($product ?? $this->drill)->id, new AttributeReport(new AttributeSubject('X1'), 'm', $findings, [], [], '0', $stopped));
+        $this->register()->save($this->workspace, ($product ?? $this->drill)->id, new AttributeReport(new AttributeSubject('X1'), 'm', $findings, [], [], '0', $stopped, provenBy: array_map(ProofRules::of(...), array_column(app(AttributeFields::class)->of($this->type), null, 'code'))));
     }
 
     private function register(): CharacteristicRegister
@@ -229,6 +239,295 @@ final class CharacteristicRegisterTest extends AiTestCase
             ->assertSee(__('characteristics_page.accept', ['value' => 'Швидкозатискний']))->call('decide', $this->drill->id, 'chuck', '7');
 
         $this->assertSame('7', $this->value('chuck'));
+    }
+
+    #[Test]
+    public function a_file_fills_empty_characteristics_of_products_that_are_there(): void
+    {
+        Product::query()->whereKey($this->drill->id)->update(['barcode_ean' => '0088381682121']);
+        $this->bindings['chuck']->fieldDefinition->update(['validation_rules' => ['options' => [['code' => '7', 'labels' => ['uk' => 'Швидкозатискний', 'en' => 'Keyless']], ['code' => '8', 'labels' => ['uk' => 'Ключовий']]]]]);
+        $saw = $this->product('Дриль Bosch X2');
+        $this->found(['mass' => ['confirmed', '1.9', '1.9']], $saw);
+        $this->register()->write($this->actor, $this->workspace);
+        $mapping = array_map(fn (string $code): array => ['code' => $code, 'binding_id' => $this->bindings[$code]->id ?? null, 'is_ours' => $code === 'sku'], ['sku', 'gtin', 'name', 'chuck', 'mass']);
+        $row = static fn (int $line, array $fields): array => ['source_row' => $line, 'error_count' => 0, 'fields' => $fields];
+        // By the barcode without its zeros and an article of the supplier, then by our article; the third product is new.
+        $rows = [
+            $row(2, ['sku' => 'SUP-1', 'gtin' => '88381682121', 'name' => 'Drill', 'chuck' => 'keyless', 'mass' => '1.8']),
+            $row(3, ['sku' => $saw->sku, 'name' => 'Drill 2', 'chuck' => 'Магнітний', 'mass' => '2.4']),
+            $row(4, ['sku' => 'SUP-3', 'gtin' => '4006381333931', 'name' => 'Drill 3', 'mass' => '2', 'chuck' => 'Ключовий']),
+            $row(5, ['sku' => $saw->sku, 'gtin' => '88381682121', 'name' => 'Two products', 'mass' => '3']),
+        ];
+        $engine = app(ProductImportApplyEngine::class);
+        $context = new ProductImportApplyContext($this->workspace, $mapping);
+        $plan = $engine->plan($context, $rows);
+        $this->assertSame([1, 2, 0], [$plan->willCreate, $plan->willFill, $plan->skipSkuExists]);
+
+        $seen = [];
+        $done = array_map(fn (array $one): object => $engine->applySingleRow($this->workspace, $context, $one, $seen, $this->actor, 'maker.xlsx'), $rows);
+        $this->assertSame(['filled', 'skipped', 'created', 'skipped'], array_column(array_map(get_object_vars(...), $done), 'result'));
+        $this->assertSame(['7', '1.8', '1.9', null], [$this->value('chuck'), $this->value('mass'), $this->value('mass', $saw), $this->value('chuck', $saw)]);
+        $this->assertStringContainsString('chuck', $done[1]->reason);
+        $this->assertStringContainsString('mass', $done[1]->reason);
+        $this->assertSame(__('product_import.apply.reason.several'), $done[3]->reason);
+
+        $this->assertSame('8', $this->value('chuck', Product::query()->where('sku', 'SUP-3')->sole()));
+
+        // The source is known, a search does not touch it, and a person takes it back.
+        $row = ProductCharacteristic::query()->where('product_id', $this->drill->id)->where('value', '7')->sole();
+        $this->assertSame('maker.xlsx, 2', $row->candidates[0]['sources'][0]['file']);
+        $this->found(['chuck' => ['confirmed', '8', 'Ключовий']]);
+        $this->assertSame('7', $row->refresh()->value);
+        $this->assertTrue($this->register()->undo($this->actor, $this->workspace, $row->id));
+        $this->assertNull($this->value('chuck'));
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')->assertOk();
+    }
+
+    #[Test]
+    public function what_is_missing_goes_to_a_supplier_and_comes_back_in_the_same_file(): void
+    {
+        Product::query()->whereKey($this->drill->id)->update(['barcode_ean' => '0088381682121']);
+        $this->seed(FieldDefinitionSeeder::class);
+        $products = $this->register()->read($this->workspace)['products'];
+        $type = array_key_first(MissingCharacteristicsFile::types($products));
+        $rows = MissingCharacteristicsFile::rows($products, $type);
+        $column = array_find_key($rows[0], static fn (string $heading): bool => str_starts_with($heading, 'mass, '));
+        $this->assertIsInt($column);
+        $this->assertSame(['0088381682121', ''], [$rows[1][1], $rows[1][$column]]);
+
+        $path = tempnam(sys_get_temp_dir(), 'missing').'.xlsx';
+        $rows[1][$column] = '1,8 кг';
+        MissingCharacteristicsFile::write($rows, $path);
+        Storage::fake('local');
+        $workbench = app(ProductImportWorkbench::class);
+        $session = $workbench->begin($this->actor, $this->workspace, $path, 'xlsx', 'back.xlsx');
+        $preview = $workbench->preview($this->actor, $this->workspace, $session['id'], $session['sheets'][0], 1, 'UTF-8', ',');
+        $this->assertSame($rows[0], $preview['headers']);
+        $this->assertSame('0088381682121', $preview['sample'][0][1] ?? $preview['sample'][0]['values'][1] ?? null);
+        $targets = $workbench->suggestMappings($preview['headers']);
+        $this->assertSame($this->bindings['mass']->id, $targets[$column]);
+        $this->assertTrue($workbench->hasOwnArticles($preview['headers']));
+        $this->assertCount(4, array_filter([$targets[0] ?? null, $targets[1] ?? null, $targets[2] ?? null, $targets[3] ?? null]));
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->callAction('missingFile', ['type' => $type])->assertHasNoActionErrors()->assertFileDownloaded();
+        unlink($path);
+    }
+
+    #[Test]
+    public function a_file_of_a_supplier_with_packed_characteristics_goes_the_whole_way(): void
+    {
+        Storage::fake('local');
+        $this->seed(FieldDefinitionSeeder::class);
+        Product::query()->whereKey($this->drill->id)->update(['barcode_ean' => '4006381333931']);
+        $path = tempnam(sys_get_temp_dir(), 'supplier').'.csv';
+        file_put_contents($path, "sku,gtin,name,Характеристики\nS-1,4006381333931,Drill,chuck: Ключовий; mass: 1800 г\nS-2,,New,mass: 2 кг; case: кейс\n");
+        $workbench = app(ProductImportWorkbench::class);
+        $id = $workbench->begin($this->actor, $this->workspace, $path, 'csv', 'supplier.csv')['id'];
+        $preview = $workbench->preview($this->actor, $this->workspace, $id, 'CSV', 1, 'UTF-8', ',');
+        $this->assertSame(['sku', 'gtin', 'name', 'Характеристики', 'chuck', 'mass', 'case'], $preview['headers']);
+        $targets = $workbench->suggestMappings($preview['headers']);
+        $this->assertSame([$this->bindings['chuck']->id, $this->bindings['mass']->id], [$targets[4], $targets[5]]);
+
+        $mapping = [];
+        foreach ([0 => 'sku', 1 => 'gtin', 2 => 'name', 4 => 'chuck', 5 => 'mass'] as $column => $code) {
+            $definition = FieldDefinition::query()->where('code', $code)->sole();
+            $mapping[$column] = ['binding_id' => $targets[$column], 'code' => $code, 'label' => $code, 'data_type' => $definition->data_type->value, 'object_type' => 'product', 'required' => false, 'unit' => 'none', 'measure' => $definition->measureUnit()];
+        }
+        $workbench->buildDraft($this->actor, $this->workspace, $id, 'CSV', 1, 'UTF-8', ',', '.', $mapping);
+        $workbench->writeSessionMeta($this->actor, $this->workspace, $id, ['apply_status' => 'running']);
+        app(ProductImportApplier::class)->runApply($this->actor, $this->workspace, $id);
+
+        $progress = app(ProductImportApplier::class)->applyStatus($this->actor, $this->workspace, $id)['progress'];
+        $this->assertSame([1, 1, 0], [$progress['created'], $progress['filled'], $progress['skipped']]);
+        $this->assertSame(['8', '1.8'], [$this->value('chuck'), $this->value('mass')]);
+        unlink($path);
+    }
+
+    /**
+     * @param  list<list<string>>  $table
+     * @param  (callable(): void)|null  $meanwhile  what happens between the check and the writing
+     * @return array<string, mixed> what was done; `plan` is what was shown before
+     */
+    private function upload(array $table, bool $isOurs = false, ?callable $meanwhile = null, ?bool $createsNew = null): array
+    {
+        Storage::fake('local');
+        if (FieldDefinition::query()->where('code', 'sku')->doesntExist()) {
+            $this->seed(FieldDefinitionSeeder::class);
+        }
+        $path = tempnam(sys_get_temp_dir(), 'claims').'.xlsx';
+        MissingCharacteristicsFile::write($table, $path);
+        $workbench = app(ProductImportWorkbench::class);
+        $session = $workbench->begin($this->actor, $this->workspace, $path, 'xlsx', 'maker.xlsx');
+        unlink($path);
+        [$id, $sheet] = [$session['id'], $session['sheets'][0]];
+        $headers = $workbench->preview($this->actor, $this->workspace, $id, $sheet, 1, 'UTF-8', ',')['headers'];
+        $mapping = [];
+        foreach (array_filter($workbench->suggestMappings($headers)) as $column => $target) {
+            $definition = FieldBinding::query()->with('fieldDefinition')->findOrFail($target)->fieldDefinition;
+            $mapping[$column] = ['binding_id' => $target, 'code' => $definition->code, 'label' => $definition->code, 'data_type' => $definition->data_type->value, 'object_type' => 'product', 'required' => false, 'unit' => 'none', 'measure' => $definition->measureUnit(), 'is_ours' => $isOurs];
+        }
+        $workbench->buildDraft($this->actor, $this->workspace, $id, $sheet, 1, 'UTF-8', ',', '.', $mapping);
+        $applier = app(ProductImportApplier::class);
+        $plan = $applier->plan($this->actor, $this->workspace, $id);
+        $meanwhile === null || $meanwhile();
+        $workbench->writeSessionMeta($this->actor, $this->workspace, $id, ['apply_status' => 'running', 'create_new' => $createsNew]);
+        $applier->runApply($this->actor, $this->workspace, $id);
+
+        return [...$applier->applyStatus($this->actor, $this->workspace, $id)['progress'], 'plan' => $plan, 'report' => $applier->applyReportCsv($this->actor, $this->workspace, $id)];
+    }
+
+    #[Test]
+    public function the_plan_tells_what_will_really_happen_to_known_values_and_products_without_a_set(): void
+    {
+        $other = $this->product('Дриль без набору', ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'bare', 'localized_labels' => ['uk' => 'Інше'], 'status' => 'active', 'is_default' => false, 'structure_revision' => 1]));
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $other->update(['barcode_ean' => '4016428014969']);
+        $file = [['sku', 'gtin', 'name', 'mass'], ['A', '4006381333931', 'Drill', '1.8 kg'], ['B', '4016428014969', 'Drill', '2 kg']];
+        $done = $this->upload($file);
+        $this->assertSame([1, 1, 1], [$done['plan']->willFill, $done['plan']->foreign, $done['filled']]);
+        $this->assertStringContainsString(__('product_import.apply.fill.foreign', ['fields' => 'mass']), $done['report']);
+        $this->assertNull($this->value('mass', $other));
+        $again = $this->upload($file);
+        $this->assertSame([0, false, 0], [$again['plan']->willFill, $again['plan']->canApply(), $again['filled']]);
+    }
+
+    #[Test]
+    public function rows_that_disagree_fill_nothing_in_any_order_and_the_other_characteristics_go_on(): void
+    {
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $rows = [['A', '4006381333931', 'Drill', '1800', 'Ключовий'], ['B', '4006381333931', 'Drill', '2300', 'ключовий']];
+        foreach ([$rows, array_reverse($rows)] as $order) {
+            $done = $this->upload([['sku', 'gtin', 'name', 'mass, g', 'chuck'], ...$order]);
+            $this->assertSame([null, '8', 1, 0, 1], [$this->value('mass'), $this->value('chuck'), $done['plan']->willFill, $done['created'], $done['plan']->heldValues]);
+            $this->assertStringContainsString('2, 3', $done['report']);
+            $this->register()->undo($this->actor, $this->workspace, ProductCharacteristic::query()->whereNotNull('written')->sole()->id);
+            ProductCharacteristic::query()->delete();
+        }
+
+        // The same weight in two units is one value.
+        $this->upload([['sku', 'gtin', 'name', 'mass'], ['A', '4006381333931', 'Drill', '1.8 kg'], ['B', '4006381333931', 'Drill', '1800 г']]);
+        $this->assertSame('1.8', $this->value('mass'));
+    }
+
+    #[Test]
+    public function a_row_finds_its_product_only_when_there_is_no_doubt(): void
+    {
+        $ours = $this->drill->sku;
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $other = $this->product('Дриль Bosch X2');
+        $other->update(['barcode_ean' => '4007923148549']);
+        $head = ['sku', 'gtin', 'name', 'mass'];
+        foreach ([
+            'article_only' => [[$ours, '', 'Drill', '1.8 kg'], false],
+            'several' => [[$ours, '4007923148549', 'Drill', '1.8 kg'], true],
+            'other_barcode' => [[$ours, '4016428014969', 'Drill', '1.8 kg'], true],
+            'bad_barcode' => [['EXT', '4006381333932', 'Drill', '1.8 kg'], false],
+        ] as $reason => [$row, $isOurs]) {
+            $done = $this->upload([$head, $row], $isOurs, createsNew: true);
+            $this->assertSame([null, null, 0, 1], [$this->value('mass'), $this->value('mass', $other), $done['created'], $done['plan']->skipUncertain], $reason);
+            $this->assertStringContainsString(mb_substr(__('product_import.apply.reason.'.$reason), 0, 20), $done['report']);
+        }
+        $this->upload([$head, [$ours, '', 'Drill', '1.8 kg']], true);
+        $this->assertSame('1.8', $this->value('mass'));
+    }
+
+    #[Test]
+    public function safety_and_a_contradiction_are_questions_and_a_zero_is_no_weight(): void
+    {
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $head = ['sku', 'gtin', 'name', 'mass'];
+        $this->found(['mass' => ['doubtful', '11.17', '11.17 kg']]);
+        $done = $this->upload([$head, ['A', '4006381333931', 'Drill', '10.6 kg']]);
+        $this->assertSame([null, 0, 1], [$this->value('mass'), $done['filled'], $done['asked']]);
+        $this->assertSame(0, $this->upload([$head, ['A', '4006381333931', 'Drill', '10.6 kg']])['asked']);
+        $question = $this->register()->read($this->workspace)['questions']['mass']['rows'][0];
+        $this->assertEqualsCanonicalizing(['10.6', '11.17'], array_column($question['candidates'], 'value'));
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')->assertSee('maker.xlsx, 2')->assertSee('11.17');
+
+        // A search that comes later does not lose what the file said, and its proof is not enough against it.
+        $this->found(['mass' => ['confirmed', '11.17', '11.17 kg']]);
+        $this->assertSame(0, $this->register()->write($this->actor, $this->workspace));
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'mass', '11.17');
+        $this->assertSame('11.17', $this->value('mass'));
+
+        $second = $this->product('Дриль Bosch X2');
+        $second->update(['barcode_ean' => '4007923148549']);
+        $this->assertSame(1, $this->upload([$head, ['B', '4007923148549', 'Drill', '0 kg']])['asked']);
+        $this->bindings['mass']->fieldDefinition->update(['is_safety' => true]);
+        $third = $this->product('Дриль Bosch X3');
+        $third->update(['barcode_ean' => '4016428014969']);
+        $done = $this->upload([$head, ['C', '4016428014969', 'Drill', '1.8 kg']]);
+        $this->assertSame([1, 0, 1], [$done['plan']->questions, $done['plan']->willFill, $done['asked']]);
+        $this->assertNull($this->value('mass', $third));
+    }
+
+    #[Test]
+    public function what_changed_after_the_check_is_not_written(): void
+    {
+        $head = ['sku', 'gtin', 'name', 'mass'];
+        $row = ['A', '4006381333931', 'Drill', '1800 g'];
+        $drill = fn (array $change): callable => function () use ($change): void {
+            $this->drill->refresh()->update($change);
+        };
+        $field = fn (array $change): callable => function () use ($change): void {
+            $this->bindings['mass']->fieldDefinition->refresh()->update($change);
+        };
+        foreach ([$drill(['barcode_ean' => '4016428014969']), $drill(['sku' => 'NEW-1']), $field(['unit' => 'g']), $field(['is_safety' => true])] as $change) {
+            $this->drill->refresh()->update(['barcode_ean' => '4006381333931']);
+            $this->bindings['mass']->fieldDefinition->refresh()->update(['unit' => 'kg', 'is_safety' => false]);
+            $done = $this->upload([$head, $row], meanwhile: $change);
+            $this->assertSame([null, 0, 0], [$this->value('mass'), $done['filled'], $done['created']]);
+        }
+    }
+
+    #[Test]
+    public function a_file_about_known_products_makes_no_drafts_until_a_person_says_so(): void
+    {
+        $this->drill->update(['barcode_ean' => '4006381333931']);
+        $table = [['sku', 'gtin', 'name', 'mass'], ['A', '4006381333931', 'Drill', '1.8 kg'], ['', '', '', ''], ['N-1', '4016428014969', 'New drill', '2 kg']];
+        $count = Product::query()->count();
+        $done = $this->upload($table);
+        $this->assertSame([1, 1, 0], [$done['plan']->willCreate, $done['filled'], $done['created']]);
+        $this->assertSame($count, Product::query()->count());
+        // The number of the row is the one a person sees in the file, empty rows included.
+        $this->assertStringContainsString("\n4,N-1", $done['report']);
+
+        $this->assertSame(1, $this->upload($table, createsNew: true)['created']);
+        // A file with new products only is what the import was made for.
+        $this->assertSame(1, $this->upload([$table[0], ['N-2', '', 'Newer drill', '2 kg']])['created']);
+    }
+
+    #[Test]
+    public function a_proof_of_older_rules_or_settings_is_offered_and_not_written(): void
+    {
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);
+        $shown = $this->register()->read($this->workspace)['proposals'];
+        ProductCharacteristic::query()->where('value', '7')->update(['proven_by' => null]);
+        $this->bindings['mass']->fieldDefinition->update(['is_safety' => true]);
+
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([2, 0, ['chuck', 'mass']], [count($shown), count($state['proposals']), collect($state['questions'])->keys()->sort()->values()->all()]);
+        $this->assertSame(0, $this->register()->write($this->actor, $this->workspace));
+        $this->assertNull($this->value('mass'));
+
+        // A person still takes the offered value, and a new search proves it again.
+        $this->register()->decide($this->actor, $this->workspace, $this->drill->id, 'chuck', '7');
+        $this->found(['mass' => ['confirmed', '1.8', '1.8']]);
+        $this->assertSame(1, $this->register()->write($this->actor, $this->workspace));
+        $this->assertSame(['7', '1.8'], [$this->value('chuck'), $this->value('mass')]);
+    }
+
+    #[Test]
+    public function a_question_shows_what_else_a_source_has_measured(): void
+    {
+        $source = static fn (string $proof, string $quote): array => ['url' => 'https://a.example/x1', 'quote' => $quote, 'proof' => $proof, 'maker' => false];
+        $finding = new AttributeFinding('mass', AttributeFinding::SINGLE, null, [['value' => '1.8', 'shown' => '1.8', 'sites' => ['a.example', 'b.example'], 'maker' => false, 'extract' => false,
+            'sources' => [$source('verified', 'mass of the drill 1.8 kg'), $source(AttributeConsensus::UNNAMED, 'with the case 1.8 kg')]]], chosen: '1.8', level: EvidenceLevel::OneSite);
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', ['mass' => $finding], [], [], '0', null));
+
+        Livewire::actingAs($this->actor)->test(ManageCharacteristics::class)->set('tab', 'questions')
+            ->assertSee(__('characteristics_page.other_part', ['quote' => 'with the case 1.8 kg']))
+            ->assertDontSee(__('characteristics_page.other_part', ['quote' => 'mass of the drill 1.8 kg']));
     }
 
     #[Test]

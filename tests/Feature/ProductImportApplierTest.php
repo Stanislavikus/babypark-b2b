@@ -488,12 +488,12 @@ class ProductImportApplierTest extends TestCase
             'source_row' => 2,
             'error_count' => 0,
             'fields' => ['sku' => 'UM-1', 'name' => 'Unit', 'width_mm' => 25],
-            'unit_mismatch_codes' => ['width_mm'],
+            'held' => ['width_mm' => 'unit_mismatch'],
         ];
         $seen = [];
         $outcome = $engine->applySingleRow($this->workspace, new ProductImportApplyContext($this->workspace, $mapping), $row, $seen);
         $this->assertSame(ProductImportApplyRowOutcome::RESULT_SKIPPED, $outcome->result);
-        $this->assertSame(__('product_import.apply.reason.unit_mismatch'), $outcome->reason);
+        $this->assertSame(__('product_import.apply.reason.errors'), $outcome->reason);
         $this->assertNull(Product::withoutWorkspaceScope()->where('sku', 'UM-1')->first());
     }
 

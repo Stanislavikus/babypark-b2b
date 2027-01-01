@@ -56,6 +56,9 @@ final class AttributeConsensus
     /** The words stand in the extract of a search result; the page itself was not read. */
     public const string EXTRACT = 'extract';
 
+    /** The number stands on the page, but the page does not say that it belongs to the part the field is about. */
+    public const string UNNAMED = 'part_not_named';
+
     private static ?Rules $suffixes = null;
 
     public function __construct(private readonly ValueMatcher $matcher, private readonly EvidenceReader $reader = new EvidenceReader) {}
@@ -91,10 +94,13 @@ final class AttributeConsensus
                 }
                 $proof = $this->proof($field, $value, $observation, $pages, $extracts);
                 $isMaker = in_array($observation['url'], $makers, true);
-                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'maker' => false, 'extract' => false, 'sources' => []];
+                $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'named' => [], 'maker' => false, 'extract' => false, 'sources' => []];
                 $candidates[$value]['sources'][] = ['url' => $observation['url'], 'quote' => $observation['quote'], 'proof' => $proof, 'maker' => $isMaker];
-                if ($proof === self::VERIFIED) {
+                if ($proof === self::VERIFIED || $proof === self::UNNAMED) {
                     $candidates[$value]['sites'] = array_values(array_unique([...$candidates[$value]['sites'], self::site($observation['url'])]));
+                }
+                if ($proof === self::VERIFIED) {
+                    $candidates[$value]['named'] = array_values(array_unique([...$candidates[$value]['named'], self::site($observation['url'])]));
                     $candidates[$value]['maker'] = $candidates[$value]['maker'] || $isMaker;
                 }
                 $candidates[$value]['extract'] = $candidates[$value]['extract'] || $proof === self::EXTRACT;
@@ -113,6 +119,10 @@ final class AttributeConsensus
             $best[self::CLEAR_SITES] = $this->clear($field, $candidates) ?? $best[self::BEST_SUPPORTED];
             foreach ($best as $policy => $taken) {
                 $policies[$policy] = ['status' => $taken['status'], 'value' => $taken['value']];
+            }
+            if (! self::isPartProven($field, $candidates)) {
+                $policies = array_map(self::offered(...), $policies);
+                $best = array_map(static fn (array $taken): array => [...$taken, ...self::offered($taken)], $best);
             }
             $isTaken = isset($best[$rule]) && $best[$rule]['status'] === AttributeFinding::CONFIRMED;
 
@@ -176,6 +186,7 @@ final class AttributeConsensus
 
         return match (true) {
             $own['sites'] !== [] && self::numbersDiffer($field, $candidates) => EvidenceLevel::Disputed,
+            $own['sites'] !== [] && ! self::isPartProven($field, $candidates) => EvidenceLevel::OneSite,
             $own['maker'] && $against < 2 => EvidenceLevel::Manufacturer,
             ! $own['maker'] && count($own['sites']) >= 2 => EvidenceLevel::TwoSites,
             $against > 0 => EvidenceLevel::Disputed,
@@ -294,6 +305,26 @@ final class AttributeConsensus
         }
 
         return ['status' => AttributeFinding::CONFIRMED, 'value' => (string) $stated[0]['value'], 'level' => EvidenceLevel::TwoSites];
+    }
+
+    /**
+     * A size of a part needs the manufacturer or two sites that name the part. Every other proven number still counts as a contradiction.
+     *
+     * @param  list<array{named: list<string>, maker: bool}>  $candidates
+     */
+    private static function isPartProven(AttributeField $field, array $candidates): bool
+    {
+        return ($field->part === [] && ! MeasuredPart::isLimit($field)) || in_array(true, array_column($candidates, 'maker'), true)
+            || count(array_unique(array_merge([], ...array_column($candidates, 'named')))) >= 2;
+    }
+
+    /**
+     * @param  array{status: string, value: ?string}  $taken
+     * @return array{status: string, value: ?string}
+     */
+    private static function offered(array $taken): array
+    {
+        return ['status' => $taken['status'] === AttributeFinding::CONFIRMED ? AttributeFinding::SINGLE : $taken['status'], 'value' => $taken['value']];
     }
 
     /**
@@ -477,6 +508,10 @@ final class AttributeConsensus
         $isRead = isset($pages[$observation['url']]);
         $text = $pages[$observation['url']] ?? $extracts[$observation['url']] ?? '';
 
-        return $text === '' ? 'page_not_read' : ($this->reader->objection($field, $value, $observation['quote'], $text) ?? ($isRead ? self::VERIFIED : self::EXTRACT));
+        return $text === '' ? 'page_not_read' : ($this->reader->objection($field, $value, $observation['quote'], $text) ?? match (true) {
+            ! $isRead => self::EXTRACT,
+            $this->reader->namesPart($field, $value, $observation['quote'], $text) => self::VERIFIED,
+            default => self::UNNAMED,
+        });
     }
 }

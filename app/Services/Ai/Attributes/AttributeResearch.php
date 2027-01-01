@@ -29,7 +29,7 @@ final class AttributeResearch
     private const int OF_ONE_SITE = 2;
 
     /** Pages of the product and pages of other things (adapters, tests) one round reads. */
-    private const array READ = [1 => [8, 6], 2 => [10, 6]];
+    private const array READ = [1 => [8, 6], 2 => [14, 6]];
 
     /** Characteristics named in one search, and searches with them, in the second round. */
     private const int FIELDS_IN_QUERY = 3;
@@ -39,6 +39,9 @@ final class AttributeResearch
     private const int OTHER_SIDES = 6;
 
     private const int BRAND_SITES = 2;
+
+    /** Searches of the second round in other countries: the barcode in two of them, the name in one. */
+    private const int ABROAD = 3;
 
     /** Searches of the first round: the name, the table of characteristics, the barcode and the article. */
     private const int FIRST_QUERIES = 4;
@@ -67,7 +70,7 @@ final class AttributeResearch
     {
         $page = 14_000 + $fields * 120;
         $pages = array_sum(array_merge(...self::READ));
-        $further = self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
+        $further = self::ABROAD + self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
         $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2];
 
         return array_reduce([
@@ -102,13 +105,13 @@ final class AttributeResearch
             $case = new ResearchCase((string) $workspace->id, $subject, $fields, $passports);
 
             foreach ([1, 2] as $round) {
-                $open = $round === 1 ? $fields : $this->unanswered($case);
+                $open = $round === 1 ? $fields : $this->unproven($case);
                 if ($open === []) {
                     break;
                 }
                 $queries = $round === 1
                     ? self::firstQueries($subject, $country, $language)
-                    : self::furtherQueries($subject->searchName(), $open, $passports, $country, $language, $this->brandSites->sites((string) $workspace->id, $subject->brandId, $subject->categoryId));
+                    : self::furtherQueries($subject, $open, $passports, $country, $language, $this->brandSites->sites((string) $workspace->id, $subject->brandId, $subject->categoryId));
                 $this->collect($workspace, $case, $open, $reader, $queries, $round);
                 $rounds[] = ['round' => $round, 'searches' => count($queries), 'pages_opened' => count($case->opened), 'answered' => count($fields) - count($this->unanswered($case))];
             }
@@ -143,6 +146,7 @@ final class AttributeResearch
         return new AttributeReport(
             $subject, $reader->model_id.' + '.$judge->model_id, $findings,
             $case->pages(), $rounds, bcsub($this->memory->spentUsd(), $before, 6), $stopped, $ofTheShop,
+            array_map(ProofRules::of(...), array_column($fields, null, 'code')),
         );
     }
 
@@ -209,20 +213,45 @@ final class AttributeResearch
     }
 
     /**
-     * Searches that name what is still missing: in the language of the shop, in English, for the manual, on the confirmed sites
-     * of the brand, and for the page of the other side.
+     * The same product in other countries: where its barcode was registered and in English. Shops and catalogues there keep full
+     * tables that no shop of the home country has.
+     *
+     * @return list<array{string, string, string, string}>
+     */
+    private static function abroad(AttributeSubject $subject, string $country): array
+    {
+        $barcode = $subject->publicBarcode();
+        $registered = VoiceMarket::ofBarcode($barcode);
+        $queries = [];
+        if ($barcode !== null) {
+            foreach (array_unique(array_filter([$registered, 'GB'])) as $market) {
+                $queries[] = [$barcode, $market, VoiceMarket::language($market), 'barcode'];
+            }
+        }
+        if ($registered !== null && VoiceMarket::language($registered) !== 'en') {
+            $language = VoiceMarket::language($registered);
+            $queries[] = [$subject->searchName().' '.self::TABLE[$language], $registered, $language, 'name'];
+        }
+
+        return array_values(array_filter($queries, static fn (array $query): bool => $query[1] !== $country));
+    }
+
+    /**
+     * Searches for what is not proven yet: the product abroad, then the names of the fields in the language of the shop, in English,
+     * for the manual, on the confirmed sites of the brand, and for the page of the other side.
      *
      * @param  list<AttributeField>  $open
      * @param  array<string, FieldPassport>  $passports
      * @param  list<string>  $sites
      * @return list<array{string, string, string, string}>
      */
-    private static function furtherQueries(string $name, array $open, array $passports, string $country, string $language, array $sites): array
+    private static function furtherQueries(AttributeSubject $subject, array $open, array $passports, string $country, string $language, array $sites): array
     {
+        $name = $subject->searchName();
         $words = static fn (array $fields, string $which): string => implode(' ', array_filter(array_map(
             static fn (AttributeField $field): string => trim(preg_split('/[;,]/', $passports[$field->code]->{$which})[0]), $fields,
         )));
-        $queries = [];
+        $queries = self::abroad($subject, $country);
         foreach (array_slice(array_chunk($open, self::FIELDS_IN_QUERY), 0, self::QUERIES) as $portion) {
             $queries[] = [$name.' '.$words($portion, 'words'), $country, $language, 'missing'];
         }
@@ -253,7 +282,7 @@ final class AttributeResearch
     /** What is taken without a person. The other rules are only counted beside it. */
     private static function rule(): string
     {
-        return (string) config('ai_gateway.characteristics_rule');
+        return ProofRules::rule();
     }
 
     /** Whether a person confirmed the address as one of the brand for this category; an address that looks like the brand is not enough. */
@@ -262,7 +291,26 @@ final class AttributeResearch
         return $this->brandSites->confirms($case->workspaceId, $case->subject->brandId, $url, $case->subject->categoryId);
     }
 
-    /** @return list<AttributeField> fields without a proven value */
+    /**
+     * What a second search can still settle: first the fields nobody states, then values of one site, then options on which the sites
+     * are divided. What was found is not told to the search, and the rule of proof stays the same. Different numbers stay a question
+     * however many pages are read (ADR-124), so nothing is paid for them.
+     *
+     * @return list<AttributeField>
+     */
+    private function unproven(ResearchCase $case): array
+    {
+        $findings = $this->decide($case);
+        $with = static fn (string $status): array => array_filter($case->fields, static fn (AttributeField $field): bool => $findings[$field->code]->status === $status);
+
+        return [
+            ...$with(AttributeFinding::MISSING),
+            ...$with(AttributeFinding::SINGLE),
+            ...array_filter($with(AttributeFinding::CONFLICT), static fn (AttributeField $field): bool => $field->options !== []),
+        ];
+    }
+
+    /** @return list<AttributeField> fields nobody states */
     private function unanswered(ResearchCase $case): array
     {
         $findings = $this->decide($case);

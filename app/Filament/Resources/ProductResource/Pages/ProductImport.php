@@ -11,6 +11,7 @@ use App\Services\ProductImport\ProductImportApplyPlan;
 use App\Services\ProductImport\ProductImportFieldCoercion;
 use App\Services\ProductImport\ProductImportWorkbench;
 use App\Services\Workspace\WorkspaceAuthorization;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Filament\Forms\Components\Checkbox;
@@ -32,6 +33,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -107,6 +109,9 @@ class ProductImport extends ResourcePage implements HasForms
 
     public bool $confirm_apply_catalog = false;
 
+    /** Null until a person has chosen: then drafts are made only when the file is not about products that are there. */
+    public ?bool $creates_new = null;
+
     #[Locked]
     public ?array $applyPlanSnapshot = null;
 
@@ -161,6 +166,7 @@ class ProductImport extends ResourcePage implements HasForms
             'decimal_separator' => null,
             'mapping' => [],
             'unit_conversions' => [],
+            'own_articles' => false,
             'save_profile' => false,
             'profile_name' => '',
             'confirm_preview' => false,
@@ -298,7 +304,11 @@ class ProductImport extends ResourcePage implements HasForms
             Placeholder::make('mapping_intro')
                 ->hiddenLabel()
                 ->content(__('product_import.mapping_intro')),
+            Toggle::make('own_articles')
+                ->label(__('product_import.own_articles'))
+                ->helperText(__('product_import.own_articles_help')),
         ];
+        $measures = $this->measures();
         foreach ($this->headers as $index => $header) {
             $samples = collect($this->sampleRows)->map(fn ($row) => $row['values'][$index] ?? null)->filter(fn ($value) => filled($value))->take(3)->implode(' · ');
             $components[] = Select::make('mapping.'.$index)
@@ -328,18 +338,29 @@ class ProductImport extends ResourcePage implements HasForms
                 ->live();
             $components[] = Select::make('unit_conversions.'.$index)
                 ->label(__('product_import.unit_rule'))
-                ->options([
-                    'none' => __('product_import.units.none'),
-                    'g_to_kg' => __('product_import.units.g_to_kg'),
-                    'mm_to_cm' => __('product_import.units.mm_to_cm'),
-                    'cm_to_mm' => __('product_import.units.cm_to_mm'),
-                    'cm_to_m' => __('product_import.units.cm_to_m'),
-                    'cm3_to_m3' => __('product_import.units.cm3_to_m3'),
-                ])
-                ->default('none');
+                ->visible(fn (Get $get): bool => isset($measures[$get('mapping.'.$index)]))
+                ->options(function (Get $get) use ($measures, $index): array {
+                    $unit = $measures[$get('mapping.'.$index)] ?? null;
+
+                    return $unit === null ? [] : MeasureUnits::options(app()->getLocale(), [$unit, ...MeasureUnits::comparable($unit)]);
+                })
+                ->placeholder(function (Get $get) use ($measures, $header, $index): string {
+                    $unit = $measures[$get('mapping.'.$index)] ?? null;
+                    $stated = $unit === null ? null : MeasureUnits::ofHeading((string) $header, $unit)[1];
+
+                    return is_string($stated) ? __('product_import.unit_from_heading', ['unit' => MeasureUnits::symbol($stated, app()->getLocale())]) : __('product_import.unit_from_cells');
+                });
         }
 
         return $components;
+    }
+
+    /** @return array<string, string> binding => unit of its field, for fields that are measured */
+    private function measures(): array
+    {
+        return FieldBinding::query()->whereIn('id', array_filter(array_keys($this->fieldOptions), Str::isUuid(...)))->with('fieldDefinition')->get()
+            ->mapWithKeys(static fn (FieldBinding $binding): array => [(string) $binding->getKey() => $binding->fieldDefinition?->measureUnit()])
+            ->filter()->all();
     }
 
     public function inspectSource(): void
@@ -413,6 +434,7 @@ class ProductImport extends ResourcePage implements HasForms
         $this->data['mapping'] = [];
         $this->data['unit_conversions'] = [];
         $this->invalidateMapping();
+        $this->data['own_articles'] = (bool) ($profile['own_articles'] ?? false);
         $this->data['encoding_confirmed'] = ($profile['encoding'] ?? 'UTF-8') === 'UTF-8';
     }
 
@@ -451,6 +473,7 @@ class ProductImport extends ResourcePage implements HasForms
         $this->applyPlanSnapshot = null;
         $this->applyStatus = [];
         $this->confirm_apply_catalog = false;
+        $this->creates_new = null;
         $this->data['mapping'] = [];
         $this->data['unit_conversions'] = [];
     }
@@ -522,7 +545,8 @@ class ProductImport extends ResourcePage implements HasForms
         }
 
         $this->data['mapping'] = $mapping;
-        $this->data['unit_conversions'] = $unitConversions;
+        $this->data['unit_conversions'] = array_map(ProductImportFieldCoercion::sourceUnit(...), $unitConversions);
+        $this->data['own_articles'] = ($this->data['own_articles'] ?? false) || $workbench->hasOwnArticles($this->headers);
         $this->fuzzyMappingSuggestions = $workbench->suggestFuzzyMappings($this->headers, $mapping);
         $this->mappingStructureSignature = $structureSignature;
         $this->mappingContextFingerprint = $contextFingerprint;
@@ -635,6 +659,8 @@ class ProductImport extends ResourcePage implements HasForms
                 'object_type' => $binding->object_type?->value ?? (string) $binding->object_type,
                 'required' => (bool) $binding->is_required,
                 'unit' => $this->data['unit_conversions'][$column] ?? 'none',
+                'measure' => $field->measureUnit(),
+                ...($field->code === 'sku' ? ['is_ours' => (bool) ($this->data['own_articles'] ?? false)] : []),
             ];
         }
 
@@ -660,6 +686,13 @@ class ProductImport extends ResourcePage implements HasForms
             (string) ($this->data['decimal_separator'] ?? '.'), $mapping,
             $this->mappingStructureSignature,
         );
+        $unitless = app(ProductImportWorkbench::class)->sessionInfo($this->actor(), $this->workspace(), (string) $this->sourceSessionId)['unitless'] ?? [];
+        if ($unitless !== []) {
+            throw ValidationException::withMessages(array_combine(
+                array_map(static fn (int|string $column): string => 'data.unit_conversions.'.$column, array_keys($unitless)),
+                array_map(static fn (string $field): string => __('product_import.errors.unit_needed', ['field' => $field]), array_values($unitless)),
+            ));
+        }
         $this->dispatch('product-import-grid-refresh');
         $this->refreshApplyPlan();
     }
@@ -815,11 +848,10 @@ class ProductImport extends ResourcePage implements HasForms
             $submittedUnitConversions = is_array($this->data['unit_conversions'] ?? null)
                 ? $this->data['unit_conversions']
                 : [];
-            $allowedUnitConversions = ['none', 'g_to_kg', 'mm_to_cm', 'cm_to_mm', 'cm_to_m', 'cm3_to_m3'];
             $unitConversions = [];
             foreach ($meta['headers'] as $column => $_header) {
-                $unit = $submittedUnitConversions[$column] ?? 'none';
-                if (in_array($unit, $allowedUnitConversions, true)) {
+                $unit = ProductImportFieldCoercion::sourceUnit($submittedUnitConversions[$column] ?? null);
+                if ($unit !== null) {
                     $unitConversions[$column] = $unit;
                 }
             }
@@ -835,6 +867,7 @@ class ProductImport extends ResourcePage implements HasForms
                     'mapping_structure_signature' => $meta['mapping_structure_signature'],
                     'mapping' => $profileMapping,
                     'unit_conversions' => $unitConversions,
+                    'own_articles' => (bool) ($this->data['own_articles'] ?? false),
                 ],
             );
         }
@@ -856,6 +889,7 @@ class ProductImport extends ResourcePage implements HasForms
         try {
             $plan = app(ProductImportApplier::class)->plan($this->actor(), $this->workspace(), (string) $this->sourceSessionId);
             $this->applyPlanSnapshot = $this->planToArray($plan);
+            $this->creates_new ??= $plan->createsByDefault();
         } catch (Throwable) {
             $this->applyPlanSnapshot = null;
         }
@@ -891,9 +925,15 @@ class ProductImport extends ResourcePage implements HasForms
             ]);
         }
 
+        $shown = $this->applyPlanSnapshot['stamp'] ?? null;
         $this->refreshApplyPlan();
         $plan = $this->applyPlanSnapshot ?? [];
-        if ((int) ($plan['will_create'] ?? 0) < 1) {
+        if ($shown !== null && $shown !== ($plan['stamp'] ?? null)) {
+            $this->confirm_apply_catalog = false;
+
+            throw ValidationException::withMessages(['confirm_apply_catalog' => __('product_import.apply.errors.changed')]);
+        }
+        if (! $this->hasSomethingToApply()) {
             throw ValidationException::withMessages([
                 'confirm_apply_catalog' => __('product_import.apply.errors.nothing_to_create'),
             ]);
@@ -912,6 +952,7 @@ class ProductImport extends ResourcePage implements HasForms
                 (string) $this->sourceSessionId,
                 (string) $this->mappingStructureSignature,
                 (string) $this->mappingContextFingerprint,
+                $this->creates_new,
             );
         } catch (Throwable $exception) {
             Notification::make()
@@ -957,14 +998,20 @@ class ProductImport extends ResourcePage implements HasForms
             return false;
         }
 
-        $plan = $this->applyPlanSnapshot ?? [];
-        if ((int) ($plan['will_create'] ?? 0) < 1) {
+        if (! $this->hasSomethingToApply()) {
             return false;
         }
 
         $status = (string) ($this->applyStatus['status'] ?? 'none');
 
         return ! in_array($status, ['running', 'done'], true);
+    }
+
+    private function hasSomethingToApply(): bool
+    {
+        $plan = $this->applyPlanSnapshot ?? [];
+
+        return ($this->creates_new ? (int) ($plan['will_create'] ?? 0) : 0) + (int) ($plan['will_fill'] ?? 0) + (int) ($plan['questions'] ?? 0) > 0;
     }
 
     public function applyIsRunning(): bool
@@ -994,6 +1041,12 @@ class ProductImport extends ResourcePage implements HasForms
     {
         return [
             'will_create' => $plan->willCreate,
+            'will_fill' => $plan->willFill,
+            'skip_uncertain' => $plan->skipUncertain,
+            'held_values' => $plan->heldValues,
+            'questions' => $plan->questions,
+            'foreign' => $plan->foreign,
+            'stamp' => $plan->stamp(),
             'skip_errors' => $plan->skipErrors,
             'skip_no_sku' => $plan->skipNoSku,
             'skip_sku_exists' => $plan->skipSkuExists,

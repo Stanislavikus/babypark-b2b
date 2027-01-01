@@ -532,8 +532,9 @@ nothing into products.
    page that refuses or answers with a check against robots stays unread. The text keeps every label with its value.
 5. **The first model sorts and reads.** It gives every page its role ([what a page may prove](#what-a-page-may-prove-proposed-2026-12-27)),
    then reads the pages one by one and copies the words that state each value.
-6. **What has no proven value is searched once more**: with the words of the missing fields, in English, for the manual, on the
-   confirmed sites of the brand, and for the page of the other side of a compatibility or a test.
+6. **What is not proven is searched once more** ([what exactly](#the-second-search-proposed-2027-01-01)): the product in other countries, the
+   words of the fields, in English, for the manual, on the confirmed sites of the brand, and for the page of the other side of a
+   compatibility or a test.
 7. **The second model reads all pages of the product together**, best one of another provider. In the trial 25 of 550 values came
    only from it.
 8. **Code checks every statement**: the words stand on the page, a number is in the words (also in another unit), the value
@@ -691,7 +692,8 @@ copy, without a paid request:
 |---|---|---|---|---|
 | In force, ADR-117 and ADR-124 | 152 of 306 (50 %) | 187 of 315 (59 %) | 129 | 4 |
 | First form of ADR-126: any single site and silence are enough | 222 (73 %) | 254 (81 %) | 155 | 4 |
-| **ADR-126 as it is now** | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
+| ADR-126 before the size of a part had to be named | 179 (58 %), 68 more offered | 216 (69 %), 48 more offered | 150 | 4 |
+| **ADR-126 as it is now** | 173 (57 %), 74 more offered | 216 (69 %), 48 more offered | 150 | 1 |
 | First form, sites that contradict themselves left out, ADR-128 | 225 (74 %) | 266 (84 %) | 164 | 4 |
 | First form, different numbers also decided by the sites | 245 (80 %) | 281 (89 %) | 181 | 10 |
 
@@ -711,9 +713,19 @@ copy, without a paid request:
   «from birth» beside words of another measure. The words are data (`resources/data/number_words.php`). Measured on the ranges of the car seats: of 540
   exchanged bounds 393 were taken as proven before and 4 are now, while 516 right ones are proven instead of 509. On 33 ranges of the saved pages that
   nobody had quoted: 64 of 66 exchanged bounds before, none now, and the same 64 right ones.
+- **What was measured** (`MeasuredPart`, since 2026-12-31). A field may ask for a size or a weight of a part or of a state («width of the
+  chassis», «suction power» against the power of the motor). Its name says so: words are left after the type of the product and words for the whole thing.
+  Then a number is a proof only when the page names that part, and the value is proven by the manufacturer or by two sites that name it. A
+  number without the name still contradicts, and the question shows its words («something else is measured here, or it is not said what»). One
+  field of the 33 products was affected: 3 wrong widths are no longer taken, 1 right one stays, 3 without a reference
+  are offered instead. No list of products or fields is behind it; the cases of the test are also cables, vacuum cleaners and packages.
+- **Searching the opened pages once more by code** was tried and is not built. Any number of a field: 146 found, no right new value, more
+  noise. Ranges already found elsewhere: when the page has to name what the range is one of, no value more is proven; without that
+  condition «0–13 kg» of a group or the width of a thing would become a proof about the child.
 - The order in which pages are read decides nothing: of values with equal support the same one is always chosen.
 - The columns «Checked values right» count all compared fields of a product, required or not; a table by attribute counts the required ones.
-- The 4 wrong values are also taken by the rule in force: three widths off by at most 1.5 cm and one lowest age. Two wrong countries
+- The wrong value that is left is a lowest age: every saved page says 6 months, the reference says from birth, which holds with a carrycot. No rule can see a
+  contradiction that no page states; a person decides. The three wrong widths before were off by at most 1.5 cm. Two wrong countries
   of brands were taken from shops before the card of the brand became the only source; the cards were filled by hand in the copy.
 - A shop often fills its filters with other numbers than its text («height up to 74» beside «40 to 83 cm»). Such a site proves
   neither number. Leaving it out (ADR-128) gives 15 more required values, 9 of the 19 new ones could be checked and all were right.
@@ -723,6 +735,36 @@ copy, without a paid request:
   shops, learned phrases, learned reliability of shops.
 - What stays empty: facts nobody publishes (the angle of the backrest, hand luggage), options of an attribute that do not exclude
   each other, numbers of different configurations, old models with few pages.
+
+### The second search [Proposed, 2027-01-01]
+
+A proposal (ADR-131), built. Until then the second search looked only for fields nobody stated; a value of one site never got its second one.
+
+- **What is searched**, in this order: fields nobody states, values of one site, options on which the sites are divided. Different numbers
+  are not searched: under ADR-124 a person decides however many pages agree. The search is not told what was found, so that it
+  does not bring only pages that agree, and the rule of proof stays the same.
+- **Where.** Besides the earlier searches: the barcode in the country where it was registered (GS1 prefix, `VoiceMarket::ofBarcode`) and in
+  English, and the name with the word for characteristics in the language of that country. Catalogues there keep tables with fields
+  that shops of the home country leave out.
+- **A side of an option.** «EVA» names «EVA / plastic» and no other option, so its quote is no proof of «Polyurethane». A side that
+  two options share, a part of a longer word and sides without words say nothing.
+
+**Measured** on the 33 products with the saved pages, the confirmed sites of 29 brands and 242 more addresses found by hand with such
+searches in an ordinary search engine (half of them opened; 214 statements with exact quotes on 69 pages, all checked by the same code):
+
+| | Before | With the further pages |
+|---|---|---|
+| Required filled, ADR-126 | 388 of 621 (62 %) | 421 (68 %) |
+| The same with values offered for one click | 510 (82 %) | 526 (85 %) |
+| Required filled, rule in force | 352 (57 %) | 379 (61 %) |
+| Compared with a reference: right, wrong | 148, 1 | 154, 0 |
+
+- This shows what the pages of the internet can give, not what the models will find: the pages were chosen and the quotes copied by hand. Only
+  a paid run shows the share the platform reaches by itself.
+- The last 25 addresses gave no value more: the free internet is used up for these products. The code alone, without new pages, changes no value.
+- The second model is still not asked about a value of two sites: in the trial it never contradicted one of them, only the words of the label differed.
+- What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).
+  The norm of 95 % is not reached by searching the internet.
 
 ### What a page may prove [Proposed, 2026-12-27]
 

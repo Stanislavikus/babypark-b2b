@@ -24,6 +24,18 @@ final class PageReader
 
     private const int DATA_LINES = 40;
 
+    /** The longest name of a part of a page that a button opens. */
+    private const int NAME = 80;
+
+    /** Sizes a shop states of the product itself in its data, by the names of schema.org. */
+    private const array SIZES = ['width', 'height', 'depth', 'weight'];
+
+    /** Where the data of a page speaks of other goods. */
+    private const array OTHER_GOODS = ['isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor', 'itemListElement'];
+
+    /** Units as the data of a page writes them. */
+    private const array UNITS = ['CMT' => 'cm', 'MMT' => 'mm', 'MTR' => 'm', 'INH' => 'in', 'FOT' => 'ft', 'KGM' => 'kg', 'GRM' => 'g', 'LBR' => 'lb', 'ONZ' => 'oz'];
+
     public function read(string $html, ?string $charset = null): WebPage
     {
         $charset ??= preg_match('/charset=["\']?([\w-]+)/i', substr($html, 0, 3_000), $found) === 1 ? $found[1] : 'UTF-8';
@@ -40,6 +52,7 @@ final class PageReader
         $path = new DOMXPath($document);
         $title = self::text($path->query('//title')->item(0));
         $data = $this->data($path);
+        $this->nameOpenedParts($document, $path);
         $this->removeWhatIsNotAboutTheProduct($path);
 
         $lines = [];
@@ -73,15 +86,47 @@ final class PageReader
                             $lines[] = self::clean($property['name'].': '.$property['value']);
                         }
                     }
+                    foreach (self::SIZES as $name) {
+                        $size = $node[$name] ?? null;
+                        $size = is_array($size) && is_scalar($size['value'] ?? null) ? $size['value'].' '.(self::UNITS[$size['unitCode'] ?? ''] ?? $size['unitText'] ?? '') : $size;
+                        // A number without a unit says nothing.
+                        if (is_string($size) && preg_match('/\d.*\p{L}/u', $size) === 1) {
+                            $lines[] = self::clean($name.': '.$size);
+                        }
+                    }
                     if (is_string($node['description'] ?? null)) {
                         $lines[] = mb_substr(self::clean(strip_tags(str_replace('<', ' <', html_entity_decode($node['description'])))), 0, 2_500);
                     }
                 }
-                array_push($open, ...array_filter(array_values($node), is_array(...)));
+                array_push($open, ...array_filter(array_values(array_diff_key($node, array_flip(self::OTHER_GOODS))), is_array(...)));
             }
         }
 
         return array_slice(array_values(array_filter($lines, filled(...))), 0, self::DATA_LINES);
+    }
+
+    /**
+     * The button that opens a part of a page is its heading: «Packaging» above «Height: 6 cm». Buttons themselves are no text.
+     */
+    private function nameOpenedParts(DOMDocument $document, DOMXPath $path): void
+    {
+        $parts = [];
+        foreach ($path->query('//*[@id]') as $part) {
+            $parts[$part->getAttribute('id')] ??= $part;
+        }
+        foreach ($path->query('//body//*[@aria-controls] | //body//details/summary') as $button) {
+            $name = self::text($button);
+            $part = $button->nodeName === 'summary' ? $button->parentNode : ($parts[$button->getAttribute('aria-controls')] ?? null);
+            if (! $part instanceof DOMElement || $name === '' || mb_strlen($name) > self::NAME || preg_match('/\p{L}{3}/u', $name) !== 1 || self::holds($part, ['h1'])) {
+                continue;
+            }
+            $heading = $document->createElement('h3');
+            $heading->appendChild($document->createTextNode($name));
+            $part->insertBefore($heading, $part->firstChild);
+            if ($button->nodeName === 'summary') {
+                $part->removeChild($button);
+            }
+        }
     }
 
     /** Scripts, menus, and lists of other goods: boxes that are mostly links and hold no main heading. */

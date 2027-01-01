@@ -122,7 +122,7 @@ final class AttributeJudge
         usort($sources, static fn (array $a, array $b): int => $b['maker'] <=> $a['maker']);
         foreach ($sources as $source) {
             $words = ValueMatcher::words($source['quote']);
-            if (! in_array($source['proof'], [AttributeConsensus::VERIFIED, AttributeConsensus::EXTRACT], true) || isset($shown[$words]) || count($shown) === 3) {
+            if (! in_array($source['proof'], [AttributeConsensus::VERIFIED, AttributeConsensus::UNNAMED, AttributeConsensus::EXTRACT], true) || isset($shown[$words]) || count($shown) === 3) {
                 continue;
             }
             $text = $texts[$source['url']] ?? '';

@@ -32,12 +32,17 @@ final class NumberMeaning
         $ends = [];
         foreach ([self::LEAST, self::MOST] as $end) {
             // «Вік_від (міс)»: such a short word says it only at the end of a name.
-            if (preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})|[\s_-](?:'.self::words()[$end.'_from_here'].')\s*(?:[(,\[]|$)/iu', $label) === 1) {
+            if (preg_match(self::inName($end), $label) === 1) {
                 $ends[] = $end;
             }
         }
 
         return count($ends) === 1 ? $ends[0] : null;
+    }
+
+    private static function inName(string $end): string
+    {
+        return '/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})|[\s_-](?:'.self::words()[$end.'_from_here'].')\s*(?=[(,\[]|$)/iu';
     }
 
     /**
@@ -108,7 +113,9 @@ final class NumberMeaning
         // «Максимальна вага дитини: 22 кг»
         $start = $i === 0 ? 0 : $numbers[$i - 1][1];
         $before = substr($line, $start, $from - $start);
-        $clause = preg_split('/[.;|!?]\s|[;|]/u', $before) ?: [''];
+        // The dot of «макс. вага» ends no sentence.
+        $short = '(?<!\p{L})(?:'.self::words()['least'].'|'.self::words()['most'].')\.\s(*SKIP)(*FAIL)';
+        $clause = preg_split('/'.$short.'|[.;|!?]\s|[;|]/iu', $before) ?: [''];
         $clause = (string) end($clause);
         $named = array_filter([self::LEAST, self::MOST], static fn (string $end): bool => preg_match('/(?<!\p{L})(?:'.self::words()[$end].')(?!\p{L})/iu', $clause) === 1);
 
@@ -147,21 +154,164 @@ final class NumberMeaning
      */
     private static function near(string $line, int $from, int $to, int $previous, ?int $next): string
     {
-        // The last piece with words before the number, and the first one after it.
-        $ahead = array_filter(
-            preg_split($previous === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $previous, max(0, $from - $previous))) ?: [],
-            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
-        );
         $behind = preg_split('/[.,;|!?]\s|[;|]/u', substr($line, $to, $next === null ? null : max(0, $next - $to))) ?: [''];
 
         // «З люлькою від народження» is a zero with words of its own.
-        return self::withoutExcluded(mb_substr((string) end($ahead), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE));
+        return self::withoutExcluded(mb_substr(self::ahead($line, $from, $previous), -self::BESIDE).' '.substr($line, $from, $to - $from).' '.mb_substr($behind[0], 0, self::BESIDE));
+    }
+
+    /** The last piece with words before a number and after the one before it. */
+    private static function ahead(string $line, int $from, int $previous): string
+    {
+        $pieces = array_filter(
+            preg_split($previous === 0 ? '/[.;|!?]\s/u' : '/[.,;|!?]\s/u', substr($line, $previous, max(0, $from - $previous))) ?: [],
+            static fn (string $part): bool => preg_match('/\p{L}{3}/u', $part) === 1,
+        );
+
+        return (string) end($pieces);
     }
 
     /** «Weight without packaging» is no weight of the package. */
     private static function withoutExcluded(string $text): string
     {
         return (string) preg_replace('/(?<!\p{L})(?:'.self::words()['without'].')\s+(?:(?:the|a|an|der|die|das|den)\s+)?\p{L}+/iu', ' ', $text);
+    }
+
+    /** A word that names nothing: «for», «від», «der». */
+    public static function isSmall(string $word): bool
+    {
+        return preg_match('/^(?:'.self::words()['small'].')$/iu', $word) === 1;
+    }
+
+    /** «Максимальна», «up», «до». */
+    public static function isEnd(string $word): bool
+    {
+        return preg_match('/^(?:'.implode('|', [self::words()['least'], self::words()['most'], self::words()['from'], self::words()['to'], self::words()['least_from_here'], self::words()['most_from_here']]).')$/iu', $word) === 1;
+    }
+
+    /**
+     * Whether a number says itself that it is a limit: «up to 18 kg», «9 – 18 kg», or stands beside the name of what is limited.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    public static function isLimitHere(AttributeField $field, string $line, array $numbers, int $i): bool
+    {
+        [$from, $to] = $numbers[$i];
+        if (self::end($line, $numbers, $i) !== null) {
+            return ! self::isLimitOfAnother($field, $line, $numbers, $i);
+        }
+        $near = self::near($line, $from, $to, $i === 0 ? 0 : $numbers[$i - 1][1], $numbers[$i + 1][0] ?? null);
+
+        return array_any($field->limited, static fn (string $words): bool => self::namesAll($words, $near));
+    }
+
+    /**
+     * «Max. weight of the basket: 5 kg» is a limit, but not the one of «max. weight of the child»: it names the weight and
+     * another thing instead of the child. «Max. weight: 22 kg» names no other thing.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    private static function isLimitOfAnother(AttributeField $field, string $line, array $numbers, int $i): bool
+    {
+        $words = self::labelOf($line, $numbers, $i);
+        $label = implode(' ', $words);
+        if (array_any($field->limited, static fn (string $name): bool => self::namesAll($name, $label))) {
+            return false;
+        }
+
+        return array_any($field->limited, static function (string $name) use ($words): bool {
+            $same = array_filter($words, static fn (string $word): bool => DenialReader::names($word, $name));
+
+            return $same !== [] && count($same) < count($words);
+        });
+    }
+
+    /**
+     * What stands before a number without the words of an end: «Child weight: max. 18 kg» is about the child and the weight.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     * @return list<string>|null null for a number that does not say itself that it is this end of a range
+     */
+    public static function limitedBy(AttributeField $field, string $line, array $numbers, int $i): ?array
+    {
+        return self::end($line, $numbers, $i) !== self::limit($field) ? null
+            : self::labelOf($line, $numbers, $i > 0 && self::end($line, $numbers, $i - 1) === self::LEAST && self::limit($field) === self::MOST ? $i - 1 : $i);
+    }
+
+    /**
+     * @param  list<array{int, int, float, bool}>  $numbers
+     * @return list<string> the words that name a number
+     */
+    public static function labelOf(string $line, array $numbers, int $i): array
+    {
+        preg_match_all('/\p{L}{3,}/u', self::ahead($line, $numbers[$i][0], $i === 0 ? 0 : $numbers[$i - 1][1]), $found);
+
+        return array_values(array_filter($found[0], static fn (string $word): bool => ! self::isEnd($word) && ! self::isSmall($word) && ! self::isWhole($word)));
+    }
+
+    /** A word for the whole thing: «загальна», «виробу», «нетто». */
+    public static function isWhole(string $word): bool
+    {
+        return preg_match('/^(?:'.self::words()['whole'].')$/iu', $word) === 1;
+    }
+
+    /**
+     * Whether the page names what is measured at a number: beside it, or at the start of its line or in the heading above when the
+     * number has no other name of its own. «Chassis width: 60 cm; wheelbase width: 50 cm» names the chassis for the first one only.
+     *
+     * @param  list<array{int, int, float, bool}>  $numbers
+     */
+    public static function namesPart(AttributeField $field, string $line, array $numbers, int $i, string $heading): bool
+    {
+        $isNamed = static fn (string $text): bool => array_any($field->part, static fn (string $words): bool => self::namesAll($words, $text));
+        [$from, $to] = $numbers[$i];
+        $previous = $i === 0 ? 0 : $numbers[$i - 1][1];
+        $near = self::near($line, $from, $to, $previous, $numbers[$i + 1][0] ?? null);
+        if ($isNamed($near)) {
+            // «Seat width on the chassis» is a width of the seat.
+            return array_any($field->part, static fn (string $words): bool => self::namesTogether($words, $near));
+        }
+        $words = self::words();
+        $before = (string) preg_replace('/(?<!\p{L})(?:'.implode('|', [$words['least'], $words['most'], $words['from'], $words['to'], $words['about']]).')(?!\p{L})/iu', ' ', self::ahead($line, $from, $previous));
+        preg_match_all('/\p{L}{3,}/u', $before, $own);
+        // «60 – 65 cm», «60 cm (600 mm)»: the name of the number before it.
+        if ($own[0] === [] && $i > 0) {
+            return self::namesPart($field, $line, $numbers, $i - 1, $heading);
+        }
+        if (array_any($own[0], static fn (string $word): bool => ! self::isWhole($word) && ! array_any($field->part, static fn (string $words): bool => DenialReader::names($word, $words)))) {
+            return false;
+        }
+        $lead = self::withoutExcluded(substr($line, 0, $numbers[0][0]));
+
+        return $isNamed($near.' '.($i > 0 && $isNamed($lead) ? '' : $lead).' '.self::withoutExcluded($heading));
+    }
+
+    /**
+     * Whether the words of a name stand together: in «ширина сидіння на шасі» and «seat width on the chassis» the width is one of
+     * the seat. What follows the whole name only makes it more exact.
+     */
+    private static function namesTogether(string $words, string $text): bool
+    {
+        preg_match_all('/\p{L}{3,}/u', $words, $parts);
+        preg_match_all('/\p{L}{2,}/u', $text, $found);
+        $run = [];
+        $isAfterAnother = $isSplit = false;
+        foreach ($found[0] as $word) {
+            $isPart = array_any($parts[0], static fn (string $part): bool => DenialReader::names($part, $word));
+            if ($isPart) {
+                $isSplit = $isSplit || ($run !== [] && end($run) === '');
+                $run[] = $word;
+                if (! ($isAfterAnother && $isSplit) && self::namesAll($words, implode(' ', $run))) {
+                    return true;
+                }
+            } elseif (mb_strlen($word) < 3 || self::isSmall($word) || self::isWhole($word)) {
+                $run = $run === [] ? [] : [...$run, ''];
+            } else {
+                [$run, $isSplit, $isAfterAnother] = [[], false, true];
+            }
+        }
+
+        return false;
     }
 
     /** «Seat width» is not named by «width» alone. */

@@ -9,17 +9,21 @@ use App\Services\Ai\AiBudgetGuard;
 use App\Services\Ai\AiModelChoice;
 use App\Services\Ai\Attributes\AttributeResearch;
 use App\Services\Ai\Attributes\CharacteristicRegister;
+use App\Services\Ai\Attributes\MissingCharacteristicsFile;
 use App\Services\Ai\Attributes\ResearchMemory;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /** Characteristics of products: what is filled, what was found with its sources, one question for each characteristic. */
 class ManageCharacteristics extends Page
@@ -77,6 +81,29 @@ class ManageCharacteristics extends Page
                 ->modalDescription(__('characteristics_page.write_all_hint'))
                 ->visible(fn (): bool => $this->state()['proposals'] !== [])
                 ->action(fn () => $this->done(__('characteristics_page.written', ['count' => $this->register()->write($this->user(), self::workspace())]))),
+            Action::make('missingFile')
+                ->label(__('characteristics_page.file.button'))
+                ->color('gray')
+                ->visible(fn (): bool => MissingCharacteristicsFile::types($this->state()['products']) !== [])
+                ->modalDescription(__('characteristics_page.file.hint'))
+                ->schema([
+                    Select::make('type')->label(__('characteristics_page.file.type'))->required()->selectablePlaceholder(false)->live()
+                        ->options(fn (): array => array_map(static fn (array $type): string => $type['label'].' ('.$type['products'].')', MissingCharacteristicsFile::types($this->state()['products'])))
+                        ->default(fn (): ?string => array_key_first(MissingCharacteristicsFile::types($this->state()['products']))),
+                    Select::make('brand')->label(__('characteristics_page.file.brand'))->placeholder(__('characteristics_page.file.all_brands'))->searchable()
+                        ->helperText(__('characteristics_page.file.brand_hint'))
+                        ->options(function (Get $get): array {
+                            $brands = MissingCharacteristicsFile::brands($this->state()['products'], (string) $get('type'));
+
+                            return array_combine($brands, $brands);
+                        }),
+                ])
+                ->action(function (array $data): BinaryFileResponse {
+                    $path = (string) tempnam(sys_get_temp_dir(), 'missing');
+                    MissingCharacteristicsFile::write(MissingCharacteristicsFile::rows($this->state()['products'], (string) $data['type'], filled($data['brand'] ?? null) ? (string) $data['brand'] : null), $path);
+
+                    return response()->download($path, __('characteristics_page.file.filename').'-'.now()->format('Y-m-d').'.xlsx')->deleteFileAfterSend();
+                }),
             Action::make('search')
                 ->label(fn (): string => __('characteristics_page.search', ['count' => count($this->toSearch())]))
                 ->color('gray')

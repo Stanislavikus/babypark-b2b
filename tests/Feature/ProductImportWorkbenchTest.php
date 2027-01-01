@@ -16,6 +16,7 @@ use App\Models\WorkspaceRole;
 use App\Models\WorkspaceUser;
 use App\Services\ProductImport\ProductImportApplier;
 use App\Services\ProductImport\ProductImportWorkbench;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\FieldDefinitionSeeder;
@@ -393,7 +394,7 @@ class ProductImportWorkbenchTest extends TestCase
         $directory = 'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'];
 
         $this->assertSame('8500', $page['data'][0]['col_0']);
-        $this->assertSame('Weight: 8.5 kg', $page['data'][0]['_normalized_text']);
+        $this->assertSame('Weight: 8.5 '.MeasureUnits::symbol('kg', app()->getLocale()), $page['data'][0]['_normalized_text']);
         $this->assertSame($csv, Storage::disk('local')->get($directory.'/source.csv'));
         $this->assertSame(1, $this->workbench->summary($this->user, $this->workspace, $started['id'])['ready']);
     }
@@ -788,7 +789,7 @@ class ProductImportWorkbenchTest extends TestCase
             1 => ['binding_id' => 'fixture-name', 'code' => 'name', 'label' => 'Name', 'data_type' => 'text', 'required' => true, 'object_type' => 'product', 'unit' => 'none'],
             2 => ['binding_id' => 'fixture-width', 'code' => 'width_mm', 'label' => 'Width', 'data_type' => 'number', 'required' => false, 'object_type' => 'product', 'unit' => 'none'],
         ];
-        $csv = "SKU;Name;Width\r\nW-1;Chair;250\r\n";
+        $csv = "SKU;Name;Width, mm\r\nW-1;Chair;250\r\n";
         $path = $this->temporaryFile($csv);
         $started = $this->workbench->begin($this->user, $this->workspace, $path, 'csv', 'width.csv');
         $this->workbench->buildDraft($this->user, $this->workspace, $started['id'], 'CSV', 1, 'UTF-8', ';', '.', $mapping);

@@ -475,6 +475,21 @@ The ImportHeaderNormalizer service strips formatting discrepancies before compar
 
 - Normalize Unicode strings. 
 
+### A file fills products that are there [Proposed, 2027-01-01]
+
+ADR-130, CAT-011. Suppliers and manufacturers give characteristics in files. Before, a row with a known article was skipped. A file is a source like a page on the internet: it may be wrong, so what can be read in two ways is never written.
+
+- **Order of sources.** Files of suppliers and manufacturers are the main source. Documents of a manufacturer confirm safety and settle contradictions. The internet is searched for the rest. All of them go through one register (`CharacteristicRegister`), and a person sees only exceptions on one page.
+- **Whose product it is** (`ProductImportApplyContext::match`). The barcode, without leading zeros and with a right check digit. An article alone counts only when the articles of the file are ours: a person says so, or the file is our own table for suppliers. A barcode of several products, an article and a barcode of different products, and our article with another barcode stop the row with a reason.
+- **What a cell means** (`ProductImportFieldCoercion::read`). A number needs a unit: beside it, in the heading («Вага, г»), or chosen once for the column. A unit of another measure, other words in the cell, a fraction in a field of whole numbers and «1,250 кг» are left out. When nobody knows the unit of the field («Weight»), a number with a unit is left out too, and the report asks to choose the unit in the card of the field. A dash and «n/a» are an empty cell. One unclear cell does not stop the other characteristics of the product.
+- **Rows that disagree.** All rows of the file are read first. Two values for one characteristic of one product fill nothing, whatever the order of the rows; equal values in different units are one value. The same for a name that stands twice in one row.
+- **What becomes a question.** A value about safety, a value that contradicts something found before (beyond the tolerance of the field, ADR-016) and a zero of a measured field. The question shows the file, the row and the other sources. A search that comes later keeps what the file said.
+- **Between the check and the writing.** What the person saw is kept with the file: a product whose article or barcode has changed since and a field whose unit, type, list or mark of safety has changed are left out. The product is locked while it is filled, so two files at once cannot both win.
+- **Drafts.** When the file matches at least one product, new products are only counted; a person may ask for drafts. A file with new products only works as before.
+- **Packed characteristics** (`PackedColumns`). A column whose cells are pairs («Weight: 5 kg; Width: 60 cm», `color=Red,size=M`, a list with one pair in a line) gives a column for each name when at least 90% of the sampled cells are packed the same way. Columns «name / unit / value», also repeated for every characteristic, are read the same way. The way of finding them is taken from the module SmartImport of [UnoPim](https://github.com/unopim/unopim) (MIT).
+- **What to ask for** (`MissingCharacteristicsFile`). One table for a type of goods and a brand: only products that miss something, an empty cell is a question, a dash is a known value, the unit is in the heading.
+- **Not built:** loading files by a schedule from an address or a folder, XML and YML.
+
 ### Import Aliases Setup
 
 

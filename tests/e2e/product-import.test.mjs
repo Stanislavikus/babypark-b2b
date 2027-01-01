@@ -135,7 +135,7 @@ async function uploadAndInspect(page, filePath, fileName) {
 
 function unitRuleControls(page) {
   return page.locator('.fi-fo-select-wrp.fi-fo-field')
-    .filter({ hasText: 'Перетворення одиниць' })
+    .filter({ hasText: 'Одиниця чисел у файлі' })
     .locator('select.fi-select-input');
 }
 
@@ -212,8 +212,11 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
     assert.ok(levelLabels.some(text => /Ціна.*Варіант/.test(text)),
       'The domain-owned price target must be identified as variant-level.');
     const unitRules = unitRuleControls(page);
-    assert.equal(await unitRules.count(), 5);
-    await unitRules.nth(4).selectOption('g_to_kg');
+    await selectMappedField(page, 'Вага, г', /Вага нетто.*Товар/);
+    await unitRules.first().waitFor({ state: 'visible', timeout: 15_000 });
+    assert.equal(await unitRules.count(), 1, 'Only a column of a measured field has a unit.');
+    assert.match(await unitRules.first().locator('option').first().innerText(), /Із заголовка: г/);
+    await unitRules.first().selectOption('g');
 
     const mappingStepScreenshot = root + '/product-import-mapping-desktop.png';
     await page.screenshot({ path: mappingStepScreenshot, fullPage: true });
@@ -349,8 +352,8 @@ test('Filament import wizard handles XLSX mapping, edits, supplier profiles, and
       'The supplier profile must restore the selected workbook sheet.');
     await selectOption(page, 'Десятковий роздільник', /Кома/);
     await advanceWizard(page);
-    assert.equal(await unitRuleControls(page).nth(4).inputValue(), 'g_to_kg',
-      'The supplier profile must restore its unit conversion rule.');
+    assert.equal(await unitRuleControls(page).first().inputValue(), 'g',
+      'The supplier profile must restore the unit of the file.');
     await advanceWizard(page);
     await page.locator('.tabulator-row').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.ok(await page.locator('.tabulator-row').filter({ hasText: '0000124' }).count() > 0,

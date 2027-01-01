@@ -8,6 +8,8 @@ use App\Services\Ai\Attributes\AttributeFinding;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\EvidenceReader;
 use App\Services\Ai\Attributes\FeatureMemory;
+use App\Services\Ai\Attributes\MeasuredPart;
+use App\Services\Ai\Attributes\ProofRules;
 use App\Services\Ai\Attributes\ValueMatcher;
 use App\Support\Fields\MeasureUnits;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -354,6 +356,128 @@ final class AttributeConsensusTest extends TestCase
         $lines = explode("\n", $text);
 
         $this->assertSame($isProof, (new EvidenceReader)->objection($field, $value, end($lines), $text) === null);
+    }
+
+    /** @return array<string, array{list<string>, string, string, bool}> options, the value, the words of the page, whether they prove it */
+    public static function sidesOfAnOption(): array
+    {
+        $wheels = ['Air / rubber', 'EVA / plastic', 'Polyurethane'];
+
+        return [
+            'one side names the option' => [$wheels, 'EVA / plastic', 'Wheels: EVA foam', true],
+            'one side names another option' => [$wheels, 'Polyurethane', 'Wheels: EVA foam', false],
+            'two options are named' => [$wheels, 'Polyurethane', 'Wheels: EVA and polyurethane', true],
+            'no option is named' => [$wheels, 'Polyurethane', 'Wheels: PU foam', true],
+            'a side inside a longer word' => [$wheels, 'Polyurethane', 'Wheels made by Evanson', true],
+            'a side of two options names neither' => [['Steel / wood', 'Steel / glass', 'Oak'], 'Oak', 'Table: steel', true],
+            'sides without words' => [['110 / 220', '12 / 24'], '110 / 220', 'Voltage 12', true],
+        ];
+    }
+
+    /** @param list<string> $options */
+    #[Test]
+    #[DataProvider('sidesOfAnOption')]
+    public function a_quote_that_names_a_side_of_another_option_proves_nothing(array $options, string $value, string $quote, bool $isProof): void
+    {
+        $field = new AttributeField('x', 'X', 'select', options: $options);
+
+        $this->assertSame($isProof, (new EvidenceReader)->objection($field, (string) array_search($value, $options, true), $quote, $quote) === null);
+    }
+
+    #[Test]
+    public function a_part_in_brackets_is_a_part_and_a_unit_is_not(): void
+    {
+        $this->assertSame([['Ширина шасі'], []], [MeasuredPart::names(['uk' => 'Ширина (шасі), см'], 'cm', []), MeasuredPart::names(['uk' => 'Ширина (см)'], 'cm', [])]);
+    }
+
+    /** Values proven before must not be written under new rules: raise ProofRules::VERSION, then put the new code here. */
+    #[Test]
+    public function a_change_of_the_rules_raises_their_version(): void
+    {
+        $files = array_map(static fn (string $name): string => dirname(__DIR__, 3)."/app/Services/Ai/Attributes/{$name}.php", ['AttributeConsensus', 'DenialReader', 'EvidenceReader', 'MeasuredPart', 'NumberMeaning', 'ValueMatcher']);
+        $code = implode('', array_map(static fn (string $file): string => php_strip_whitespace($file), [...$files, dirname(__DIR__, 3).'/resources/data/number_words.php']));
+
+        $this->assertSame([3, '606b1ca00920'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
+    }
+
+    /**
+     * @param  list<string>  $labels
+     * @param  array<string, string>  $stated  value => quote, all from the page of the manufacturer
+     */
+    #[Test]
+    #[DataProvider('limits')]
+    public function a_size_of_the_product_is_no_limit_of_what_it_carries(array $labels, string $unit, string $page, array $stated, string $status, ?string $value): void
+    {
+        $field = new AttributeField('a', $labels[0], 'decimal', unit: $unit, safety: true, limited: MeasuredPart::limited($labels, $unit, ['Автокрісла']));
+        $url = 'https://maker.example/x';
+        $seen = array_map(static fn (string $number, string $quote): array => ['field' => 'a', 'value' => $number, 'url' => $url, 'quote' => $quote], array_map(strval(...), array_keys($stated)), array_values($stated));
+        foreach ([$seen, array_reverse($seen)] as $order) {
+            $finding = (new AttributeConsensus(new ValueMatcher))->decide([$field], $order, [$url => $page], [$url], rule: AttributeConsensus::BEST_SUPPORTED)['a'];
+            $this->assertSame([$status, $value], [$finding->status, $finding->value]);
+        }
+    }
+
+    /** @return array<string, array{list<string>, string, string, array<int|string, string>, string, ?string}> */
+    public static function limits(): array
+    {
+        $weight = ['Автокрісла - Вага_до (кг)'];
+        $page = "Child weight: up to 21 kg\nChild height: 76 - 125 cm\nWeight: 12 kg\nHeight: 750 mm";
+
+        return [
+            'only its own weight is stated' => [$weight, 'kg', 'Weight: 12 kg', ['12' => 'Weight: 12 kg'], AttributeFinding::SINGLE, '12'],
+            'its own weight beside the limit' => [$weight, 'kg', $page, ['12' => 'Weight: 12 kg'], AttributeFinding::MISSING, null],
+            'both are stated' => [$weight, 'kg', $page, ['21' => 'Child weight: up to 21 kg', '12' => 'Weight: 12 kg'], AttributeFinding::CONFIRMED, '21'],
+            'a height in another unit' => [['Автокрісла - Зріст_до (см)'], 'cm', $page, ['125' => 'Child height: 76 - 125 cm', '75' => 'Height: 750 mm'], AttributeFinding::CONFIRMED, '125'],
+            'a name that says more stays a question' => [$weight, 'kg', "Child weight: up to 18 kg\nWeight incl. base: 15 kg", ['18' => 'Child weight: up to 18 kg', '15' => 'Weight incl. base: 15 kg'], AttributeFinding::CONFLICT, null],
+            'two limits of one name' => [$weight, 'kg', "Child weight: up to 18 kg\nChild weight: 15 kg", ['18' => 'Child weight: up to 18 kg', '15' => 'Child weight: 15 kg'], AttributeFinding::CONFLICT, null],
+            'the limit of another thing' => [['Максимальна вага дитини, кг'], 'kg', 'Максимальна вага кошика: до 5 кг', ['5' => 'Максимальна вага кошика: до 5 кг'], AttributeFinding::SINGLE, '5'],
+            'a limit that names nothing else' => [['Максимальна вага дитини, кг'], 'kg', 'Макс. вага: 22 кг', ['22' => 'Макс. вага: 22 кг'], AttributeFinding::CONFIRMED, '22'],
+            'the field names what is limited' => [['Максимальна вага дитини, кг'], 'kg', "Вага дитини: 22 кг\nВага: 9 кг", ['22' => 'Вага дитини: 22 кг'], AttributeFinding::CONFIRMED, '22'],
+            'another trade' => [['Максимальне навантаження полиці, кг'], 'kg', "Навантаження полиці: до 30 кг\nВага: 24 кг", ['30' => 'Навантаження полиці: до 30 кг', '24' => 'Вага: 24 кг'], AttributeFinding::CONFLICT, null],
+        ];
+    }
+
+    /** @param list<string> $quotes one site each */
+    #[Test]
+    #[DataProvider('parts')]
+    public function a_size_of_a_part_needs_two_sites_that_name_the_part(array $labels, string $unit, string $value, array $quotes, string $status): void
+    {
+        $field = new AttributeField('a', reset($labels), 'decimal', unit: $unit, part: MeasuredPart::names($labels, $unit, ['Дитячі коляски']));
+        $seen = [];
+        foreach ($quotes as $i => $quote) {
+            preg_match('/=(.*)$/', $quote, $other);
+            $seen[] = ['field' => 'a', 'value' => $other[1] ?? $value, 'url' => "https://shop$i.example/x", 'quote' => (string) preg_replace('/=.*$/', '', $quote)];
+        }
+        $finding = (new AttributeConsensus(new ValueMatcher))->decide([$field], $seen, array_column($seen, 'quote', 'url'), rule: AttributeConsensus::BEST_SUPPORTED)['a'];
+
+        $this->assertSame($status, $finding->status);
+        $this->assertSame($status === AttributeFinding::CONFIRMED ? $value : null, $finding->status === AttributeFinding::CONFIRMED ? $finding->value : null);
+    }
+
+    /** @return array<string, array{list<string>, string, string, list<string>, string}> */
+    public static function parts(): array
+    {
+        $chassis = ['Коляски - Ширина шасі, см', 'Коляски - Ширина шасси, см', 'Strollers - Chassis width, cm'];
+
+        return [
+            'both name it, in two languages' => [$chassis, 'cm', '60', ['Ширина шасі: 60 см', 'Ширина шасси 60 см'], AttributeFinding::CONFIRMED],
+            'the line starts with it' => [$chassis, 'cm', '60', ['Шасі: довжина 90 см, ширина 60 см', 'Chassis width: 600 mm'], AttributeFinding::CONFIRMED],
+            'the wheelbase is another width' => [$chassis, 'cm', '50', ['Ширина шасі: 50 см', 'ширина колесной базы: 50 см'], AttributeFinding::SINGLE],
+            'the whole product is another width' => [$chassis, 'cm', '62', ['Ширина шасі: 62 см', 'Розміри (ДхШхВ): 94х62х67 см'], AttributeFinding::SINGLE],
+            'another width still contradicts' => [$chassis, 'cm', '60', ['Ширина шасі: 60 см', 'Ширина шасси: 60 см', 'ширина колесной базы: 61 см=61'], AttributeFinding::CONFLICT],
+            'the product itself needs no name' => [['Коляски - Вага коляски, кг', 'Strollers - Stroller weight, kg'], 'kg', '9', ['Вага: 9 кг', 'Weight 9 kg'], AttributeFinding::CONFIRMED],
+            'an end of a range is told by the end' => [['Коляски - Максимальна вага дитини, кг'], 'kg', '22', ['до 22 кг', 'максимум 22 кг'], AttributeFinding::CONFIRMED],
+            'net of the whole' => [['Вага нетто, кг'], 'kg', '3', ['Вага: 3 кг', 'Вага 3 кг'], AttributeFinding::CONFIRMED],
+            'short words name a part too' => [['uk' => 'Вага шасі, кг', 'ru' => 'Вес шасси, кг', 'en' => 'Weight, kg'], 'kg', '5', ['Вага: 5 кг', 'Вес: 5 кг'], AttributeFinding::SINGLE],
+            'and are recognised' => [['Leg length, cm', 'Довжина для ніг, см'], 'cm', '70', ['Leg length: 70 cm', 'Leg length 70 cm'], AttributeFinding::CONFIRMED],
+            'the name belongs to the first number only' => [$chassis, 'cm', '50', ['Chassis width: 60 cm; wheelbase width: 50 cm', 'Ширина шасі: 60 см, ширина колісної бази: 50 см'], AttributeFinding::SINGLE],
+            'a heading does not cover another part' => [$chassis, 'cm', '50', ['Chassis: length 90 cm, wheelbase width 50 cm', 'Шасі: довжина 90 см, ширина бази 50 см'], AttributeFinding::SINGLE],
+            'the same number once more' => [$chassis, 'cm', '60', ['Chassis width: 600 mm (60 cm)', 'Ширина шасі 60 см'], AttributeFinding::CONFIRMED],
+            'the seat on the chassis is another thing' => [$chassis, 'cm', '50', ['Ширина сидіння на шасі: 50 см', 'Seat width on the chassis: 50 cm'], AttributeFinding::SINGLE],
+            'what follows the name makes it exact' => [$chassis, 'cm', '62', ['Ширина шасі по задніх колесах: 62 см', 'Ширина (шасі): 62 см'], AttributeFinding::CONFIRMED],
+            'another trade' => [['Довжина кабелю, м'], 'm', '5', ['Довжина: 5 м', 'Довжина кабелю 5 м'], AttributeFinding::SINGLE],
+            'a power is one of the whole' => [['Потужність всмоктування, Вт'], 'w', '300', ['Потужність: 300 Вт', 'Потужність 300 Вт'], AttributeFinding::CONFIRMED],
+        ];
     }
 
     #[Test]
