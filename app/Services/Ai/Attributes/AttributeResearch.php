@@ -63,15 +63,17 @@ final class AttributeResearch
         private readonly BrandSourceRegistry $brandSites,
         private readonly FeatureMemory $features,
         private readonly BrandFacts $brandFacts,
+        private readonly PageTestimonies $testimonies,
+        private readonly QuoteCheck $quotes,
     ) {}
 
     /** More than the search of one product can cost: every page at its largest size, and every answer. Shown before anything is paid. */
     public static function highestCost(AiModel $reader, AiModel $judge, int $fields): string
     {
         $page = 14_000 + $fields * 120;
-        $pages = array_sum(array_merge(...self::READ)) + AttributeSubject::KNOWN_PAGES;
+        $pages = array_sum(array_merge(...self::READ));
         $further = self::ABROAD + self::QUERIES + 2 + self::BRAND_SITES + self::OTHER_SIDES;
-        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2] + AttributeSubject::KNOWN_PAGES;
+        $opened = self::FIRST_QUERIES * self::RESULTS[1] + $further * self::RESULTS[2];
 
         return array_reduce([
             bcmul(DataEndpoint::WebSearch->cost(1), (string) (self::FIRST_QUERIES + $further), 6),
@@ -80,6 +82,7 @@ final class AttributeResearch
             bcmul(AiCost::of($reader, $page, 6_000), (string) $pages, 6),
             bcmul(AiCost::of($judge, 45_000, 14_000), '6', 6),
             AiCost::of($judge, 45_000, 4_000),
+            bcmul(AiCost::of($judge, 45_000, 6_000), (string) (4 * intdiv(QuoteCheck::MOST, QuoteCheck::PORTION)), 6),
             AiCost::of($reader, 45_000, 6_000),
         ], static fn (string $sum, string $cost): string => bcadd($sum, $cost, 6), '0');
     }
@@ -103,6 +106,8 @@ final class AttributeResearch
             $ofTheShop = array_keys(array_filter($passports, static fn (FieldPassport $passport): bool => $passport->evidence === AttributeEvidence::Shop));
             $fields = array_values(array_filter($fields, static fn (AttributeField $field): bool => ! in_array($field->code, $ofTheShop, true)));
             $case = new ResearchCase((string) $workspace->id, $subject, $fields, $passports);
+            $this->testimonies->recall($workspace, $case);
+            $this->weigh($workspace, $case, $judge);
 
             foreach ([1, 2] as $round) {
                 $open = $round === 1 ? $fields : $this->unproven($case);
@@ -113,10 +118,12 @@ final class AttributeResearch
                     ? self::firstQueries($subject, $country, $language)
                     : self::furtherQueries($subject, $open, $passports, $country, $language, $this->brandSites->sites((string) $workspace->id, $subject->brandId, $subject->categoryId));
                 $this->collect($workspace, $case, $open, $reader, $queries, $round);
+                $this->weigh($workspace, $case, $judge);
                 $rounds[] = ['round' => $round, 'searches' => count($queries), 'pages_opened' => count($case->opened), 'answered' => count($fields) - count($this->unanswered($case))];
             }
 
             $case->add($this->reading->together($workspace, $subject, $fields, $passports, $case->pagesOfTheProduct(), $judge));
+            $this->weigh($workspace, $case, $judge);
             $open = $this->unanswered($case);
             if ($open !== []) {
                 $case->add($this->reading->extracts($workspace, $subject, $open, $passports, $case->closedExtracts(), $reader));
@@ -132,6 +139,7 @@ final class AttributeResearch
             // What was found before is kept: a refused or failed request ends the search, it does not erase it.
             $stopped = $failure->reason->value;
         }
+        $this->testimonies->keep($workspace, $case);
 
         $findings = $this->consensus->withChoice($case->fields, $this->decide($case), $chosen);
         if (self::rule() !== AttributeConsensus::PRIMARY_OR_TWO) {
@@ -141,6 +149,7 @@ final class AttributeResearch
                 $findings = $this->consensus->withSilence($case->fields, $findings, $this->features->of($case->workspaceId));
             }
         }
+        $findings = $this->consensus->withOrigin($findings, array_keys(array_filter($case->passports, static fn (FieldPassport $passport): bool => $passport->evidence === AttributeEvidence::Origin)));
         $findings = $this->consensus->withBrand($case->fields, $findings, $this->brandFacts->of($case->workspaceId, $subject->brandId, $case->fields));
 
         return new AttributeReport(
@@ -163,16 +172,6 @@ final class AttributeResearch
         $new = [];
         // The shop's own site repeats what the shop wrote itself: it proves nothing.
         $own = ConnectorAccount::query()->where('workspace_id', $workspace->id)->pluck('base_url')->filter()->map(AttributeConsensus::site(...))->all();
-        $known = array_filter($round === 1 ? $case->subject->knownPages : [], static fn (string $url): bool => ! in_array(AttributeConsensus::site($url), $own, true));
-        foreach ($known as $url) {
-            $page = $this->memory->page($workspace, $url);
-            if ($page !== null) {
-                $case->extracts[$url] = '';
-                $case->foundBy[$url]['known'] = true;
-                $new[$url] = $case->opened[$url] = $page;
-            }
-        }
-        $ofKnown = count($new);
         foreach ($queries as [$query, $country, $language, $about]) {
             $found = array_filter($this->memory->search($workspace, $query, $country, $language), static fn (array $result): bool => ! in_array(AttributeConsensus::site($result['url']), $own, true));
             $sites = [];
@@ -195,8 +194,26 @@ final class AttributeResearch
         if ($new !== []) {
             $case->learn($this->sorter->sort($workspace, $case->subject, $new, $reader));
         }
-        foreach ($case->toRead($fields, self::READ[$round][0] + $ofKnown, self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
+        foreach ($case->toRead($fields, self::READ[$round][0], self::READ[$round][1], fn (array $page): bool => $page['role']->isTheProduct() && $this->isConfirmed($page['url'], $case)) as $url => $provable) {
             $case->add($this->reading->one($workspace, $case->subject, $provable, $case->passports, $url, $case->opened[$url], $case->sorted[$url]['role'], $reader));
+        }
+    }
+
+    /**
+     * Checks what was read since the last time, and keeps it at once: it is paid for, whatever happens next.
+     *
+     * @throws AiCallFailed
+     */
+    private function weigh(Workspace $workspace, ResearchCase $case, AiModel $judge): void
+    {
+        $texts = $case->texts();
+        try {
+            $case->weigh(
+                fn (AttributeField $field, array $said): ?array => $this->consensus->proofOf($field, $said, $texts, $case->extracts),
+                fn (array $items): array => $this->quotes->check($workspace, $case->subject, $items, $judge),
+            );
+        } finally {
+            $this->testimonies->keep($workspace, $case);
         }
     }
 

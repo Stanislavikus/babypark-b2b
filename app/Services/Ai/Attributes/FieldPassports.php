@@ -12,14 +12,14 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 /** Asks once per product type what its characteristics mean; the answer serves every later product of the type (ADR-108). */
 final class FieldPassports
 {
-    private const string VERSION = 'attribute-passport-2';
+    private const string VERSION = 'attribute-passport-3';
 
     /** Fields in one request: an answer about more of them would not fit. */
     private const int PORTION = 25;
 
     private const string INSTRUCTIONS = <<<'TEXT'
         These are fields of one product type in a shop catalogue. You prepare a passport of every field once; programs then use it for every product of this type. Give one item in `fields` for every field:
-        - `from`: where its value can be proven. "compatibility": the field says whether the product works together with another kind of product (can be mounted on it, needs an adapter, takes its battery), so the page of that other thing can prove it. "test": the field is the score or rating of one laboratory or tester, and the name of the field names it. A standard or a norm the product complies with is no such result. "shop": the field is no property of the product as it was made but belongs to the shop, its price list or its software: any price or cost, dates of a record or of an offer, labels of pictures, a layout, stock, delivery, a technical flag, a text the shop writes itself. "product": every other field, also sizes, weights, materials, ages, countries and functions.
+        - `from`: where its value can be proven. "compatibility": the field says whether the product works together with another kind of product (can be mounted on it, needs an adapter, takes its battery), so the page of that other thing can prove it. "test": the field is the score or rating of one laboratory or tester, and the name of the field names it. A standard or a norm the product complies with is no such result. "origin": the country or place where the product is made; not the country of the brand. "shop": the field is no property of the product as it was made but belongs to the shop, its price list or its software: any price or cost, dates of a record or of an offer, labels of pictures, a layout, stock, delivery, a technical flag, a text the shop writes itself. "product": every other field, also sizes, weights, materials, ages, countries and functions.
         - `meaning`: one short English sentence: what exactly is meant, and with which similar thing it must not be confused.
         - `words`: 2 to 4 words a shop writes for it in a table of characteristics, in the language of the given code.
         - `english`: the same in English.
@@ -38,14 +38,14 @@ final class FieldPassports
     public function of(Workspace $workspace, array $fields, AiModel $model, string $language): array
     {
         $passports = [];
-        $labels = array_column($fields, 'label', 'code');
+        $known = array_column($fields, null, 'code');
         foreach (array_chunk($fields, self::PORTION) as $portion) {
             $answer = $this->memory->ask(self::call($workspace, $portion, $model, $language));
             foreach ((array) ($answer['fields'] ?? []) as $item) {
-                if (is_array($item)) {
-                    $code = (string) ($item['field'] ?? '');
+                $code = is_array($item) ? (string) ($item['field'] ?? '') : '';
+                if (isset($known[$code])) {
                     $passports[$code] = new FieldPassport(
-                        self::evidence($item, (string) ($labels[$code] ?? '')),
+                        self::evidence($item, $known[$code]),
                         (string) ($item['meaning'] ?? ''), (string) ($item['words'] ?? ''), (string) ($item['english'] ?? ''), (string) ($item['where'] ?? ''),
                     );
                 }
@@ -56,16 +56,21 @@ final class FieldPassports
     }
 
     /**
-     * One wrong word here would empty the field for the whole product type: a result counts only when its laboratory stands in the
-     * name of the field. Without a laboratory there nothing could ever prove it, so it is an ordinary characteristic.
+     * One wrong word here would empty the field for the whole product type. A list of standards without a laboratory in its name is an
+     * ordinary characteristic. A number stays a result: on a page of the product stands also what another laboratory has given.
+     * What the shop has to know before it sells is not left to the shop by a guess.
      *
      * @param  array<string, mixed>  $item
      */
-    private static function evidence(array $item, string $label): AttributeEvidence
+    private static function evidence(array $item, AttributeField $field): AttributeEvidence
     {
         $evidence = AttributeEvidence::tryFrom((string) ($item['from'] ?? '')) ?? AttributeEvidence::Product;
 
-        return $evidence === AttributeEvidence::Test && ! VoiceModel::namesExactly($label, (string) ($item['laboratory'] ?? '')) ? AttributeEvidence::Product : $evidence;
+        return match (true) {
+            $evidence === AttributeEvidence::Test => $field->options !== [] && ! VoiceModel::namesExactly($field->label, (string) ($item['laboratory'] ?? '')) ? AttributeEvidence::Product : $evidence,
+            $evidence === AttributeEvidence::Shop => $field->required ? AttributeEvidence::Product : $evidence,
+            default => $evidence,
+        };
     }
 
     /** @param list<AttributeField> $fields */

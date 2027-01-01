@@ -7,6 +7,9 @@ use App\Services\Ai\BuyerVoice\VoiceModel;
 /** Everything collected about one product during one search: pages with their roles, extracts and statements. */
 final class ResearchCase
 {
+    /** Letters of the page shown before and after a quote. */
+    private const int AROUND = 120;
+
     /** @var array<string, WebPage> opened pages by address */
     public array $opened = [];
 
@@ -19,8 +22,11 @@ final class ResearchCase
     /** @var array<string, array{url: string, name: string, role: PageRole}> */
     public array $sorted = [];
 
-    /** @var list<array{field: string, value: string, url: string, quote: string, laboratory: string}> */
+    /** @var list<array{field: string, value: string, url: string, quote: string, laboratory: string, proof?: string, is_said?: bool}> */
     private array $stated = [];
+
+    /** @var array<string, array<string, string>> address => code of a field the page was asked about => its settings then, see ProofRules::reading() */
+    private array $asked = [];
 
     /** @var array<string, true> addresses given to the first reader */
     private array $read = [];
@@ -41,6 +47,44 @@ final class ResearchCase
         public readonly array $fields,
         public readonly array $passports,
     ) {}
+
+    /**
+     * What a page said in an earlier search. It is not paid for again, except for fields it was never asked about.
+     *
+     * @param  array{url: string, name: string, role: PageRole}  $page
+     * @param  array<string, string>  $asked
+     * @param  list<array<string, mixed>>  $stated
+     */
+    public function recall(string $model, array $page, array $asked, array $stated, ?WebPage $text): void
+    {
+        $url = $page['url'];
+        $this->extracts[$url] ??= '';
+        $this->foundBy[$url]['known'] = true;
+        $this->asked[$url] = $asked;
+        if ($text !== null) {
+            $this->opened[$url] = $text;
+        }
+        $this->learn(['model' => $model, 'pages' => [$page]]);
+        $this->add(array_map(static fn (array $said): array => [...$said, 'url' => $url], $stated));
+    }
+
+    /** @return array<string, array{name: string, role: PageRole, asked: array<string, string>, stated: list<array<string, mixed>>}> address => what the page says, to be kept */
+    public function testimonies(): array
+    {
+        $pages = array_map(fn (array $page): array => ['name' => $page['name'], 'role' => $page['role'], 'asked' => $this->asked[$page['url']] ?? [], 'stated' => []], $this->sorted);
+        foreach ($this->stated as $said) {
+            if (isset($pages[$said['url']])) {
+                $pages[$said['url']]['stated'][] = array_diff_key($said, ['url' => 0]);
+            }
+        }
+
+        return $pages;
+    }
+
+    public function named(): string
+    {
+        return (string) $this->named;
+    }
 
     /** @param array{model: string, pages: list<array{url: string, name: string, role: PageRole}>} $sorted */
     public function learn(array $sorted): void
@@ -75,14 +119,15 @@ final class ResearchCase
         $pages = $this->sorted;
         uasort($pages, static fn (array $a, array $b): int => $isMaker($b) <=> $isMaker($a));
         foreach ($pages as $url => $page) {
-            $provable = array_values(array_filter($fields, fn (AttributeField $field): bool => $page['role']->proves($this->passports[$field->code]->evidence)));
-            if ($provable === [] || isset($this->read[$url])) {
+            $provable = array_values(array_filter($fields, fn (AttributeField $field): bool => $page['role']->proves($this->passports[$field->code]->evidence) && ! isset($this->asked[$url][$field->code])));
+            if ($provable === [] || isset($this->read[$url]) || ! isset($this->opened[$url])) {
                 continue;
             }
             $left = $page['role']->isTheProduct() ? $ofProduct-- : $ofOthers--;
             if ($left > 0) {
                 $chosen[$url] = $provable;
                 $this->read[$url] = true;
+                $this->asked[$url] = [...$this->asked[$url] ?? [], ...array_map(ProofRules::reading(...), array_column($provable, null, 'code'))];
             }
         }
 
@@ -95,18 +140,81 @@ final class ResearchCase
         return array_filter($this->opened, fn (string $url): bool => isset($this->read[$url]) && $this->sorted[$url]['role']->isTheProduct(), ARRAY_FILTER_USE_KEY);
     }
 
-    /** @param list<array{field: string, value: string, url: string, quote: string, laboratory: string}> $stated */
+    /** @param list<array{field: string, value: string, url: string, quote: string, laboratory: string, proof?: string, is_said?: bool}> $stated */
     public function add(array $stated): void
     {
-        array_push($this->stated, ...$stated);
+        $key = static fn (array $said): string => json_encode([$said['url'], $said['field'], $said['value'], $said['quote'], $said['laboratory']], JSON_THROW_ON_ERROR);
+        $known = array_flip(array_map($key, $this->stated));
+        foreach ($stated as $said) {
+            if (! isset($known[$key($said)])) {
+                $known[$key($said)] = true;
+                $this->stated[] = $said;
+            }
+        }
     }
 
-    /** @return list<array{field: string, value: string, url: string, quote: string, laboratory: string}> only what counts */
+    /**
+     * Remembers for every new statement whether its quote stands on the page and whether its words say the answer.
+     *
+     * @param  callable(AttributeField, array<string, mixed>): ?array{proof: string, value: string}  $proof  of one statement, null when the field cannot keep its value
+     * @param  callable(list<array<string, mixed>>): list<bool|null>  $check  of quotes that do not name the answer themselves
+     */
+    public function weigh(callable $proof, callable $check): void
+    {
+        $fields = array_column($this->fields, null, 'code');
+        $open = [];
+        foreach ($this->stated as $i => $said) {
+            $field = $fields[$said['field']] ?? null;
+            if ($field === null || isset($said['is_said'])) {
+                continue;
+            }
+            $found = $said['proof'] ?? null;
+            if ($found === null && ($seen = $proof($field, $said)) !== null) {
+                $found = $seen['proof'];
+                $this->stated[$i] = [...$said, 'proof' => $found, 'checked' => ProofRules::checking($field), ...($field->options === [] ? [] : ['option' => $seen['value']])];
+            }
+            if (! in_array($found, [AttributeConsensus::VERIFIED, AttributeConsensus::UNNAMED], true)) {
+                continue;
+            }
+            if (QuoteCheck::isPlain($field, $said['value'], $said['quote'])) {
+                $this->stated[$i]['is_said'] = true;
+            } else {
+                // Shops copy texts from each other: the same words are looked at once.
+                $open[json_encode([$said['field'], mb_strtolower($said['value']), ValueMatcher::words($said['quote'])], JSON_THROW_ON_ERROR)][] = $i;
+            }
+        }
+        if ($open === []) {
+            return;
+        }
+        $answers = $check(array_map(fn (array $same): array => [
+            'field' => $fields[$this->stated[$same[0]]['field']], 'meaning' => $this->passports[$this->stated[$same[0]]['field']]->meaning,
+            'value' => $this->stated[$same[0]]['value'], 'quote' => $this->stated[$same[0]]['quote'],
+            'around' => $this->around($this->stated[$same[0]]),
+        ], array_values($open)));
+        foreach (array_values($open) as $number => $same) {
+            foreach ($answers[$number] === null ? [] : $same as $i) {
+                $this->stated[$i]['is_said'] = $answers[$number];
+            }
+        }
+    }
+
+    /** @param array{url: string, quote: string} $said */
+    private function around(array $said): string
+    {
+        $text = ($this->opened[$said['url']] ?? null)?->full() ?? '';
+        $place = mb_stripos($text, mb_substr($said['quote'], 0, 40));
+
+        return $place === false ? '' : mb_substr($text, max(0, $place - self::AROUND), mb_strlen($said['quote']) + 2 * self::AROUND);
+    }
+
+    /** @return list<array{field: string, value: string, url: string, quote: string, laboratory: string, proof?: string, is_said?: bool}> only what counts */
     public function observations(): array
     {
         $labels = array_column($this->fields, 'label', 'code');
+        $fields = array_column($this->fields, null, 'code');
 
-        return array_values(array_filter($this->stated, function (array $observation) use ($labels): bool {
+        // What nobody has checked yet counts only when the words name the answer themselves.
+        return array_map(static fn (array $said): array => [...$said, 'is_said' => $said['is_said'] ?? QuoteCheck::isPlain($fields[$said['field']], $said['value'], $said['quote'])], array_values(array_filter($this->stated, function (array $observation) use ($labels): bool {
             $evidence = $this->passports[$observation['field']]->evidence ?? null;
             if ($evidence === null) {
                 return false;
@@ -119,7 +227,7 @@ final class ResearchCase
                 // The result of one laboratory is not the result of another, on whatever page it stands.
                 && ($evidence !== AttributeEvidence::Test || VoiceModel::namesExactly($labels[$observation['field']] ?? '', $observation['laboratory']))
                 && (! $role?->mustNameTheModel() || ($this->named !== null && VoiceModel::namesExactly($observation['quote'], $this->named, $this->versions)));
-        }));
+        })));
     }
 
     /** @return array<string, string> address => text */

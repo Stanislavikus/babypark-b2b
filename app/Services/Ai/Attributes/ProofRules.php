@@ -9,7 +9,7 @@ namespace App\Services\Ai\Attributes;
 final class ProofRules
 {
     /** Raise it with every change of what proves a value; a test fails when the code of the rules changes without it. */
-    public const int VERSION = 3;
+    public const int VERSION = 4;
 
     public static function of(AttributeField $field): string
     {
@@ -17,6 +17,18 @@ final class ProofRules
         sort($words);
 
         return sha1(json_encode([self::VERSION, self::rule(), $field->type, $field->unit, $field->tolerance, $field->safety, $words, $field->part, $field->limited], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    /** With which settings the words of a page were turned into a value: in another unit the same number is another weight. */
+    public static function reading(AttributeField $field): string
+    {
+        return $field->type.'|'.$field->unit;
+    }
+
+    /** With which settings code has checked the quotes. After a change they are checked again on the page. */
+    public static function checking(AttributeField $field): string
+    {
+        return substr(sha1(json_encode([self::VERSION, self::reading($field), $field->otherMeasures, $field->endsElsewhere, $field->part, $field->limited], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 0, 12);
     }
 
     public static function rule(): string
