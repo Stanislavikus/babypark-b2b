@@ -25,10 +25,10 @@ final class ProofRules
         return $field->type.'|'.$field->unit;
     }
 
-    /** With which settings code has checked the quotes. After a change they are checked again on the page. */
+    /** With which settings the quotes were checked, by code and by the second model. After a change they are checked again on the page. */
     public static function checking(AttributeField $field): string
     {
-        return substr(sha1(json_encode([self::VERSION, self::reading($field), $field->otherMeasures, $field->endsElsewhere, $field->part, $field->limited], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 0, 12);
+        return substr(sha1(json_encode([self::VERSION, QuoteCheck::VERSION, self::reading($field), $field->otherMeasures, $field->endsElsewhere, $field->part, $field->limited], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 0, 12);
     }
 
     public static function rule(): string

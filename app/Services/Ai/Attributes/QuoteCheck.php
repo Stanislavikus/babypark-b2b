@@ -15,7 +15,8 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  */
 final class QuoteCheck
 {
-    private const string VERSION = 'attribute-quote-2';
+    /** Raise it with every change of the question: verdicts kept with another version are asked again. */
+    public const string VERSION = 'attribute-quote-2';
 
     /** Quotes looked at after one reading; what is left over proves nothing until the next search. */
     public const int MOST = 240;

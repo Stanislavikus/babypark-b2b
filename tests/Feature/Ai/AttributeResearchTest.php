@@ -22,6 +22,7 @@ use App\Models\ConnectorAccount;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductCharacteristicPage;
 use App\Models\ProductType;
 use App\Models\ProductTypeFieldPlacement;
 use App\Models\ProductTypeGroupPlacement;
@@ -539,6 +540,23 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertEqualsCanonicalizing(['not_said', 'not_said', 'verified'], array_column($finding->candidates[0]['sources'], 'proof'));
         $asked = collect(Http::recorded())->map(static fn (array $pair): array => isset($pair[0]['messages']) ? self::prompt($pair[0])['quotes'] ?? [] : [])->flatten(1);
         $this->assertSame(['ideal for a holiday', 'the best for every holiday trip'], $asked->pluck('quote')->sort()->values()->all());
+    }
+
+    #[Test]
+    public function a_kept_verdict_of_an_older_question_is_asked_again(): void
+    {
+        $model = $this->internet(['https://one.example/m185' => 'Logi M185 closes like a cane'], stated: ['https://one.example/m185' => [['fold', 'Umbrella', 'closes like a cane']]]);
+        $fields = [new AttributeField('fold', 'Folding', 'select', options: ['1' => 'Book', '2' => 'Umbrella'])];
+        $product = $this->goods();
+        $this->again($product, $fields, $model, ['https://one.example/m185']);
+        $row = ProductCharacteristicPage::withoutWorkspaceScope()->sole();
+        $stated = $row->stated;
+        $this->assertTrue($stated[0]['is_said']);
+
+        $row->update(['stated' => [[...$stated[0], 'is_said' => false]]]);
+        $this->assertSame('not_said', $this->again($product, $fields, $model, [])['fold']->candidates[0]['sources'][0]['proof']);
+        $row->update(['stated' => [[...$stated[0], 'is_said' => false, 'checked' => 'older']]]);
+        $this->assertSame('verified', $this->again($product, $fields, $model, [])['fold']->candidates[0]['sources'][0]['proof']);
     }
 
     #[Test]
