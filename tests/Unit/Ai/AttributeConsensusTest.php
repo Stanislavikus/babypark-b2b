@@ -390,6 +390,32 @@ final class AttributeConsensusTest extends TestCase
         $this->assertSame([['Ширина шасі'], []], [MeasuredPart::names(['uk' => 'Ширина (шасі), см'], 'cm', []), MeasuredPart::names(['uk' => 'Ширина (см)'], 'cm', [])]);
     }
 
+    /** @return iterable<string, array{bool|null, bool, string}> */
+    public static function doubts(): iterable
+    {
+        yield 'another number was said' => [true, false, AttributeFinding::CONFLICT];
+        yield 'nobody has looked at the words' => [null, false, AttributeFinding::SINGLE];
+        yield 'refused words about a number' => [false, false, AttributeFinding::SINGLE];
+        yield 'refused words about a feature' => [false, true, AttributeFinding::CONFIRMED];
+        yield 'nobody has looked at the words about a feature' => [null, true, AttributeFinding::SINGLE];
+    }
+
+    /** «From birth» that failed a check must not leave «6 months» without a contradiction. */
+    #[Test]
+    #[DataProvider('doubts')]
+    public function words_that_prove_nothing_may_still_speak_against(?bool $isSaid, bool $isFeature, string $status): void
+    {
+        $field = new AttributeField('field', 'Field', 'select', options: $isFeature ? ['1' => 'Book', '2' => 'Umbrella'] : ['1' => '6', '2' => '0']);
+        $said = static fn (string $value, string $site, ?bool $isSaid): array => ['field' => 'field', 'value' => $value, 'url' => "https://{$site}.example/p", 'quote' => $value, 'proof' => 'verified', 'is_said' => $isSaid];
+        [$own, $other] = array_values($field->options);
+        $observations = [$said($own, 'one', true), $said($own, 'two', true), $said($other, 'three', $isSaid), $said($other, 'four', $isSaid)];
+
+        foreach ([AttributeConsensus::PRIMARY_OR_TWO, AttributeConsensus::BEST_SUPPORTED] as $rule) {
+            $finding = (new AttributeConsensus(new ValueMatcher))->decide([$field], $observations, rule: $rule)['field'];
+            $this->assertSame([$status, $status === AttributeFinding::CONFIRMED ? '1' : null], [$finding->status, $finding->isConfirmed() ? (string) $finding->value : null]);
+        }
+    }
+
     /** Values proven before must not be written under new rules: raise ProofRules::VERSION, then put the new code here. */
     #[Test]
     public function a_change_of_the_rules_raises_their_version(): void
@@ -397,7 +423,7 @@ final class AttributeConsensusTest extends TestCase
         $files = array_map(static fn (string $name): string => dirname(__DIR__, 3)."/app/Services/Ai/Attributes/{$name}.php", ['AttributeConsensus', 'DenialReader', 'EvidenceReader', 'MeasuredPart', 'NumberMeaning', 'ValueMatcher']);
         $code = implode('', array_map(static fn (string $file): string => php_strip_whitespace($file), [...$files, dirname(__DIR__, 3).'/resources/data/number_words.php']));
 
-        $this->assertSame([3, '606b1ca00920'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
+        $this->assertSame([5, '40a0a5462641'], [ProofRules::VERSION, substr(sha1($code), 0, 12)]);
     }
 
     /**

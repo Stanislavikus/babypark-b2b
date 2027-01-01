@@ -546,6 +546,52 @@ final class CharacteristicRegisterTest extends AiTestCase
     }
 
     #[Test]
+    public function a_value_of_another_model_is_not_written_into_the_card(): void
+    {
+        $report = fn (Product $product): AttributeReport => new AttributeReport(AttributeSubject::ofProduct($product), 'm', ['mass' => new AttributeFinding('mass', AttributeFinding::CONFIRMED, '1.8', [], chosen: '1.8', level: EvidenceLevel::TwoSites)], [], [], '0',
+            provenBy: array_map(ProofRules::of(...), array_column(app(AttributeFields::class)->of($this->type), null, 'code')));
+        $early = $report($this->drill);
+        $this->register()->save($this->workspace, $this->drill->id, $early);
+        $this->assertCount(1, $this->register()->read($this->workspace)['proposals']);
+
+        // The card becomes a card of another drill: what was proven is neither written nor inherited by its first search.
+        $this->drill->update(['name' => 'Дриль Bosch X2']);
+        $state = $this->register()->read($this->workspace);
+        $this->assertSame([0, 1, 0], [count($state['proposals']), count($state['questions']['mass']['rows']), $this->register()->write($this->actor, $this->workspace)]);
+        // A search that began before the change brings nothing about the new goods.
+        ProductCharacteristic::query()->delete();
+        $this->register()->save($this->workspace, $this->drill->id, $early);
+        $this->assertSame(0, ProductCharacteristic::query()->count());
+
+        $this->register()->save($this->workspace, $this->drill->id, $report($this->drill));
+        $this->assertSame(1, $this->register()->write($this->actor, $this->workspace));
+        // Other words in the name do not question what stands in the card, another barcode does.
+        $ready = fn (): int => $this->register()->read($this->workspace)['products'][0]['unsourced'];
+        $this->drill->update(['barcode_ean' => '5099206027299']);
+        $this->assertSame(1, $ready());
+    }
+
+    #[Test]
+    public function what_a_model_leaves_to_the_shop_is_asked_again_and_an_exemption_of_a_person_is_not(): void
+    {
+        $this->register()->save($this->workspace, $this->drill->id, new AttributeReport(new AttributeSubject('X1'), 'm', [], [], [], '0', ofTheShop: ['case']));
+        $this->assertContains('case', array_column($this->register()->toSearch($this->workspace, $this->drill->refresh()), 'code'));
+        $this->found(['case' => ['confirmed', 'metal', 'metal']]);
+        $this->assertSame(1, $this->register()->write($this->actor, $this->workspace));
+    }
+
+    #[Test]
+    public function a_later_search_does_not_erase_what_an_earlier_one_found(): void
+    {
+        $this->found(['chuck' => ['conflict', '7', 'Швидкозатискний'], 'mass' => ['confirmed', '1.8', '1.8']]);
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний'], 'mass' => ['missing', null, '']]);
+
+        $rows = ProductCharacteristic::query()->get()->keyBy('field_definition_id');
+        $this->assertSame([CharacteristicState::Proven, '1.8'], [$rows[$this->bindings['mass']->field_definition_id]->state, $rows[$this->bindings['mass']->field_definition_id]->value]);
+        $this->assertSame(CharacteristicState::Proven, $rows[$this->bindings['chuck']->field_definition_id]->state);
+    }
+
+    #[Test]
     public function a_characteristic_that_makes_no_sense_is_answered_once_for_the_type_of_goods(): void
     {
         $versions = ProcessVersions::of(NameSettings::class);

@@ -37,6 +37,9 @@ final class CharacteristicRegister
 
     private const int CHUNK = 500;
 
+    /** The level of a field that is left to the shop because a model says so. */
+    private const string GUESSED = 'of_the_shop';
+
     /** The part of the characteristics that are not required a ready card has (ADR-097). */
     private const float OTHERS = 0.9;
 
@@ -50,8 +53,14 @@ final class CharacteristicRegister
     /** Keeps the result of a search. A search that was stopped half-way says nothing about what it has not found. */
     public function save(Workspace $workspace, int $productId, AttributeReport $report): void
     {
+        $identity = $report->subject->productId === null ? $this->identities($workspace, [$productId])[$productId] : $report->subject->identity();
         $places = $this->card->places($workspace, [...array_keys($report->findings), ...$report->ofTheShop], [$productId])[$productId] ?? [];
-        DB::transaction(function () use ($workspace, $productId, $report, $places): void {
+        DB::transaction(function () use ($workspace, $productId, $report, $places, $identity): void {
+            // The card became a card of other goods while the pages were read: what they say is not about it.
+            Product::withoutWorkspaceScope()->whereKey($productId)->lockForUpdate()->first(['id']);
+            if ($this->identities($workspace, [$productId])[$productId] !== $identity) {
+                return;
+            }
             $kept = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $productId)->lockForUpdate()->get()->keyBy('field_definition_id');
             foreach ($report->findings as $code => $finding) {
                 $place = $places[$code] ?? null;
@@ -61,7 +70,13 @@ final class CharacteristicRegister
                     $finding->candidates !== [] || $finding->unusable !== [] || $finding->chosen !== null => CharacteristicState::Doubtful,
                     default => CharacteristicState::Missing,
                 };
-                if ($row === null || in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
+                if ($row === null || self::isAnswered($row) || ($report->stopped !== null && $state === CharacteristicState::Missing)) {
+                    continue;
+                }
+                if ($state === CharacteristicState::Missing && $row->identity === $identity && in_array($row->state, [CharacteristicState::Proven, CharacteristicState::Doubtful], true)) {
+                    // The pages of this search say nothing about it. That does not disprove what an earlier one has found with its sources.
+                    $row->update(['searched_at' => now()]);
+
                     continue;
                 }
                 // Without a proof enough the best supported value is only offered in the question.
@@ -82,15 +97,15 @@ final class CharacteristicRegister
                 }
                 $row->fill([
                     'workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => $state,
-                    'value' => $value, 'level' => $finding->level->value, 'proven_by' => $state === CharacteristicState::Proven ? $report->provenBy[$code] ?? null : null,
+                    'value' => $value, 'level' => $finding->level->value, 'proven_by' => $state === CharacteristicState::Proven ? $report->provenBy[$code] ?? null : null, 'identity' => $identity,
                     'candidates' => $evidence, 'searched_at' => now(),
                 ])->save();
             }
             // The time of delivery says nothing about the goods: the shop keeps it itself, and a card is not incomplete without it.
             foreach (array_intersect_key($places, array_flip($report->ofTheShop)) as $place) {
                 $row = $kept[$place['definition']] ?? new ProductCharacteristic;
-                if ($row->state !== CharacteristicState::Decided) {
-                    $row->fill(['workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => CharacteristicState::NotApplicable, 'searched_at' => now()])->save();
+                if (! self::isAnswered($row)) {
+                    $row->fill(['workspace_id' => $workspace->id, 'product_id' => $productId, 'field_definition_id' => $place['definition'], 'state' => CharacteristicState::NotApplicable, 'level' => self::GUESSED, 'searched_at' => now()])->save();
                 }
             }
         });
@@ -117,8 +132,10 @@ final class CharacteristicRegister
             $codes = array_values(array_unique(array_merge(...array_map(array_keys(...), array_values(array_intersect_key($lists, $products->pluck('product_type_id')->flip()->all()))))));
             $places = $this->card->places($workspace, $codes, $ids);
             $rows = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereIn('product_id', $ids)->get()->groupBy('product_id')->map->keyBy('field_definition_id');
+            $proven = $products->filter(static fn (Product $product): bool => (bool) $rows->get($product->id)?->contains('state', CharacteristicState::Proven));
+            $identities = self::identitiesOf($workspace, $proven);
             foreach ($products as $product) {
-                $this->readOne($product, $types->get($product->product_type_id), $lists[$product->product_type_id], $places[$product->id] ?? [], $rows->get($product->id), $result);
+                $this->readOne($identities[$product->id] ?? '', $product, $types->get($product->product_type_id), $lists[$product->product_type_id], $places[$product->id] ?? [], $rows->get($product->id), $result);
             }
         }
         usort($result['products'], static fn (array $a, array $b): int => $a['is_empty'] <=> $b['is_empty']);
@@ -205,7 +222,7 @@ final class CharacteristicRegister
             try {
                 $result = DB::transaction(function () use ($actor, $workspace, $productId, $place, $definition, $value, $given, $file): ?string {
                     $row = $this->row($workspace, $productId, $place['definition']);
-                    if (in_array($row->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)) {
+                    if (self::isAnswered($row)) {
                         return $row->state === CharacteristicState::Decided && $row->value === $value ? null : 'different';
                     }
                     $isKnownOtherwise = array_any($row->candidates ?? [], static fn (array $candidate): bool => ($candidate['usable'] ?? false) && self::contradicts($definition, (string) $candidate['value'], $value));
@@ -252,7 +269,7 @@ final class CharacteristicRegister
                 foreach ($claims[$product->id] as $code) {
                     $place = $places[$product->id][$code] ?? null;
                     $row = $place === null ? null : $rows->get($product->id)?->get($place['definition']);
-                    $isAnswered = $place !== null && ($place['value'] !== null || in_array($row?->state, [CharacteristicState::Decided, CharacteristicState::NotApplicable], true)
+                    $isAnswered = $place !== null && ($place['value'] !== null || ($row !== null && self::isAnswered($row))
                         || array_any($row?->candidates ?? [], static fn (array $candidate): bool => array_any($candidate['sources'] ?? [], static fn (array $source): bool => str_starts_with((string) ($source['file'] ?? ''), $file.', '))));
                     if (! isset($fields[$code]) || $place === null) {
                         $result[$product->id]['foreign'][] = (string) $code;
@@ -339,7 +356,7 @@ final class CharacteristicRegister
         [, $place] = $this->fieldOf($workspace, $productId, $code);
         $typeId = $forType ? ($this->typesOf($workspace, [$productId])[$productId]['id'] ?? null) : null;
         if ($typeId === null) {
-            $this->row($workspace, $productId, $place['definition'])->fill(['state' => CharacteristicState::NotApplicable, 'decided_by_user_id' => $actor->id])->save();
+            $this->row($workspace, $productId, $place['definition'])->fill(['state' => CharacteristicState::NotApplicable, 'level' => null, 'decided_by_user_id' => $actor->id])->save();
 
             return 1;
         }
@@ -368,8 +385,8 @@ final class CharacteristicRegister
             foreach ($without as $productId => $codes) {
                 foreach (array_intersect_key($places[$productId] ?? [], array_flip($codes)) as $place) {
                     $row = $this->row($workspace, $productId, $place['definition']);
-                    if (! in_array($row->state, [CharacteristicState::NotApplicable, CharacteristicState::Decided], true)) {
-                        $row->fill(['state' => CharacteristicState::NotApplicable])->save();
+                    if (! self::isAnswered($row)) {
+                        $row->fill(['state' => CharacteristicState::NotApplicable, 'level' => null])->save();
                         $count++;
                     }
                 }
@@ -390,7 +407,7 @@ final class CharacteristicRegister
         $fields = $type === null ? [] : $this->fields->of($type);
         $places = $this->card->places($workspace, array_column($fields, 'code'), [(int) $product->id])[(int) $product->id] ?? [];
         $closed = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('product_id', $product->id)
-            ->whereIn('state', [CharacteristicState::NotApplicable, CharacteristicState::Decided])->pluck('field_definition_id')->flip();
+            ->get()->filter(self::isAnswered(...))->pluck('field_definition_id')->flip();
 
         return array_values(array_filter($fields, static fn (AttributeField $field): bool => isset($places[$field->code]) && ! isset($closed[$places[$field->code]['definition']])));
     }
@@ -429,7 +446,7 @@ final class CharacteristicRegister
      * @param  Collection<string, ProductCharacteristic>|null  $rows
      * @param  array<string, mixed>  $result
      */
-    private function readOne(Product $product, ?ProductType $type, array $fields, array $places, mixed $rows, array &$result): void
+    private function readOne(string $identity, Product $product, ?ProductType $type, array $fields, array $places, mixed $rows, array &$result): void
     {
         $about = ['id' => (int) $product->id, 'sku' => (string) $product->sku, 'name' => (string) $product->name];
         $counts = ['required' => 0, 'required_done' => 0, 'other' => 0, 'other_done' => 0, 'unsourced' => 0, 'by_person' => 0];
@@ -450,7 +467,7 @@ final class CharacteristicRegister
             $kind = $field->required ? 'required' : 'other';
             $counts[$kind]++;
             $now = $place['value'] ?? null;
-            $isSourced = $now !== null && $row !== null && $row->value === $now && in_array($row->state, [CharacteristicState::Proven, CharacteristicState::Decided], true);
+            $isSourced = $now !== null && $row !== null && $row->value === $now && ($row->state === CharacteristicState::Decided || ($row->state === CharacteristicState::Proven && ! AttributeSubject::areOtherGoods((string) $row->identity, $identity)));
             $counts[$kind.'_done'] += (int) ($now !== null);
             $counts['unsourced'] += (int) ($now !== null && ! $isSourced);
             if ($row?->state === CharacteristicState::Decided) {
@@ -467,8 +484,8 @@ final class CharacteristicRegister
                 continue;
             }
             $item = [...$about, 'row' => $row->id, 'code' => $code, 'field' => $field->label, 'value' => $row->value, 'shown' => self::shown($field, $row->value), 'level' => $row->level, 'now' => self::shown($field, $now), 'candidates' => $row->candidates ?? [], 'place' => $place];
-            // Rules or settings have changed since: the value is offered, a person or a new search confirms it.
-            $item['proven_by'] = $row->state === CharacteristicState::Proven && $row->proven_by === ProofRules::of($field) ? $row->proven_by : null;
+            // Rules, settings or the goods themselves have changed since: the value is offered, a person or a new search confirms it.
+            $item['proven_by'] = $row->state === CharacteristicState::Proven && $row->identity === $identity && $row->proven_by === ProofRules::of($field) ? $row->proven_by : null;
             if ($item['proven_by'] !== null && $now === null) {
                 $result['proposals'][] = $item;
             } elseif ($row->state === CharacteristicState::Proven || ($now === null && ($field->required || $row->state === CharacteristicState::Doubtful))) {
@@ -492,6 +509,32 @@ final class CharacteristicRegister
         $result['products'][] = [...$about, 'category' => $product->category?->name, 'type' => $isEmpty ? null : ($type->localized_labels[app()->getLocale()] ?? array_values($type->localized_labels ?? [])[0] ?? $type->code), ...$counts, 'is_empty' => $isEmpty, 'is_ready' => $isReady && $counts['unsourced'] === 0, 'is_searched' => $isSearched, 'missing' => $missing, 'units' => $units, 'type_id' => $isEmpty ? null : (string) $type->id, 'barcode' => (string) $product->barcode_ean, 'brand' => $product->brand?->name];
     }
 
+    /** A person has answered, or a rule of a person. What the model takes for a field of the shop is only a guess and is asked again. */
+    private static function isAnswered(ProductCharacteristic $row): bool
+    {
+        return $row->state === CharacteristicState::Decided || ($row->state === CharacteristicState::NotApplicable && $row->level !== self::GUESSED);
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @return array<int, string> product => the goods it is now, see AttributeSubject::identity()
+     */
+    private function identities(Workspace $workspace, array $productIds): array
+    {
+        return self::identitiesOf($workspace, Product::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->whereKey($productIds)->with('brand')->get(['id', 'name', 'barcode_ean', 'brand_id']));
+    }
+
+    /**
+     * @param  Collection<int, Product>  $products
+     * @return array<int, string>
+     */
+    private static function identitiesOf(Workspace $workspace, Collection $products): array
+    {
+        $codes = AttributeSubject::codesOf((string) $workspace->id, $products->modelKeys());
+
+        return $products->mapWithKeys(static fn (Product $product): array => [(int) $product->id => (new AttributeSubject($product->name, $product->brand?->name, $product->barcode_ean, $codes[$product->id] ?? null))->identity()])->all();
+    }
+
     private static function isText(string $type): bool
     {
         return in_array($type, [AttributeDataType::Text->value, AttributeDataType::LongText->value], true);
@@ -512,6 +555,12 @@ final class CharacteristicRegister
             $row = ProductCharacteristic::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->lockForUpdate()->findOrFail($rowId);
             if ($provenBy !== null && ($row->state !== CharacteristicState::Proven || $row->value !== $value || $row->proven_by !== $provenBy)) {
                 return false;
+            }
+            if ($provenBy !== null) {
+                Product::withoutWorkspaceScope()->whereKey($row->product_id)->lockForUpdate()->first(['id']);
+                if ($this->identities($workspace, [(int) $row->product_id])[(int) $row->product_id] !== $row->identity) {
+                    return false;
+                }
             }
             if (! $this->card->put($workspace, $place, $value)) {
                 return false;

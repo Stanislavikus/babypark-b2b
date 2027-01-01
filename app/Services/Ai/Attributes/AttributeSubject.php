@@ -22,12 +22,44 @@ final readonly class AttributeSubject
 
     public static function ofProduct(Product $product): self
     {
-        // The article of the supplier is known to other shops, the number of our own card is not.
-        $snapshot = SourceRecord::withoutWorkspaceScope()->where('workspace_id', $product->workspace_id)->where('product_id', $product->id)->whereNull('parent_external_id')
-            ->orderBy('first_seen_at')->orderBy('id')->first(['id', 'source_snapshot'])?->source_snapshot;
-        $code = ((array) $snapshot)['origin_supplier_code'] ?? null;
+        return new self($product->name, $product->brand?->name, $product->barcode_ean, self::codesOf((string) $product->workspace_id, [$product->id])[$product->id] ?? null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id);
+    }
 
-        return new self($product->name, $product->brand?->name, $product->barcode_ean, is_string($code) && filled($code) ? $code : null, $product->category?->name, (int) $product->id, $product->brand?->id, $product->category_id);
+    /**
+     * The article of the supplier is known to other shops, the number of our own card is not.
+     *
+     * @param  list<int>  $productIds
+     * @return array<int, string> product => article
+     */
+    public static function codesOf(string $workspaceId, array $productIds): array
+    {
+        $codes = SourceRecord::withoutWorkspaceScope()->where('workspace_id', $workspaceId)->whereIn('product_id', $productIds)->whereNull('parent_external_id')
+            ->orderBy('first_seen_at')->orderBy('id')->get(['id', 'product_id', 'source_snapshot'])->unique('product_id')
+            ->mapWithKeys(static fn (SourceRecord $record): array => [(int) $record->product_id => ((array) $record->source_snapshot)['origin_supplier_code'] ?? null]);
+
+        return $codes->filter(static fn (mixed $code): bool => is_string($code) && filled($code))->all();
+    }
+
+    /**
+     * Which goods these are. Evidence belongs to the goods and not to the number of the card: another barcode, article or word of
+     * the model is another product. Words of the shop in its own letters, their order and the brand say nothing about it.
+     *
+     * @return string the codes, then the words of the model
+     */
+    public function identity(): string
+    {
+        $words = array_unique(array_diff($this->modelWords(), explode(' ', ValueMatcher::words((string) $this->brand))));
+        sort($words);
+        $codes = array_values(array_filter([$this->publicBarcode(), mb_strtolower(trim((string) $this->code))], filled(...)));
+
+        return substr(sha1(json_encode($codes === [] ? $words : $codes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 0, 20)
+            .substr(sha1(json_encode($words, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 0, 20);
+    }
+
+    /** Other words alone do not question what already stands in the card: the platform writes names itself. Other codes do. */
+    public static function areOtherGoods(string $one, string $other): bool
+    {
+        return substr($one, 0, 20) !== substr($other, 0, 20);
     }
 
     /**

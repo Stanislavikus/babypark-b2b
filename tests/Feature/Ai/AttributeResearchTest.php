@@ -39,12 +39,14 @@ use App\Services\Ai\Attributes\AttributeSubject;
 use App\Services\Ai\Attributes\EvidenceLevel;
 use App\Services\Ai\Attributes\PageReader;
 use App\Services\Ai\Attributes\PdfPageReader;
+use App\Services\Ai\Attributes\ResearchMemory;
 use App\Support\Connectors\Transport\ConnectorHttpResult;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
 use App\Support\Connectors\Transport\ConnectorOutboundRequest;
 use Database\Seeders\CanonicalActiveFieldSeeder;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -59,6 +61,9 @@ final class AttributeResearchTest extends AiTestCase
 
     /** @var list<string> addresses that were opened */
     private array $visited = [];
+
+    /** @var array<string, list<string>>|null what the search finds now instead of what it found at first */
+    private ?array $foundNow = null;
 
     /**
      * An answer of the provider in which the model searched and read pages by itself.
@@ -120,7 +125,8 @@ final class AttributeResearchTest extends AiTestCase
         $results = $results === [] ? ['Миша' => array_keys($pages)] : $results;
 
         Http::fake([
-            self::SEARCH => static function (Request $request) use ($results, $pages) {
+            self::SEARCH => function (Request $request) use ($results, $pages) {
+                $results = $this->foundNow ?? $results;
                 $urls = array_merge(...array_values(array_filter($results, static fn (string $part): bool => str_contains((string) $request['q'], $part), ARRAY_FILTER_USE_KEY)), ...[[]]);
 
                 return Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url.'?srsltid=x1', 'title' => 'Logi M185', 'snippet' => is_int($pages[$url]) ? 'Weight: 75.2 g' : 'Mouse'], $urls)]);
@@ -134,6 +140,7 @@ final class AttributeResearchTest extends AiTestCase
                     isset($prompt['wanted']['name'], $prompt['pages']) => ['model' => 'M185', 'pages' => array_map(static fn (array $page): array => [
                         'page' => $page['page'], 'role' => $roles[$page['url']][0] ?? 'same', 'name' => $roles[$page['url']][1] ?? 'Logi M185',
                     ], $prompt['pages'])],
+                    isset($prompt['quotes']) => ['said' => array_column(array_filter($prompt['quotes'], static fn (array $item): bool => ! str_contains($item['quote'], 'holiday')), 'item')],
                     isset($prompt['items']) => ['decisions' => array_map(static fn (array $item): array => ['field' => $item['field'], 'choice' => $choices[$item['field']] ?? 0], $prompt['items'])],
                     default => ['values' => array_merge(...array_map(static fn (array $page): array => array_map(
                         static fn (array $seen): array => ['field' => $seen[0], 'value' => $seen[1], 'page' => $page['page'], 'quote' => $seen[2], 'laboratory' => $seen[3] ?? ''],
@@ -152,6 +159,20 @@ final class AttributeResearchTest extends AiTestCase
     private static function prompt(Request $request): array
     {
         return json_decode($request['messages'][0]['content'][0]['text'] ?? $request['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    #[Test]
+    public function an_address_hidden_by_the_search_engine_is_no_page(): void
+    {
+        $this->budget('10');
+        AiConnection::query()->create(['driver' => 'serper', 'label' => 'Search', 'credentials' => ['api_key' => 'k'], 'is_enabled' => true]);
+        Http::fake([self::SEARCH => Http::response(['organic' => array_map(static fn (string $url): array => ['link' => $url, 'title' => 'Mouse'], [
+            'https://www.google.com/goto?url=CAESa', 'https://google.com/goto?url=CAESb', 'https://www.google.com.ua/url?q=x', 'https://shop.google/product/1', 'https://desk.example/mouse',
+        ])])]);
+
+        $found = app(ResearchMemory::class)->search($this->workspace, 'Logi M185', 'UA', 'uk');
+
+        $this->assertSame(['https://shop.google/product/1', 'https://desk.example/mouse'], array_column($found, 'url'));
     }
 
     /** @param list<AttributeField> $fields */
@@ -381,7 +402,7 @@ final class AttributeResearchTest extends AiTestCase
                 // The accessory of the next generation, once under the wrong role and once under the right one.
                 $next => [['hub', 'Yes', 'Dock and hub for M185 2']], $other => [['hub', 'Yes', 'Hub for M185 2']],
             ],
-            ['dock' => ['from' => 'compatibility'], 'hub' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+            ['dock' => ['from' => 'compatibility'], 'hub' => ['from' => 'compatibility'], 'score' => ['from' => 'test', 'laboratory' => 'LAB']],
         );
 
         $findings = $this->research([
@@ -410,7 +431,7 @@ final class AttributeResearchTest extends AiTestCase
                 $wrongDock => [['dock', 'Yes', 'Dock for M185 Kid']], $dock => [['dock', 'Yes', 'Dock for M185 black']], $mistaken => [['weight', '60', 'weight 60 g']],
                 self::SHOP => [['score', '1.8', 'LAB score 1.8', 'LAB'], ['score', '5.8', 'Other Institute score 5.8', 'Other Institute']],
             ],
-            ['dock' => ['from' => 'compatibility'], 'score' => ['from' => 'test']],
+            ['dock' => ['from' => 'compatibility'], 'score' => ['from' => 'test', 'laboratory' => 'LAB']],
         );
 
         $findings = $this->research([
@@ -422,6 +443,119 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertSame(['three.example'], $findings['dock']->candidates[0]['sites']);
         $this->assertSame([], $findings['weight']->candidates);
         $this->assertSame(['1.8'], array_column($findings['score']->candidates, 'value'));
+    }
+
+    #[Test]
+    public function a_standard_taken_for_a_result_of_a_laboratory_is_still_read_from_the_page_of_the_product(): void
+    {
+        $model = $this->internet(
+            [self::SHOP => 'Safety standard: ECE R129'],
+            stated: [self::SHOP => [['standard', 'ECE R129', 'Safety standard: ECE R129']]],
+            passports: ['standard' => ['from' => 'test', 'laboratory' => 'ECE']],
+        );
+
+        $finding = $this->research([new AttributeField('standard', 'Стандарт безпеки', 'select', options: ['1' => 'ECE R129', '2' => 'ECE R44/04'])], $model)->findings['standard'];
+
+        $this->assertSame(['1'], array_column($finding->candidates, 'value'));
+    }
+
+    private function goods(array $of = []): Product
+    {
+        return Product::query()->create(['workspace_id' => $this->workspace->id, 'sku' => fake()->unique()->bothify('T-#####'), 'name' => 'Миша Logi M185 чорна', 'barcode_ean' => '5099206027299', 'is_active' => true, ...$of]);
+    }
+
+    /**
+     * @param  list<AttributeField>  $fields
+     * @param  list<string>|null  $found  addresses the search finds this time
+     * @return array<string, AttributeFinding>
+     */
+    private function again(Product $product, array $fields, AiModel $model, ?array $found = null): array
+    {
+        $this->foundNow = $found === null ? null : ['M185' => $found];
+        Cache::flush();
+
+        return app(AttributeResearch::class)->run($this->workspace, AttributeSubject::ofProduct($product->refresh()), $fields, $model, $model)->findings;
+    }
+
+    #[Test]
+    public function every_page_speaks_for_itself_and_the_answer_does_not_depend_on_the_order_of_the_searches(): void
+    {
+        [$one, $two, $other] = ['https://one.example/m185', 'https://two.example/m185', 'https://other.example/m185'];
+        $say = static fn (string $weight): array => [['weight', $weight, "Weight: {$weight} g"]];
+        $model = $this->internet([$one => 'Logi M185. Weight: 75.2 g', $two => 'Logi M185. Weight: 75.2 g', $other => 'Logi M185. Weight: 90 g'], stated: [$one => $say('75.2'), $two => $say('75.2'), $other => $say('90')]);
+        $weight = [new AttributeField('weight', 'Вага, г', 'decimal', unit: 'g')];
+        $read = static fn (): int => collect(Http::recorded())->filter(static fn (array $pair): bool => isset($pair[0]['messages']) && isset(self::prompt($pair[0])['product'], self::prompt($pair[0])['pages']))->count();
+
+        $product = $this->goods();
+        $this->assertSame(AttributeFinding::CONFIRMED, $this->again($product, $weight, $model, [$one, $two])['weight']->status);
+        $paid = $read();
+        // The next search finds only one of them: the other one still stands, and neither is paid for again.
+        $this->assertSame([AttributeFinding::CONFIRMED, $paid], [$this->again($product, $weight, $model, [$one])['weight']->status, $read()]);
+        $this->assertSame(AttributeFinding::CONFIRMED, $this->again($product, $weight, $model, [])['weight']->status);
+
+        // A page with another number is not forgotten when it is found no more, whichever search came first.
+        $this->assertSame(AttributeFinding::CONFLICT, $this->again($product, $weight, $model, [$other])['weight']->status);
+        $this->assertSame(AttributeFinding::CONFLICT, $this->again($product, $weight, $model, [$one, $two])['weight']->status);
+        $reversed = $this->goods(['barcode_ean' => '5099206027300', 'name' => 'Миша Logi M185 сіра']);
+        $this->again($reversed, $weight, $model, [$other]);
+        $this->assertSame(AttributeFinding::CONFLICT, $this->again($reversed, $weight, $model, [$one, $two])['weight']->status);
+
+        // In another unit the same number is another weight: the pages are read again for it.
+        $paid = $read();
+        $this->assertSame([], array_filter($this->again($this->goods(['name' => 'Миша Logi M185']), $weight, $model, [$one, $two])['weight']->candidates, static fn (array $candidate): bool => $candidate['value'] === '90'));
+        $this->again($product, [new AttributeField('weight', 'Вага', 'decimal', unit: 'kg')], $model, []);
+        $this->assertGreaterThan($paid, $read());
+    }
+
+    #[Test]
+    public function what_was_found_for_one_model_says_nothing_about_another_one_in_the_same_card(): void
+    {
+        $pages = ['https://one.example/m185', 'https://two.example/m185'];
+        $model = $this->internet(array_fill_keys($pages, 'Logi M185. Weight: 75.2 g'), stated: array_fill_keys($pages, [['weight', '75.2', 'Weight: 75.2 g']]));
+        $weight = [new AttributeField('weight', 'Вага, г', 'decimal')];
+        $product = $this->goods();
+        $this->assertSame('75.2', $this->again($product, $weight, $model, $pages)['weight']->value);
+
+        $product->update(['barcode_ean' => '5099206021235']);
+        $this->assertSame([], $this->again($product, $weight, $model, [])['weight']->candidates);
+        // The evidence is not lost: the old product is there again with its barcode, under a name in other words of the shop.
+        $product->update(['barcode_ean' => '5099206027299', 'name' => 'Бездротова мишка M185 Logi']);
+        $this->assertSame('75.2', $this->again($product, $weight, $model, [])['weight']->value);
+        $product->update(['name' => 'Миша Logi M185 Plus']);
+        $this->assertSame([], $this->again($product, $weight, $model, [])['weight']->candidates);
+    }
+
+    #[Test]
+    public function words_that_do_not_say_the_answer_are_no_witness_however_many_shops_repeat_them(): void
+    {
+        $pages = ['https://one.example/m185' => 'Logi M185 is ideal for a holiday', 'https://two.example/m185' => 'M185, the best for every holiday trip', 'https://three.example/m185' => 'Logi M185. Cabin luggage: yes'];
+        $model = $this->internet($pages, stated: [
+            'https://one.example/m185' => [['cabin', 'Yes', 'ideal for a holiday']], 'https://two.example/m185' => [['cabin', 'Yes', 'the best for every holiday trip']],
+            'https://three.example/m185' => [['cabin', 'Yes', 'Cabin luggage: yes']],
+        ]);
+        $finding = $this->again($this->goods(), [new AttributeField('cabin', 'Cabin luggage', 'select', options: ['1' => 'Yes', '0' => 'No'])], $model, array_keys($pages))['cabin'];
+
+        $this->assertSame([AttributeFinding::SINGLE, ['three.example']], [$finding->status, $finding->candidates[0]['sites']]);
+        $this->assertEqualsCanonicalizing(['not_said', 'not_said', 'verified'], array_column($finding->candidates[0]['sources'], 'proof'));
+        $asked = collect(Http::recorded())->map(static fn (array $pair): array => isset($pair[0]['messages']) ? self::prompt($pair[0])['quotes'] ?? [] : [])->flatten(1);
+        $this->assertSame(['ideal for a holiday', 'the best for every holiday trip'], $asked->pluck('quote')->sort()->values()->all());
+    }
+
+    #[Test]
+    public function a_guess_of_the_model_about_a_field_takes_no_foreign_number_and_hides_no_required_field(): void
+    {
+        $pages = array_fill_keys(['https://one.example/m185', 'https://two.example/m185'], 'Logi M185. Other Institute score 5.8. Made in: Italy. Grip: rubber');
+        $model = $this->internet($pages, stated: array_map(static fn (): array => [['score', '5.8', 'Other Institute score 5.8', 'Other Institute'], ['made', 'Italy', 'Made in: Italy'], ['grip', 'Rubber', 'Grip: rubber']], $pages),
+            passports: ['score' => ['from' => 'test', 'laboratory' => ''], 'made' => ['from' => 'origin'], 'grip' => ['from' => 'shop']]);
+        $findings = $this->again($this->goods(), [
+            new AttributeField('score', 'Оцінка лабораторії LAB', 'decimal'), new AttributeField('made', 'Країна виробництва', 'select', options: ['7' => 'Italy', '8' => 'China']),
+            new AttributeField('grip', 'Покриття', 'select', true, ['1' => 'Rubber', '2' => 'Plastic']),
+        ], $model, array_keys($pages));
+
+        $this->assertSame([], $findings['score']->candidates);
+        // Shops repeat the country of the brand: it is offered and not taken.
+        $this->assertSame([AttributeFinding::SINGLE, null, '7'], [$findings['made']->status, $findings['made']->value, $findings['made']->chosen]);
+        $this->assertSame([AttributeFinding::CONFIRMED, '1'], [$findings['grip']->status, $findings['grip']->value]);
     }
 
     #[Test]

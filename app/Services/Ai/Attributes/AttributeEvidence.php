@@ -14,6 +14,9 @@ enum AttributeEvidence: string
     /** At the laboratory or tester whose result the characteristic is. */
     case Test = 'test';
 
+    /** Only at the manufacturer: shops write the country of the brand as the place of production. */
+    case Origin = 'origin';
+
     /** Nowhere on the internet: a price, a date of an offer, a technical flag belongs to the shop. Such a field is not searched. */
     case Shop = 'shop';
 }

@@ -145,7 +145,8 @@
                                 @elseif ($tab === 'proposals')
                                     <td class="{{ $cell }}">
                                         {{ $item['field'] }}: <strong>{{ $item['shown'] }}</strong>
-                                        @foreach ($item['candidates'][0]['sources'] ?? [] as $source)
+                                        {{-- Only what proves the value: other words of the same page are no source of it. --}}
+                                        @foreach (array_filter($item['candidates'][0]['sources'] ?? [], static fn (array $source): bool => $source['verified'] ?? false) as $source)
                                             @if (isset($source['file']))
                                                 <span class="{{ $muted }}">{{ $source['file'] }}</span>
                                                 @continue
