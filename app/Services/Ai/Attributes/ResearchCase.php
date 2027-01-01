@@ -207,14 +207,14 @@ final class ResearchCase
         return $place === false ? '' : mb_substr($text, max(0, $place - self::AROUND), mb_strlen($said['quote']) + 2 * self::AROUND);
     }
 
-    /** @return list<array{field: string, value: string, url: string, quote: string, laboratory: string, proof?: string, is_said?: bool}> only what counts */
+    /** @return list<array{field: string, value: string, url: string, quote: string, laboratory: string, proof?: string, is_said: bool|null}> only what counts */
     public function observations(): array
     {
         $labels = array_column($this->fields, 'label', 'code');
         $fields = array_column($this->fields, null, 'code');
 
-        // What nobody has checked yet counts only when the words name the answer themselves.
-        return array_map(static fn (array $said): array => [...$said, 'is_said' => $said['is_said'] ?? QuoteCheck::isPlain($fields[$said['field']], $said['value'], $said['quote'])], array_values(array_filter($this->stated, function (array $observation) use ($labels): bool {
+        // What nobody has checked yet proves something only when the words name the answer themselves.
+        return array_map(static fn (array $said): array => [...$said, 'is_said' => $said['is_said'] ?? (QuoteCheck::isPlain($fields[$said['field']], $said['value'], $said['quote']) ? true : null)], array_values(array_filter($this->stated, function (array $observation) use ($labels): bool {
             $evidence = $this->passports[$observation['field']]->evidence ?? null;
             if ($evidence === null) {
                 return false;

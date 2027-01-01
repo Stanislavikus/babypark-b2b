@@ -62,13 +62,16 @@ final class AttributeConsensus
     /** The words stand on the page and do not say the answer that was concluded from them. */
     public const string NOT_SAID = 'not_said';
 
+    /** Nobody has looked yet whether the words say the answer. */
+    public const string NOT_CHECKED = 'not_checked';
+
     private static ?Rules $suffixes = null;
 
     public function __construct(private readonly ValueMatcher $matcher, private readonly EvidenceReader $reader = new EvidenceReader) {}
 
     /**
      * @param  list<AttributeField>  $fields
-     * @param  list<array{field: string, value: string, url: string, quote: string, proof?: string, is_said?: bool}>  $observations  `proof` is known for a page of an earlier search
+     * @param  list<array{field: string, value: string, url: string, quote: string, proof?: string, is_said?: bool|null}>  $observations  `proof` is known for a page of an earlier search
      * @param  array<string, string>  $pages  address => text of the pages the model read, to check the quotes
      * @param  list<string>  $makers  addresses of pages of the manufacturer; another section of its site may belong to another brand
      * @param  array<string, string>  $extracts  address => extract of the search for pages that were not read
@@ -96,8 +99,8 @@ final class AttributeConsensus
                     continue;
                 }
                 $proof = $observation['proof'] ?? $this->proof($field, $value, $observation, $pages, $extracts);
-                if (($observation['is_said'] ?? true) === false && in_array($proof, [self::VERIFIED, self::UNNAMED], true)) {
-                    $proof = self::NOT_SAID;
+                if (array_key_exists('is_said', $observation) && $observation['is_said'] !== true && in_array($proof, [self::VERIFIED, self::UNNAMED], true)) {
+                    $proof = $observation['is_said'] === false ? self::NOT_SAID : self::NOT_CHECKED;
                 }
                 $isMaker = in_array($observation['url'], $makers, true);
                 $candidates[$value] ??= ['value' => $value, 'shown' => $field->options[$value] ?? $value, 'sites' => [], 'named' => [], 'maker' => false, 'extract' => false, 'sources' => []];
@@ -129,6 +132,19 @@ final class AttributeConsensus
             if (! self::isPartProven($field, $candidates)) {
                 $policies = array_map(self::offered(...), $policies);
                 $best = array_map(static fn (array $taken): array => [...$taken, ...self::offered($taken)], $best);
+            }
+            foreach ($policies as $policy => $taken) {
+                if ($taken['status'] === AttributeFinding::CONFIRMED && ($doubted = self::withDoubts($field, $candidates, (string) $taken['value'])) !== $candidates) {
+                    $still = match ($policy) {
+                        self::BEST_SUPPORTED => $this->best($field, $doubted),
+                        self::CLEAR_SITES => $this->clear($field, $doubted) ?? $this->best($field, $doubted),
+                        default => self::judge($field, $doubted, $policy),
+                    };
+                    if ($still['status'] !== AttributeFinding::CONFIRMED || $still['value'] !== $taken['value']) {
+                        $policies[$policy] = self::offered($taken);
+                        $best = isset($best[$policy]) ? [...$best, $policy => [...$best[$policy], ...$policies[$policy]]] : $best;
+                    }
+                }
             }
             $isTaken = isset($best[$rule]) && $best[$rule]['status'] === AttributeFinding::CONFIRMED;
 
@@ -355,6 +371,27 @@ final class AttributeConsensus
     {
         return ($field->part === [] && ! MeasuredPart::isLimit($field)) || in_array(true, array_column($candidates, 'maker'), true)
             || count(array_unique(array_merge([], ...array_column($candidates, 'named')))) >= 2;
+    }
+
+    /**
+     * Words that prove nothing may still speak against: what nobody has checked, and for a number or for safety also what the
+     * second model refused. A value is taken only when it wins with these sites on the other side.
+     *
+     * @param  list<array<string, mixed>>  $candidates
+     * @return list<array<string, mixed>>
+     */
+    private static function withDoubts(AttributeField $field, array $candidates, string $taken): array
+    {
+        return array_map(static function (array $candidate) use ($field, $taken): array {
+            if ((string) $candidate['value'] === $taken) {
+                return $candidate;
+            }
+            $counts = $field->safety || is_numeric($candidate['shown']) ? [self::NOT_CHECKED, self::NOT_SAID] : [self::NOT_CHECKED];
+            $doubts = array_filter($candidate['sources'], static fn (array $source): bool => in_array($source['proof'], $counts, true));
+            $sites = array_map(static fn (array $source): string => self::site($source['url']), $doubts);
+
+            return [...$candidate, 'sites' => array_values(array_unique([...$candidate['sites'], ...$sites])), 'maker' => $candidate['maker'] || in_array(true, array_column($doubts, 'maker'), true)];
+        }, $candidates);
     }
 
     /**
