@@ -772,7 +772,7 @@ and counted by the same code as the run of 2026-12-27.
 | Compared with a reference: right, wrong | 148, 1 | 133, 1 | 146, 0 |
 
 - **One run is no better than the other.** The wider search opened more pages, yet half of the pages read in the second run were new ones: every search
-  finds others. So nothing a page has said is thrown away, see [the next section](#evidence-is-kept-page-by-page-proposed-2027-01-01).
+  finds others. So nothing a page has said is thrown away, see [the next section](#evidence-is-kept-page-by-page-approved-2027-01-01).
 - **One wrong word of a model emptied a field for a whole type.** The safety standard had no value in any of 15 car seats, though in 14 of them two or more read
   sites name it. The likely cause is the passport of the field: when it says «result of a laboratory», a result counts only if the name of the field names
   the laboratory. Now the code checks that at once, and a field that names no laboratory is an ordinary characteristic. Checked by a test, not by
@@ -783,17 +783,19 @@ and counted by the same code as the run of 2026-12-27.
 - What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).
   The norm of 95 % is not reached by searching the internet.
 
-### Evidence is kept page by page [Proposed, 2027-01-01]
+### Evidence is kept page by page [Approved, 2027-01-01]
 
-A proposal (ADR-132), built. The danger is not an empty field but a filled one that is wrong: nobody looks at it again.
+ADR-132, built and approved by the owner. The danger is not an empty field but a filled one that is wrong: nobody looks at it again.
 
 - **What is kept.** For every page: the product, the goods it was read for, the fields it was asked about, what it stated and with which words
   (`product_characteristic_pages`, `PageTestimonies`). A search begins with all of it, adds its own pages, and the value is decided anew
   from everything. A site that contradicted once goes on contradicting, one that proved goes on proving, a new rule is applied without a new search.
-- **The goods, not the card.** Evidence is found by barcode, article and the words of the model. After a change of the model in the same card the old
+- **The goods, not the card.** Evidence is found by barcode, article and the words of the model, also those after a comma («…, Gen 2»). After a change of the model in the same card the old
   evidence is not used and an unfinished result of the old model is not saved; with the old model back it is there again.
 - **Words must say the answer** (`QuoteCheck`). That a quote stands on the page does not mean that the conclusion follows from it: «perfect for a holiday» is no hand
   luggage. Code recognises words that name the answer; every other quote is shown to another model, which sees the quote and the conclusion and nothing else.
+  Only one clear verdict for the number of the quote counts: none, two, or one for a number that was not asked leave it unchecked. A value found under an
+  older version of this check is not put by the common button, it waits for a person or a new search.
 - **What fails the check still contradicts.** Words nobody has checked, and refused ones about a number or safety, prove nothing, but a value is taken only when it wins
   with them on the other side. Otherwise a refused «from birth» would leave a wrong «6 months» without a contradiction.
 - **The place of production** is proven only by the manufacturer: shops copy the country of the brand. **A laboratory result** needs the name of
@@ -813,12 +815,17 @@ that code cannot recognise were judged by hand: 193 (9 %) do not say the answer.
 - The unsupported values found by eye are no longer taken, with one exception: a stroller sold in several sets is «2-in-1» for most shops.
   The wrong value of the last row is the name of an option («3-in-1»), not a fact about the product.
 - When the second model refuses every quote, 6 compared values were wrong before refused words could contradict and 2 are now, both of them less exact names
-  of an option. A failure of the check therefore empties fields and does not fill them wrongly.
+  of an option. A failure of the check mostly empties fields; it is no proof that what remains is right.
 - The second run read 285 pages instead of 431, because the others were known.
 - The same answers give the same value in any order of pages; a test proves it. The two runs replayed the other way round gave 402 and not 412, because a page read in both
   was read once, by the other run, and a model does not read a page twice in the same way.
 - No product has all required fields. The norms of ADR-097 are not reached, and 145 compared values cannot prove «at most 5 errors in 1,000»: about 600 checked ones without an error are needed.
-- Not measured: how well a real second model judges the quotes. The hand judgements are there to compare it with.
+- **The real second model**, asked about the same 2,044 quotes for $0.49. With 120 quotes in one request and only the supported ones listed in the answer it refused 20 of 97 plainly
+  written answers. With a verdict for every quote and 40 in a request it refused 9 of them and caught as many wrong conclusions, so this is how it is asked now.
+  On the 1,924 quotes that were not used for this change it caught 146 of 170 unsupported conclusions (86 %) and refused 167 of 1,754 supported ones (10 %).
+- **The same products with its answers**: 394 of 621 required fields under ADR-126 (63 %), 500 with the offered ones, 145 compared right and 1 wrong. Of the 24 values that only
+  unsupported quotes had carried, 22 are no longer taken. The check does not fill more fields; its price is 18 fields of 412.
+- The judgements by hand are those of one reader and are strict: part of the 24 missed ones («for newborns» as age 0) can be defended.
 
 **Where it comes from.** Knowledge-Based Trust of Google keeps what every source says apart from how it was read and decides from all of it together; it found far more
 errors of reading than of the sources ([paper](https://arxiv.org/pdf/1502.03519v1)). Of claims with an exact quote 21–66 % were not fully supported by it, and a separate
@@ -827,6 +834,19 @@ of single values are not described in its help ([help](https://help.akeneo.com/a
 
 **Next, not built:** a random sample of the values written without a person is shown to an employee, a few a day. When the errors of a field exceed the norm,
 the field is not written any more until somebody has looked. This is the only way to learn the real share of errors and to keep knowing it.
+
+### When the work on the search stops [Approved, 2027-01-01]
+
+ADR-133. The search for characteristics stays an assistant of the employee, and its development ends here. The norms of ADR-097 stay and are not reached:
+95 % of the 33 products (32 cards) need at least 600 of 621 required fields, 394 are proven and 500 with the offered ones. Another prompt on the same pages
+cannot close this.
+
+- Sources are collected once for the exact goods and used again for characteristics, descriptions and SEO.
+- The common button puts only values proven for these goods under the rules of today, only into empty fields. Disputed values are questions, gaps stay visible,
+  what a person has corrected stays.
+- No new paid search over the same data, and no settings, dictionaries or algorithms for one category.
+- Work is taken up again only for an error that can be reproduced, or for a gain measured on a copy: the same products, fields and rules, more right
+  values, no more errors, no critical one. New documents that come with ordinary work need no development.
 
 ### What a page may prove [Proposed, 2026-12-27]
 
