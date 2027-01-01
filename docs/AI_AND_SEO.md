@@ -772,7 +772,7 @@ and counted by the same code as the run of 2026-12-27.
 | Compared with a reference: right, wrong | 148, 1 | 133, 1 | 146, 0 |
 
 - **One run is no better than the other.** The wider search opened more pages, yet half of the pages read in the second run were new ones: every search
-  finds others. So nothing a page has said is thrown away, see [the next section](#evidence-is-kept-page-by-page-proposed-2027-01-01).
+  finds others. So nothing a page has said is thrown away, see [the next section](#evidence-is-kept-page-by-page-approved-2027-01-01).
 - **One wrong word of a model emptied a field for a whole type.** The safety standard had no value in any of 15 car seats, though in 14 of them two or more read
   sites name it. The likely cause is the passport of the field: when it says «result of a laboratory», a result counts only if the name of the field names
   the laboratory. Now the code checks that at once, and a field that names no laboratory is an ordinary characteristic. Checked by a test, not by
@@ -783,9 +783,9 @@ and counted by the same code as the run of 2026-12-27.
 - What stays open, 200 fields: 71 numbers the sites state differently, 49 of them limits of safety; 105 values are offered for one click (19 of those numbers among them); for 34 fields nothing was found (the angle of the backrest, hand luggage).
   The norm of 95 % is not reached by searching the internet.
 
-### Evidence is kept page by page [Proposed, 2027-01-01]
+### Evidence is kept page by page [Approved, 2027-01-01]
 
-A proposal (ADR-132), built. The danger is not an empty field but a filled one that is wrong: nobody looks at it again.
+ADR-132, built and approved by the owner. The danger is not an empty field but a filled one that is wrong: nobody looks at it again.
 
 - **What is kept.** For every page: the product, the goods it was read for, the fields it was asked about, what it stated and with which words
   (`product_characteristic_pages`, `PageTestimonies`). A search begins with all of it, adds its own pages, and the value is decided anew
