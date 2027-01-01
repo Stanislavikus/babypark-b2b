@@ -16,6 +16,7 @@ use App\Models\WorkspaceRole;
 use App\Models\WorkspaceUser;
 use App\Services\ProductImport\ProductImportApplier;
 use App\Services\ProductImport\ProductImportWorkbench;
+use App\Support\Fields\MeasureUnits;
 use App\Support\Workspace\WorkspaceContext;
 use App\Support\Workspace\WorkspacePermissions;
 use Database\Seeders\FieldDefinitionSeeder;
@@ -393,7 +394,7 @@ class ProductImportWorkbenchTest extends TestCase
         $directory = 'product-imports/'.$this->workspace->getKey().'/'.$this->user->getAuthIdentifier().'/'.$started['id'];
 
         $this->assertSame('8500', $page['data'][0]['col_0']);
-        $this->assertSame('Weight: 8.5 kg', $page['data'][0]['_normalized_text']);
+        $this->assertSame('Weight: 8.5 '.MeasureUnits::symbol('kg', app()->getLocale()), $page['data'][0]['_normalized_text']);
         $this->assertSame($csv, Storage::disk('local')->get($directory.'/source.csv'));
         $this->assertSame(1, $this->workbench->summary($this->user, $this->workspace, $started['id'])['ready']);
     }
