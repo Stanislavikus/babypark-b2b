@@ -124,7 +124,7 @@ final readonly class SameBeginnings
 
         return [
             [...$split($item->values['model']->text ?? null), ...$split($item->values['words']->text ?? null)],
-            $split(implode(' ', [...$facts->extra, ...array_column($ofField, 'found'), (string) $facts->originalColor, implode(' ', array_map(reset(...), $facts->tail))])),
+            $split(implode(' ', [...$facts->extra, ...array_column($ofField, 'found'), (string) $facts->originalColor, implode(' ', array_map(static fn (array $texts): string => (string) reset($texts), $facts->tail))])),
         ];
     }
 }
