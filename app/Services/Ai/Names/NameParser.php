@@ -299,7 +299,8 @@ final class NameParser
         $take('/(?<=[,;]\s|\s[-–—]\s)(XXS|XS|S|M|L|XL|XXL|XXXL)(?=\s*(?:$|[,;]|\s[-–—]\s))/u', $size);
         foreach ($this->units as $spellings => $unit) {
             $take(
-                '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?![\p{L}\p{N}])\.?/iu',
+                '/(?<![\p{L}\p{N}])('.self::NUMBER.'(?:\s*[×xх*–-]\s*'.self::NUMBER.')*)\s*(?:'.$spellings.')(?![\p{L}\p{N}])(?!(?<=\d(?-i:[A-Z]))-\d)\.?/iu',
+                // «18V-50» is an article number, not 18 volts.
                 static function (array $match) use ($unit): array {
                     $number = (string) preg_replace(['/\s*[×xх*]\s*/u', '/\s*[–-]\s*/u'], [' × ', '–'], $match[1]);
                     $texts = [];

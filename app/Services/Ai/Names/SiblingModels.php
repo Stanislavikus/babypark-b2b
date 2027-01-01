@@ -79,11 +79,20 @@ final class SiblingModels
         $beginning = implode(' ', self::words($shorter));
         // The same two words after different models are the name of a colour: «Ruby Red».
         $isColor = isset($this->stated[$family][$beginning])
-            || (count($this->next[$family][$beginning] ?? []) > 1 && count($this->before[$family][mb_strtolower($last.' '.$facts->originalColor)] ?? []) > 1);
+            || (count($this->next[$family][$beginning] ?? []) > 1
+                && count($this->before[$family][mb_strtolower($last.' '.$facts->originalColor)] ?? []) > 1
+                && ! $this->endsModel($family, mb_strtolower($last)));
 
         return $isColor
             ? $facts->withModel($shorter, $last.' '.$facts->originalColor)
             : $facts->withModel($facts->model.' '.$facts->originalColor, null);
+    }
+
+    /** «Tune Flex» comes in several colours, so «Flex» of «Live Flex Black» is not a part of a colour either. */
+    private function endsModel(string $family, string $word): bool
+    {
+        return array_any($this->next[$family] ?? [], static fn (array $next, string|int $beginning): bool => count($next) > 1 && str_ends_with((string) $beginning, ' '.$word))
+            || array_any(array_keys($this->stated[$family] ?? []), static fn (string|int $model): bool => str_ends_with((string) $model, ' '.$word));
     }
 
     private static function family(NameFacts $facts, NameProduct $product): ?string
