@@ -71,10 +71,15 @@ final class QuoteCheck
                 productId: $subject->productId,
                 promptVersion: self::VERSION,
             ));
-            // What it leaves out stays unchecked: it proves nothing, and it does not stop speaking against another value either.
-            $verdicts = array_column(array_filter((array) ($answer['verdicts'] ?? []), is_array(...)), 'is_said', 'item');
-            foreach (array_keys($portion) as $number) {
-                $result[$number] = is_bool($verdicts[$number] ?? null) ? $verdicts[$number] : null;
+            // What it leaves out, or answers twice, stays unchecked: it proves nothing, and still speaks against another value.
+            $given = [];
+            foreach (array_filter((array) ($answer['verdicts'] ?? []), is_array(...)) as $verdict) {
+                if (is_int($verdict['item'] ?? null) && isset($portion[$verdict['item']])) {
+                    $given[$verdict['item']][] = $verdict['is_said'] ?? null;
+                }
+            }
+            foreach ($given as $number => $answers) {
+                $result[$number] = count($answers) === 1 && is_bool($answers[0]) ? $answers[0] : null;
             }
         }
 

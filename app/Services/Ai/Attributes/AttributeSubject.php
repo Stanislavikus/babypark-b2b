@@ -42,13 +42,14 @@ final readonly class AttributeSubject
 
     /**
      * Which goods these are. Evidence belongs to the goods and not to the number of the card: another barcode, article or word of
-     * the model is another product. Words of the shop in its own letters, their order and the brand say nothing about it.
+     * the model is another product, also when it stands after a comma, where the search does not look («…, Gen 2»). Words of the shop
+     * in its own letters, their order and the brand say nothing about it.
      *
      * @return string the codes, then the words of the model
      */
     public function identity(): string
     {
-        $words = array_unique(array_diff($this->modelWords(), explode(' ', ValueMatcher::words((string) $this->brand))));
+        $words = array_unique(array_diff(self::wordsOf($this->searchName().' '.self::latin($this->name)), explode(' ', ValueMatcher::words((string) $this->brand))));
         sort($words);
         $codes = array_values(array_filter([$this->publicBarcode(), mb_strtolower(trim((string) $this->code))], filled(...)));
 
@@ -68,10 +69,16 @@ final readonly class AttributeSubject
      */
     public function searchName(): string
     {
-        preg_match_all('/[A-Za-zÀ-ž][\p{Latin}\d.\-]*|(?<![\p{L}\d])\d[\w.\-]*/u', explode(',', $this->name)[0], $found);
-        $latin = implode(' ', $found[0]);
+        $latin = self::latin(explode(',', $this->name)[0]);
 
         return preg_match('/\p{Latin}{2}/u', $latin) === 1 ? $latin : $this->name;
+    }
+
+    private static function latin(string $text): string
+    {
+        preg_match_all('/[A-Za-zÀ-ž][\p{Latin}\d.\-]*|(?<![\p{L}\d])\d[\w.\-]*/u', $text, $found);
+
+        return implode(' ', $found[0]);
     }
 
     /** The barcode when the whole world knows it: a correct one that is not from the numbers a shop gives inside its own walls. */
@@ -88,7 +95,13 @@ final readonly class AttributeSubject
     /** @return list<string> */
     public function modelWords(): array
     {
-        preg_match_all('/[\p{L}\d]+/u', mb_strtolower($this->searchName()), $found);
+        return self::wordsOf($this->searchName());
+    }
+
+    /** @return list<string> */
+    private static function wordsOf(string $text): array
+    {
+        preg_match_all('/[\p{L}\d]+/u', mb_strtolower($text), $found);
 
         return $found[0];
     }

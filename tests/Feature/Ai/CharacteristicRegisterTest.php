@@ -702,4 +702,24 @@ final class CharacteristicRegisterTest extends AiTestCase
         $this->assertSame('GSB-120', AttributeSubject::ofProduct($this->drill)->code);
         $this->assertNull(AttributeSubject::ofProduct($this->product('Дриль Bosch X2'))->code);
     }
+
+    #[Test]
+    public function a_value_of_another_version_or_of_an_older_check_of_quotes_is_not_put_by_the_common_button(): void
+    {
+        $this->drill->update(['name' => 'Дриль Bosch X1, Gen 1']);
+        $this->found(['chuck' => ['confirmed', '7', 'Швидкозатискний']]);
+        $this->assertCount(1, $this->register()->read($this->workspace)['proposals']);
+        $this->drill->update(['name' => 'Дриль Bosch X1, Gen 2']);
+        $this->assertSame([0, null], [$this->register()->write($this->actor, $this->workspace), $this->value('chuck')]);
+
+        $this->drill->update(['name' => 'Дриль Bosch X1, Gen 1']);
+        $field = array_column(app(AttributeFields::class)->of($this->type), null, 'code')['chuck'];
+        $older = sha1(json_encode([ProofRules::VERSION, ProofRules::rule(), $field->type, $field->unit, $field->tolerance, $field->safety, [], $field->part, $field->limited], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+        $row = ProductCharacteristic::query()->where('value', '7')->sole();
+        $current = $row->proven_by;
+        $row->update(['proven_by' => $older]);
+        $this->assertSame([0, null], [$this->register()->write($this->actor, $this->workspace), $this->value('chuck')]);
+        $row->update(['proven_by' => $current]);
+        $this->assertSame([1, '7'], [$this->register()->write($this->actor, $this->workspace), $this->value('chuck')]);
+    }
 }

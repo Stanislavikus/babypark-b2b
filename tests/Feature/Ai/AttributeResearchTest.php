@@ -50,6 +50,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /** A shop of computer accessories on purpose: nothing here may depend on the trade of the first client. */
 final class AttributeResearchTest extends AiTestCase
@@ -65,6 +66,9 @@ final class AttributeResearchTest extends AiTestCase
 
     /** @var array<string, list<string>>|null what the search finds now instead of what it found at first */
     private ?array $foundNow = null;
+
+    /** @var list<array<string, mixed>>|null what the second model answers instead of its usual verdicts */
+    private ?array $verdicts = null;
 
     /**
      * An answer of the provider in which the model searched and read pages by itself.
@@ -141,7 +145,7 @@ final class AttributeResearchTest extends AiTestCase
                     isset($prompt['wanted']['name'], $prompt['pages']) => ['model' => 'M185', 'pages' => array_map(static fn (array $page): array => [
                         'page' => $page['page'], 'role' => $roles[$page['url']][0] ?? 'same', 'name' => $roles[$page['url']][1] ?? 'Logi M185',
                     ], $prompt['pages'])],
-                    isset($prompt['quotes']) => ['verdicts' => array_map(static fn (array $item): array => ['item' => $item['item'], 'is_said' => ! str_contains($item['quote'], 'holiday')], array_values(array_filter($prompt['quotes'], static fn (array $item): bool => ! str_contains($item['quote'], 'forgotten'))))],
+                    isset($prompt['quotes']) => ['verdicts' => $this->verdicts ?? array_map(static fn (array $item): array => ['item' => $item['item'], 'is_said' => ! str_contains($item['quote'], 'holiday')], array_values(array_filter($prompt['quotes'], static fn (array $item): bool => ! str_contains($item['quote'], 'forgotten'))))],
                     isset($prompt['items']) => ['decisions' => array_map(static fn (array $item): array => ['field' => $item['field'], 'choice' => $choices[$item['field']] ?? 0], $prompt['items'])],
                     default => ['values' => array_merge(...array_map(static fn (array $page): array => array_map(
                         static fn (array $seen): array => ['field' => $seen[0], 'value' => $seen[1], 'page' => $page['page'], 'quote' => $seen[2], 'laboratory' => $seen[3] ?? ''],
@@ -540,6 +544,39 @@ final class AttributeResearchTest extends AiTestCase
         $this->assertEqualsCanonicalizing(['not_said', 'not_said', 'verified'], array_column($finding->candidates[0]['sources'], 'proof'));
         $asked = collect(Http::recorded())->map(static fn (array $pair): array => isset($pair[0]['messages']) ? self::prompt($pair[0])['quotes'] ?? [] : [])->flatten(1);
         $this->assertSame(['ideal for a holiday', 'the best for every holiday trip'], $asked->pluck('quote')->sort()->values()->all());
+    }
+
+    /** @param  list<array<string, mixed>>  $verdicts */
+    #[Test]
+    #[TestWith([[['item' => 0, 'is_said' => false], ['item' => 0, 'is_said' => true]], 'not_checked'])]
+    #[TestWith([[['item' => 0, 'is_said' => true], ['item' => 0, 'is_said' => false]], 'not_checked'])]
+    #[TestWith([[['item' => 0, 'is_said' => true], ['item' => 0, 'is_said' => true]], 'not_checked'])]
+    #[TestWith([[['is_said' => true]], 'not_checked'])]
+    #[TestWith([[['item' => [0], 'is_said' => true]], 'not_checked'])]
+    #[TestWith([[['item' => 15, 'is_said' => true]], 'not_checked'])]
+    #[TestWith([[['item' => 15, 'is_said' => false], ['item' => 0, 'is_said' => true]], 'verified'])]
+    public function a_quote_is_proven_only_by_one_clear_verdict_of_its_own(array $verdicts, string $proof): void
+    {
+        $this->verdicts = $verdicts;
+        $model = $this->internet(['https://one.example/m185' => 'Logi M185 closes like a cane'], stated: ['https://one.example/m185' => [['fold', 'Umbrella', 'closes like a cane']]]);
+        $finding = $this->again($this->goods(), [new AttributeField('fold', 'Folding', 'select', options: ['1' => 'Book', '2' => 'Umbrella'])], $model, ['https://one.example/m185'])['fold'];
+
+        $this->assertSame([$proof], array_column($finding->candidates[0]['sources'], 'proof'));
+    }
+
+    #[Test]
+    public function the_version_after_a_comma_is_another_product(): void
+    {
+        $pages = ['https://one.example/m185', 'https://two.example/m185'];
+        $model = $this->internet(array_fill_keys($pages, 'Logi M185, Gen 1. Weight: 75.2 g'), stated: array_fill_keys($pages, [['weight', '75.2', 'Weight: 75.2 g']]));
+        $weight = [new AttributeField('weight', 'Вага, г', 'decimal')];
+        $product = $this->goods(['name' => 'Миша Logi M185, Gen 1', 'barcode_ean' => null]);
+        $this->assertSame('75.2', $this->again($product, $weight, $model, $pages)['weight']->value);
+        $product->update(['name' => 'Миша Logi M185, Gen 2']);
+        $this->assertNull($this->again($product, $weight, $model, [])['weight']->value);
+        $product->update(['name' => 'Мишка Logi M185, сіра, GEN 1']);
+        $this->assertSame('75.2', $this->again($product, $weight, $model, [])['weight']->value);
+        $this->assertSame('Logi M185', (new AttributeSubject('Миша Logi M185, Gen 2'))->searchName());
     }
 
     #[Test]
