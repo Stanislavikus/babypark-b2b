@@ -818,7 +818,12 @@ that code cannot recognise were judged by hand: 193 (9 %) do not say the answer.
 - The same answers give the same value in any order of pages; a test proves it. The two runs replayed the other way round gave 402 and not 412, because a page read in both
   was read once, by the other run, and a model does not read a page twice in the same way.
 - No product has all required fields. The norms of ADR-097 are not reached, and 145 compared values cannot prove «at most 5 errors in 1,000»: about 600 checked ones without an error are needed.
-- Not measured: how well a real second model judges the quotes. The hand judgements are there to compare it with.
+- **The real second model**, asked about the same 2,044 quotes for $0.49. With 120 quotes in one request and only the supported ones listed in the answer it refused 20 of 97 plainly
+  written answers. With a verdict for every quote and 40 in a request it refused 9 of them and caught as many wrong conclusions, so this is how it is asked now.
+  On the 1,924 quotes that were not used for this change it caught 146 of 170 unsupported conclusions (86 %) and refused 167 of 1,754 supported ones (10 %).
+- **The same products with its answers**: 394 of 621 required fields under ADR-126 (63 %), 500 with the offered ones, 145 compared right and 1 wrong. Of the 24 values that only
+  unsupported quotes had carried, 22 are no longer taken. The check does not fill more fields; its price is 18 fields of 412.
+- The judgements by hand are those of one reader and are strict: part of the 24 missed ones («for newborns» as age 0) can be defended.
 
 **Where it comes from.** Knowledge-Based Trust of Google keeps what every source says apart from how it was read and decides from all of it together; it found far more
 errors of reading than of the sources ([paper](https://arxiv.org/pdf/1502.03519v1)). Of claims with an exact quote 21–66 % were not fully supported by it, and a separate
