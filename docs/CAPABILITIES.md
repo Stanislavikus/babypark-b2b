@@ -1,6 +1,6 @@
 # Capability registry
 
-What the platform already has. Look here before any concept, mock-up, task or code.
+What the platform already has.
 One row = one capability. Extend the row you find; add a row only when none fits. Any capability may read the data of another.
 
 - **ID** is permanent. A row that is no longer needed gets the state `retired`; its number is not reused.
@@ -16,13 +16,14 @@ One row = one capability. Extend the row you find; add a row only when none fits
 ## Current work
 
 Everything that is decided but not finished, or not decided yet. What is not listed here is either built or not planned.
-The test fails when an unfinished capability or decision is missing here, and when a finished one is still listed.
+A test keeps the list exact.
 
 | Open | Today | Next step | Not allowed until then |
 |---|---|---|---|
 | CAT-003, ADR-021 | Groups of variants are proposed on a screen | The owner decides on a scheme of merging and splitting | Merging or splitting products |
 | AI-003, ADR-014, ADR-105 | Names are composed and compared on a screen. Filling the category, brand, name and stated characteristics of new drafts from a source is built and switched off; the parsing result is not stored | The owner looks at the result on the test products and permits it or not | Switching the filling on, writing composed names into other products |
 | ADR-035 | The approved name reaches a card in preparation by a button. Sending names of new products without the button is built and switched off | The approved trial on a few named cards, then the owner permits it for all or not; then offer a later name of a prepared card to the employee in Odoo | Switching the automatic return on, overwriting the name of a prepared card |
+| ADR-037 | Sent as text, with six defects; not proven on a real Odoo | The owner decides on the proposed change | Reading them back |
 | AI-005, ADR-024, ADR-093, ADR-094, ADR-095, ADR-097 | A person confirms every category and value. The table of the channel compares and accepts categories and sets, without AI | The owner checks the branch with stage 1, then proposals for values and a pilot | AI or a new rule accepting by itself, paid requests |
 | ADR-116 | Built with a screen; 104 of 108 products right, 4 questions | Look up goods without type and brand by the supplier's code; an independent check on new goods of other trades | Final acceptance of categories, paid search |
 | ADR-108, ADR-117, ADR-118, ADR-119, ADR-120, ADR-121, ADR-126, ADR-128, ADR-130, ADR-131, ADR-132 | Built: the platform searches pages, two models read them, every page is kept with its words, a checked file fills existing products, values show sources and level of proof (ADR-122); proven ones go into empty fields by a button. In force: the manufacturer or two sources, different numbers are not taken (ADR-124). Old values have no source | The norms are not reached and the development of the search has ended (ADR-133): only reproducible errors and measured gains. The owner decides on ADR-126 (on trial on the stand), ADR-118 and ADR-120; ADR-128 stays off. Open: a sample of written values, real files of suppliers | Writing found values without a person, deleting test values, paid requests |

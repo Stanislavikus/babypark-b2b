@@ -10255,6 +10255,80 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
 
+### Magento categories in Odoo: what works today and a proposed change [Proposed — 2027-01-02]
+
+**In force is ADR-037:** the categories of a product are shown in Odoo as reference text, never as the category of Odoo itself, and are
+never read back. The change below is a proposal: until the owner approves it, nothing of it is built.
+
+Rows checked: SRC-002, SRC-003, CH-001, CH-004, CH-005; ADR-013, ADR-026, ADR-031, ADR-032, ADR-037, ADR-038, ADR-103.
+
+| Need | Already there | Reuse / extend / replace / new | Why |
+|---|---|---|---|
+| The tree of the store | CH-005, `AdobeProductCategory`: number, parent, name, path, order, activity, `missing_since` | reuse | Already read from Magento; Odoo gets a copy and never reads Magento itself |
+| The categories of a product, also several | CH-004, `AdobeProductCategoryOverride` | reuse | The owner of the assignment stays one |
+| Sending to Odoo | SRC-003, `OdooStatusWriteBackService` | extend | The same journal, versions, permission and protection against repeats |
+| Reading a change made in Odoo | SRC-002, the scheduled reading and `OdooFieldAllowlist` | extend by one field | No second connection and no incoming web hook |
+| Check, acceptance, history, undo | CH-001, `ProductChannelProposalAcceptanceService`, `ChannelCorrectionHistoryService` | extend | One place for exceptions. Acceptance writes one category today and has to write several |
+| A directory of channel categories in Odoo | nothing | new, in the Odoo module | `product.category` carries accounts and the valuation of stock; see "Ready solutions" |
+
+**What the code does today (found 2027-01-02 on a local copy with a fake transport; nothing was sent anywhere).** Full paths and several
+categories work. The following does not match the intention of ADR-037 and can be corrected without changing it:
+
+| # | Finding | Where | Seen in a test |
+|---|---|---|---|
+| 1 | A product whose category is not decided is sent as "no categories", which clears the text in Odoo | `OdooMagentoCategoryLinesFormatter::formatForProduct()` ignores the source `unresolved` | yes |
+| 2 | A product in no channel gets the categories of the first enabled store; so does one whose own store is disabled | `OdooWriteBackAdobeResolver::primaryAdobeAccount()` | the first case |
+| 3 | A change of category in the table of the channel, an accepted proposal, an undo and a new rule "category to category" send nothing. Odoo learns of them only after the next successful transfer of the product | `OdooPushStatusScheduler` is called only from `ProductMagentoClassificationEditor` and `SyncLiveRunJob` | a change of a product and a rule |
+| 4 | A renamed or moved category changes the path, but the old path stays in Odoo | `AdobeProductCategoryCatalogueReconciler` | yes, a rename |
+| 5 | A category that has left the store is still sent, without a mark | the formatter does not look at `missing_since` | yes |
+| 6 | The transport contract promises the main category first. There is no main category in the platform (E5.1); the order is the order of numbers | `AdobeProductClassificationReadService::resolveCategories()` | yes |
+
+Only names are proven on a real Odoo (95 of 95). No record shows that the status with categories was applied there, so the field
+"Категорії в Magento" must be checked on a test card first.
+
+**Proposed change of ADR-037.**
+
+1. Magento owns the tree. The platform is the only one that reads it, and Odoo keeps a copy nobody edits there. `categ_id` and
+   `product.category` are never touched.
+2. Odoo gets a directory "Категорії каналів": store, number of the category in the store, parent, name, order, activity. Store and number
+   together are unique, so equal numbers of two stores never mix. A category that left the store is archived, never deleted. An
+   incomplete reading of the tree changes nothing. It holds any channel with a tree, not only Magento.
+3. A card of Odoo shows for each store the categories the platform has confirmed (read only) and a choice of several categories from the
+   directory. Changing the choice is a request with the version of the confirmed categories it started from.
+4. The platform reads requests with the usual scheduled reading. It checks that the store and the categories exist and are active, that the
+   product belongs to this store, and that nobody changed the categories after that version. An empty choice is never "remove all".
+5. First a trial: a person accepts requests in the existing table of the channel, with history and undo. Then, by a separate permission of
+   the owner, a request that passes every check is accepted by itself, because a person has already decided it in Odoo; only a conflict
+   goes to the table.
+6. An accepted request changes the assignment in the platform only. It reaches the store by the usual check and transfer.
+7. Odoo gets the answer: accepted, or refused with a reason. The next sending never erases a request that has no answer.
+8. The exchange goes card by card (ADR-038). Categories belong to the card, not to a single variant.
+
+**Order.** (1) Correct the six findings and prove the text on a test card. (2) The directory and the confirmed categories, to read only.
+(3) Requests, in the trial. (4) Acceptance by itself. Each step is useful without the next one. The reference text goes away when step 2 is
+proven, so that two solutions never stand side by side.
+
+**Proposed conditions of acceptance.** On test cards: two categories; an undecided category; a parent renamed and moved; a category gone;
+an incomplete tree; the same number in two stores; a repeated message; a conflict with a correction in the platform; `categ_id` the same
+before and after. In the trial: no request lost, none applied to another store, and at least 95% handled without an employee of the
+platform (ADR-097). There is no measurement yet. No paid requests of AI are needed.
+
+**Ready solutions checked.**
+
+| Solution | What it gives | Why not as it is |
+|---|---|---|
+| [eCommerce categories of Odoo 19](https://www.odoo.com/documentation/19.0/applications/websites/ecommerce/configuration/categories_variants.html) | Parent category, several per product, limited to a website | The closest model, but it needs the shop of Odoo and its tree belongs to Odoo. Worth reusing where a client already runs that shop |
+| [OCA connector for Magento](https://pypi.org/project/odoo12-addon-connector-magento/12.0.1.1.4/) | A [binding of a category](https://bazaar.launchpad.net/~camptocamp/openerp-connector-magento/7.0-update-stock-1330450/annotate/head:/magentoerpconnect/product_category.py) with its number, its parent in Magento and uniqueness per store | The pattern of rule 2. The binding hangs on the internal `product.category`; the package found is for Odoo 12 |
+| Paid connectors ([Emipro](https://apps.odoo.com/apps/modules/19.0/odoo_magento2_ept), [VentorTech](https://apps.odoo.com/apps/modules/19.0/integration_magento2)) | Exchange of categories | A second connection to the store beside the platform, so two owners of one assignment; proprietary licence |
+
+**Practice of other systems.** [Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/retail-hierarchies) keeps the
+navigation hierarchy apart from the product hierarchy.
+[Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/25c/faipr/functional-area-catalog-rules.html) allows one
+category per item in catalogs for inventory and purchasing and several in others.
+[SAP MDG](https://learning.sap.com/courses/master-data-governance-on-s-4hana/processing-of-custom-objects-hierarchy-management_fca6c1af-ba07-4875-8e5f-44523955fbf6)
+changes hierarchies through change requests. [Akeneo](https://help.akeneo.com/v7-workflow-proposals) has proposals that are accepted in whole or
+in part, described for attributes only. [Google](https://support.google.com/merchants/answer/6324406?hl=en) takes the full path of a category.
+
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 
 Separate cards of one model, as a source sends them, may become variants of one product. Stage 1 only proposes groups and
