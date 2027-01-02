@@ -10255,24 +10255,17 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
 
-### Magento categories in Odoo: what works today and a proposed change [Proposed — 2027-01-02]
+### Categories in Odoo: the text of Magento and the categories of the platform [Proposed — 2027-01-02]
 
-**In force is ADR-037:** the categories of a product are shown in Odoo as reference text, never as the category of Odoo itself, and are
-never read back. The change below is a proposal: until the owner approves it, nothing of it is built.
+Two different things, shown apart on a card of Odoo: the **categories of Magento** as reference text (ADR-037, in force) and the **category
+of the platform** of a product, asked for by the owner on 2027-01-02 so that Odoo can choose price groups. The second is checked
+here and not built. An earlier idea of the same day, a directory of Magento categories in Odoo with requests to change them, is withdrawn.
 
-Rows checked: SRC-002, SRC-003, CH-001, CH-004, CH-005; ADR-013, ADR-026, ADR-031, ADR-032, ADR-037, ADR-038, ADR-103.
+Rows checked: CAT-004, CAT-007, SRC-002, SRC-003, SRC-004, CH-004; ADR-013, ADR-023, ADR-030, ADR-031, ADR-034, ADR-037, ADR-038, ADR-105, ADR-116.
 
-| Need | Already there | Reuse / extend / replace / new | Why |
-|---|---|---|---|
-| The tree of the store | CH-005, `AdobeProductCategory`: number, parent, name, path, order, activity, `missing_since` | reuse | Already read from Magento; Odoo gets a copy and never reads Magento itself |
-| The categories of a product, also several | CH-004, `AdobeProductCategoryOverride` | reuse | The owner of the assignment stays one |
-| Sending to Odoo | SRC-003, `OdooStatusWriteBackService` | extend | The same journal, versions, permission and protection against repeats |
-| Reading a change made in Odoo | SRC-002, the scheduled reading and `OdooFieldAllowlist` | extend by one field | No second connection and no incoming web hook |
-| Check, acceptance, history, undo | CH-001, `ProductChannelProposalAcceptanceService`, `ChannelCorrectionHistoryService` | extend | One place for exceptions. Acceptance writes one category today and has to write several |
-| A directory of channel categories in Odoo | nothing | new, in the Odoo module | `product.category` carries accounts and the valuation of stock; see "Ready solutions" |
+#### Reference text of Magento: six defects to correct under ADR-037
 
-**What the code does today (found 2027-01-02 on a local copy with a fake transport; nothing was sent anywhere).** Full paths and several
-categories work. The following does not match the intention of ADR-037 and can be corrected without changing it:
+Found 2027-01-02 on a local copy with a fake transport. Full paths and several categories work.
 
 | # | Finding | Where | Seen in a test |
 |---|---|---|---|
@@ -10286,48 +10279,59 @@ categories work. The following does not match the intention of ADR-037 and can b
 Only names are proven on a real Odoo (95 of 95). No record shows that the status with categories was applied there, so the field
 "Категорії в Magento" must be checked on a test card first.
 
-**Proposed change of ADR-037.**
+#### Category of the platform for price groups in Odoo
 
-1. Magento owns the tree. The platform is the only one that reads it, and Odoo keeps a copy nobody edits there. `categ_id` and
-   `product.category` are never touched.
-2. Odoo gets a directory "Категорії каналів": store, number of the category in the store, parent, name, order, activity. Store and number
-   together are unique, so equal numbers of two stores never mix. A category that left the store is archived, never deleted. An
-   incomplete reading of the tree changes nothing. It holds any channel with a tree, not only Magento.
-3. A card of Odoo shows for each store the categories the platform has confirmed (read only) and a choice of several categories from the
-   directory. Changing the choice is a request with the version of the confirmed categories it started from.
-4. The platform reads requests with the usual scheduled reading. It checks that the store and the categories exist and are active, that the
-   product belongs to this store, and that nobody changed the categories after that version. An empty choice is never "remove all".
-5. First a trial: a person accepts requests in the existing table of the channel, with history and undo. Then, by a separate permission of
-   the owner, a request that passes every check is accepted by itself, because a person has already decided it in Odoo; only a conflict
-   goes to the table.
-6. An accepted request changes the assignment in the platform only. It reaches the store by the usual check and transfer.
-7. Odoo gets the answer: accepted, or refused with a reason. The next sending never erases a request that has no answer.
-8. The exchange goes card by card (ADR-038). Categories belong to the card, not to a single variant.
+**Agreed with the request:** the platform owns its tree and one category per product; Odoo owns price groups, their link to categories, what a
+person has fixed, and prices; none of that comes back (ADR-034 stays). Products are known by the number of the Odoo card (ADR-038).
 
-**Order.** (1) Correct the six findings and prove the text on a test card. (2) The directory and the confirmed categories, to read only.
-(3) Requests, in the trial. (4) Acceptance by itself. Each step is useful without the next one. The reference text goes away when step 2 is
-proven, so that two solutions never stand side by side.
+| Need | Already there | Reuse / extend / replace / new | Why |
+|---|---|---|---|
+| Tree and category of a product | CAT-007 `Category`, `Product.category_id` | reuse | One tree |
+| A key that never changes | the number `id` | extend: `public_id` | A rebuilt test database gives the same number to another category |
+| Who chose the category | `category_confirmed` | extend: `category_source`; `confirmed` is derived from it | Two marks set apart would contradict each other |
+| Sending | SRC-003, client, journal, permission | extend, see 1–4 below | Built for one card and one answer per call |
+| Confirming what exists | CAT-004, `ManageCategories` | extend by a confirmation per category | Today only one product at a time is confirmed |
 
-**Proposed conditions of acceptance.** On test cards: two categories; an undecided category; a parent renamed and moved; a category gone;
-an incomplete tree; the same number in two stores; a repeated message; a conflict with a correction in the platform; `categ_id` the same
-before and after. In the trial: no request lost, none applied to another store, and at least 95% handled without an employee of the
-platform (ADR-097). There is no measurement yet. No paid requests of AI are needed.
+**What the present transport cannot do yet, seen in the code:**
 
-**Ready solutions checked.**
+| # | Finding | Consequence | Proposed |
+|---|---|---|---|
+| 1 | `lastSuccessfulHash()` counts only `applied` and `unchanged` (test) | A sent and applied, B sent and proposed, back to A: A is not sent, and the proposal for B stays open. An answer `proposed` is sent again each time | Compare with the last **answered** message, whatever the answer |
+| 2 | `source_write_operations` needs a source record, and `request_id` is unique per row | No place for the tree; one `request_id` for 500 rows cannot be stored | Each row has its own `request_id`, the batch has `batch_id`; the tree gets its own record of sending |
+| 3 | `OdooWriteResponseNormalizer` reads one row; `OdooWriteClient` calls `product.template` only and requires `ids`; the permission is a list of cards, 20 per action | A batch and a tree do not pass | Extend all three; for the first 20 products the list is enough |
+| 4 | One switch `write_enabled` serves names, status and, after a refused key, everything | Categories cannot be switched off alone | An own switch, off by default |
+| 5 | `CategoryTreeMutationService::deleteSingle()` deletes the row (test), against "archive instead of delete" of ADR-031 | A deleted category cannot be sent with `active: false` | Archive the category, hide it from choices |
+| 6 | The same method moves products past the model (test) | `category_confirmed` of a former category stays | Write the source and the mark together in every path |
+| 7 | A choice in the card, in bulk and in the intake queue does not set `category_confirmed`; only `CategoryReview::choose()` does | Real choices of people would all become `unknown` | Every writer names the source; old ones are confirmed per category |
+| 8 | Categories are written in many places, some without model events | A sending bound to events loses changes | Compare the state with the last answered message on a schedule; no queue to lose while the switch is off |
 
-| Solution | What it gives | Why not as it is |
-|---|---|---|
-| [eCommerce categories of Odoo 19](https://www.odoo.com/documentation/19.0/applications/websites/ecommerce/configuration/categories_variants.html) | Parent category, several per product, limited to a website | The closest model, but it needs the shop of Odoo and its tree belongs to Odoo. Worth reusing where a client already runs that shop |
-| [OCA connector for Magento](https://pypi.org/project/odoo12-addon-connector-magento/12.0.1.1.4/) | A [binding of a category](https://bazaar.launchpad.net/~camptocamp/openerp-connector-magento/7.0-update-stock-1330450/annotate/head:/magentoerpconnect/product_category.py) with its number, its parent in Magento and uniqueness per store | The pattern of rule 2. The binding hangs on the internal `product.category`; the package found is for Odoo 12 |
-| Paid connectors ([Emipro](https://apps.odoo.com/apps/modules/19.0/odoo_magento2_ept), [VentorTech](https://apps.odoo.com/apps/modules/19.0/integration_magento2)) | Exchange of categories | A second connection to the store beside the platform, so two owners of one assignment; proprietary licence |
+`B2BSeeder` gives random categories, but only to 50 demonstration products that have no link to Odoo, so they cannot be sent. What matters more is that
+its five flat categories may still be the tree the real products use. The report of step 1 has to show that before a price group is linked.
 
-**Practice of other systems.** [Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/retail-hierarchies) keeps the
-navigation hierarchy apart from the product hierarchy.
-[Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/25c/faipr/functional-area-catalog-rules.html) allows one
-category per item in catalogs for inventory and purchasing and several in others.
-[SAP MDG](https://learning.sap.com/courses/master-data-governance-on-s-4hana/processing-of-custom-objects-hierarchy-management_fca6c1af-ba07-4875-8e5f-44523955fbf6)
-changes hierarchies through change requests. [Akeneo](https://help.akeneo.com/v7-workflow-proposals) has proposals that are accepted in whole or
-in part, described for attributes only. [Google](https://support.google.com/merchants/answer/6324406?hl=en) takes the full path of a category.
+**Changes proposed to the messages:**
+
+1. `category_id: null` is allowed and means "no category in the platform". Odoo only shows it and never clears a group.
+2. `confirmed` is true for `person` and for a `rule` without a contradiction. An import from a file is `source`. Odoo looks at `confirmed`
+   only; `source` is shown to people.
+3. An unknown category is its own answer, `retry_later` with `unknown_category`: the tree was late. `rejected_invalid` is final.
+4. The same version with the same content is `unchanged`; the same version with other content is `rejected_invalid`.
+5. Odoo keeps the last received category of every card and decides again by itself when a category gets its price group. The platform does not send again.
+6. The answer of the platform's journal is the answer at the moment of sending. What a person later decides in Odoo is not read back, so
+   the platform shows "handed over, Odoo decides" and never "waiting" for ever.
+7. A subcategory without an own link takes the price group of the nearest category above it, as the sites of brands do (ADR-111).
+   Otherwise every new subcategory becomes manual work. Oracle does the same: a rule of a category holds below it, and the deepest rule wins.
+8. `environment` is a setting of the connection on both sides, not the `APP_ENV` of the server.
+9. Batches start at 100 rows: Odoo calculates prices inside the call, and the call ends after 30 seconds. 500 only after a measurement.
+
+**The one condition for Odoo.** The price group is its own field or model and **never `categ_id`**. The internal category carries stock
+[accounts](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/inventory_valuation/cheat_sheet.html), and the
+platform reads `categ_id` as source data, so a change would come back as a change of the source. Other systems also separate the two:
+[Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/price-adjustments-discounts) has price groups apart from
+categories, and [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/faupr/adjust-price-according-to-the-item-s-category.html)
+adjusts a price by the category of an item.
+
+**Order:** the report without changes; `public_id`, `category_source` and the archive; confirmation per category; the sending, switched off; 20
+products of two categories on the test systems. No AI and no paid requests.
 
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 
