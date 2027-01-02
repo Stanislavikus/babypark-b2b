@@ -13,49 +13,38 @@ final class OdooMagentoCategoryLinesFormatter
         private readonly AdobeProductClassificationReadService $classificationReadService,
     ) {}
 
+    /**
+     * Every section of the product as a full path by names, one in a line.
+     *
+     * @throws OdooStatusHeld when a part of them is not known: an incomplete list would erase what Odoo shows
+     */
     public function formatForProduct(ConnectorAccount $adobeAccount, Product $product): string
     {
-        $resolved = $this->classificationReadService->resolve($adobeAccount, $product);
-        $ids = $resolved->externalCategoryIds;
-
+        $ids = $this->classificationReadService->resolve($adobeAccount, $product)->externalCategoryIds;
         if ($ids === []) {
-            return '';
+            throw new OdooStatusHeld(OdooStatusHeld::CATEGORY_UNRESOLVED);
         }
 
-        $labels = AdobeProductCategory::withoutWorkspaceScope()
+        $categories = AdobeProductCategory::withoutWorkspaceScope()
             ->where('workspace_id', $product->workspace_id)
             ->where('connector_account_id', $adobeAccount->id)
-            ->whereIn('external_category_id', $ids)
-            ->get()
-            ->mapWithKeys(function (AdobeProductCategory $category): array {
-                $path = filled($category->breadcrumb)
-                    ? (string) $category->breadcrumb
-                    : (filled($category->name)
-                        ? (string) $category->name
-                        : (string) $category->external_category_id);
+            ->whereIn('external_category_id', $ids)->whereNull('missing_since')->get()->keyBy('external_category_id');
 
-                return [(string) $category->external_category_id => str_replace(' > ', ' / ', $path)];
-            })
-            ->all();
+        return implode("\n", array_map(function (string $id) use ($categories): string {
+            $category = $categories->get($id) ?? throw new OdooStatusHeld(OdooStatusHeld::CATEGORY_MISSING);
 
-        return self::joinCategoryLines($ids, $labels);
+            return $this->path($category);
+        }, $ids));
     }
 
-    /**
-     * @param  list<string>  $externalCategoryIds
-     * @param  array<string, string>  $labelsByExternalId
-     */
-    public static function joinCategoryLines(array $externalCategoryIds, array $labelsByExternalId): string
+    private function path(AdobeProductCategory $category): string
     {
-        if ($externalCategoryIds === []) {
-            return '';
+        $names = array_map(trim(...), explode(' > ', (string) $category->breadcrumb));
+        // The root of the store is not in the path: a category of level 3 has two names. An unknown name is left out by the reader.
+        if (in_array('', $names, true) || count($names) < (int) $category->level - 1 || end($names) === (string) $category->external_category_id) {
+            throw new OdooStatusHeld(OdooStatusHeld::PATH_INCOMPLETE);
         }
 
-        $lines = [];
-        foreach ($externalCategoryIds as $externalId) {
-            $lines[] = $labelsByExternalId[$externalId] ?? $externalId;
-        }
-
-        return implode("\n", $lines);
+        return implode(' / ', $names);
     }
 }

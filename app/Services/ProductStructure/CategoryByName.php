@@ -22,7 +22,7 @@ use Illuminate\Support\Collection;
  */
 final class CategoryByName
 {
-    public const array COLUMNS = ['id', 'name', 'sku', 'brand_id', 'category_id', 'category_confirmed'];
+    public const array COLUMNS = ['id', 'name', 'sku', 'brand_id', 'category_id', 'category_confirmed', 'category_version'];
 
     /** @var array<int, int|null> category => parent */
     private array $parents = [];
@@ -65,6 +65,23 @@ final class CategoryByName
         return isset($this->linked[$category ?? 0]) ? (int) $category : null;
     }
 
+    /**
+     * The rule behind `categoryOf()`, for the history of decisions.
+     *
+     * @return array{key: string, basis: array<string, mixed>}|null
+     */
+    public function ground(string $name, NameFacts $facts, ?string $brandId): ?array
+    {
+        if ($this->categoryOf($name, $facts, $brandId) === null) {
+            return null;
+        }
+        $type = $this->typeOf($name, $facts);
+        $brand = (string) $this->brandOf($facts, $brandId);
+
+        return $type !== null ? ['key' => 'type:'.$type['id'], 'basis' => $type]
+            : ['key' => 'brand:'.$brand, 'basis' => array_diff_key($this->brands[$brand], ['active' => true])];
+    }
+
     /** @return array<string, mixed>|null row of the dictionary */
     private function typeOf(string $name, NameFacts $facts): ?array
     {
@@ -85,7 +102,7 @@ final class CategoryByName
 
     /**
      * @param  Collection<int, Product>  $products  with COLUMNS
-     * @return array<int, array{name: string, type: array<string, mixed>|null, brand: string|null, category: int|null}> by product; the name is the one of the supplier
+     * @return array<int, array{name: string, type: array<string, mixed>|null, brand: string|null, category: int|null, ground: array{key: string, basis: array<string, mixed>}|null}> by product; the name is the one of the supplier
      */
     public function read(Collection $products): array
     {
@@ -95,7 +112,8 @@ final class CategoryByName
             $name = $sources[(int) $product->id] ?? (string) $product->name;
             $brandId = $product->brand_id === null ? null : (string) $product->brand_id;
             $facts = $this->parser()->parse($name, new NameProduct((string) $product->id, $name, $this->brands[$brandId ?? '']['name'] ?? null, sku: $product->sku));
-            $result[(int) $product->id] = ['name' => $name, 'type' => $this->typeOf($name, $facts), 'brand' => $this->brandOf($facts, $brandId), 'category' => $this->categoryOf($name, $facts, $brandId)];
+            $result[(int) $product->id] = ['name' => $name, 'type' => $this->typeOf($name, $facts), 'brand' => $this->brandOf($facts, $brandId), 'category' => $this->categoryOf($name, $facts, $brandId),
+                'ground' => $this->ground($name, $facts, $brandId)];
         }
 
         return $result;

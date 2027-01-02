@@ -1184,6 +1184,7 @@ class ProductResource extends Resource
                         $productIds,
                         $categoryId,
                         $clear,
+                        auth()->user(),
                     );
                 } catch (InvalidCategoryBulkSelectionException $exception) {
                     Notification::make()

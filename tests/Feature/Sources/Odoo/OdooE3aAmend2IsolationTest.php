@@ -216,7 +216,7 @@ final class OdooE3aAmend2IsolationTest extends TestCase
         $ready = $this->createOdooWriteReadySource([504]);
         $product = $this->createPlainProduct($workspace, 'JOB-ERR');
         $this->linkProductToOdooTemplate($ready['source'], $product, 504);
-        $this->createConnectorAccount();
+        $this->placeInMagento($product, $this->createConnectorAccount(), ['10' => 'Інструменти']);
 
         // pushAutomated() has an un-guarded path up to the Odoo call: make it blow up there, once.
         $calls = new \ArrayObject;

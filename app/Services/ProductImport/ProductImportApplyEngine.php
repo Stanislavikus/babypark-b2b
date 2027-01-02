@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\Attributes\CharacteristicRegister;
 use App\Services\Ai\Attributes\ValueMatcher;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\Catalog\MasterProductDraftCreator;
 use App\Services\Fields\Exceptions\FieldBindingArchivedException;
 use App\Services\Fields\Exceptions\FieldBindingNotFoundException;
@@ -238,7 +239,7 @@ final class ProductImportApplyEngine
 
         try {
             $product = DB::transaction(function () use ($workspace, $creatorInput, $dynamicValues, $safety, $actor, $file, $sourceRow, &$warnings): Product {
-                $created = $this->draftCreator->create($workspace, $creatorInput);
+                $created = $this->draftCreator->create($workspace, $creatorInput, CategoryDecision::fromSource('import', $actor));
                 $this->writeDynamicValues($workspace, $created, array_diff_key($dynamicValues, $safety), $warnings);
                 $asked = $safety === [] ? [] : $this->characteristics->askFromFile($actor, $workspace, (int) $created->id, $this->given($safety), $file.', '.$sourceRow);
                 if ($asked !== []) {

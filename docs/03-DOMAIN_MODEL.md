@@ -10255,6 +10255,67 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
 
+### Categories in Odoo: the text of Magento and the categories of the platform [Approved for development — 2027-01-02]
+
+Two different things, shown apart on a card of Odoo: the **categories of Magento** as reference text (ADR-037) and the **category of the
+platform** of a product (ADR-134), by which Odoo chooses price groups. An earlier idea of the same day, a directory of Magento categories in
+Odoo with requests to change them, is withdrawn.
+
+Approved: building both on isolated copies by version 1.3 of the contract. **Not approved:** sending, deployment, a pilot, any real system.
+
+#### Reference text of Magento (ADR-037)
+
+- The text is built for the store a person has named for Odoo. A single store needs no setting; with several and none named the status is held.
+- The whole call is held, and the former text stays in Odoo, when the store is switched off or unclear, the category of a product is not decided,
+  a section has left the store, or its path is not complete. An empty text goes only when a product really has no category.
+- The reason is shown on the page of Odoo. A schedule compares the text again (held ones every hour, all of them daily), so a renamed
+  section and a new rule reach Odoo without a transfer of the product. With `write_enabled` on, this comparison sends by itself.
+- There is no main category of Magento (E5.1): the order of the lines says nothing.
+
+Measured on the test platform on 2027-01-02 before this: the text was out of date on 64 of 100 cards, and the next sending would
+have cleared it on 46, whose category has no category in Magento. Those 46 are now held until the category is mapped.
+
+#### Category of the platform for price groups in Odoo (ADR-134)
+
+The platform owns its tree and one category per product; Odoo owns price groups, their link to categories, what a person has fixed, and
+prices; none of that comes back (ADR-034 stays). The price group is **never `categ_id`**: that field carries stock
+[accounts](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/inventory_valuation/cheat_sheet.html), and the
+platform reads it as source data. [Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/price-adjustments-discounts)
+and [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/faupr/adjust-price-according-to-the-item-s-category.html)
+separate them as well.
+
+**Facts (`Services/Catalog/Classification`).**
+
+- A category has a permanent `public_id` and is archived, never deleted; the database forbids deleting its row.
+- Every change of the category of a product makes a version: category, source (person, rule, source, seed, unknown), state (verified or not,
+  revoked), author as an impersonal id, and the own version of the rule that decided. It is written in the transaction of the change itself, in
+  `Product::save()`, so no writer can go past it with a model. Records of the history cannot be changed.
+- One action of a person on the tree is one version of the tree. A moved or archived category changes no version of a product.
+- What existed before is version 1 with an unknown source. Nobody is made the author of an old choice; people confirm them per category on
+  «Категорії товарів», tab «Підтвердити», and only the products they have seen.
+- A category that disappears without a decision of a person is never sent as "taken away": it becomes a problem to look at.
+
+**Exchange (`Services/Classification`).**
+
+- Two calls, `receive_tree` and `receive_assignment`, one pair per call. The answer `received` means only "the fact is kept".
+- A pair of a product and a card of Odoo has its own id. It comes only from the existing link of the source; a changed link closes the pair, and
+  a closed pair is never used again. One card has one open pair, which the database guards.
+- The place in the queue is written in the transaction of the fact, also while sending is paused. After a pause the last state goes; the steps in
+  between stay in the history. A lost answer is asked for again with the same bytes, and later versions wait for it.
+- Attempts are limited and wait longer each time. A refused key or an Odoo that does not answer stops this exchange only and makes one
+  problem for the whole connection; names and statuses go on. A refused fact holds its own product and no other.
+- An answer counts only when it is about this very request, field by field. Data beyond the limits is neither cut nor sent.
+- After a restore a person renews the connection: the same pairs and versions go again. Both sides are then compared pair by pair with an
+  independent list (`classification:reconcile`), because two databases taken back together agree with each other and are both wrong.
+- Two locks, both closed at first: `CLASSIFICATION_SENDING` on the server and the switch of the receiver. The only environment is `test`.
+
+**Proven** against an imitation of the receiver and the JSON scheme of the contract, on goods of another trade. **Not proven:** a real receiver in
+Odoo, its limits of size, and people confirming categories: on 2027-01-02 none of the 108 linked products had a confirmed category, so a
+first sending would change nothing in Odoo.
+
+**Order from here, each step with an own approval:** merge; deployment with sending off; confirmation of categories by a person; 20 products of two
+categories between the test systems, only watched. No AI and no paid requests.
+
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 
 Separate cards of one model, as a source sends them, may become variants of one product. Stage 1 only proposes groups and

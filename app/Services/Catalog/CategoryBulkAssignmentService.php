@@ -5,6 +5,8 @@ namespace App\Services\Catalog;
 use App\Exceptions\Catalog\InvalidCategoryBulkSelectionException;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\User;
+use App\Services\Catalog\Classification\CategoryDecision;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -44,12 +46,13 @@ class CategoryBulkAssignmentService
         array $productIds,
         ?int $categoryId,
         bool $clearCategory,
+        ?User $actor = null,
     ): CategoryBulkMetrics {
         if (! $clearCategory) {
             $this->assertAssignableCategory($workspaceId, $categoryId);
         }
 
-        return DB::transaction(function () use ($workspaceId, $productIds, $categoryId, $clearCategory): CategoryBulkMetrics {
+        return DB::transaction(function () use ($workspaceId, $productIds, $categoryId, $clearCategory, $actor): CategoryBulkMetrics {
             if (! $clearCategory) {
                 $this->lockCategory($workspaceId, $categoryId);
             }
@@ -60,6 +63,7 @@ class CategoryBulkAssignmentService
                 categoryId: $categoryId,
                 clearCategory: $clearCategory,
                 applyWrites: true,
+                decision: $actor === null ? null : CategoryDecision::byPerson($actor, 'bulk'),
             );
         });
     }
@@ -73,6 +77,7 @@ class CategoryBulkAssignmentService
         ?int $categoryId,
         bool $clearCategory,
         bool $applyWrites,
+        ?CategoryDecision $decision = null,
     ): CategoryBulkMetrics {
         $productIds = $this->normalizeProductIds($productIds);
 
@@ -131,7 +136,7 @@ class CategoryBulkAssignmentService
                 }
 
                 $product->category_id = $targetCategoryId;
-                $product->save();
+                $product->decideCategory($decision ?? CategoryDecision::unknown())->save();
             }
         }
 

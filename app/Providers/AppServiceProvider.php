@@ -7,6 +7,7 @@ use App\Services\Ai\AiTransport;
 use App\Services\Ai\Attributes\ResearchMemory;
 use App\Services\Ai\BudgetedAiGateway;
 use App\Services\Ai\Sdk\LaravelAiTransport;
+use App\Services\Catalog\Classification\CatalogueHistory;
 use App\Services\Connectors\ConnectorAccountPersistencePort;
 use App\Services\Connectors\ConnectorAccountSettingsService;
 use App\Services\Connectors\ConnectorDiscoveryDispatchPort;
@@ -52,6 +53,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(ConnectorProfileRegistry::class);
         $this->app->singleton(WorkspaceMembership::class);
         $this->app->singleton(WorkspaceAuthorization::class);
+        // It gathers the changes of one action, so there is one for everybody.
+        $this->app->scoped(CatalogueHistory::class);
         $this->app->bind(AiGateway::class, BudgetedAiGateway::class);
         $this->app->bind(AiTransport::class, LaravelAiTransport::class);
         // One for all steps of a search, so that it knows what the whole search cost.

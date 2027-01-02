@@ -23,6 +23,7 @@ use App\Models\Reservation;
 use App\Models\Stock;
 use App\Models\SyncLog;
 use App\Models\User;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\Pricing\PriceResolver;
 use App\Support\Workspace\WorkspaceContext;
 use Illuminate\Database\Seeder;
@@ -151,7 +152,7 @@ class B2BSeeder extends Seeder
         for ($i = 1; $i <= 50; $i++) {
             $category = $categories->random();
             $costPrice = round(25 + ($i % 20) * 3.5, 2);
-            $product = Product::query()->create([
+            $product = new Product([
                 'onec_guid' => (string) Str::uuid(),
                 'sku' => sprintf('BP-%05d', $i),
                 'barcode_ean' => sprintf('482%010d', $i),
@@ -171,6 +172,7 @@ class B2BSeeder extends Seeder
                 'is_active' => true,
                 'synced_at' => now(),
             ]);
+            $product->decideCategory(CategoryDecision::seed())->save();
 
             $variant = ProductVariant::query()->create([
                 'product_id' => $product->id,

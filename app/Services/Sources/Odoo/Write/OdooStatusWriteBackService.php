@@ -4,6 +4,7 @@ namespace App\Services\Sources\Odoo\Write;
 
 use App\Enums\SourceWriteOperationStatus;
 use App\Enums\SourceWriteOperationType;
+use App\Models\OdooStatusHold;
 use App\Models\Product;
 use App\Models\SourceRecord;
 use App\Models\User;
@@ -66,9 +67,21 @@ final class OdooStatusWriteBackService
 
         assert($sourceRecord instanceof SourceRecord);
 
-        $adobeAccount = $this->adobeResolver->primaryAdobeAccount($product);
-        if ($adobeAccount === null) {
-            return OdooWriteBackPushResult::skipped('no_adobe_account');
+        try {
+            $adobeAccount = $this->adobeResolver->statusStore($dataSource);
+            if ($adobeAccount === null) {
+                return OdooWriteBackPushResult::skipped('no_adobe_account');
+            }
+            $magentoCategories = $this->categoryFormatter->formatForProduct($adobeAccount, $product);
+        } catch (OdooStatusHeld $held) {
+            if (! $dryRun) {
+                OdooStatusHold::withoutWorkspaceScope()->updateOrCreate(['product_id' => $product->id], ['workspace_id' => $workspace->id, 'reason' => $held->reason]);
+            }
+
+            return OdooWriteBackPushResult::skipped($held->reason);
+        }
+        if (! $dryRun) {
+            OdooStatusHold::withoutWorkspaceScope()->where('product_id', $product->id)->delete();
         }
 
         $state = $this->adobeResolver->hasTrustedMagentoLink($product, $adobeAccount)
@@ -83,8 +96,6 @@ final class OdooStatusWriteBackService
         if (! str_starts_with($saasUrl, 'https://')) {
             return OdooWriteBackPushResult::skipped('saas_url_not_https');
         }
-
-        $magentoCategories = $this->categoryFormatter->formatForProduct($adobeAccount, $product);
 
         $payload = [
             'state' => $state,

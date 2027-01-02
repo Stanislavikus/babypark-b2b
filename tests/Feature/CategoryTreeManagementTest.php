@@ -447,7 +447,7 @@ class CategoryTreeManagementTest extends TestCase
             ->callMountedAction()
             ->assertNotified('Категорію видалено');
 
-        $this->assertDatabaseMissing('categories', ['id' => $source->id]);
+        $this->assertSoftDeleted('categories', ['id' => $source->id], deletedAtColumn: 'archived_at');
         $this->assertNull($product->fresh()->category_id);
     }
 

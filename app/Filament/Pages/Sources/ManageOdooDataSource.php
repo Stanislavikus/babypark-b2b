@@ -5,6 +5,7 @@ namespace App\Filament\Pages\Sources;
 use App\Filament\Pages\Sources\Concerns\InteractsWithOdooSourceHealth;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
+use App\Models\OdooStatusHold;
 use App\Models\User;
 use App\Services\Sources\Odoo\OdooAutoIntakeService;
 use App\Services\Sources\Odoo\OdooAutoIntakeSettings;
@@ -15,12 +16,15 @@ use App\Services\Sources\Odoo\OdooSourceSettings;
 use App\Services\Sources\Odoo\OdooWriterConnectionSetupService;
 use App\Services\Sources\Odoo\OdooWriteSourceSettings;
 use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
+use App\Services\Sources\Odoo\Write\OdooStatusRecheck;
+use App\Services\Sources\Odoo\Write\OdooWriteBackAdobeResolver;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooConnectionCheckMessages;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Concerns\InteractsWithForms;
@@ -39,6 +43,8 @@ class ManageOdooDataSource extends Page implements HasForms
 {
     use InteractsWithForms;
     use InteractsWithOdooSourceHealth;
+
+    private const int SHOWN = 20;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-cloud';
 
@@ -111,6 +117,7 @@ class ManageOdooDataSource extends Page implements HasForms
                 'write_key_expires_at' => is_array($writer?->settings) ? ($writer->settings['key_expires_at'] ?? null) : null,
                 'write_enabled' => $writeSettings->writeEnabled,
                 'return_names' => $writeSettings->returnsNames,
+                'status_store' => ((array) $source->settings)[OdooWriteBackAdobeResolver::STORE] ?? null,
                 'auto_intake_enabled' => $autoIntake->enabled,
             ]);
         } else {
@@ -121,6 +128,14 @@ class ManageOdooDataSource extends Page implements HasForms
         }
 
         $this->refreshOdooHealth();
+    }
+
+    /** @return array<Action> */
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('categories')->label(__('classification.title'))->color('gray')->url(ManageClassification::getUrl())->visible(fn (): bool => $this->dataSourceId !== null),
+        ];
     }
 
     public function form(Schema $schema): Schema
@@ -191,6 +206,13 @@ class ManageOdooDataSource extends Page implements HasForms
                             ->label(__('odoo.write.fields.return_names'))
                             ->helperText(__('odoo.write.hints.return_names'))
                             ->disabled(fn (): bool => ! $this->writingVerified()),
+                        Select::make('status_store')
+                            ->live()
+                            ->label(__('odoo.write.fields.status_store'))
+                            ->helperText(__('odoo.write.hints.status_store'))
+                            ->options(fn (): array => $this->stores())
+                            // One store is no choice.
+                            ->visible(fn (): bool => count($this->stores()) > 1),
                     ])
                     ->footerActions([
                         Action::make('verifyWriting')
@@ -302,6 +324,47 @@ class ManageOdooDataSource extends Page implements HasForms
             OdooUiExceptionMapper::notify($this, $throwable);
             $this->data['return_names'] = OdooWriteSourceSettings::from($source)->returnsNames;
         }
+    }
+
+    public function updatedDataStatusStore(?string $value, OdooStatusRecheck $recheck, OdooDataSourceLocator $locator): void
+    {
+        $user = Auth::user();
+        $source = $locator->forWorkspace(app(WorkspaceContext::class)->current());
+        if (! $user instanceof User || $source === null) {
+            return;
+        }
+
+        try {
+            $recheck->nameStore($user, $source, filled($value) ? $value : null);
+        } catch (\Throwable $throwable) {
+            OdooUiExceptionMapper::notify($this, $throwable);
+            $this->data['status_store'] = ((array) $source->settings)[OdooWriteBackAdobeResolver::STORE] ?? null;
+        }
+    }
+
+    public function recheckHeld(OdooStatusRecheck $recheck, OdooDataSourceLocator $locator, OdooConnectorAccess $access): void
+    {
+        $user = Auth::user();
+        $workspace = app(WorkspaceContext::class)->current();
+        $source = $locator->forWorkspace($workspace);
+        if (! $user instanceof User || $source === null) {
+            return;
+        }
+        $access->assertCanManage($user, $workspace);
+        Notification::make()->success()->title(__('odoo.held.rechecking', ['count' => $recheck->run($source, onlyHeld: true)]))->send();
+    }
+
+    /** @return array<string, array{count: int, products: array<int, string>}> reason => products whose status is not sent now */
+    protected function heldStatuses(): array
+    {
+        return OdooStatusHold::query()->with('product:id,name')->latest('updated_at')->get()->groupBy('reason')
+            ->map(static fn ($holds): array => ['count' => $holds->count(), 'products' => $holds->take(self::SHOWN)->pluck('product.name', 'product_id')->all()])->all();
+    }
+
+    /** @return array<string, string> */
+    private function stores(): array
+    {
+        return OdooWriteBackAdobeResolver::stores((string) app(WorkspaceContext::class)->current()->id)->pluck('name', 'id')->all();
     }
 
     public function updatedDataReadingEnabled(bool $value, OdooConnectionSetupService $setup, OdooDataSourceLocator $locator): void

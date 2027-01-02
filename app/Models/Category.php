@@ -2,16 +2,24 @@
 
 namespace App\Models;
 
+use App\Services\Catalog\Classification\CatalogueHistory;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class Category extends Model
 {
     use BelongsToWorkspace;
     use HasFactory;
+    use SoftDeletes;
+
+    /** A deleted category is kept in the archive: its id is known to other systems and is never given to another one. */
+    public const string DELETED_AT = 'archived_at';
 
     /** @return list<string> */
     public static function contentLocales(): array
@@ -51,6 +59,42 @@ class Category extends Model
         'is_active',
         'stock_display_threshold',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(static function (Category $category): void {
+            $category->setAttribute('public_id', (string) Str::uuid());
+        });
+    }
+
+    /** A change of the tree and its history are one transaction, also when events are off. */
+    public function save(array $options = []): bool
+    {
+        if ($this->exists && ! $this->isDirty(['name', 'parent_id', 'is_active', self::DELETED_AT])) {
+            return parent::save($options);
+        }
+
+        return DB::transaction(function () use ($options): bool {
+            $saved = parent::save($options);
+            if ($saved) {
+                app(CatalogueHistory::class)->changed($this);
+            }
+
+            return $saved;
+        });
+    }
+
+    public function delete(): ?bool
+    {
+        return DB::transaction(function (): ?bool {
+            $deleted = parent::delete();
+            if ($deleted) {
+                app(CatalogueHistory::class)->changed($this);
+            }
+
+            return $deleted;
+        });
+    }
 
     protected function casts(): array
     {

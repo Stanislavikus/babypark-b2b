@@ -1,0 +1,1003 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SaaS / Odoo · test profile for TZ v1.3 · no production endpoints",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "not": {
+        "const": "00000000-0000-0000-0000-000000000000"
+      }
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "actor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "parent_id",
+        "name",
+        "active"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "parent_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "\\S"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tree": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "environment",
+        "connection_id",
+        "workspace_id",
+        "catalog_id",
+        "receiver_id",
+        "request_id",
+        "tree_version",
+        "complete",
+        "count",
+        "categories"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "environment": {
+          "const": "test"
+        },
+        "connection_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "catalog_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "receiver_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "tree_version": {
+          "$ref": "#/$defs/seq"
+        },
+        "complete": {
+          "const": true
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "verified_person": {
+      "type": "object",
+      "required": [
+        "state",
+        "decision_id",
+        "actor_ref",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "const": "verified"
+        },
+        "decision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "actor_ref": {
+          "$ref": "#/$defs/actor"
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "verified_rule": {
+      "type": "object",
+      "required": [
+        "state",
+        "decision_id",
+        "actor_ref",
+        "at",
+        "by"
+      ],
+      "properties": {
+        "state": {
+          "const": "verified"
+        },
+        "decision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "actor_ref": {
+          "const": null
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "by": {
+          "const": "rule"
+        }
+      },
+      "additionalProperties": false
+    },
+    "revoked": {
+      "type": "object",
+      "required": [
+        "state",
+        "decision_id",
+        "actor_ref",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "const": "revoked"
+        },
+        "decision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "actor_ref": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "unverified": {
+      "type": "object",
+      "required": [
+        "state",
+        "decision_id",
+        "actor_ref",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "const": "unverified"
+        },
+        "decision_id": {
+          "const": null
+        },
+        "actor_ref": {
+          "const": null
+        },
+        "at": {
+          "const": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "removed": {
+      "type": "object",
+      "required": [
+        "state",
+        "decision_id",
+        "actor_ref",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "const": "not_applicable"
+        },
+        "decision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "actor_ref": {
+          "$ref": "#/$defs/actor"
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "rule_version"
+      ],
+      "properties": {
+        "rule_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "rule_version": {
+          "$ref": "#/$defs/seq"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assignment": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "set"
+            },
+            "category_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "source": {
+              "const": "person"
+            },
+            "verification": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/verified_person"
+                },
+                {
+                  "$ref": "#/$defs/revoked"
+                },
+                {
+                  "$ref": "#/$defs/unverified"
+                }
+              ]
+            },
+            "origin_actor_ref": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification",
+            "rule"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "set"
+            },
+            "category_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "source": {
+              "const": "rule"
+            },
+            "verification": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/verified_person"
+                },
+                {
+                  "$ref": "#/$defs/verified_rule"
+                },
+                {
+                  "$ref": "#/$defs/revoked"
+                },
+                {
+                  "$ref": "#/$defs/unverified"
+                }
+              ]
+            },
+            "rule": {
+              "$ref": "#/$defs/rule"
+            },
+            "origin_actor_ref": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "set"
+            },
+            "category_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "source": {
+              "enum": [
+                "source",
+                "unknown"
+              ]
+            },
+            "verification": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/verified_person"
+                },
+                {
+                  "$ref": "#/$defs/revoked"
+                },
+                {
+                  "$ref": "#/$defs/unverified"
+                }
+              ]
+            },
+            "origin_actor_ref": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "set"
+            },
+            "category_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "source": {
+              "const": "seed"
+            },
+            "verification": {
+              "$ref": "#/$defs/unverified"
+            },
+            "origin_actor_ref": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "unassign"
+            },
+            "category_id": {
+              "const": null
+            },
+            "source": {
+              "const": "person"
+            },
+            "verification": {
+              "$ref": "#/$defs/removed"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "environment",
+            "connection_id",
+            "workspace_id",
+            "catalog_id",
+            "receiver_id",
+            "request_id",
+            "batch_id",
+            "link_id",
+            "template_id",
+            "assignment_version",
+            "required_tree_version",
+            "operation",
+            "category_id",
+            "source",
+            "verification"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "environment": {
+              "const": "test"
+            },
+            "connection_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "workspace_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "catalog_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "batch_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "link_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "template_id": {
+              "$ref": "#/$defs/seq"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "required_tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "operation": {
+              "const": "unclassified"
+            },
+            "category_id": {
+              "const": null
+            },
+            "source": {
+              "const": "unknown"
+            },
+            "verification": {
+              "$ref": "#/$defs/unverified"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "tree_receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "tree_version",
+            "status"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "received"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "tree_version",
+            "status",
+            "current_version"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "rejected_stale"
+            },
+            "current_version": {
+              "$ref": "#/$defs/seq"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "tree_version",
+            "status",
+            "reason"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "tree_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "conflict"
+            },
+            "reason": {
+              "enum": [
+                "request_id_conflict",
+                "version_conflict"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "assignment_receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "assignment_version",
+            "status"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "received"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "assignment_version",
+            "status",
+            "current_version"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "rejected_stale"
+            },
+            "current_version": {
+              "$ref": "#/$defs/seq"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "assignment_version",
+            "status",
+            "reason"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "conflict"
+            },
+            "reason": {
+              "enum": [
+                "request_id_conflict",
+                "version_conflict"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "request_id",
+            "receiver_id",
+            "assignment_version",
+            "status",
+            "need_tree_version"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "receiver_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "assignment_version": {
+              "$ref": "#/$defs/seq"
+            },
+            "status": {
+              "const": "received"
+            },
+            "need_tree_version": {
+              "$ref": "#/$defs/seq"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/tree"
+    },
+    {
+      "$ref": "#/$defs/assignment"
+    },
+    {
+      "$ref": "#/$defs/tree_receipt"
+    },
+    {
+      "$ref": "#/$defs/assignment_receipt"
+    }
+  ]
+}
