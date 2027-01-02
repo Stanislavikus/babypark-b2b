@@ -10323,20 +10323,26 @@ So with "only a person confirms" the first sending would change nothing in Odoo.
 with itself, and an independent check by a person does not exist yet. The tree has one pair that overlaps, a category for prams together with car
 seats and an own, empty one for car seats; it has to be settled before price groups are linked.
 
-**Changes proposed to the messages:**
+**The messages: version 1.3 of the contract (proposed, reviewed by both sides on 2027-01-02).** It replaces the nine changes written here
+earlier the same day. Checked against `b27585e`: everything can be built on this code, nothing has to be replaced. What it fixes:
 
-1. `category_id: null` is allowed and means "no category in the platform". Odoo only shows it and never clears a group.
-2. `confirmed` is true for `person` and for a `rule` without a contradiction. An import from a file is `source`. Odoo looks at `confirmed`
-   only; `source` is shown to people.
-3. An unknown category is its own answer, `retry_later` with `unknown_category`: the tree was late. `rejected_invalid` is final.
-4. The same version with the same content is `unchanged`; the same version with other content is `rejected_invalid`.
-5. Odoo keeps the last received category of every card and decides again by itself when a category gets its price group. The platform does not send again.
-6. The answer of the platform's journal is the answer at the moment of sending. What a person later decides in Odoo is not read back, so
-   the platform shows "handed over, Odoo decides" and never "waiting" for ever.
-7. A subcategory without an own link takes the price group of the nearest category above it, as the sites of brands do (ADR-111).
-   Otherwise every new subcategory becomes manual work. Oracle does the same: a rule of a category holds below it, and the deepest rule wins.
-8. `environment` is a setting of the connection on both sides, not the `APP_ENV` of the server.
-9. Batches start at 100 rows: Odoo calculates prices inside the call, and the call ends after 30 seconds. 500 only after a measurement.
+1. Two calls, `receive_tree` and `receive_assignment`, one link per call. An answer `received` means only "the fact is kept"; the decision about a
+   price group is made in Odoo and is not read back.
+2. Steady identifiers of the catalogue, of every category and of the pair "product and card of Odoo". A closed pair is never used again.
+3. Every change of a category gets a version, its reason and a place in the queue in one transaction, also while the sending is paused.
+4. The version of a fact is apart from the attempts to deliver it. After a restore the same facts go again under a new connection.
+5. When the store view is unclear or its paths are not complete, the whole former call of the status is held; the classification goes on.
+
+What the code adds to that:
+
+| Finding | To build |
+|---|---|
+| A type in the dictionary of names has a short text as its id, and its version mixes the platform and the shop; a brand has no version | An own UUID and an own growing version of the rule that decided |
+| A product whose category has no category of the store gives an empty text | It counts as "not complete": the call is held, not sent empty |
+| A refused key switches off `write_enabled` for the whole source | The classification has an own switch and an own stop |
+| `OdooWriteClient` repeats 429 and 5xx, but not 408, and encodes the body again | Keep the exact body, repeat it, add 408 |
+| `products.category_id` becomes empty by the database when a category row is deleted | Archive only; the key forbids the deletion |
+| A second choice of a person loses its mark; an old undo removes a later confirmation; a group may include a product nobody has seen | Correct in `CategoryReview` and `Product` before the history is built on them |
 
 **The one condition for Odoo.** The price group is its own field or model and **never `categ_id`**. The internal category carries stock
 [accounts](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/inventory_valuation/cheat_sheet.html), and the
