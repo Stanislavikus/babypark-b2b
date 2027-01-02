@@ -5,6 +5,7 @@ namespace App\Jobs\RemoteCatalog;
 use App\Models\ConnectorAccount;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\RemoteCatalog\Import\RemoteCatalogImportRunService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -29,7 +30,7 @@ final class ApplyRemoteCatalogImportJob implements ShouldQueue
         private readonly string $connectorAccountId,
     ) {}
 
-    public function handle(RemoteCatalogImportRunService $runService): void
+    public function handle(RemoteCatalogImportRunService $runService, ProductPreparationService $preparation): void
     {
         $workspace = Workspace::query()->whereKey($this->workspaceId)->firstOrFail();
         $user = User::query()->whereKey($this->userId)->firstOrFail();
@@ -38,6 +39,6 @@ final class ApplyRemoteCatalogImportJob implements ShouldQueue
             ->whereKey($this->connectorAccountId)
             ->firstOrFail();
 
-        $runService->run($user, $workspace, $account);
+        $preparation->prepareImported($workspace, $runService->run($user, $workspace, $account));
     }
 }

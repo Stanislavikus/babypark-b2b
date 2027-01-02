@@ -11,7 +11,7 @@ final readonly class NameResult
 {
     /**
      * @param  array<string, string|null>  $names  language => composed name, null where it cannot be composed
-     * @param  list<array{problem: AiNameProblem, detail: string}>  $problems
+     * @param  list<array{problem: AiNameProblem, detail: string, locales?: list<string>}>  $problems  locales when it is about some languages only
      * @param  list<self>  $variants
      */
     public function __construct(
@@ -22,36 +22,40 @@ final readonly class NameResult
         public array $variants = [],
     ) {}
 
-    public function with(AiNameProblem $problem, string $detail): self
+    /** @param list<string> $locales languages the remark is about, empty for all */
+    public function with(AiNameProblem $problem, string $detail, array $locales = []): self
     {
-        return new self($this->product, $this->facts, $this->names, [...$this->problems, ['problem' => $problem, 'detail' => $detail]], $this->variants);
+        return new self($this->product, $this->facts, $this->names, [...$this->problems, ['problem' => $problem, 'detail' => $detail, ...($locales === [] ? [] : ['locales' => $locales])]], $this->variants);
     }
 
     /**
      * Marks different products that would get the same name. It is a warning: two products may rightly share a name.
      *
      * @param  list<self>  $results
+     * @param  list<self>  $neighbours  other products of the shop: a product gets the same answer alone and in a list
      * @return list<self>
      */
-    public static function markSameNames(array $results): array
+    public static function markSameNames(array $results, array $neighbours = []): array
     {
         $keys = [];
-        foreach ($results as $index => $result) {
+        foreach ([...$results, ...$neighbours] as $result) {
             foreach (array_filter($result->names) as $locale => $name) {
-                $keys[$locale.mb_strtolower($name)][] = $index;
+                $keys[$locale][mb_strtolower($name)][$result->product->key] = true;
             }
-        }
-        $others = [];
-        foreach ($keys as $indexes) {
-            foreach (count($indexes) > 1 ? $indexes : [] as $index) {
-                $others[$index] = ($others[$index] ?? []) + array_fill_keys(array_diff($indexes, [$index]), true);
-            }
-        }
-        foreach ($others as $index => $same) {
-            $results[$index] = $results[$index]->with(AiNameProblem::SameName, (string) count($same));
         }
 
-        return $results;
+        return array_map(static function (self $result) use ($keys): self {
+            $same = $locales = [];
+            foreach (array_filter($result->names) as $locale => $name) {
+                $others = array_diff_key($keys[$locale][mb_strtolower($name)], [$result->product->key => true]);
+                if ($others !== []) {
+                    $locales[] = $locale;
+                    $same += $others;
+                }
+            }
+
+            return $same === [] ? $result : $result->with(AiNameProblem::SameName, (string) count($same), $locales);
+        }, $results);
     }
 
     public function lacksData(): bool
@@ -72,6 +76,13 @@ final readonly class NameResult
             $value->state === TranslationState::Outdated, $value->origin === LocalizedValueOrigin::AiAccepted => AiNameAction::Update,
             default => AiNameAction::Replace,
         };
+    }
+
+    /** Nothing speaks against the name in this language, so it can be used without a person. */
+    public function isCertainIn(string $locale): bool
+    {
+        return array_all($this->problems, static fn (array $item): bool => $item['problem']->isHarmless()
+            || (isset($item['locales']) && ! in_array($locale, $item['locales'], true)));
     }
 
     public function isReady(): bool

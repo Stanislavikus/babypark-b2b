@@ -4,6 +4,7 @@ namespace App\Services\ProductImport;
 
 use App\Enums\AttributeDataType;
 use App\Enums\FieldObjectType;
+use App\Enums\LocalizedValueOrigin;
 use App\Models\FieldDefinition;
 use App\Models\Product;
 use App\Models\User;
@@ -29,6 +30,7 @@ use App\Services\Fields\Exceptions\UnsupportedFieldDataTypeException;
 use App\Services\Fields\Exceptions\UnsupportedFieldObjectTypeException;
 use App\Services\Fields\Exceptions\UnsupportedFieldValidationRulesException;
 use App\Services\Fields\GovernedDynamicFieldValueWriter;
+use App\Services\Localization\LocalizedWriteContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -237,7 +239,7 @@ final class ProductImportApplyEngine
         $safety = $actor === null ? [] : array_filter($dynamicValues, static fn (array $item): bool => (bool) $item['definition']->is_safety);
 
         try {
-            $product = DB::transaction(function () use ($workspace, $creatorInput, $dynamicValues, $safety, $actor, $file, $sourceRow, &$warnings): Product {
+            $product = LocalizedWriteContext::withOrigin(LocalizedValueOrigin::Import, fn (): Product => DB::transaction(function () use ($workspace, $creatorInput, $dynamicValues, $safety, $actor, $file, $sourceRow, &$warnings): Product {
                 $created = $this->draftCreator->create($workspace, $creatorInput);
                 $this->writeDynamicValues($workspace, $created, array_diff_key($dynamicValues, $safety), $warnings);
                 $asked = $safety === [] ? [] : $this->characteristics->askFromFile($actor, $workspace, (int) $created->id, $this->given($safety), $file.', '.$sourceRow);
@@ -246,7 +248,7 @@ final class ProductImportApplyEngine
                 }
 
                 return $created;
-            });
+            }));
             $context->registerSku($sku);
         } catch (Throwable $exception) {
             Log::warning('product_import.apply_row_failed', [

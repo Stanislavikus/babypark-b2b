@@ -13,6 +13,8 @@ enum VariantGroupProblem: string
     case SameChoice = 'same_choice';
     /** The source calls them one product, the rule sees different ones. */
     case SourceDiffers = 'source_differs';
+    /** The rule sees different models, but their names begin alike. */
+    case SameBeginning = 'same_beginning';
     /** One source gives them different codes of the parent product. */
     case SourceSeparates = 'source_separates';
     case SeveralGroups = 'several_groups';
@@ -41,7 +43,7 @@ enum VariantGroupProblem: string
     {
         return in_array($this, [
             self::ValueConflict, self::ChoiceMissing, self::NothingToChoose, self::SameChoice, self::SourceDiffers,
-            self::SourceSeparates,
+            self::SourceSeparates, self::SameBeginning,
             self::SeveralGroups, self::CardTypeWrong, self::CardTypesDiffer,
         ], true);
     }

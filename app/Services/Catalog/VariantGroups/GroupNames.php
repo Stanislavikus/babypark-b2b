@@ -8,20 +8,17 @@ use App\Services\Ai\Names\NameComposer;
 use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
+use Illuminate\Support\Str;
 
 /** Names of a proposed common product and of its variants, composed by the rule of names. Nothing is stored. */
 final class GroupNames
 {
-    private readonly NameComposer $composer;
-
     /**
      * @param  array<string, mixed>  $settings  rule and dictionary of names
      * @param  list<string>  $brands
+     * @param  NameComposer  $composer  of the same settings
      */
-    public function __construct(private readonly array $settings, private readonly array $brands)
-    {
-        $this->composer = new NameComposer($settings, $brands);
-    }
+    public function __construct(private readonly array $settings, private readonly array $brands, private readonly NameComposer $composer) {}
 
     /** @return array{common: NameResult, variants: array<int, NameResult>} variants by their id */
     public function of(GroupProposal $proposal): array
@@ -65,8 +62,17 @@ final class GroupNames
         $settings['type_blocks'] = array_map($without, $settings['type_blocks']);
 
         $product = $proposal->items[0]->product;
+        $common = ['colors' => [], 'axes' => [], 'differing' => [], 'variants' => []];
+        if ($proposal->beginning !== null) {
+            // The rest of a name belongs to one of the variants. A brand known from the name only is kept in it.
+            $facts = $proposal->items[0]->facts;
+            $common += ['model' => null, 'source' => Str::squish(implode(' ', [$facts->type['found'] ?? '', blank($product->brand) ? $facts->brand : '', $proposal->beginning]))];
+        } elseif (blank($product->model)) {
+            // The names are already told apart into a model and a colour.
+            $common += ['model' => $proposal->items[0]->facts->model];
+        }
 
-        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), 'colors' => [], 'axes' => [], 'differing' => [], 'variants' => []]));
+        return (new NameComposer($settings, $this->brands))->compose(new NameProduct(...[...get_object_vars($product), ...$common]));
     }
 
     /** @return list<string> fields the rules of names use */

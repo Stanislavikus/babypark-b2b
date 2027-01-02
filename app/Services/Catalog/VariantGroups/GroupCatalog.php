@@ -24,6 +24,7 @@ use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameFacts;
 use App\Services\Ai\Names\NameParser;
 use App\Services\Ai\Names\NameProduct;
+use App\Services\Ai\Names\SiblingModels;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Media\MediaAssetSourceResolver;
 use App\Services\Sync\FieldDefinitionOptionCatalog;
@@ -93,6 +94,12 @@ final class GroupCatalog
         $parser = new NameParser($nameSettings, $this->names->brands($workspace));
         $trust = VariantGroupTrust::from($settings['trust']);
 
+        $parsed = [];
+        foreach ($products as $product) {
+            $parsed[$product->key] = $parser->parse((string) $product->original(), $product, self::knownWords($fields[(int) $product->key] ?? [], $settings));
+        }
+        $siblings = SiblingModels::read($parser, $this->names->neighbours($workspace, $products, $parser));
+
         $items = [];
         foreach ($products as $product) {
             $id = (int) $product->key;
@@ -104,7 +111,7 @@ final class GroupCatalog
             $cardType = $types->get($card->product_type_id);
             // The basic type says only that nobody has chosen one.
             $cardType = $cardType?->is_default ? null : $cardType;
-            $facts = $parser->parse((string) $product->original(), $product, self::knownWords($fields[$id] ?? [], $settings));
+            $facts = $siblings->settle($parsed[$product->key], $product);
             // The model of the card stands in the name: the rest of the name is not another model.
             $isModelConfirmed = $facts->model !== null && self::contains((string) $product->original(), (string) $product->model);
             $typeId = $facts->type['id'] ?? ($cardType === null ? null : GroupSettings::CARD_TYPE.$cardType->id);

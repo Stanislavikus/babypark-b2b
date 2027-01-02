@@ -345,7 +345,7 @@ class ManageNames extends ProcessPage
                 $plan[$locale][match (true) {
                     $action === AiNameAction::Blocked => 'blocked',
                     ! $scope->includes($action) => 'skipped',
-                    default => $result->isReady() ? 'ready' : 'check',
+                    default => $result->isCertainIn($locale) ? 'ready' : 'check',
                 }]++;
             }
         }
@@ -399,7 +399,7 @@ class ManageNames extends ProcessPage
                 default => 'current',
             }),
             'language' => $language === null ? __('ai.names.facts.language_unknown') : __('ai.language.'.$language),
-            'type' => $facts->type === null ? __('ai.names.facts.none') : $facts->type['found'].' → '.$facts->type['words'][$primary],
+            'type' => $facts->type === null ? __('ai.names.facts.none') : ltrim($facts->type['found'].' → '.$facts->type['words'][$primary], ' →'),
             'brand' => $from($product->brand, $facts->brand),
             'model' => $from($product->model, $facts->model),
             'color' => $facts->originalColor ?? __('ai.names.facts.none'),
@@ -430,7 +430,7 @@ class ManageNames extends ProcessPage
         if ($product !== null) {
             // From the list, because only there it is seen that another product gets the same name.
             return array_find($this->results(static::CHECKED), static fn (NameResult $result): bool => $result->product->key === $product->key)
-                ?? $this->composer()->compose($product);
+                ?? $this->composer([$product])->compose($product);
         }
         $demo = app(DemoNames::class);
         $products = $demo->products();
@@ -442,7 +442,8 @@ class ManageNames extends ProcessPage
     protected function results(int $limit): array
     {
         return $this->once('results.'.$limit, fn (): array => NameResult::markSameNames(
-            array_map($this->composer()->compose(...), array_values($this->shopProducts($limit))),
+            array_map($this->composer($this->shopProducts($limit))->compose(...), array_values($this->shopProducts($limit))),
+            $this->composer($this->shopProducts($limit))->neighbours(),
         ));
     }
 
@@ -483,12 +484,12 @@ class ManageNames extends ProcessPage
             ->countBy()->sortDesc()->take(30)->all();
     }
 
-    private function composer(): NameComposer
+    /** @param array<NameProduct> $products */
+    private function composer(array $products): NameComposer
     {
-        return new NameComposer($this->edited(), $this->levelWorkspace() === null ? [] : $this->once(
-            'brands',
-            static fn (): array => app(NameCatalog::class)->brands(self::workspace()),
-        ));
+        return $this->levelWorkspace() === null
+            ? new NameComposer($this->edited())
+            : $this->once('composer.'.md5(implode(',', array_column($products, 'key'))), fn (): NameComposer => app(NameCatalog::class)->composer(self::workspace(), $this->edited(), array_values($products)));
     }
 
     /** @return array<string, NameProduct> */

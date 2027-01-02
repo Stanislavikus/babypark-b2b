@@ -107,7 +107,8 @@ final class ProductImportApplier
         );
     }
 
-    public function runApply(User $user, Workspace $workspace, string $sessionId): void
+    /** @return list<int> created products */
+    public function runApply(User $user, Workspace $workspace, string $sessionId): array
     {
         $this->assertCanManageProducts($user, $workspace);
 
@@ -121,7 +122,7 @@ final class ProductImportApplier
             if (($meta['apply_status'] ?? null) !== 'running') {
                 $lock->release();
 
-                return;
+                return [];
             }
 
             $directory = $this->sessionDirectory($workspace, $user, $sessionId);
@@ -145,6 +146,7 @@ final class ProductImportApplier
             $warnings = 0;
             $lastProgressWrite = microtime(true);
             $seenSkus = [];
+            $createdIds = [];
 
             try {
                 foreach ($this->workbench->stagedApplyRows($user, $workspace, $sessionId) as $row) {
@@ -157,6 +159,7 @@ final class ProductImportApplier
                         $filled++;
                     } elseif ($outcome->result !== ProductImportApplyRowOutcome::RESULT_ASKED) {
                         $created++;
+                        $createdIds[] = (int) $outcome->productId;
                         if ($outcome->result === ProductImportApplyRowOutcome::RESULT_CREATED_WITH_WARNINGS) {
                             $warnings++;
                         }
@@ -222,6 +225,8 @@ final class ProductImportApplier
                     'total' => (int) ($meta['row_count'] ?? $processed),
                 ],
             ]);
+
+            return $createdIds;
         } catch (Throwable $throwable) {
             $this->workbench->writeSessionMeta($user, $workspace, $sessionId, [
                 'apply_status' => 'failed',

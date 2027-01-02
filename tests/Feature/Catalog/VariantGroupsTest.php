@@ -21,6 +21,7 @@ use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
 use App\Models\VariantGroupRejection;
 use App\Models\Workspace;
+use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\VariantGroups\GroupCatalog;
@@ -70,6 +71,44 @@ final class VariantGroupsTest extends AiTestCase
         $names = $this->names($group);
         $this->assertSame('Мікроскоп Alpha One', $names['common']);
         $this->assertSame(['Мікроскоп Alpha One, шавлія', 'Мікроскоп Alpha One, рожевий'], $names['variants']);
+    }
+
+    #[Test]
+    public function names_that_begin_alike_are_a_question_and_never_an_answer(): void
+    {
+        $this->dictionary(['помада']);
+        $product = fn (string $name): Product => $this->product('Помада '.$name, 'Alpha');
+        $matte = [$product('Matte Ink Ruler'), $product('Matte Ink Pioneer')];
+        $product('Matte Ink 2 Lover');
+        $product('Matte Ink XL Lover');
+        $exact = [$product('Velvet White'), $product('Velvet Black')];
+        $added = $product('Velvet Peachy');
+        $this->product('Помада Matte Ink Coy', 'Beta');
+
+        $proposals = array_reverse($this->find()->proposals);
+        $this->assertSame(['Matte Ink', 'Velvet'], array_column($proposals, 'beginning'));
+        $this->assertSame(['decide', 'decide'], array_map(static fn (GroupProposal $group): string => $group->state(), $proposals));
+        $this->assertEqualsCanonicalizing(array_column($matte, 'id'), $proposals[0]->productIds(), 'A number and a short code name another model, another brand is another product.');
+        $this->assertEqualsCanonicalizing(array_column([...$exact, $added], 'id'), $proposals[1]->productIds());
+        $this->assertSame('Помада Alpha Matte Ink', $this->names($proposals[0])['common']);
+
+        // A brand the cards do not have is read from the names and stays in the common one.
+        Product::query()->whereKey(array_column($matte, 'id'))->update(['brand_id' => null]);
+        Product::query()->whereKey($matte[0]->id)->update(['name' => 'Помада Alpha Matte Ink Ruler']);
+        Product::query()->whereKey($matte[1]->id)->update(['name' => 'Помада Alpha Matte Ink Pioneer']);
+        $read = array_values(array_filter($this->find()->proposals, static fn (GroupProposal $group): bool => $group->beginning === 'Matte Ink'));
+        $this->assertSame('Помада Alpha Matte Ink', $this->names($read[0])['common']);
+
+        // After a "no" the exact part is proposed again.
+        $page = Livewire::actingAs($this->manager)->test(ManageVariantGroups::class)->assertOk()->call('reject', $proposals[1]->fingerprint);
+        $page->assertOk();
+        $settings = GroupSettings::normalize([]);
+        $catalog = app(GroupCatalog::class);
+        $after = (new GroupFinder($settings, $catalog->fields($this->workspace)))
+            ->find($catalog->items($this->workspace, $settings, $this->nameSettings(), [], 100), VariantGroupRejection::query()->pluck('fingerprint')->all())->proposals;
+        $rule = array_values(array_filter($after, static fn (GroupProposal $group): bool => $group->beginning === null));
+        $this->assertCount(1, $rule);
+        $this->assertEqualsCanonicalizing(array_column($exact, 'id'), $rule[0]->productIds());
     }
 
     #[Test]
@@ -534,7 +573,8 @@ final class VariantGroupsTest extends AiTestCase
     /** @return array{common: ?string, variants: list<?string>} */
     private function names(GroupProposal $proposal): array
     {
-        $names = (new GroupNames($this->nameSettings(), Brand::query()->pluck('name')->all()))->of($proposal);
+        $catalog = app(NameCatalog::class);
+        $names = (new GroupNames($this->nameSettings(), $catalog->brands($this->workspace), $catalog->composer($this->workspace, $this->nameSettings(), array_column($proposal->items, 'product'))))->of($proposal);
 
         return ['common' => $names['common']->names['uk'], 'variants' => array_values(array_map(static fn ($result): ?string => $result->names['uk'], $names['variants']))];
     }

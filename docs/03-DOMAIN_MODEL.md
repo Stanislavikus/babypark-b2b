@@ -10261,7 +10261,11 @@ Separate cards of one model, as a source sends them, may become variants of one 
 shows them on «Каталог → Групи варіантів». It changes no product, link, name, Odoo record or channel.
 
 - Order of evidence: records the source itself calls variants of one product; a field with a ready group code, compared only
-  within its data source; the rule of the shop. Similar or composed names never make a group.
+  within its data source; the rule of the shop. Similar or composed names never make a group by themselves.
+- Since 2027-01-01 (ADR-134): products the rule keeps apart only because something follows the model, «Guardian Pro 2 Ocean» and
+  «Guardian Pro 2 Sand», are shown as a question (`same_beginning`, always «decide»), never as a ready group. Everything else the
+  rule compares has to be equal. A number or a short code in capitals after the common beginning names another model. A question may
+  add products to one group of the rule and never joins two; after a "no" the group of the rule is proposed again alone.
 - The rule gives a characteristic one of four roles: it identifies the common product, the buyer chooses by it, it may differ
   between variants, or it is ignored. The rule is a versioned setting with a common part and own rules per kind of product.
   Brand, model, series, colour and size have no special meaning in code.

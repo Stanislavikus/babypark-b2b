@@ -8,7 +8,7 @@ use App\Enums\VariantGroupTrust;
 
 /**
  * Finds products that are variants of one product. The word of the source comes first, then the rule of the shop. Similar
- * names never make a group, and a product without a value the rule needs is left for a person.
+ * names never make a group by themselves: names that only begin alike become a question for a person.
  */
 final class GroupFinder
 {
@@ -18,8 +18,11 @@ final class GroupFinder
      */
     public function __construct(private readonly array $settings, private readonly array $fields) {}
 
-    /** @param list<GroupItem> $items */
-    public function find(array $items): GroupResult
+    /**
+     * @param  list<GroupItem>  $items
+     * @param  list<string>  $declined  fingerprints of questions a person has already answered with "no"
+     */
+    public function find(array $items, array $declined = []): GroupResult
     {
         $bySource = [];
         $taken = [];
@@ -49,11 +52,23 @@ final class GroupFinder
                 $incomplete[] = ['item' => $item, 'missing' => $missing];
             }
         }
-        $byRule = array_filter($byRule, static fn (array $group): bool => count($group) > 1);
+        $byRule = array_values(array_filter($byRule, static fn (array $group): bool => count($group) > 1));
+        $questions = [];
+        $asked = [];
+        $rest = array_filter($items, static fn (GroupItem $item): bool => ! isset($taken[$item->id]));
+        foreach ((new SameBeginnings($this->settings))->find(array_values($rest), $byRule) as ['beginning' => $beginning, 'items' => $group, 'rule' => $rule]) {
+            $question = $this->proposal($group, false, $beginning);
+            $questions[] = $question;
+            // A declined question gives its exact part back.
+            if (! in_array($question->fingerprint, $declined, true)) {
+                $asked += $rule === null ? [] : [$rule => true];
+            }
+        }
 
         return new GroupResult([
             ...array_map(fn (array $group): GroupProposal => $this->proposal($group, true), $bySource),
-            ...array_map(fn (array $group): GroupProposal => $this->proposal($group, false), array_values($byRule)),
+            ...array_map(fn (array $group): GroupProposal => $this->proposal($group, false), array_values(array_diff_key($byRule, $asked))),
+            ...$questions,
         ], $incomplete);
     }
 
@@ -85,7 +100,7 @@ final class GroupFinder
     }
 
     /** @param non-empty-list<GroupItem> $items */
-    private function proposal(array $items, bool $fromSource): GroupProposal
+    private function proposal(array $items, bool $fromSource, ?string $beginning = null): GroupProposal
     {
         // A common product that already exists comes first: the others are added to it.
         usort($items, static fn (GroupItem $a, GroupItem $b): int => [$b->isGroup(), $a->id] <=> [$a->isGroup(), $b->id]);
@@ -103,7 +118,11 @@ final class GroupFinder
         $report = static function (Problem $problem, string $code = '', string $detail = '') use (&$problems): void {
             $problems[$problem->value.$code] ??= ['problem' => $problem, 'code' => $code, 'detail' => $detail];
         };
-        foreach ($match as $code) {
+        if ($beginning !== null) {
+            $common['model'] = GroupValue::of($beginning, VariantGroupTrust::Name);
+            $report(Problem::SameBeginning, '', $beginning);
+        }
+        foreach ($beginning === null ? $match : array_diff($match, ['model', 'words']) as $code) {
             $values = array_map(static fn (GroupItem $item): ?GroupValue => $item->values[$code] ?? null, $items);
             if (count(array_unique(array_map(static fn (?GroupValue $value): string => $value->key ?? '', $values))) > 1) {
                 $report(Problem::SourceDiffers, $code, self::texts($values));
@@ -121,7 +140,7 @@ final class GroupFinder
         }
         usort($problems, static fn (array $a, array $b): int => $b['problem']->needsDecision() <=> $a['problem']->needsDecision());
 
-        return new GroupProposal($this->fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource);
+        return new GroupProposal($this->fingerprint($items, $roles, $axes), $items, $common, $axes, $problems, $fromSource, $beginning);
     }
 
     /**
