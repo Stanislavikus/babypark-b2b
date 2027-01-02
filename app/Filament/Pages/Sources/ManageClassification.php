@@ -110,7 +110,7 @@ class ManageClassification extends Page
                 ->action(fn (array $data) => $this->manage(fn (ClassificationReceivers $receivers) => $receivers->giveAccess($this->user(), $this->source(), trim($data['key'])))),
             Action::make('renew')
                 ->label(__('classification.renew'))
-                ->color('danger')
+                ->color('gray')
                 ->requiresConfirmation()
                 ->modalDescription(__('classification.renew_hint'))
                 ->visible(fn (): bool => self::managesExchange() && $this->receiver() !== null)

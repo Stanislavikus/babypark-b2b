@@ -34,7 +34,7 @@
                                     <td class="{{ $cell }}">
                                         {{ __('classification.state.' . $fact->state->value) }}
                                         @if ($this->isRevocable($fact, $versions->first()->version))
-                                            <x-filament::link tag="button" color="gray" class="block" wire:click="revoke({{ $fact->version }})">{{ __('classification.revoke') }}</x-filament::link>
+                                            <div><x-filament::link tag="button" color="gray" size="sm" wire:click="revoke({{ $fact->version }})">{{ __('classification.revoke') }}</x-filament::link></div>
                                         @endif
                                     </td>
                                     <td class="{{ $cell }}">{{ $fact->decided_by === null ? __('classification.unknown_person') : ($this->people()[$fact->decided_by] ?? __('classification.unknown_person')) }}</td>
@@ -47,7 +47,7 @@
                 </div>
             </x-filament::section>
         @endif
-        <x-filament::link :href="static::getUrl()">{{ __('classification.back') }}</x-filament::link>
+        <div><x-filament::link :href="static::getUrl()">{{ __('classification.back') }}</x-filament::link></div>
     @elseif ($catalog !== null)
         <x-filament::section :heading="__('classification.tree')">
             @forelse ($tree ?? [] as $node)
@@ -61,13 +61,13 @@
                 {{ __('classification.not_found') }}
             @endforelse
         </x-filament::section>
-        <x-filament::link :href="static::getUrl()">{{ __('classification.back') }}</x-filament::link>
+        <div><x-filament::link :href="static::getUrl()">{{ __('classification.back') }}</x-filament::link></div>
     @elseif ($receiver === null)
         <x-filament::section>{{ __('classification.no_receiver') }}</x-filament::section>
     @else
         @php($state = $this->state($receiver))
         <div class="flex flex-wrap items-center gap-3 text-sm">
-            <x-filament::badge :color="['off' => 'gray', 'active' => 'success', 'stopped' => 'danger'][$receiver->status->value]">{{ __('classification.receiver.' . $receiver->status->value) }}</x-filament::badge>
+            <x-filament::badge :color="$receiver->status->value === 'active' && ! config('classification.sending') ? 'gray' : ['off' => 'gray', 'active' => 'success', 'stopped' => 'danger'][$receiver->status->value]">{{ __('classification.receiver.' . $receiver->status->value) }}</x-filament::badge>
             @if ($receiver->stop_reason !== null)
                 <span>{{ __('classification.reason.' . $receiver->stop_reason) }}</span>
             @endif
