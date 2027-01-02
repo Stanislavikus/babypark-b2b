@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Classification\ReceiverStatus;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +29,7 @@ final class ClassificationReceiver extends Model
     protected function casts(): array
     {
         return [
+            'status' => ReceiverStatus::class,
             'failures' => 'integer',
             'paused_until' => 'datetime',
         ];

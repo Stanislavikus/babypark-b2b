@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCardObserver;
+use App\Services\Classification\ClassificationLinks;
 use App\Support\Workspace\BelongsToWorkspace;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
@@ -43,6 +44,17 @@ final class SourceRecord extends Model
         'last_synced_at',
         'missing_streak',
     ];
+
+    protected static function booted(): void
+    {
+        // A card given to another product is another pair for everybody who was told about the first one.
+        self::updated(static function (SourceRecord $record): void {
+            if ($record->wasChanged(['product_id', 'external_id', 'external_model', 'data_source_id'])) {
+                app(ClassificationLinks::class)->recordChanged($record);
+            }
+        });
+        self::deleted(static fn (SourceRecord $record) => app(ClassificationLinks::class)->recordChanged($record));
+    }
 
     protected function casts(): array
     {

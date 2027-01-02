@@ -10255,104 +10255,66 @@ This decision is closed and must not be reopened without a documentation-level d
 
 **Also missing in code:** `OdooNameWriteBackService` sends the current product name and does not check that it was approved. Today the approval is the explicit action of a person.
 
-### Categories in Odoo: the text of Magento and the categories of the platform [Proposed — 2027-01-02]
+### Categories in Odoo: the text of Magento and the categories of the platform [Approved for development — 2027-01-02]
 
-Two different things, shown apart on a card of Odoo: the **categories of Magento** as reference text (ADR-037, in force) and the **category
-of the platform** of a product, asked for by the owner on 2027-01-02 so that Odoo can choose price groups. The second is checked
-here and not built. An earlier idea of the same day, a directory of Magento categories in Odoo with requests to change them, is withdrawn.
+Two different things, shown apart on a card of Odoo: the **categories of Magento** as reference text (ADR-037) and the **category of the
+platform** of a product (ADR-134), by which Odoo chooses price groups. An earlier idea of the same day, a directory of Magento categories in
+Odoo with requests to change them, is withdrawn.
 
-Rows checked: CAT-004, CAT-007, SRC-002, SRC-003, SRC-004, CH-004; ADR-013, ADR-023, ADR-030, ADR-031, ADR-034, ADR-037, ADR-038, ADR-105, ADR-116.
+Approved: building both on isolated copies by version 1.3 of the contract. **Not approved:** sending, deployment, a pilot, any real system.
 
-#### Reference text of Magento: six defects to correct under ADR-037
+#### Reference text of Magento (ADR-037)
 
-Found 2027-01-02 on a local copy with a fake transport. Full paths and several categories work.
+- The text is built for the store a person has named for Odoo. A single store needs no setting; with several and none named the status is held.
+- The whole call is held, and the former text stays in Odoo, when the store is switched off or unclear, the category of a product is not decided,
+  a section has left the store, or its path is not complete. An empty text goes only when a product really has no category.
+- The reason is shown on the page of Odoo. A schedule compares the text again (held ones every hour, all of them daily), so a renamed
+  section and a new rule reach Odoo without a transfer of the product. With `write_enabled` on, this comparison sends by itself.
+- There is no main category of Magento (E5.1): the order of the lines says nothing.
 
-| # | Finding | Where | Seen in a test |
-|---|---|---|---|
-| 1 | A product whose category is not decided is sent as "no categories", which clears the text in Odoo | `OdooMagentoCategoryLinesFormatter::formatForProduct()` ignores the source `unresolved` | yes |
-| 2 | A product in no channel gets the categories of the first enabled store; so does one whose own store is disabled | `OdooWriteBackAdobeResolver::primaryAdobeAccount()` | the first case |
-| 3 | A change of category in the table of the channel, an accepted proposal, an undo and a new rule "category to category" send nothing. Odoo learns of them only after the next successful transfer of the product | `OdooPushStatusScheduler` is called only from `ProductMagentoClassificationEditor` and `SyncLiveRunJob` | a change of a product and a rule |
-| 4 | A renamed or moved category changes the path, but the old path stays in Odoo | `AdobeProductCategoryCatalogueReconciler` | yes, a rename |
-| 5 | A category that has left the store is still sent, without a mark | the formatter does not look at `missing_since` | yes |
-| 6 | The transport contract promises the main category first. There is no main category in the platform (E5.1); the order is the order of numbers | `AdobeProductClassificationReadService::resolveCategories()` | yes |
+Measured on the test platform on 2027-01-02 before this: the text was out of date on 64 of 100 cards, and the next sending would
+have cleared it on 46, whose category has no category in Magento. Those 46 are now held until the category is mapped.
 
-The text itself is proven: the journal holds 100 cards of a test Odoo whose status with categories was applied on 2026-12-22. Nothing was
-sent since, although the categories changed: on 2027-01-02 the text was out of date on 64 of the 100. On 46 of them the next
-sending would clear it (finding 1), because their platform category has no category in Magento.
+#### Category of the platform for price groups in Odoo (ADR-134)
 
-#### Category of the platform for price groups in Odoo
-
-**Agreed with the request:** the platform owns its tree and one category per product; Odoo owns price groups, their link to categories, what a
-person has fixed, and prices; none of that comes back (ADR-034 stays). Products are known by the number of the Odoo card (ADR-038).
-
-| Need | Already there | Reuse / extend / replace / new | Why |
-|---|---|---|---|
-| Tree and category of a product | CAT-007 `Category`, `Product.category_id` | reuse | One tree |
-| A key that never changes | the number `id` | extend: `public_id` | A rebuilt test database gives the same number to another category |
-| Who chose the category | `category_confirmed` | extend: `category_source`; `confirmed` is derived from it | Two marks set apart would contradict each other |
-| Sending | SRC-003, client, journal, permission | extend, see 1–4 below | Built for one card and one answer per call |
-| Confirming what exists | CAT-004, `ManageCategories` | extend by a confirmation per category | Today only one product at a time is confirmed |
-
-**What the present transport cannot do yet, seen in the code:**
-
-| # | Finding | Consequence | Proposed |
-|---|---|---|---|
-| 1 | `lastSuccessfulHash()` counts only `applied` and `unchanged` (test) | A sent and applied, B sent and proposed, back to A: A is not sent, and the proposal for B stays open. An answer `proposed` is sent again each time | Compare with the last **answered** message, whatever the answer |
-| 2 | `source_write_operations` needs a source record, and `request_id` is unique per row | No place for the tree; one `request_id` for 500 rows cannot be stored | Each row has its own `request_id`, the batch has `batch_id`; the tree gets its own record of sending |
-| 3 | `OdooWriteResponseNormalizer` reads one row; `OdooWriteClient` calls `product.template` only and requires `ids`; the permission is a list of cards, 20 per action | A batch and a tree do not pass | Extend all three; for the first 20 products the list is enough |
-| 4 | One switch `write_enabled` serves names, status and, after a refused key, everything | Categories cannot be switched off alone | An own switch, off by default |
-| 5 | `CategoryTreeMutationService::deleteSingle()` deletes the row (test), against "archive instead of delete" of ADR-031 | A deleted category cannot be sent with `active: false` | Archive the category, hide it from choices |
-| 6 | The same method moves products past the model (test) | `category_confirmed` of a former category stays | Write the source and the mark together in every path |
-| 7 | A choice in the card, in bulk and in the intake queue does not set `category_confirmed`; only `CategoryReview::choose()` does | Real choices of people would all become `unknown` | Every writer names the source; old ones are confirmed per category |
-| 8 | Categories are written in many places, some without model events | A sending bound to events loses changes | Compare the state with the last answered message on a schedule; no queue to lose while the switch is off |
-
-**The report of step 1, read on the test platform on 2027-01-02 without changing data:**
-
-| Measured | Result |
-|---|---|
-| Products of Odoo with a category of the platform | 108 of 108 |
-| Chosen by a person with a mark that proves it | 0 |
-| Set by the rule of the name (ADR-116) and still equal to it | 70 |
-| Origin not kept (`unknown`) | 38: 34 equal to the rule of the name, 4 test goods the rule cannot read |
-| Demonstration products of `B2BSeeder` | 50, none linked to Odoo |
-| Categories | 12, all on one level, all active, no equal names, 2 empty |
-| Products of Odoo in the five categories of the seeder | 69 of 108 |
-| Categories linked to a category of Magento | 5 of 12; 50 of the 108 products stand in the other 7 |
-
-So with "only a person confirms" the first sending would change nothing in Odoo. Equal to the rule is not proof: the rule compares the category
-with itself, and an independent check by a person does not exist yet. The tree has one pair that overlaps, a category for prams together with car
-seats and an own, empty one for car seats; it has to be settled before price groups are linked.
-
-**The messages: version 1.3 of the contract (proposed, reviewed by both sides on 2027-01-02).** It replaces the nine changes written here
-earlier the same day. Checked against `b27585e`: everything can be built on this code, nothing has to be replaced. What it fixes:
-
-1. Two calls, `receive_tree` and `receive_assignment`, one link per call. An answer `received` means only "the fact is kept"; the decision about a
-   price group is made in Odoo and is not read back.
-2. Steady identifiers of the catalogue, of every category and of the pair "product and card of Odoo". A closed pair is never used again.
-3. Every change of a category gets a version, its reason and a place in the queue in one transaction, also while the sending is paused.
-4. The version of a fact is apart from the attempts to deliver it. After a restore the same facts go again under a new connection.
-5. When the store view is unclear or its paths are not complete, the whole former call of the status is held; the classification goes on.
-
-What the code adds to that:
-
-| Finding | To build |
-|---|---|
-| A type in the dictionary of names has a short text as its id, and its version mixes the platform and the shop; a brand has no version | An own UUID and an own growing version of the rule that decided |
-| A product whose category has no category of the store gives an empty text | It counts as "not complete": the call is held, not sent empty |
-| A refused key switches off `write_enabled` for the whole source | The classification has an own switch and an own stop |
-| `OdooWriteClient` repeats 429 and 5xx, but not 408, and encodes the body again | Keep the exact body, repeat it, add 408 |
-| `products.category_id` becomes empty by the database when a category row is deleted | Archive only; the key forbids the deletion |
-| A second choice of a person loses its mark; an old undo removes a later confirmation; a group may include a product nobody has seen | Correct in `CategoryReview` and `Product` before the history is built on them |
-
-**The one condition for Odoo.** The price group is its own field or model and **never `categ_id`**. The internal category carries stock
+The platform owns its tree and one category per product; Odoo owns price groups, their link to categories, what a person has fixed, and
+prices; none of that comes back (ADR-034 stays). The price group is **never `categ_id`**: that field carries stock
 [accounts](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/inventory_valuation/cheat_sheet.html), and the
-platform reads `categ_id` as source data, so a change would come back as a change of the source. Other systems also separate the two:
-[Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/price-adjustments-discounts) has price groups apart from
-categories, and [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/faupr/adjust-price-according-to-the-item-s-category.html)
-adjusts a price by the category of an item.
+platform reads it as source data. [Dynamics 365 Commerce](https://learn.microsoft.com/en-us/dynamics365/commerce/price-adjustments-discounts)
+and [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/faupr/adjust-price-according-to-the-item-s-category.html)
+separate them as well.
 
-**Order:** the report without changes (done); `public_id`, `category_source` and the archive; confirmation per category; the sending, switched off; 20
-products of two categories on the test systems. No AI and no paid requests.
+**Facts (`Services/Catalog/Classification`).**
+
+- A category has a permanent `public_id` and is archived, never deleted; the database forbids deleting its row.
+- Every change of the category of a product makes a version: category, source (person, rule, source, seed, unknown), state (verified or not,
+  revoked), author as an impersonal id, and the own version of the rule that decided. It is written in the transaction of the change itself, in
+  `Product::save()`, so no writer can go past it with a model. Records of the history cannot be changed.
+- One action of a person on the tree is one version of the tree. A moved or archived category changes no version of a product.
+- What existed before is version 1 with an unknown source. Nobody is made the author of an old choice; people confirm them per category on
+  «Категорії товарів», tab «Підтвердити», and only the products they have seen.
+- A category that disappears without a decision of a person is never sent as "taken away": it becomes a problem to look at.
+
+**Exchange (`Services/Classification`).**
+
+- Two calls, `receive_tree` and `receive_assignment`, one pair per call. The answer `received` means only "the fact is kept".
+- A pair of a product and a card of Odoo has its own id. It comes only from the existing link of the source; a changed link closes the pair, and
+  a closed pair is never used again. One card has one open pair, which the database guards.
+- The place in the queue is written in the transaction of the fact, also while sending is paused. After a pause the last state goes; the steps in
+  between stay in the history. A lost answer is asked for again with the same bytes, and later versions wait for it.
+- Attempts are limited and wait longer each time. A refused key or an Odoo that does not answer stops this exchange only and makes one
+  problem for the whole connection; names and statuses go on. A refused fact holds its own product and no other.
+- An answer counts only when it is about this very request, field by field. Data beyond the limits is neither cut nor sent.
+- After a restore a person renews the connection: the same pairs and versions go again. Both sides are then compared pair by pair with an
+  independent list (`classification:reconcile`), because two databases taken back together agree with each other and are both wrong.
+- Two locks, both closed at first: `CLASSIFICATION_SENDING` on the server and the switch of the receiver. The only environment is `test`.
+
+**Proven** against an imitation of the receiver and the JSON scheme of the contract, on goods of another trade. **Not proven:** a real receiver in
+Odoo, its limits of size, and people confirming categories: on 2027-01-02 none of the 108 linked products had a confirmed category, so a
+first sending would change nothing in Odoo.
+
+**Order from here, each step with an own approval:** merge; deployment with sending off; confirmation of categories by a person; 20 products of two
+categories between the test systems, only watched. No AI and no paid requests.
 
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
 

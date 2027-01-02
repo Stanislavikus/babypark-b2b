@@ -130,6 +130,14 @@ class ManageOdooDataSource extends Page implements HasForms
         $this->refreshOdooHealth();
     }
 
+    /** @return array<Action> */
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('categories')->label(__('classification.title'))->color('gray')->url(ManageClassification::getUrl())->visible(fn (): bool => $this->dataSourceId !== null),
+        ];
+    }
+
     public function form(Schema $schema): Schema
     {
         return $schema
