@@ -20,7 +20,7 @@ The test fails when an unfinished capability or decision is missing here, and wh
 
 | Open | Today | Next step | Not allowed until then |
 |---|---|---|---|
-| CAT-003, ADR-021, ADR-134 | Groups are proposed on a screen; names that only begin alike are a question | The owner accepts ADR-134, then a scheme of merging and splitting | Merging or splitting products |
+| CAT-003, ADR-021 | Groups are proposed on a screen; names that only begin alike are a question | A scheme of merging and splitting | Merging or splitting products |
 | AI-003, ADR-014, ADR-105 | Names are composed and compared on a screen. Filling the category, brand, name and stated characteristics of new drafts from a source is built and switched off; the parsing result is not stored | The owner looks at the result on the test products and permits it or not | Switching the filling on, writing composed names into other products |
 | ADR-035 | The approved name reaches a card in preparation by a button. Sending names of new products without the button is built and switched off | The approved trial on a few named cards, then the owner permits it for all or not; then offer a later name of a prepared card to the employee in Odoo | Switching the automatic return on, overwriting the name of a prepared card |
 | AI-005, ADR-024, ADR-093, ADR-094, ADR-095, ADR-097 | A person confirms every category and value. The table of the channel compares and accepts categories and sets, without AI | The owner checks the branch with stage 1, then proposals for values and a pilot | AI or a new rule accepting by itself, paid requests |
