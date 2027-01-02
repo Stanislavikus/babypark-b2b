@@ -11,16 +11,22 @@ use App\Models\Brand;
 use App\Models\FieldBinding;
 use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductCharacteristicPage;
 use App\Models\ProductFieldValue;
 use App\Models\ProductLocalizedValueProvenance;
+use App\Models\ProductType;
 use App\Models\ProductVariant;
 use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
 use App\Models\VariantFieldValue;
 use App\Models\Workspace;
+use App\Services\Ai\Attributes\PageRole;
+use App\Services\Catalog\Brands\BrandAddress;
+use App\Services\Catalog\Brands\BrandSiteRules;
 use App\Services\Localization\ContentLocaleResolver;
 use App\Services\Localization\TranslationStateResolver;
 use App\Services\ProductStructure\ForeignFields;
+use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Services\Sync\FieldDefinitionOptionCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -34,7 +40,8 @@ final class NameCatalog
         AttributeDataType::Text, AttributeDataType::Number, AttributeDataType::Decimal, AttributeDataType::Select, AttributeDataType::MultiSelect,
     ];
 
-    private const NEIGHBOURS = 2000;
+    /** Of one brand, so the answer does not depend on what else was asked for. */
+    private const NEIGHBOURS = 1000;
 
     public function __construct(
         private readonly ContentLocaleResolver $locales,
@@ -78,7 +85,7 @@ final class NameCatalog
             ->with('brand:id,name')
             ->latest('id')
             ->limit($limit)
-            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations', 'product_type_id']);
+            ->get(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'name_translations', 'product_type_id', 'product_type_source', 'category_id']);
         $keys = $products->modelKeys();
         $models = $this->models($keys);
         $colors = $this->colors($keys, $this->locales->primary($workspace));
@@ -103,6 +110,7 @@ final class NameCatalog
             }
         }
         $sources = $this->sources($keys);
+        $types = $this->confirmedTypes($products);
         $locales = $this->locales->enabled($workspace);
         $provenance = ProductLocalizedValueProvenance::query()
             ->whereIn('product_id', $keys)
@@ -121,6 +129,8 @@ final class NameCatalog
                 source: $sources[$product->id]['name'] ?? null,
                 values: $this->storedNames($product, $locales, $provenance->get($product->id, collect())->keyBy('locale')),
                 fields: $fields[$product->id] ?? [],
+                types: $types[$product->id]['types'] ?? [],
+                titles: $types[$product->id]['titles'] ?? [],
             ),
             $variants->get($product->id, collect()),
             $variantFields,
@@ -130,23 +140,41 @@ final class NameCatalog
     }
 
     /**
-     * Products whose names show where a model ends: only what is needed to read them.
+     * The one way to compose names of products of a shop: a screen, a preparation and the grouping get the same answer.
      *
-     * @param  list<int|string>|null  $brands  products of these brands and without a brand; null for all
+     * @param  array<string, mixed>  $settings
+     * @param  list<NameProduct>  $products
+     */
+    public function composer(Workspace $workspace, array $settings, array $products): NameComposer
+    {
+        $brands = $this->brands($workspace);
+
+        return new NameComposer($settings, $brands, $this->neighbours($workspace, $products, new NameParser($settings, $brands)));
+    }
+
+    /**
+     * All products of the brands of these products, and those without a brand, whose names show where a model ends. A brand may
+     * be known from the name only. Only what is needed to read a name.
+     *
+     * @param  list<NameProduct>  $products
      * @return list<NameProduct> newest first
      */
-    public function neighbours(Workspace $workspace, ?array $brands = null): array
+    public function neighbours(Workspace $workspace, array $products, NameParser $parser): array
     {
+        $names = array_map(static fn (NameProduct $product): ?string => filled($product->brand) ? $product->brand : $parser->parse((string) $product->original(), $product)->brand, $products);
+        $brands = Brand::query()->where('workspace_id', $workspace->id)->whereIn('name', array_values(array_unique(array_filter($names))))->pluck('id')->all();
         $products = Product::query()
             ->where('workspace_id', $workspace->id)
-            ->when($brands !== null, static fn ($query) => $query->where(static fn ($query) => $query->whereIn('brand_id', $brands)->orWhereNull('brand_id')))
+            ->where(static fn ($query) => $query->whereIn('brand_id', $brands)->orWhereNull('brand_id'))
             ->with('brand:id,name')
             ->latest('id')
-            ->limit(self::NEIGHBOURS)
-            ->get(['id', 'name', 'sku', 'brand_id', 'barcode_ean']);
+            ->select(['id', 'workspace_id', 'name', 'sku', 'brand_id', 'barcode_ean', 'product_type_id', 'product_type_source', 'category_id'])
+            ->groupLimit(self::NEIGHBOURS, 'brand_id')
+            ->get()->sortByDesc('id')->values();
         $keys = $products->modelKeys();
         $models = $this->models($keys);
         $sources = $this->sources($keys);
+        $types = $this->confirmedTypes($products);
 
         return $products->map(static fn (Product $product): NameProduct => new NameProduct(
             key: (string) $product->id,
@@ -156,7 +184,37 @@ final class NameCatalog
             sku: $product->sku,
             codes: array_values(array_filter([$product->barcode_ean, ...($sources[$product->id]['codes'] ?? [])], filled(...))),
             source: $sources[$product->id]['name'] ?? null,
+            types: $types[$product->id]['types'] ?? [],
+            titles: $types[$product->id]['titles'] ?? [],
         ))->values()->all();
+    }
+
+    /**
+     * What is known about the type of goods besides the supplier name: the type a person has chosen, and titles of pages already read on
+     * confirmed addresses of the manufacturer about exactly this product. A category is not used: it holds different goods.
+     *
+     * @param  Collection<int, Product>  $products
+     * @return array<int, array{types: list<string>, titles: list<string>}> by product
+     */
+    private function confirmedTypes(Collection $products): array
+    {
+        if ($products->isEmpty()) {
+            return [];
+        }
+        $types = ProductType::query()->whereKey($products->pluck('product_type_id')->filter()->unique()->all())->where('is_default', false)->get(['id', 'localized_labels'])->keyBy('id');
+        $pages = ProductCharacteristicPage::query()->whereIn('product_id', $products->modelKeys())->where('role', PageRole::Same)->get(['product_id', 'url', 'name'])->groupBy('product_id');
+        $sites = BrandSiteRules::load((string) $products->first()->workspace_id, $products->whereIn('id', $pages->keys())->pluck('brand_id')->filter()->map(strval(...))->values()->all());
+        $result = [];
+        foreach ($products as $product) {
+            $titles = $product->brand_id === null ? [] : $pages->get($product->id, collect())->filter(static function (ProductCharacteristicPage $page) use ($sites, $product): bool {
+                $address = BrandAddress::parse($page->url);
+
+                return $address !== null && $sites->isFactPage((string) $product->brand_id, $product->category_id === null ? null : (int) $product->category_id, $address);
+            })->pluck('name')->all();
+            $result[$product->id] = ['types' => $product->product_type_source === ProductTypeByCategory::BY_PERSON ? array_values(array_filter((array) $types->get($product->product_type_id)?->localized_labels, is_string(...))) : [], 'titles' => $titles];
+        }
+
+        return $result;
     }
 
     /**
@@ -404,7 +462,7 @@ final class NameCatalog
     /** @return list<string> */
     public function brands(Workspace $workspace): array
     {
-        return Brand::query()->where('workspace_id', $workspace->id)->pluck('name')->all();
+        return Brand::query()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('name')->all();
     }
 
     public function count(Workspace $workspace): int

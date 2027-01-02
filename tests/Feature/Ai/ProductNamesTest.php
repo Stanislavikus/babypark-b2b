@@ -34,6 +34,7 @@ use App\Services\Ai\Names\NameProduct;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Names\NameValue;
+use App\Services\Ai\Names\WordList;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Fields\CreateFieldData;
 use App\Services\Fields\FieldDefinitionMutationService;
@@ -205,12 +206,13 @@ final class ProductNamesTest extends AiTestCase
         $this->assertSame(['Навушники Sony Tune Ruby Red', false], $compose('Tune Ruby Red', ['Tune Onyx Black']));
         // One model in several colours.
         $this->assertSame(['Навушники Sony Tune Flex, чорний', true], $compose('Tune Flex Black', ['Tune Flex White']));
-        // One colour of several models.
-        $this->assertSame(['Навушники Sony Tune 3, Ruby Red', true], $compose('Tune 3 Ruby Red', ['Tune 3 Night Blue', 'Live 2 Ruby Red']));
+        // The same words after another model are no proof: «Pro Black» stands after several generations too. A person adds «Ruby Red» to the colours.
+        $this->assertSame(['Навушники Sony Tune 3 Ruby Red', false], $compose('Tune 3 Ruby Red', ['Tune 3 Night Blue', 'Live 2 Ruby Red']));
         // «Flex» ends another model, so it is no colour here either.
         $this->assertSame(['Навушники Sony Live Flex Black', false], $compose('Live Flex Black', ['Live Pro Black', 'Tune Flex Black', 'Tune Flex White']));
-        // What a person wrote into a card decides.
-        $this->assertSame(['Навушники Sony Tune, Ruby Red', true], $compose('Tune Ruby Red', [['Tune White', 'Tune']]));
+        // A shorter model of another card is no proof either, the same model is.
+        $this->assertSame(['Навушники Sony Tune Ruby Red', false], $compose('Tune Ruby Red', [['Tune White', 'Tune']]));
+        $this->assertSame(['Навушники Sony Tune Flex, чорний', true], $compose('Tune Flex Black', [['Tune Flex White', 'Tune Flex']]));
         // A number never begins a colour.
         $this->assertSame(['Навушники Sony Tune 3, червоний', true], $compose('Tune 3 Red', []));
     }
@@ -759,5 +761,122 @@ final class ProductNamesTest extends AiTestCase
     private function versions(): ProcessVersions
     {
         return ProcessVersions::of(NameSettings::class);
+    }
+
+    #[Test]
+    public function a_name_without_a_type_of_goods_needs_it_and_nothing_else(): void
+    {
+        $pairs = [
+            'BP-000776' => ['Medivon Revit', 'масажер для рук'],
+            'BP-000775' => ['Medivon Solé Duo', 'компресійний масажер для ніг'],
+            'BP-000774' => ['Medivon Travel 3', 'масажна подушка'],
+            'BP-000773' => ['Medivon Lumera Plus', 'світлодіодна панель для тіла'],
+        ];
+        $types = [];
+        foreach ($pairs as $i => [$s, $kind]) {
+            $types[] = [...NameSettings::newWord($kind), 'id' => 't'.count($types), 'words' => ['uk' => $kind]];
+        }
+        $composer = new NameComposer(NameSettings::normalize(['types' => $types]), ['Medivon']);
+        $counts = [0, 0];
+        foreach ($pairs as $sku => [$s, $kind]) {
+            foreach ([$s, $kind.' '.$s] as $i => $input) {
+                $result = $composer->compose(new NameProduct(key: $sku, name: $s, brand: 'Medivon', source: $input));
+                $counts[$i] += (int) ($result->isCertainIn('uk') && filled($result->names['uk']) && mb_strtolower($result->names['uk']) === mb_strtolower($kind.' '.$s));
+            }
+        }
+        $this->assertSame([0, 4], $counts);
+    }
+
+    #[Test]
+    public function a_type_in_another_language_is_read_by_the_same_dictionary(): void
+    {
+        $dictionary = [
+            'masażer dłoni' => 'масажер для рук',
+            'masażer uciskowy do nóg' => 'компресійний масажер для ніг',
+            'poduszka masująca' => 'масажна подушка',
+            'panel LED do ciała' => 'світлодіодна панель для тіла',
+        ];
+        $types = [];
+        foreach ($dictionary as $alias => $term) {
+            $types[] = [...NameSettings::newWord($alias), 'id' => 'k'.count($types), 'words' => ['uk' => $term]];
+        }
+        $cfg = NameSettings::normalize(['types' => $types]);
+        $words = new WordList($cfg['types']);
+        $compose = new NameComposer($cfg, ['Medivon']);
+        $items = [
+            ['Medivon Revit', 'Masażer dłoni', 'Масажер для рук Medivon Revit'],
+            ['Medivon Travel 3', 'Poduszka masująca', 'Масажна подушка Medivon Travel 3'],
+            ['Medivon Lumera Plus', 'Panel LED do ciała', 'Світлодіодна панель для тіла Medivon Lumera Plus'],
+            ['Medivon Solé Duo', 'Masażer uciskowy do nóg', 'Компресійний масажер для ніг Medivon Solé Duo'],
+        ];
+        foreach ($items as $i => [$raw,$kind,$expected]) {
+            $this->assertCount(1, $words->all($kind));
+            $result = $compose->compose(new NameProduct(key: (string) $i, name: $raw, brand: 'Medivon', source: $kind.' '.$raw));
+            $this->assertSame($expected, $result->names['uk']);
+            $this->assertTrue($result->isCertainIn('uk'));
+        }
+        $this->assertCount(0, $words->all('Higiena'));
+    }
+
+    #[Test]
+    public function the_screen_counts_every_language_as_a_run_would(): void
+    {
+        $settings = NameSettings::normalize(['types' => [[
+            ...NameSettings::newWord('мішок'), 'without_model' => true, 'note' => '«Footmuff» це конверт у коляску.',
+            'words' => ['uk' => 'мішок', 'ru' => 'мешок', 'en' => 'footmuff', 'de' => 'Fußsack'],
+        ]]]);
+        $result = (new NameComposer($settings))->compose(new NameProduct('1', 'Мішок Cybex', 'Cybex'));
+        $this->assertTrue($result->isCertainIn('uk'));
+        $this->assertFalse($result->isCertainIn('en'));
+        $screen = Livewire::actingAs($this->manager)->withQueryParams(['tab' => 'translations'])->test(ManageNames::class)->set('scope', 'all')->instance();
+        $plan = (new \ReflectionMethod(ManageNames::class, 'plan'))->invoke($screen, [$result]);
+        $this->assertSame([1, 1], [$plan['uk']['ready'], $plan['en']['check']]);
+    }
+
+    #[Test]
+    public function a_shorter_model_of_another_card_proves_no_colour(): void
+    {
+        $settings = app(DemoNames::class)->settings(NameSettings::normalize([]));
+        $settings['types'][] = [...NameSettings::newWord('смартфон'), 'words' => array_fill_keys(NameSettings::languages(), 'смартфон')];
+        $brand = 'Google';
+        $product = new NameProduct('1', 'Смартфон Google Pixel 8 Pro Black', $brand);
+        $sibling = new NameProduct('2', 'Смартфон Google Pixel 8 White', $brand, 'Pixel 8');
+        $results = [];
+        foreach ([[$product], [$product, $sibling]] as $catalogue) {
+            $r = (new NameComposer($settings, [], $catalogue))->compose($product);
+            $results[] = [$r->facts->model, $r->facts->originalColor, $r->facts->isModelClear, $r->names['uk'], $r->isCertainIn('uk')];
+        }
+        $this->assertFalse($r->facts->isModelClear && $r->facts->model === 'Pixel 8');
+    }
+
+    #[Test]
+    public function a_version_and_a_colour_repeated_in_two_generations_prove_no_colour(): void
+    {
+        $settings = app(DemoNames::class)->settings(NameSettings::normalize([]));
+        $settings['types'][] = [...NameSettings::newWord('смартфон'), 'words' => array_fill_keys(NameSettings::languages(), 'смартфон')];
+        $products = [];
+        foreach (['Pixel 8 Pro Black', 'Pixel 8 White', 'Pixel 9 Pro Black'] as $name) {
+            $products[] = new NameProduct($name, 'Смартфон Google '.$name, 'Google');
+        }
+        $r = (new NameComposer($settings, [], $products))->compose($products[0]);
+        $this->assertFalse($r->facts->isModelClear && $r->facts->model === 'Pixel 8');
+    }
+
+    #[Test]
+    public function a_shade_of_the_dictionary_is_always_told_from_the_model(): void
+    {
+        $settings = app(DemoNames::class)->settings(NameSettings::normalize([]));
+        $settings['types'][] = [...NameSettings::newWord('навушники'), 'words' => array_fill_keys(NameSettings::languages(), 'навушники')];
+        $settings['colors'][] = [...NameSettings::newWord('Ruby Red'), 'id' => 'shade', 'words' => array_fill_keys(NameSettings::languages(), 'Ruby Red'), 'base' => 'red'];
+        $settings = NameSettings::normalize($settings);
+        $product = static fn (string $name, ?string $model = null): NameProduct => new NameProduct($name, 'Навушники '.$name, 'Sony', $model);
+        foreach ([
+            ['Tune 3 Ruby Red', ['Tune 3 Night Blue', 'Live 2 Ruby Red'], 'Tune 3'],
+            ['Tune Ruby Red', [['Tune White', 'Tune']], 'Tune'],
+        ] as [$name,$others,$expected]) {
+            $result = (new NameComposer($settings, [], array_map(static fn (array|string $o): NameProduct => $product(...(array) $o), [$name, ...$others])))->compose($product($name));
+            $out = [$result->names['uk'], $result->facts->model, $result->facts->originalColor, $result->facts->isModelClear];
+            $this->assertSame(['Навушники Sony '.$expected.', Ruby Red', $expected, 'Ruby Red', true], $out);
+        }
     }
 }

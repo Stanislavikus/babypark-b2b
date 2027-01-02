@@ -1927,6 +1927,7 @@
     "ai.process.preview": "Shows names, changes no product",
     "ai.name_problem.no_source": "no original name",
     "ai.name_problem.type_disputed": "type translation not confirmed",
+    "ai.name_problem.type_from_card": "the type is taken from the card or a page of the manufacturer",
     "ai.name_problem.color_unknown": "colour not in the dictionary",
     "ai.name_problem.color_kept": "colour name is kept as the supplier wrote it",
     "ai.name_problem.color_unconfirmed": "colour is only in the field, not used",

@@ -288,7 +288,12 @@ class ManageVariantGroups extends ProcessPage
     /** @return array{common: NameResult, variants: array<int, NameResult>} */
     protected function names(GroupProposal $proposal): array
     {
-        $names = $this->once('composer', fn (): GroupNames => new GroupNames($this->nameSettings(), app(NameCatalog::class)->brands(self::workspace()), app(NameCatalog::class)->neighbours(self::workspace())));
+        $names = $this->once('composer', function (): GroupNames {
+            $catalog = app(NameCatalog::class);
+            $products = array_merge([], ...array_map(static fn (GroupProposal $proposal): array => array_column($proposal->items, 'product'), $this->result()->proposals));
+
+            return new GroupNames($this->nameSettings(), $catalog->brands(self::workspace()), $catalog->composer(self::workspace(), $this->nameSettings(), $products));
+        });
 
         return $names->of($proposal);
     }

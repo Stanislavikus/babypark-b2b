@@ -2092,6 +2092,7 @@
     "ai.process.preview": "Показує назви, товари не змінює",
     "ai.name_problem.no_source": "немає початкової назви",
     "ai.name_problem.type_disputed": "переклад типу не підтверджено",
+    "ai.name_problem.type_from_card": "вид товару взято з картки або зі сторінки виробника",
     "ai.name_problem.color_unknown": "колір не зі словника",
     "ai.name_problem.color_kept": "назва кольору записана як у постачальника",
     "ai.name_problem.color_unconfirmed": "колір є лише в полі, у назву не взято",

@@ -4,6 +4,7 @@ namespace App\Jobs\ProductImport;
 
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\ProductImport\ProductImportApplier;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -28,11 +29,11 @@ final class ApplyProductImportJob implements ShouldQueue
         private readonly string $sessionId,
     ) {}
 
-    public function handle(ProductImportApplier $applier): void
+    public function handle(ProductImportApplier $applier, ProductPreparationService $preparation): void
     {
         $workspace = Workspace::query()->whereKey($this->workspaceId)->firstOrFail();
         $user = User::query()->whereKey($this->userId)->firstOrFail();
 
-        $applier->runApply($user, $workspace, $this->sessionId);
+        $preparation->prepareImported($workspace, $applier->runApply($user, $workspace, $this->sessionId));
     }
 }

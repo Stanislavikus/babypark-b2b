@@ -21,6 +21,7 @@ use App\Models\ProductVariantAxis;
 use App\Models\SourceRecord;
 use App\Models\VariantGroupRejection;
 use App\Models\Workspace;
+use App\Services\Ai\Names\NameCatalog;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\VariantGroups\GroupCatalog;
@@ -572,7 +573,8 @@ final class VariantGroupsTest extends AiTestCase
     /** @return array{common: ?string, variants: list<?string>} */
     private function names(GroupProposal $proposal): array
     {
-        $names = (new GroupNames($this->nameSettings(), Brand::query()->pluck('name')->all()))->of($proposal);
+        $catalog = app(NameCatalog::class);
+        $names = (new GroupNames($this->nameSettings(), $catalog->brands($this->workspace), $catalog->composer($this->workspace, $this->nameSettings(), array_column($proposal->items, 'product'))))->of($proposal);
 
         return ['common' => $names['common']->names['uk'], 'variants' => array_values(array_map(static fn ($result): ?string => $result->names['uk'], $names['variants']))];
     }

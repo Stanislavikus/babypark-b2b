@@ -179,7 +179,8 @@ final class RemoteCatalogImportRunService
         );
     }
 
-    public function run(User $actor, Workspace $workspace, ConnectorAccount $account): void
+    /** @return list<int> created products */
+    public function run(User $actor, Workspace $workspace, ConnectorAccount $account): array
     {
         $this->authorization->assertCanImport($actor, $workspace);
 
@@ -191,7 +192,7 @@ final class RemoteCatalogImportRunService
         try {
             $state = Cache::get($this->stateKey($workspace, $account));
             if (! is_array($state) || ($state['status'] ?? null) !== 'running') {
-                return;
+                return [];
             }
 
             $itemIds = is_array($state['item_ids'] ?? null) ? array_values($state['item_ids']) : [];
@@ -252,6 +253,8 @@ final class RemoteCatalogImportRunService
                 'progress' => $progress,
                 'rows' => $rows,
             ], now()->addDay());
+
+            return array_values(array_map(intval(...), array_filter(array_column($rows, 'product_id'), filled(...))));
         } finally {
             $this->bumpDispositionGeneration($workspace, $account);
             $lock->release();

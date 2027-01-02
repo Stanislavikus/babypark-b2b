@@ -133,7 +133,8 @@ final class NameParser
         // A type word leads the name. Latin words may stand before a Cyrillic type, or before a type that ends the first part.
         $type = $this->types->take($text, '^[^\p{L}\p{N}]*')
             ?? $this->types->take($text, '^[^,\p{Cyrillic}]*(?=\p{Cyrillic})')
-            ?? $this->types->take($text, '^[^,\p{Cyrillic}]*', '\s*(?:,|$)');
+            ?? $this->types->take($text, '^[^,\p{Cyrillic}]*', '\s*(?:,|$)')
+            ?? $this->confirmedType($product);
         $values = [];
         foreach ($quoted as $index => $item) {
             $row = $this->values->row(self::unquoted($item));
@@ -273,6 +274,31 @@ final class NameParser
         $before = '^(?:(?!'.self::PREPOSITION.').)*?';
 
         return $this->types->take($text, $before);
+    }
+
+    /**
+     * The type of a name that states none, «Revit»: what the card says, else the manufacturer. Several different answers are none.
+     *
+     * @return array<string, mixed>|null the word found in the name is empty
+     */
+    private function confirmedType(NameProduct $product): ?array
+    {
+        $rows = array_merge([], ...array_map(fn (string $word): array => array_values($this->types->all($word)), $product->types));
+        foreach ($rows === [] ? $product->titles : [] as $title) {
+            $title = self::withoutLatinLookalikes(self::oneApostrophe($title));
+            // A set names several types: «Коляска й автокрісло».
+            while (($row = $this->typeInside($title)) !== null) {
+                $rows[] = $row;
+                $shorter = (string) preg_replace('/'.preg_quote($row['found'], '/').'/iu', ' ', $title, 1);
+                if ($shorter === $title) {
+                    break;
+                }
+                $title = $shorter;
+            }
+        }
+        $rows = array_column($rows, null, 'id');
+
+        return count($rows) === 1 ? [...reset($rows), 'found' => ''] : null;
     }
 
     /** @return list<array<string, string>> */

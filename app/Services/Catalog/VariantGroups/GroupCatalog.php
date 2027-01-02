@@ -98,7 +98,7 @@ final class GroupCatalog
         foreach ($products as $product) {
             $parsed[$product->key] = $parser->parse((string) $product->original(), $product, self::knownWords($fields[(int) $product->key] ?? [], $settings));
         }
-        $siblings = new SiblingModels(array_map(static fn (NameProduct $product): array => [$parsed[$product->key], $product], $products));
+        $siblings = SiblingModels::read($parser, $this->names->neighbours($workspace, $products, $parser));
 
         $items = [];
         foreach ($products as $product) {

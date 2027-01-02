@@ -3,25 +3,32 @@
 namespace Tests\Feature\Catalog;
 
 use App\Enums\AttributeDataType;
+use App\Enums\BrandSourceReason;
+use App\Enums\BrandSourceState;
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Enums\ProductLifecycleStatus;
 use App\Filament\Pages\Ai\ManageNames;
 use App\Models\Brand;
+use App\Models\BrandSource;
 use App\Models\Category;
 use App\Models\DataSource;
 use App\Models\FieldDefinition;
 use App\Models\Product;
+use App\Models\ProductCharacteristicPage;
 use App\Models\ProductFieldValue;
 use App\Models\ProductPreparation;
+use App\Models\ProductType;
 use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\VariantFieldValue;
+use App\Services\Ai\Attributes\PageRole;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Localization\LocalizedWriteContext;
 use App\Services\Localization\ProductLocalizedValueWriter;
+use App\Services\ProductStructure\ProductTypeByCategory;
 use Database\Seeders\FieldDefinitionSeeder;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -277,5 +284,158 @@ final class ProductPreparationTest extends AiTestCase
             ->assertSet('data.prepare_since', static fn (string $since): bool => $since !== '')
             ->call('togglePreparation')
             ->assertSet('data.prepare_since', '');
+    }
+
+    #[Test]
+    public function only_the_name_of_the_supplier_is_read_never_the_current_name_of_a_source(): void
+    {
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $title = 'Дриль модель GSB-13, т.м. Bosch';
+        $p = $this->card($title);
+        $record = SourceRecord::query()->where('product_id', $p->id)->firstOrFail();
+        $record->update(['source_snapshot' => ['name' => $title]]);
+        $first = $this->prepare();
+        $snapshot = $p->refresh()->name;
+        $record->update(['source_snapshot' => ['name' => $title, 'origin_supplier_name' => $title]]);
+        $second = $this->prepare();
+        $last = $p->refresh()->name;
+        $this->assertSame([0, $title, 1, 'Дриль Bosch GSB-13'], [$first, $snapshot, $second, $last]);
+    }
+
+    #[Test]
+    public function a_category_alone_is_no_type_of_goods(): void
+    {
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $p = $this->card('Bosch GSB-13', ['brand_id' => $this->bosch->id, 'category_id' => $this->drills->id]);
+        $this->prepare();
+        $before = $p->refresh()->name;
+        $record = SourceRecord::query()->where('product_id', $p->id)->firstOrFail();
+        $record->update(['source_snapshot' => ['origin_supplier_name' => 'Дриль Bosch GSB-13']]);
+        $this->prepare();
+        $after = $p->refresh()->name;
+        $this->assertSame(['Bosch GSB-13', 'Дриль Bosch GSB-13'], [$before, $after]);
+    }
+
+    #[Test]
+    public function a_name_does_not_depend_on_the_other_products_of_a_run(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $p = $this->card('Дриль Max Pro White, т.м. Bosch', ['brand_id' => $this->bosch->id]);
+        $q = $this->card('Дриль Max Pro Black, т.м. Bosch');
+        $plans = app(ProductPreparationService::class)->plan($this->workspace, [$q->id], NameSettings::normalize($this->settings()));
+        $both = app(ProductPreparationService::class)->plan($this->workspace, [$p->id, $q->id], NameSettings::normalize($this->settings()));
+        $together = array_column($both, 'names', 'productId')[$q->id];
+        $this->prepare();
+        $q->refresh();
+        $this->assertSame('Дриль Bosch Max Pro, чорний', $together['uk']);
+        $this->assertSame($together['uk'], $plans[0]->names['uk']);
+    }
+
+    #[Test]
+    public function a_name_too_long_in_one_language_does_not_hold_the_others(): void
+    {
+        $settings = $this->settings(['prepare_since' => now()->subMinute()->toIso8601String(), 'max_length' => 30]);
+        $settings['types'][0]['words']['de'] = 'Akku-Schlagbohrmaschine';
+        $this->publish($settings);
+        $p = $this->card('Дриль модель GSB-13, т.м. Bosch');
+        $this->prepare();
+        $p->refresh();
+        $this->assertSame('Дриль Bosch GSB-13', $p->name);
+    }
+
+    #[Test]
+    public function equal_names_in_one_language_do_not_hold_the_others(): void
+    {
+        $settings = $this->settings(['prepare_since' => now()->subMinute()->toIso8601String(), 'blocks' => ['de' => ['brand', 'type']]]);
+        $this->publish($settings);
+        $p = $this->card('Дриль модель GSB-13, т.м. Bosch');
+        $q = $this->card('Дриль модель GSB-14, т.м. Bosch');
+        $this->prepare();
+        $p->refresh();
+        $q->refresh();
+        $this->assertSame(['Дриль Bosch GSB-13', 'Дриль Bosch GSB-14'], [$p->name, $q->name]);
+    }
+
+    #[Test]
+    public function a_longer_model_is_not_cut_to_the_one_of_another_card(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        $anex = Brand::query()->create(['workspace_id' => $this->workspace->id, 'name' => 'Anex', 'is_active' => true]);
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String(), 'types' => [[
+            ...NameSettings::newWord('коляска'), 'id' => 'stroller', 'words' => ['uk' => 'коляска', 'ru' => 'коляска', 'en' => 'stroller', 'de' => 'Kinderwagen'],
+        ]]]));
+        $small = $this->card('Коляска Anex Air-Z White', ['brand_id' => $anex->id]);
+        $this->prepare();
+        $this->assertSame('Air-Z', $this->productValue($small, 'model'));
+        $large = $this->card('Коляска Anex Air-Z Plus Black', ['brand_id' => $anex->id]);
+        $this->prepare();
+        $model = $this->productValue($large, 'model');
+        $this->assertNotSame('Air-Z', $model);
+    }
+
+    #[Test]
+    public function a_name_without_a_type_takes_it_from_the_card_or_from_the_manufacturer(): void
+    {
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $card = fn (string $model, array $attributes = []): Product => $this->card('Bosch '.$model, ['brand_id' => $this->bosch->id, ...$attributes]);
+        $type = ProductType::query()->create(['workspace_id' => $this->workspace->id, 'code' => 'drill', 'localized_labels' => ['uk' => 'Дриль'], 'status' => 'active', 'is_default' => false]);
+        $page = fn (Product $product, string $title, string $host = 'bosch.example', PageRole $role = PageRole::Same) => ProductCharacteristicPage::query()->create([
+            'workspace_id' => $this->workspace->id, 'product_id' => $product->id, 'identity' => 'x', 'url_hash' => md5($title.$host), 'url' => 'https://'.$host.'/p/'.$product->id,
+            'name' => $title, 'role' => $role, 'model' => '', 'asked' => [], 'stated' => [],
+        ]);
+        BrandSource::query()->create(['workspace_id' => $this->workspace->id, 'brand_id' => $this->bosch->id, 'host' => 'bosch.example', 'path' => '', 'state' => BrandSourceState::Confirmed, 'reason' => BrandSourceReason::Person, 'for_all_categories' => true, 'takes_facts' => true]);
+
+        $typed = $card('A-1');
+        $typed->forceFill(['product_type_id' => $type->id])->save();
+        $byCategory = $card('A-6');
+        $byCategory->forceFill(['product_type_id' => $type->id, 'product_type_source' => ProductTypeByCategory::BY_CATEGORY])->save();
+        $read = $card('A-2');
+        $page($read, 'Професійна дриль Bosch A-2');
+        $shop = $card('A-3');
+        $page($shop, 'Дриль Bosch A-3', 'shop.example');
+        $version = $card('A-4');
+        $page($version, 'Дриль Bosch A-4 Plus', role: PageRole::Version);
+        $unknown = $card('A-5');
+        $this->prepare();
+
+        $names = array_map(static fn (Product $product): string => $product->refresh()->name, [$typed, $read, $shop, $version, $unknown, $byCategory]);
+        $this->assertSame(['Дриль Bosch A-1', 'Дриль Bosch A-2', 'Bosch A-3', 'Bosch A-4', 'Bosch A-5', 'Bosch A-6'], $names, 'A shop, another version and a category say nothing about the type.');
+        $this->assertSame($this->drills->id, $read->category_id);
+    }
+
+    #[Test]
+    public function equal_names_are_found_without_choosing_both_products(): void
+    {
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $one = $this->card('Дриль модель GSB-13, т.м. Bosch');
+        $this->card('Дриль GSB-13 Bosch');
+
+        $plans = app(ProductPreparationService::class)->plan($this->workspace, [$one->id], NameSettings::normalize($this->settings()));
+        $this->assertSame([], $plans[0]->names);
+    }
+
+    #[Test]
+    public function an_import_without_a_source_is_prepared_in_the_same_way(): void
+    {
+        $card = fn (string $name, LocalizedValueOrigin $origin): Product => LocalizedWriteContext::withOrigin($origin, fn (): Product => Product::query()->create([
+            'workspace_id' => $this->workspace->id, 'sku' => Str::random(10), 'name' => $name, 'lifecycle_status' => ProductLifecycleStatus::Draft,
+        ]));
+        $file = $card('Дриль модель GSB-13, т.м. Bosch', LocalizedValueOrigin::Import);
+        $shop = $card('Дриль модель GSB-15, т.м. Bosch', LocalizedValueOrigin::Manual);
+        $other = $card('Дриль модель GSB-16, т.м. Bosch', LocalizedValueOrigin::Import);
+        $prepare = fn (): int => app(ProductPreparationService::class)->prepareImported($this->workspace, [$file->id, $shop->id]);
+
+        $this->publish($this->settings());
+        $this->assertSame(0, $prepare(), 'Switched off.');
+        $this->publish($this->settings(['prepare_since' => now()->subMinute()->toIso8601String()]));
+        $this->assertSame(2, $prepare());
+        $this->assertSame('Дриль Bosch GSB-13', $file->refresh()->name);
+        $this->assertSame([$this->drills->id, $this->bosch->id], [$file->category_id, $file->brand_id]);
+        $this->assertSame('Дриль модель GSB-15, т.м. Bosch', $shop->refresh()->name, 'The name of our own shop is kept.');
+        $this->assertSame($this->drills->id, $shop->category_id);
+        $this->assertNull($other->refresh()->category_id);
+        $this->assertSame('Дриль модель GSB-13, т.м. Bosch', ProductPreparation::query()->where('product_id', $file->id)->sole()->changes['name.uk']['before']);
+        $this->assertSame(0, $prepare());
     }
 }

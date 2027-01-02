@@ -16,7 +16,6 @@ use App\Models\ProductPreparation;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\Names\NameCatalog;
-use App\Services\Ai\Names\NameComposer;
 use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
@@ -26,6 +25,7 @@ use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\ProductStructure\CategoryByName;
 use App\Support\Workspace\WorkspaceContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -52,6 +52,26 @@ final class ProductPreparationService
     /** Prepares products created since the shop switched it on. Does nothing while it is off. */
     public function prepareNew(Workspace $workspace, string $sourceId): int
     {
+        return $this->prepare($workspace, fn (Builder $query) => $query->where('data_source_id', $sourceId));
+    }
+
+    /**
+     * The same for products an import without a source of its own has just created: a file, a catalogue of a shop. A name that
+     * is not the one of a supplier is kept, because it is stored as written by a person.
+     *
+     * @param  list<int>  $productIds
+     */
+    public function prepareImported(Workspace $workspace, array $productIds): int
+    {
+        return array_sum(array_map(
+            fn (array $ids): int => $this->prepare($workspace, static fn (Builder $query) => $query->whereKey($ids)),
+            array_chunk($productIds, self::LIMIT),
+        ));
+    }
+
+    /** @param \Closure(Builder<Product>): mixed $which */
+    private function prepare(Workspace $workspace, \Closure $which): int
+    {
         $versions = ProcessVersions::of(NameSettings::class);
         $settings = NameSettings::normalize($versions->settings($workspace));
 
@@ -60,7 +80,7 @@ final class ProductPreparationService
         }
 
         $ids = $this->drafts($workspace)
-            ->where('data_source_id', $sourceId)
+            ->tap($which)
             ->where('created_at', '>=', CarbonImmutable::parse($settings['prepare_since'])->setTimezone(config('app.timezone')))
             ->whereNotIn('id', ProductPreparation::withoutWorkspaceScope()->select('product_id')->where('workspace_id', $workspace->id))
             ->latest('id')
@@ -86,17 +106,15 @@ final class ProductPreparationService
             return [];
         }
 
-        $products = $this->drafts($workspace)->whereNotNull('data_source_id')->whereKey($ids)->get(['id', 'category_id', 'brand_id'])->keyBy('id');
+        $products = $this->drafts($workspace)->whereKey($ids)->get(['id', 'category_id', 'brand_id', 'data_source_id'])->keyBy('id');
         $done = ProductPreparation::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)->whereIn('product_id', $products->modelKeys())->get()->keyBy('product_id');
         $categories = Category::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id')->flip();
         $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id', 'name');
         $codes = array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($settings))));
-        $composer = new NameComposer($settings, $brands->keys()->map(strval(...))->all(), $this->catalog->neighbours($workspace, $products->pluck('brand_id')->filter()->unique()->all()));
-        $results = NameResult::markSameNames(array_map(
-            $composer->compose(...),
-            $this->catalog->products($workspace, count($ids), $products->modelKeys(), $codes),
-        ));
+        $named = $this->catalog->products($workspace, count($ids), $products->modelKeys(), $codes);
+        $composer = $this->catalog->composer($workspace, $settings, $named);
+        $results = NameResult::markSameNames(array_map($composer->compose(...), $named), $composer->neighbours());
         // What a doubtful name states is doubtful too; a doubt about a translation is not about the facts.
         $fields = $this->fields->plan($workspace, array_values(array_filter(
             $results,
@@ -106,12 +124,12 @@ final class ProductPreparationService
         $plans = [];
 
         foreach ($results as $result) {
-            // The current name of a source may be a name the platform sent there.
-            if (blank($result->product->source)) {
+            $product = $products[(int) $result->product->key];
+            // The current name of a source may be a name the platform sent there. A file has no such way back.
+            if (blank($result->product->source) && ($product->data_source_id !== null || $result->product->original() === null)) {
                 continue;
             }
 
-            $product = $products[(int) $result->product->key];
             $filled = array_keys($done->get($product->id)?->changes ?? []);
             $category = $byName->categoryOf((string) $result->product->original(), $result->facts, $product->brand_id === null ? null : (string) $product->brand_id);
             $brand = $result->facts->brand;

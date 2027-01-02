@@ -13,17 +13,12 @@ use Illuminate\Support\Str;
 /** Names of a proposed common product and of its variants, composed by the rule of names. Nothing is stored. */
 final class GroupNames
 {
-    private readonly NameComposer $composer;
-
     /**
      * @param  array<string, mixed>  $settings  rule and dictionary of names
      * @param  list<string>  $brands
-     * @param  list<NameProduct>  $neighbours  other products of the shop
+     * @param  NameComposer  $composer  of the same settings
      */
-    public function __construct(private readonly array $settings, private readonly array $brands, array $neighbours = [])
-    {
-        $this->composer = new NameComposer($settings, $brands, $neighbours);
-    }
+    public function __construct(private readonly array $settings, private readonly array $brands, private readonly NameComposer $composer) {}
 
     /** @return array{common: NameResult, variants: array<int, NameResult>} variants by their id */
     public function of(GroupProposal $proposal): array

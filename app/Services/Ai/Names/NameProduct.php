@@ -17,6 +17,8 @@ final readonly class NameProduct
      * @param  array<string, list<string>>  $axes  code => values of a declared choice of the buyer, as they are stored
      * @param  array<string, list<string>>  $differing  code => values that differ between variants without being a choice
      * @param  list<self>  $variants  the same product with the values of one variant; empty when there is nothing to choose
+     * @param  list<string>  $types  what the card calls its type: exactly these words
+     * @param  list<string>  $titles  titles of pages of the manufacturer about this very product
      * @param  bool  $isVariant  one variant: its own values are its difference and belong to its name
      */
     public function __construct(
@@ -34,6 +36,8 @@ final readonly class NameProduct
         public array $differing = [],
         public array $variants = [],
         public bool $isVariant = false,
+        public array $types = [],
+        public array $titles = [],
     ) {}
 
     /** The text a name is composed from. Null when only a name composed earlier is left: it is never taken apart again. */

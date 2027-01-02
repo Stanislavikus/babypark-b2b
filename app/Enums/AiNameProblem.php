@@ -30,6 +30,8 @@ enum AiNameProblem: string
     case ColorFieldDiffers = 'color_field_differs';
     case BrandFromName = 'brand_from_name';
     case ModelFromName = 'model_from_name';
+    /** The supplier name states no type: it is taken from the card or from a page of the manufacturer. */
+    case TypeFromCard = 'type_from_card';
     case ExtraWords = 'extra_words';
     /** Words without a translation: there is no name in the languages that need one. */
     case WordsUntranslated = 'words_untranslated';
@@ -61,7 +63,7 @@ enum AiNameProblem: string
     /** Says where a part of the name came from, not that the name may be wrong. */
     public function isHarmless(): bool
     {
-        return in_array($this, [self::BrandFromName, self::ModelFromName, self::ColorUnconfirmed, self::ColorFieldDiffers, self::ColorKept], true);
+        return in_array($this, [self::BrandFromName, self::ModelFromName, self::ColorUnconfirmed, self::ColorFieldDiffers, self::ColorKept, self::TypeFromCard], true);
     }
 
     /** Some data is missing, so there is no name in at least one language. */
@@ -69,7 +71,7 @@ enum AiNameProblem: string
     {
         return ! in_array($this, [
             self::TypeDisputed, self::ColorUnknown, self::ColorKept, self::ColorUnconfirmed, self::ColorFieldDiffers,
-            self::BrandFromName, self::ModelFromName, self::ExtraWords, self::TooLong,
+            self::BrandFromName, self::ModelFromName, self::TypeFromCard, self::ExtraWords, self::TooLong,
             self::WordsUntranslated, self::TypeShortened, self::SameName,
             self::FieldDiffers, self::ChoiceOutsideRule,
         ], true);

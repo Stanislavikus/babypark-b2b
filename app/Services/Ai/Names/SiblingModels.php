@@ -12,9 +12,6 @@ final class SiblingModels
     /** @var array<string, array<string, array<string, true>>> brand and type => beginning => what follows it */
     private array $next = [];
 
-    /** @var array<string, array<string, array<string, true>>> brand and type => «ruby red» => beginnings in front of it */
-    private array $before = [];
-
     /** @var array<string, array<string, true>> brand and type => models a card states */
     private array $stated = [];
 
@@ -37,9 +34,6 @@ final class SiblingModels
                 if ($index > 0) {
                     $this->next[$family][implode(' ', array_slice($path, 0, $index))][$path[$index]] = true;
                 }
-            }
-            if ($facts->originalColor !== null && count($model) > 1) {
-                $this->before[$family][end($model).' '.mb_strtolower($facts->originalColor)][implode(' ', array_slice($model, 0, -1))] = true;
             }
         }
     }
@@ -72,27 +66,12 @@ final class SiblingModels
 
         $family = self::family($facts, $product) ?? '';
         $model = implode(' ', self::words((string) $facts->model));
-        $shorter = implode(' ', array_slice($words, 0, -1));
         if (isset($this->stated[$family][$model]) || count($this->next[$family][$model] ?? []) > 1) {
             return $facts;
         }
-        $beginning = implode(' ', self::words($shorter));
-        // The same two words after different models are the name of a colour: «Ruby Red».
-        $isColor = isset($this->stated[$family][$beginning])
-            || (count($this->next[$family][$beginning] ?? []) > 1
-                && count($this->before[$family][mb_strtolower($last.' '.$facts->originalColor)] ?? []) > 1
-                && ! $this->endsModel($family, mb_strtolower($last)));
 
-        return $isColor
-            ? $facts->withModel($shorter, $last.' '.$facts->originalColor)
-            : $facts->withModel($facts->model.' '.$facts->originalColor, null);
-    }
-
-    /** «Tune Flex» comes in several colours, so «Flex» of «Live Flex Black» is not a part of a colour either. */
-    private function endsModel(string $family, string $word): bool
-    {
-        return array_any($this->next[$family] ?? [], static fn (array $next, string|int $beginning): bool => count($next) > 1 && str_ends_with((string) $beginning, ' '.$word))
-            || array_any(array_keys($this->stated[$family] ?? []), static fn (string|int $model): bool => str_ends_with((string) $model, ' '.$word));
+        // Neither a shorter model nor the same two words after another one proves that the last word is a colour: «Pixel 8 Pro Black».
+        return $facts->withModel($facts->model.' '.$facts->originalColor, null);
     }
 
     private static function family(NameFacts $facts, NameProduct $product): ?string

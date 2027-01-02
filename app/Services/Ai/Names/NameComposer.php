@@ -24,7 +24,7 @@ final class NameComposer
      * @param  list<string>  $brands  brands the shop already has
      * @param  list<NameProduct>  $neighbours  other products of the shop: they show where a model ends and its colour begins
      */
-    public function __construct(private readonly array $settings, array $brands = [], array $neighbours = [])
+    public function __construct(private readonly array $settings, array $brands = [], private readonly array $neighbours = [])
     {
         $this->parser = new NameParser($settings, $brands);
         $this->siblings = SiblingModels::read($this->parser, $neighbours);
@@ -32,6 +32,12 @@ final class NameComposer
             $settings['values'],
             static fn (array $row): bool => $row['kind'] !== AiNameWordKind::Service->value,
         )));
+    }
+
+    /** @return list<NameResult> names of the other products, to find equal ones */
+    public function neighbours(): array
+    {
+        return array_map($this->compose(...), $this->neighbours);
     }
 
     public function compose(NameProduct $product): NameResult
@@ -213,9 +219,12 @@ final class NameComposer
         if ($wordsUntranslated !== [] && ! $blocked) {
             $report(AiNameProblem::WordsUntranslated, implode(', ', array_keys($wordsUntranslated)), array_values($localesUntranslated));
         }
-        $longest = max(array_map(static fn (?string $name): int => mb_strlen((string) $name), $names));
-        if ($longest > $this->settings['max_length']) {
-            $report(AiNameProblem::TooLong, (string) $longest);
+        $long = array_filter(array_map(static fn (?string $name): int => mb_strlen((string) $name), $names), fn (int $length): bool => $length > $this->settings['max_length']);
+        if ($long !== []) {
+            $report(AiNameProblem::TooLong, (string) max($long), array_keys($long));
+        }
+        if (($facts->type['found'] ?? null) === '') {
+            $report(AiNameProblem::TypeFromCard, self::form($facts->type, NameSettings::languages()[0]));
         }
         if ($facts->brand !== null) {
             $report(AiNameProblem::BrandFromName, $facts->brand);
