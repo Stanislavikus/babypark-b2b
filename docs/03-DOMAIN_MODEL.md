@@ -10276,8 +10276,9 @@ Found 2027-01-02 on a local copy with a fake transport. Full paths and several c
 | 5 | A category that has left the store is still sent, without a mark | the formatter does not look at `missing_since` | yes |
 | 6 | The transport contract promises the main category first. There is no main category in the platform (E5.1); the order is the order of numbers | `AdobeProductClassificationReadService::resolveCategories()` | yes |
 
-Only names are proven on a real Odoo (95 of 95). No record shows that the status with categories was applied there, so the field
-"Категорії в Magento" must be checked on a test card first.
+The text itself is proven: the journal holds 100 cards of a test Odoo whose status with categories was applied on 2026-12-22. Nothing was
+sent since, although the categories changed: on 2027-01-02 the text was out of date on 64 of the 100. On 46 of them the next
+sending would clear it (finding 1), because their platform category has no category in Magento.
 
 #### Category of the platform for price groups in Odoo
 
@@ -10305,8 +10306,22 @@ person has fixed, and prices; none of that comes back (ADR-034 stays). Products 
 | 7 | A choice in the card, in bulk and in the intake queue does not set `category_confirmed`; only `CategoryReview::choose()` does | Real choices of people would all become `unknown` | Every writer names the source; old ones are confirmed per category |
 | 8 | Categories are written in many places, some without model events | A sending bound to events loses changes | Compare the state with the last answered message on a schedule; no queue to lose while the switch is off |
 
-`B2BSeeder` gives random categories, but only to 50 demonstration products that have no link to Odoo, so they cannot be sent. What matters more is that
-its five flat categories may still be the tree the real products use. The report of step 1 has to show that before a price group is linked.
+**The report of step 1, read on the test platform on 2027-01-02 without changing data:**
+
+| Measured | Result |
+|---|---|
+| Products of Odoo with a category of the platform | 108 of 108 |
+| Chosen by a person with a mark that proves it | 0 |
+| Set by the rule of the name (ADR-116) and still equal to it | 70 |
+| Origin not kept (`unknown`) | 38: 34 equal to the rule of the name, 4 test goods the rule cannot read |
+| Demonstration products of `B2BSeeder` | 50, none linked to Odoo |
+| Categories | 12, all on one level, all active, no equal names, 2 empty |
+| Products of Odoo in the five categories of the seeder | 69 of 108 |
+| Categories linked to a category of Magento | 5 of 12; 50 of the 108 products stand in the other 7 |
+
+So with "only a person confirms" the first sending would change nothing in Odoo. Equal to the rule is not proof: the rule compares the category
+with itself, and an independent check by a person does not exist yet. The tree has one pair that overlaps, a category for prams together with car
+seats and an own, empty one for car seats; it has to be settled before price groups are linked.
 
 **Changes proposed to the messages:**
 
@@ -10330,7 +10345,7 @@ platform reads `categ_id` as source data, so a change would come back as a chang
 categories, and [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/faupr/adjust-price-according-to-the-item-s-category.html)
 adjusts a price by the category of an item.
 
-**Order:** the report without changes; `public_id`, `category_source` and the archive; confirmation per category; the sending, switched off; 20
+**Order:** the report without changes (done); `public_id`, `category_source` and the archive; confirmation per category; the sending, switched off; 20
 products of two categories on the test systems. No AI and no paid requests.
 
 ### Variant groups: rules and preview [Resolved for stage 1 — 2026-12-24]
