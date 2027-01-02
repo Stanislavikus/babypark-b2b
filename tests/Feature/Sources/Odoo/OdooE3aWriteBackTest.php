@@ -4,29 +4,41 @@ namespace Tests\Feature\Sources\Odoo;
 
 use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
+use App\Enums\ProductLifecycleStatus;
 use App\Enums\SourceRecordIntakeState;
 use App\Enums\SourceRecordState;
 use App\Enums\SourceWriteOperationStatus;
+use App\Filament\Pages\Sources\ManageOdooDataSource;
+use App\Models\Brand;
 use App\Models\ConnectorAccount;
 use App\Models\DataSource;
+use App\Models\FieldBinding;
 use App\Models\Product;
 use App\Models\ProductLocalizedValueProvenance;
+use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\SourceWriteOperation;
 use App\Models\User;
+use App\Models\VariantFieldValue;
 use App\Models\Workspace;
+use App\Services\Ai\Names\NameSettings;
+use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Catalog\Preparation\ProductPreparationService;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
 use App\Services\Sources\Odoo\Write\OdooWriteBackEchoSuppressor;
 use App\Services\Sources\Records\SourceRecordInput;
 use App\Support\Workspace\WorkspacePermissions;
+use Carbon\CarbonInterface;
 use Database\Seeders\ConnectorFoundationSeeder;
+use Database\Seeders\FieldDefinitionSeeder;
 use Database\Seeders\WorkspacePermissionSeeder;
 use Database\Seeders\WorkspaceRbacPermissionSeeder;
 use Database\Seeders\WorkspaceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\InteractsWithWorkspaceRbac;
 use Tests\Support\InteractsWithOdooTestFixtures;
@@ -97,7 +109,8 @@ final class OdooE3aWriteBackTest extends TestCase
         $record->update([
             'intake_state' => SourceRecordIntakeState::Queued,
             'source_state' => SourceRecordState::Active,
-            'source_snapshot' => ['name' => 'Стара назва Odoo', 'prep_state' => 'prep', 'origin_supplier_name' => 'Назва постачальника'],
+            'source_snapshot' => ['name' => 'Стара назва Odoo', 'prep_state' => 'prep', 'origin_supplier_name' => 'Назва постачальника', 'create_date' => now('UTC')->addMinute()->format('Y-m-d H:i:s')],
+            'first_seen_at' => now()->addMinute(),
         ]);
         $names = app(OdooNameAutoReturn::class);
         $approve = fn (LocalizedValueOrigin $origin) => ProductLocalizedValueProvenance::withoutGlobalScopes()->updateOrCreate(
@@ -105,7 +118,7 @@ final class OdooE3aWriteBackTest extends TestCase
             ['origin' => $origin],
         );
 
-        $approve(LocalizedValueOrigin::AiAccepted);
+        $approve(LocalizedValueOrigin::Manual);
         $this->assertSame(0, $names->run($source));
 
         $names->setEnabled($user, $source, true);
@@ -113,7 +126,7 @@ final class OdooE3aWriteBackTest extends TestCase
         $approve(LocalizedValueOrigin::Import);
         $this->assertSame(0, $names->run($source));
 
-        $approve(LocalizedValueOrigin::AiAccepted);
+        $approve(LocalizedValueOrigin::Manual);
         $this->assertSame('outside_write_scope', app(OdooNameWriteBackService::class)->push($user, $workspace, $product)->skipReason, 'The switch does not widen the button.');
 
         $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
@@ -123,6 +136,45 @@ final class OdooE3aWriteBackTest extends TestCase
         // Odoo answered: the next read does not ask again.
         $this->assertSame(0, $names->run($source));
         $this->assertCount(1, $this->odooTransport->recorded);
+    }
+
+    #[Test]
+    public function only_cards_created_since_the_switch_was_turned_on_go_back(): void
+    {
+        ['product' => $product, 'user' => $user, 'source' => $source] = $this->writeReadyFixture();
+        $this->approvedNewProduct($product, 'uk');
+        $record = SourceRecord::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
+        $names = app(OdooNameAutoReturn::class);
+        $this->travelTo(now()->startOfSecond());
+        $names->setEnabled($user, $source, true);
+        $since = $source->refresh()->settings['return_names_since'];
+        $seen = function (?CarbonInterface $created, CarbonInterface $first) use ($record, $names, $source): int {
+            $record->update([
+                'source_snapshot' => [...$record->source_snapshot, 'create_date' => $created?->copy()->utc()->format('Y-m-d H:i:s')],
+                'first_seen_at' => $first,
+            ]);
+
+            return $names->run($source);
+        };
+
+        $this->assertSame(0, $seen(now()->subDay(), now()->subHour()), 'It already stood in the queue.');
+        $this->assertSame(0, $seen(now()->subSecond(), now()->addMinute()), 'An old card read for the first time only now.');
+        $this->assertSame(0, $seen(null, now()->addMinute()), 'Nobody knows when it was created.');
+        $this->assertSame([], $this->odooTransport->recorded);
+
+        // Saving the page again does not move the start, switching off and on does.
+        $this->travel(10)->minutes();
+        $names->setEnabled($user, $source, true);
+        $this->assertSame($since, $source->refresh()->settings['return_names_since']);
+        $names->setEnabled($user, $source, false);
+        $this->assertArrayNotHasKey('return_names_since', $source->refresh()->settings);
+        $names->setEnabled($user, $source, true);
+        $source->refresh();
+        $this->assertSame(0, $seen(now()->subMinutes(5), now()->subMinutes(5)), 'It came while the return was off.');
+        $this->assertSame([], $this->odooTransport->recorded);
+
+        $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
+        $this->assertSame(1, $seen(now(), now()));
     }
 
     #[Test]
@@ -143,11 +195,11 @@ final class OdooE3aWriteBackTest extends TestCase
         $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, '--id' => ['42']])->assertSuccessful();
         $this->assertNotSame([], $this->odooTransport->recorded);
         $sent = count($this->odooTransport->recorded);
-        $this->assertArrayNotHasKey('return_names', $source->refresh()->settings);
+        $this->assertArrayNotHasKey('return_names_since', $source->refresh()->settings);
         $this->assertSame(0, $names->run($source));
         $this->assertCount($sent, $this->odooTransport->recorded);
 
-        $source->update(['settings' => [...$source->settings, 'return_names' => true]]);
+        $source->update(['settings' => [...$source->settings, 'return_names_since' => now()->toIso8601String()]]);
         $this->artisan('sources:odoo-try-name-return', ['source' => $source->id, '--id' => ['42']])->assertFailed();
     }
 
@@ -173,6 +225,80 @@ final class OdooE3aWriteBackTest extends TestCase
         $body = json_encode(json_decode($this->odooTransport->allRequestBodies()[0], true), JSON_UNESCAPED_UNICODE);
         $this->assertStringContainsString('Коляска червона', $body);
         $this->assertStringNotContainsString('Kinderwagen', $body);
+    }
+
+    #[Test]
+    public function an_accepted_name_the_data_speaks_against_waits_for_a_person(): void
+    {
+        $this->seed(FieldDefinitionSeeder::class);
+        ['product' => $product, 'user' => $user, 'workspace' => $workspace, 'source' => $source] = $this->writeReadyFixture();
+        // A tool shop that does not rely on its colour field, so the difference does not stop the filling itself.
+        Brand::query()->create(['workspace_id' => $workspace->id, 'name' => 'Bosch', 'is_active' => true]);
+        $versions = ProcessVersions::of(NameSettings::class);
+        $versions->activate($user, $workspace, $versions->saveDraft($user, $workspace, [
+            'types' => [[
+                ...NameSettings::newWord('дриль'), 'id' => 'drill',
+                'words' => ['uk' => 'дриль', 'ru' => 'дрель', 'en' => 'drill', 'de' => 'Bohrmaschine'],
+            ]],
+            'trust_color_field' => false,
+        ])->id);
+        $names = app(OdooNameAutoReturn::class);
+        $names->setEnabled($user, $source, true);
+        $source->refresh();
+
+        $this->approvedNewProduct($product, 'uk');
+        $record = SourceRecord::withoutWorkspaceScope()->where('product_id', $product->id)->firstOrFail();
+        $record->update([
+            'source_snapshot' => [...$record->source_snapshot, 'origin_supplier_name' => 'Дриль модель GSB-13 RED, т.м. Bosch', 'create_date' => now('UTC')->addMinute()->format('Y-m-d H:i:s')],
+            'first_seen_at' => now()->addMinute(),
+        ]);
+        ProductLocalizedValueProvenance::withoutGlobalScopes()->where('product_id', $product->id)->update(['origin' => LocalizedValueOrigin::Import]);
+        $product->update(['data_source_id' => $source->id, 'lifecycle_status' => ProductLifecycleStatus::Draft]);
+        $variant = ProductVariant::query()->create(['workspace_id' => $workspace->id, 'product_id' => $product->id, 'sku' => 'GSB-13-V']);
+        $color = VariantFieldValue::query()->create([
+            'workspace_id' => $workspace->id, 'variant_id' => $variant->id, 'value_text' => 'blue',
+            'field_binding_id' => FieldBinding::query()->whereHas('fieldDefinition', static fn ($query) => $query->where('code', 'color'))->sole()->id,
+        ]);
+
+        $preparation = app(ProductPreparationService::class);
+        $plans = $preparation->plan($workspace, [$product->id], NameSettings::normalize($versions->settings($workspace)));
+        $this->assertSame([$product->id], $preparation->apply($workspace, $plans, $user));
+        $name = $product->refresh()->name_translations['uk'];
+        $this->assertStringContainsString('GSB-13', $name);
+        $this->assertSame(LocalizedValueOrigin::AiAccepted, ProductLocalizedValueProvenance::withoutGlobalScopes()->where('product_id', $product->id)->where('locale', 'uk')->sole()->origin);
+
+        // The supplier says red, the card says blue.
+        $this->assertSame(0, $names->run($source));
+        $this->assertSame([$product->id => $name], $names->waiting($source));
+        Livewire::actingAs($user)->test(ManageOdooDataSource::class)->assertSee(__('odoo.health.banners.waiting_names', ['count' => 1]))->assertSee($name);
+
+        // The supplier has renamed the product since the name was accepted.
+        $color->update(['value_text' => 'red']);
+        $this->assertSame([], $names->waiting($source));
+        $record->update(['source_snapshot' => [...$record->source_snapshot, 'origin_supplier_name' => 'Дриль модель GSB-14 RED, т.м. Bosch']]);
+        $this->assertSame(0, $names->run($source));
+        $this->assertSame([$product->id => $name], $names->waiting($source));
+        $this->assertSame(0, $this->withSwitchOff($user, $source, fn (): int => $names->trial($source, [42])), 'A trial obeys the same rule.');
+        $this->assertSame([], $this->odooTransport->recorded);
+
+        // A person has settled it.
+        app(ProductLocalizedValueWriter::class)->set($product, LocalizedProductField::Name, 'uk', 'Дриль Bosch GSB-14', LocalizedValueOrigin::Manual);
+        $record->update(['source_snapshot' => [...$record->source_snapshot, 'create_date' => now('UTC')->addHour()->format('Y-m-d H:i:s')], 'first_seen_at' => now()->addHour()]);
+        $this->odooTransport->pushJson(200, ['result' => ['status' => 'proposed']]);
+        $this->assertSame(1, $names->run($source));
+        $this->assertSame([], $names->waiting($source));
+    }
+
+    private function withSwitchOff(User $user, DataSource $source, callable $call): int
+    {
+        $names = app(OdooNameAutoReturn::class);
+        $names->setEnabled($user, $source, false);
+        $source->refresh();
+        $result = $call();
+        $names->setEnabled($user, $source, true);
+        $source->refresh();
+
+        return $result;
     }
 
     private function approvedNewProduct(Product $product, string $locale): void

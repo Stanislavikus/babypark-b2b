@@ -10,6 +10,7 @@ use App\Services\Sources\Odoo\OdooProductReader;
 use App\Services\Sources\Odoo\OdooReconciler;
 use App\Services\Sources\Odoo\OdooSourceHealth;
 use App\Services\Sources\Odoo\OdooSourceReadFromStartService;
+use App\Services\Sources\Odoo\Write\OdooNameAutoReturn;
 use App\Support\Connectors\ConnectorAuthorization;
 use App\Support\Sources\Odoo\OdooUiExceptionMapper;
 use App\Support\Workspace\WorkspaceContext;
@@ -149,6 +150,7 @@ trait InteractsWithOdooSourceHealth
             'failing_hours' => $failingHours,
             'silent_hours' => $health->silentHours($source),
             'shrink_percent' => $shrinkPercent,
+            'waiting_names' => app(OdooNameAutoReturn::class)->waiting($source),
         ];
     }
 
