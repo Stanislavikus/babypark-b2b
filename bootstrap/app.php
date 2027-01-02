@@ -19,6 +19,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('buyer-voice:refresh')->everyFiveMinutes()->withoutOverlapping();
         $schedule->command('sources:odoo-reconcile-all')->dailyAt('03:10');
         $schedule->command('buyer-voice:aside --all')->dailyAt('03:40')->withoutOverlapping();
+        $schedule->command('sources:odoo-recheck-status --held')->hourly()->withoutOverlapping();
+        $schedule->command('sources:odoo-recheck-status')->dailyAt('04:20')->withoutOverlapping();
         $schedule->command('sources:odoo-fail-stale-write-operations')->everyFiveMinutes()->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {

@@ -5,9 +5,12 @@ namespace Tests\Support;
 use App\Enums\ConnectorDefinitionStatus;
 use App\Enums\ConnectorDirection;
 use App\Enums\DataSourceType;
+use App\Models\AdobeProductCategory;
+use App\Models\AdobeProductCategoryOverride;
 use App\Models\ConnectorAccount;
 use App\Models\ConnectorDefinition;
 use App\Models\DataSource;
+use App\Models\Product;
 use App\Models\Workspace;
 use App\Services\Sources\Odoo\OdooSourceSettings;
 use App\Support\Connectors\Transport\ConnectorHttpTransport;
@@ -71,5 +74,20 @@ trait InteractsWithOdooTestFixtures
         $settings = OdooSourceSettings::from($source);
 
         return ConnectorAccount::withoutWorkspaceScope()->findOrFail($settings->connectorAccountId);
+    }
+
+    /** @param array<string, string> $paths id of a section of the store => its path */
+    protected function placeInMagento(Product $product, ConnectorAccount $store, array $paths): void
+    {
+        foreach ($paths as $id => $path) {
+            AdobeProductCategory::withoutWorkspaceScope()->create([
+                'workspace_id' => $store->workspace_id, 'connector_account_id' => $store->id, 'external_category_id' => (string) $id,
+                'parent_external_category_id' => '2', 'name' => last(explode(' > ', $path)), 'breadcrumb' => $path, 'level' => substr_count($path, ' > ') + 2,
+                'position' => 1, 'is_active' => true, 'first_seen_at' => now(), 'last_seen_at' => now(),
+            ]);
+            AdobeProductCategoryOverride::withoutWorkspaceScope()->create([
+                'workspace_id' => $store->workspace_id, 'connector_account_id' => $store->id, 'product_id' => $product->id, 'external_category_id' => (string) $id,
+            ]);
+        }
     }
 }

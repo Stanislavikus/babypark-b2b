@@ -3,30 +3,42 @@
 namespace App\Services\Sources\Odoo\Write;
 
 use App\Models\ConnectorAccount;
-use App\Models\ConnectorDefinition;
+use App\Models\DataSource;
 use App\Models\ExternalRecordLink;
 use App\Models\Product;
-use App\Models\SyncConfigurationProductSelection;
+use Illuminate\Database\Eloquent\Collection;
 
 final class OdooWriteBackAdobeResolver
 {
-    public function primaryAdobeAccount(Product $product): ?ConnectorAccount
+    /** The key of the settings of the source: the store whose sections are shown in Odoo. */
+    public const string STORE = 'status_store_account_id';
+
+    /**
+     * The store a person has named, or the only one the shop has. Another store is never taken instead of it.
+     *
+     * @throws OdooStatusHeld when it is switched off or nobody has said which of several stores it is
+     */
+    public function statusStore(DataSource $source): ?ConnectorAccount
     {
-        $selection = SyncConfigurationProductSelection::withoutWorkspaceScope()
-            ->where('workspace_id', $product->workspace_id)
-            ->where('product_id', $product->id)
-            ->whereHas('syncConfiguration.connectorAccount.connectorDefinition', function ($query): void {
-                $query->where('code', 'adobe_commerce');
-            })
-            ->with('syncConfiguration.connectorAccount.connectorDefinition')
-            ->orderBy('id')
-            ->first();
+        $stores = self::stores((string) $source->workspace_id);
+        $named = ((array) $source->settings)[self::STORE] ?? null;
+        if ($named === null && $stores->isEmpty()) {
+            return null;
+        }
+        $store = $named === null && $stores->count() === 1 ? $stores->first() : $stores->find($named);
 
-        $account = $selection?->syncConfiguration?->connectorAccount;
+        return match (true) {
+            $store === null => throw new OdooStatusHeld(OdooStatusHeld::STORE_AMBIGUOUS),
+            ! $store->is_enabled => throw new OdooStatusHeld(OdooStatusHeld::STORE_DISABLED),
+            default => $store,
+        };
+    }
 
-        return $account instanceof ConnectorAccount && $account->is_enabled
-            ? $account
-            : $this->firstEnabledAdobeAccount($product);
+    /** @return Collection<int, ConnectorAccount> every store of the shop, switched off ones included */
+    public static function stores(string $workspaceId): Collection
+    {
+        return ConnectorAccount::withoutWorkspaceScope()->where('workspace_id', $workspaceId)
+            ->whereHas('connectorDefinition', static fn ($query) => $query->where('code', 'adobe_commerce'))->orderBy('name')->get();
     }
 
     public function hasTrustedMagentoLink(Product $product, ConnectorAccount $adobeAccount): bool
@@ -49,21 +61,5 @@ final class OdooWriteBackAdobeResolver
             })
             ->get()
             ->contains(fn (ExternalRecordLink $link): bool => $link->hasTrustedIdentity());
-    }
-
-    private function firstEnabledAdobeAccount(Product $product): ?ConnectorAccount
-    {
-        $definitionId = ConnectorDefinition::query()->where('code', 'adobe_commerce')->value('id');
-
-        if ($definitionId === null) {
-            return null;
-        }
-
-        return ConnectorAccount::withoutWorkspaceScope()
-            ->where('workspace_id', $product->workspace_id)
-            ->where('connector_definition_id', $definitionId)
-            ->where('is_enabled', true)
-            ->orderBy('name')
-            ->first();
     }
 }

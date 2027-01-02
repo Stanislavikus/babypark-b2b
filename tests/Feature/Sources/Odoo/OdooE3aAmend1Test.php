@@ -13,7 +13,6 @@ use App\Models\SourceRecord;
 use App\Models\SourceWriteOperation;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Services\Sources\Odoo\Write\OdooMagentoCategoryLinesFormatter;
 use App\Services\Sources\Odoo\Write\OdooNameWriteBackService;
 use App\Services\Sources\Odoo\Write\OdooPushStatusScheduler;
 use App\Services\Sources\Odoo\Write\OdooStatusWriteBackService;
@@ -318,17 +317,6 @@ final class OdooE3aAmend1Test extends TestCase
     }
 
     #[Test]
-    public function category_formatter_puts_primary_first_and_empty_clears(): void
-    {
-        $multiline = OdooMagentoCategoryLinesFormatter::joinCategoryLines(
-            ['20', '10'],
-            ['20' => 'Root / Primary', '10' => 'Root / Child'],
-        );
-        $this->assertSame("Root / Primary\nRoot / Child", $multiline);
-        $this->assertSame('', OdooMagentoCategoryLinesFormatter::joinCategoryLines([], []));
-    }
-
-    #[Test]
     public function bulk_write_back_action_limits_selection_to_twenty(): void
     {
         $this->assertSame(20, OdooWriteBackBulkAction::MAX_SELECTED_RECORDS);
@@ -467,6 +455,7 @@ final class OdooE3aAmend1Test extends TestCase
                 'credentials' => ['access_token' => 'fixture'],
                 'settings' => [],
             ]);
+            $this->placeInMagento($product, $result['adobe_account'], ['10' => 'Інструменти > Дрилі']);
         }
 
         return $result;
