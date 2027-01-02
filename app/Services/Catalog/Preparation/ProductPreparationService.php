@@ -10,7 +10,6 @@ use App\Enums\LocalizedProductField;
 use App\Enums\LocalizedValueOrigin;
 use App\Enums\ProductLifecycleStatus;
 use App\Models\Brand;
-use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductLocalizedValueProvenance;
 use App\Models\ProductPreparation;
@@ -22,6 +21,9 @@ use App\Services\Ai\Names\NameResult;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
 use App\Services\Catalog\BrandManager;
+use App\Services\Catalog\CategoryHierarchyService;
+use App\Services\Catalog\Classification\CategoryDecision;
+use App\Services\Catalog\Classification\CategoryRules;
 use App\Services\Localization\Exceptions\LocalizedValueException;
 use App\Services\Localization\ProductLocalizedValueWriter;
 use App\Services\ProductStructure\CategoryByName;
@@ -95,7 +97,7 @@ final class ProductPreparationService
         $products = $this->drafts($workspace)->whereNotNull('data_source_id')->whereKey($ids)->get(['id', 'category_id', 'brand_id'])->keyBy('id');
         $done = ProductPreparation::withoutWorkspaceScope()
             ->where('workspace_id', $workspace->id)->whereIn('product_id', $products->modelKeys())->get()->keyBy('product_id');
-        $categories = Category::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id')->flip();
+        $categories = array_flip(app(CategoryHierarchyService::class)->effectiveActiveIds((string) $workspace->id));
         $brands = Brand::withoutWorkspaceScope()->where('workspace_id', $workspace->id)->where('is_active', true)->pluck('id', 'name');
         $codes = array_values(array_filter(array_map(AiNameBlock::fieldCode(...), NameSettings::usedBlocks($settings))));
         $composer = new NameComposer($settings, $brands->keys()->map(strval(...))->all());
@@ -127,6 +129,7 @@ final class ProductPreparationService
                 $product->brand_id === null && $brand !== null && isset($brands[$brand]) && ! in_array(self::BRAND, $filled, true) ? (string) $brands[$brand] : null,
                 array_diff_key($this->certainNames($result), array_flip(array_map(static fn (string $key): string => substr($key, 5), array_filter($filled, static fn (string $key): bool => str_starts_with($key, 'name.'))))),
                 array_diff_key($fields[$product->id] ?? [], array_flip($filled)),
+                $byName->ground((string) $result->product->original(), $result->facts, $product->brand_id === null ? null : (string) $product->brand_id),
             );
         }
 
@@ -164,10 +167,19 @@ final class ProductPreparationService
                     continue;
                 }
 
-                if ($key === self::CATEGORY || $key === self::BRAND) {
-                    $column = $key.'_id';
-                    if ((string) $product->{$column} === (string) $change['after']) {
-                        $product->update([$column => $change['before']]);
+                if ($key === self::CATEGORY) {
+                    // Any later word about the category, also the same category confirmed by a person, is stronger.
+                    if ((int) $product->category_id === (int) $change['after'] && (int) $product->category_version === (int) ($change['version'] ?? 1)) {
+                        $product->decideCategory(CategoryDecision::unchecked($actor, 'undo'))->update(['category_id' => $change['before']]);
+                        $restored = true;
+                    }
+
+                    continue;
+                }
+
+                if ($key === self::BRAND) {
+                    if ((string) $product->brand_id === (string) $change['after']) {
+                        $product->update(['brand_id' => $change['before']]);
                         $restored = true;
                     }
 
@@ -212,9 +224,12 @@ final class ProductPreparationService
                 $product->refresh();
             }
 
-            if ($plan->categoryId !== null && $product->category_id === null) {
-                $product->update(['category_id' => $plan->categoryId]);
-                $changes[self::CATEGORY] = ['before' => null, 'after' => $plan->categoryId];
+            // The category may have been switched off after the plan was made.
+            if ($plan->categoryId !== null && $plan->categoryGround !== null && $product->category_id === null
+                && in_array($plan->categoryId, app(CategoryHierarchyService::class)->effectiveActiveIds((string) $workspace->id), true)) {
+                $rule = app(CategoryRules::class)->current((string) $workspace->id, ...$plan->categoryGround);
+                $product->decideCategory(CategoryDecision::byRule($rule, 'preparation'))->update(['category_id' => $plan->categoryId]);
+                $changes[self::CATEGORY] = ['before' => null, 'after' => $plan->categoryId, 'version' => $product->category_version];
             }
 
             $origins = ProductLocalizedValueProvenance::withoutGlobalScopes()

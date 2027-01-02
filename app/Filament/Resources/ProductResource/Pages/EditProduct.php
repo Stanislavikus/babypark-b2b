@@ -20,6 +20,7 @@ use App\Models\VariantFieldValue;
 use App\Models\VariantMedia;
 use App\Models\Workspace;
 use App\Services\Catalog\BrandManager;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\Catalog\MasterProductLifecycleMutationService;
 use App\Services\Catalog\ProductMediaMutationService;
 use App\Services\Catalog\ProductMediaReadService;
@@ -160,6 +161,10 @@ class EditProduct extends EditRecord
             : null;
         unset($data['brand_id']);
 
+        // Only a changed choice is a decision: saving another field of the card confirms nothing.
+        if (array_key_exists('category_id', $data) && (int) $data['category_id'] !== (int) $record->category_id && auth()->user() instanceof User) {
+            $record->decideCategory(CategoryDecision::byPerson(auth()->user(), 'card'));
+        }
         parent::handleRecordUpdate($record, $data);
 
         if ($brandWasSubmitted) {

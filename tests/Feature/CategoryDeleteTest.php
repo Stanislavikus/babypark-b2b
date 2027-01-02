@@ -78,7 +78,7 @@ final class CategoryDeleteTest extends TestCase
             $this->expectedImpact($deleted),
         );
 
-        $this->assertDatabaseMissing('categories', ['id' => $deleted->id]);
+        $this->assertSoftDeleted('categories', ['id' => $deleted->id], deletedAtColumn: 'archived_at');
         $this->assertSame(0, $before->fresh()->sort_order);
         $this->assertSame(1, $after->fresh()->sort_order);
     }
@@ -153,7 +153,7 @@ final class CategoryDeleteTest extends TestCase
             $this->expectedImpact($source),
         );
 
-        $this->assertDatabaseMissing('categories', ['id' => $source->id]);
+        $this->assertSoftDeleted('categories', ['id' => $source->id], deletedAtColumn: 'archived_at');
         $this->assertSame($destination->id, $product->fresh()->category_id);
         $this->assertNull($firstChild->fresh()->parent_id);
         $this->assertNull($secondChild->fresh()->parent_id);

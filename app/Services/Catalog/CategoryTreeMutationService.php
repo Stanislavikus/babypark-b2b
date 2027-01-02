@@ -3,23 +3,26 @@
 namespace App\Services\Catalog;
 
 use App\Exceptions\Catalog\CategoryTreeMutationException;
+use App\Models\Brand;
 use App\Models\Category;
 use App\Models\ConnectorCategoryMapping;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Catalog\Classification\CatalogueHistory;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\ProductStructure\ProductTypeByCategory;
 use App\Services\Workspace\WorkspaceAuthorization;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 final class CategoryTreeMutationService
 {
     public function __construct(
         private readonly WorkspaceAuthorization $authorization,
         private readonly CategoryDeleteImpactService $deleteImpact,
+        private readonly CatalogueHistory $history,
     ) {}
 
     /**
@@ -34,7 +37,7 @@ final class CategoryTreeMutationService
      */
     public function create(User $actor, Workspace $workspace, array $input): Category
     {
-        return DB::transaction(function () use ($actor, $workspace, $input): Category {
+        return $this->history->asOneVersion(function () use ($actor, $workspace, $input): Category {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $categories = $this->lockCategories($lockedWorkspace);
 
@@ -71,7 +74,7 @@ final class CategoryTreeMutationService
      */
     public function update(User $actor, Workspace $workspace, Category $category, array $input): Category
     {
-        return DB::transaction(function () use ($actor, $workspace, $category, $input): Category {
+        return $this->history->asOneVersion(function () use ($actor, $workspace, $category, $input): Category {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $categories = $this->lockCategories($lockedWorkspace);
             $lockedCategory = $categories->firstWhere('id', (int) $category->id);
@@ -161,7 +164,7 @@ final class CategoryTreeMutationService
 
     public function setActive(User $actor, Workspace $workspace, Category $category, bool $active): Category
     {
-        return DB::transaction(function () use ($actor, $workspace, $category, $active): Category {
+        return $this->history->asOneVersion(function () use ($actor, $workspace, $category, $active): Category {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $lockedCategory = Category::withoutWorkspaceScope()
                 ->where('workspace_id', $lockedWorkspace->id)
@@ -185,7 +188,7 @@ final class CategoryTreeMutationService
         ?int $destinationCategoryId,
         array $expectedImpact,
     ): void {
-        DB::transaction(function () use (
+        $this->history->asOneVersion(function () use (
             $actor,
             $workspace,
             $category,
@@ -254,13 +257,17 @@ final class CategoryTreeMutationService
             }
 
             if ($products->isNotEmpty()) {
-                $updatedProducts = Product::withoutWorkspaceScope()
-                    ->where('workspace_id', $lockedWorkspace->id)
-                    ->whereIn('id', $products->pluck('id')->all())
-                    ->where('category_id', $lockedCategory->id)
-                    ->update(['category_id' => $destination?->id]);
+                $moved = 0;
+                foreach ($products->pluck('id')->chunk(200) as $ids) {
+                    $chunk = Product::withoutWorkspaceScope()->where('workspace_id', $lockedWorkspace->id)
+                        ->where('category_id', $lockedCategory->id)->whereKey($ids->all())->orderBy('id')->lockForUpdate()->get();
+                    foreach ($chunk as $product) {
+                        $product->decideCategory(CategoryDecision::unchecked($actor, 'category_removed'))->update(['category_id' => $destination?->id]);
+                        $moved++;
+                    }
+                }
 
-                if ($updatedProducts !== $products->count()) {
+                if ($moved !== $products->count()) {
                     throw CategoryTreeMutationException::staleDeleteImpact();
                 }
 
@@ -273,6 +280,9 @@ final class CategoryTreeMutationService
                 $mapping->delete();
             }
 
+            Brand::withoutWorkspaceScope()->where('workspace_id', $lockedWorkspace->id)->where('category_id', $lockedCategory->id)->update(['category_id' => null]);
+
+            // Archived, not erased: other systems know its id.
             $lockedCategory->delete();
         });
     }
@@ -280,7 +290,7 @@ final class CategoryTreeMutationService
     /** @param array<int|string, mixed> $nodes */
     public function saveTree(User $actor, Workspace $workspace, array $nodes): void
     {
-        DB::transaction(function () use ($actor, $workspace, $nodes): void {
+        $this->history->asOneVersion(function () use ($actor, $workspace, $nodes): void {
             $lockedWorkspace = $this->lockWorkspaceAndAuthorize($actor, $workspace);
             $categories = $this->lockCategories($lockedWorkspace);
 

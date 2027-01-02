@@ -10,9 +10,11 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\DataSource;
 use App\Models\Product;
+use App\Models\ProductCategoryVersion;
 use App\Models\User;
 use App\Services\Ai\Names\NameSettings;
 use App\Services\Ai\Process\ProcessVersions;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\ProductStructure\CategoryReview;
 use App\Support\Workspace\WorkspacePermissions;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -64,6 +66,24 @@ final class CategoryReviewTest extends AiTestCase
     private function review(): CategoryReview
     {
         return app(CategoryReview::class);
+    }
+
+    /** @return array{changed: list<int>, stale: int} */
+    private function acceptAll(): array
+    {
+        $viewed = [];
+        foreach ($this->review()->read($this->workspace)['proposals'] as $group) {
+            $viewed += array_map(static fn (int $version): array => ['to' => $group['to'], 'version' => $version], array_column($group['products'], 'version', 'id'));
+        }
+
+        return $this->review()->accept($this->actor, $this->workspace, $viewed, array_keys($viewed));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function history(Product $product): array
+    {
+        return ProductCategoryVersion::query()->where('product_id', $product->id)->orderBy('version')->get()
+            ->map(static fn (ProductCategoryVersion $version): array => [$version->version, $version->operation, $version->category_id, $version->source->value, $version->state->value])->all();
     }
 
     #[Test]
@@ -168,7 +188,7 @@ final class CategoryReviewTest extends AiTestCase
         $this->product('Рівень Bosch X9');
 
         $this->review()->answerBrand($this->actor, $this->workspace, $this->bosch->id, $this->drills->id);
-        $this->assertCount(2, $this->review()->accept($this->actor, $this->workspace));
+        $this->assertCount(2, $this->acceptAll()['changed']);
 
         $this->assertSame([$this->drills->id, $this->drills->id], [$byName->refresh()->category_id, $byCard->refresh()->category_id]);
         $state = $this->review()->read($this->workspace);
@@ -198,19 +218,108 @@ final class CategoryReviewTest extends AiTestCase
         $foreign = Product::withoutWorkspaceScope()->create(['workspace_id' => $other->id, 'sku' => 'F1', 'name' => 'Пилка Bosch', 'is_active' => true]);
         $foreignCategory = Category::withoutWorkspaceScope()->create(['workspace_id' => $other->id, 'name' => 'Чужа', 'is_active' => true]);
         $product = $this->product('Пилка Bosch X3', $this->drills);
-        $this->assertSame([$product->id], $this->review()->accept($this->actor, $this->workspace));
+        $this->assertSame([$product->id], $this->acceptAll()['changed']);
         $this->assertNull(Product::withoutWorkspaceScope()->find($foreign->id)->category_id);
 
         foreach ([$foreignCategory->id, $this->category('Закрита', active: false)->id] as $category) {
-            $this->assertThrows(fn () => $this->review()->choose($this->actor, $this->workspace, $product->id, $category), ValidationException::class);
+            $this->assertThrows(fn () => $this->review()->choose($this->actor, $this->workspace, $product->id, $category, $product->refresh()->category_version), ValidationException::class);
             $this->assertThrows(fn () => $this->review()->answerBrand($this->actor, $this->workspace, $this->bosch->id, $category), ValidationException::class);
         }
         $this->saws->update(['is_active' => false]);
         $this->product('Пилка Bosch X4');
         $this->assertSame([], $this->review()->read($this->workspace)['proposals']);
 
-        $this->assertThrows(fn () => $this->review()->undo($this->manager, $this->workspace, [$product->id]), AuthorizationException::class);
+        $this->assertThrows(fn () => $this->review()->undo($this->manager, $this->workspace, [$product->id => 2]), AuthorizationException::class);
         $this->actingAs($this->manager);
         $this->assertFalse(ManageCategories::canAccess());
+    }
+
+    #[Test]
+    public function a_second_choice_of_a_person_is_confirmed_too_and_the_first_stays_in_the_history(): void
+    {
+        $product = $this->product('Пилка Bosch X3', $this->drills);
+        $this->review()->choose($this->actor, $this->workspace, $product->id, $this->drills->id, 1);
+        $this->review()->choose($this->actor, $this->workspace, $product->id, $this->saws->id, 2);
+
+        $this->assertSame([$this->saws->id, true], [$product->refresh()->category_id, $product->category_confirmed]);
+        $this->assertSame([
+            [1, 'set', $this->drills->id, 'unknown', 'unverified'],
+            [2, 'set', $this->drills->id, 'person', 'verified'],
+            [3, 'set', $this->saws->id, 'person', 'verified'],
+        ], $this->history($product));
+    }
+
+    #[Test]
+    public function an_old_undo_does_not_touch_a_newer_word_of_a_person(): void
+    {
+        $product = $this->product('Пилка Bosch X3', $this->drills);
+        $page = Livewire::actingAs($this->actor)->test(ManageCategories::class)->call('acceptOne', $product->id)->set('tab', 'changes');
+        $this->assertSame([2, 'set', $this->saws->id, 'rule', 'verified'], $this->history($product)[1]);
+
+        $this->review()->choose($this->actor, $this->workspace, $product->id, $this->saws->id, 2);
+        $page->call('undo', $product->id);
+
+        $this->assertSame([$this->saws->id, true], [$product->refresh()->category_id, $product->category_confirmed]);
+        $this->assertSame([], $this->review()->changes($this->workspace));
+    }
+
+    #[Test]
+    public function a_category_switched_off_after_the_look_is_neither_confirmed_nor_chosen(): void
+    {
+        $child = $this->category('Дротові');
+        $child->update(['parent_id' => $this->drills->id]);
+        $kept = $this->product('Пилка Bosch X3', $child);
+        $proposed = $this->product('Пилка Bosch X4');
+        $quiet = $this->product('Дриль Bosch X5', $this->drills);
+        $page = Livewire::actingAs($this->actor)->test(ManageCategories::class);
+
+        // Once the category above it, once the category itself.
+        $this->drills->update(['is_active' => false]);
+        $this->saws->update(['is_active' => false]);
+        $page->call('keep', $kept->id)->assertNotified(__('categories_page.unknown_category'))->call('acceptOne', $proposed->id);
+        $page->call('confirmGroup', $this->drills->id);
+
+        $this->assertSame([false, null, false], [$kept->refresh()->category_confirmed, $proposed->refresh()->category_id, $quiet->refresh()->category_confirmed]);
+    }
+
+    #[Test]
+    public function only_what_was_on_the_screen_is_accepted(): void
+    {
+        [$moved, $seen] = [$this->product('Пилка Bosch X3', $this->drills), $this->product('Пилка Bosch X4', $this->drills)];
+        $other = $this->category('Інша');
+        $key = $this->drills->id.'-'.$this->saws->id;
+        $page = Livewire::actingAs($this->actor)->test(ManageCategories::class)->assertSee('Дрилі → Пилки');
+
+        $new = $this->product('Пилка Bosch X7', $this->drills);
+        $moved->decideCategory(CategoryDecision::unknown())->update(['category_id' => $other->id]);
+        $moved->update(['category_id' => $this->drills->id]);
+        $page->call('acceptGroup', $key);
+        $this->assertSame([$this->drills->id, $this->saws->id, $this->drills->id], [$moved->refresh()->category_id, $seen->refresh()->category_id, $new->refresh()->category_id]);
+
+        // The page now shows both. The rule changes its mind before the button is pressed, also while the question is open.
+        $page->mountAction('acceptAll');
+        $this->review()->answerType($this->actor, $this->workspace, 'saw', $other->id);
+        $page->callMountedAction();
+        $this->assertSame([$this->drills->id, $this->drills->id], [$moved->refresh()->category_id, $new->refresh()->category_id]);
+    }
+
+    #[Test]
+    public function products_of_a_category_are_confirmed_together_and_the_source_of_the_category_is_kept(): void
+    {
+        [$one, $two, $out] = [$this->product('Дриль Bosch X1', $this->drills), $this->product('Дриль Bosch X2', $this->drills), $this->product('Дриль Bosch X3', $this->drills)];
+        $one->decideCategory(CategoryDecision::fromSource('import'))->save();
+        $two->decideCategory(CategoryDecision::seed())->save();
+
+        Livewire::actingAs($this->actor)->test(ManageCategories::class)->set('tab', 'confirm')->assertSee('Дриль Bosch X1')
+            ->set('excluded.'.$out->id, true)->call('confirmGroup', $this->drills->id)->assertNotified(__('categories_page.confirmed', ['count' => 2]));
+
+        $this->assertSame([true, true, false], [$one->refresh()->category_confirmed, $two->refresh()->category_confirmed, $out->refresh()->category_confirmed]);
+        // Demonstration data cannot be confirmed: what a person says about it is their own choice.
+        $this->assertSame([['source', 'verified'], ['person', 'verified']], [array_slice($this->history($one)[2], 3), array_slice($this->history($two)[2], 3)]);
+        $this->assertCount(1, ProductCategoryVersion::query()->where('state', 'verified')->distinct()->pluck('decision_id'));
+
+        $this->assertTrue($this->review()->revoke($this->actor, $this->workspace, $one->id, 3));
+        $this->assertFalse($one->refresh()->category_confirmed);
+        $this->assertSame([4, 'set', $this->drills->id, 'source', 'revoked'], $this->history($one)[3]);
     }
 }

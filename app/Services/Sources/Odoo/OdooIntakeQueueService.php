@@ -11,6 +11,7 @@ use App\Models\ProductVariant;
 use App\Models\SourceRecord;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\Catalog\MasterProductDraftCreator;
 use App\Services\Localization\LocalizedWriteContext;
 use App\Services\Sources\Odoo\Exceptions\OdooIntakeAlreadyProcessedException;
@@ -122,7 +123,7 @@ final class OdooIntakeQueueService
         $origin = $input['name'] === ($record->source_snapshot['name'] ?? null) ? LocalizedValueOrigin::Import : LocalizedValueOrigin::Manual;
 
         try {
-            $product = LocalizedWriteContext::withOrigin($origin, fn (): Product => DB::transaction(function () use ($workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
+            $product = LocalizedWriteContext::withOrigin($origin, fn (): Product => DB::transaction(function () use ($user, $workspace, $dataSource, $record, $input, $variantCountHint, $variantRowsHint): Product {
                 $locked = $this->lockMutableRow($record);
                 $this->assertTemplateCreatesCard($locked, $variantCountHint, $variantRowsHint);
 
@@ -155,14 +156,14 @@ final class OdooIntakeQueueService
                 ];
 
                 if ($variantsPayload === []) {
-                    $product = $this->draftCreator->create($workspace, $productInput);
+                    $product = $this->draftCreator->create($workspace, $productInput, CategoryDecision::byPerson($user, 'intake'));
                     $variant = $product->variants()->first();
 
                     if ($variant instanceof ProductVariant) {
                         $this->linkTemplateWithSingleVariant($locked, $product, $variant);
                     }
                 } else {
-                    $created = $this->draftCreator->createWithVariants($workspace, $productInput, $variantsPayload);
+                    $created = $this->draftCreator->createWithVariants($workspace, $productInput, $variantsPayload, CategoryDecision::byPerson($user, 'intake'));
                     $product = $created['product'];
                     $createdVariants = $created['variants'];
 

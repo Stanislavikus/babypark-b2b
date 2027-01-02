@@ -8,18 +8,19 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Workspace;
+use App\Services\Catalog\Classification\CategoryDecision;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 final class MasterProductDraftCreator
 {
-    public function create(Workspace $workspace, array $input): Product
+    public function create(Workspace $workspace, array $input, ?CategoryDecision $category = null): Product
     {
         $parsed = $this->parseInput($workspace, $input);
 
-        return DB::transaction(function () use ($workspace, $parsed): Product {
+        return DB::transaction(function () use ($workspace, $parsed, $category): Product {
             $lockedWorkspace = $this->lockWorkspace($workspace, $parsed['brand_id']);
-            $product = $this->insertProduct($lockedWorkspace, $parsed);
+            $product = $this->insertProduct($lockedWorkspace, $parsed, $category);
 
             ProductVariant::withoutWorkspaceScope()->create([
                 'workspace_id' => $lockedWorkspace->id,
@@ -39,10 +40,10 @@ final class MasterProductDraftCreator
      * @param  list<array{sku?: ?string, barcode_ean?: ?string, attributes?: array<string, string>}>  $variants
      * @return array{product: Product, variants: list<ProductVariant>}
      */
-    public function createWithVariants(Workspace $workspace, array $input, array $variants): array
+    public function createWithVariants(Workspace $workspace, array $input, array $variants, ?CategoryDecision $category = null): array
     {
         if ($variants === []) {
-            $product = $this->create($workspace, $input);
+            $product = $this->create($workspace, $input, $category);
 
             return [
                 'product' => $product,
@@ -52,9 +53,9 @@ final class MasterProductDraftCreator
 
         $parsed = $this->parseInput($workspace, $input);
 
-        return DB::transaction(function () use ($workspace, $parsed, $variants): array {
+        return DB::transaction(function () use ($workspace, $parsed, $variants, $category): array {
             $lockedWorkspace = $this->lockWorkspace($workspace, $parsed['brand_id']);
-            $product = $this->insertProduct($lockedWorkspace, $parsed);
+            $product = $this->insertProduct($lockedWorkspace, $parsed, $category);
 
             $createdVariants = [];
 
@@ -210,9 +211,9 @@ final class MasterProductDraftCreator
      *     physical: array<string, mixed>,
      * }  $parsed
      */
-    private function insertProduct(Workspace $lockedWorkspace, array $parsed): Product
+    private function insertProduct(Workspace $lockedWorkspace, array $parsed, ?CategoryDecision $category): Product
     {
-        return Product::withoutWorkspaceScope()->create([
+        $product = new Product([
             'workspace_id' => $lockedWorkspace->id,
             'onec_guid' => null,
             'sku' => $parsed['sku'],
@@ -227,6 +228,9 @@ final class MasterProductDraftCreator
             'is_active' => $parsed['lifecycle']->compatibilityIsActive(),
             'lifecycle_status' => $parsed['lifecycle'],
         ]);
+        $product->decideCategory($category ?? CategoryDecision::unknown())->save();
+
+        return $product;
     }
 
     private function nullableTrimmedString(mixed $value): ?string

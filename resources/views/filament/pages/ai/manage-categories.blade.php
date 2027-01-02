@@ -6,7 +6,7 @@
         $state = $this->state();
         $changes = $this->changes();
         $asked = array_sum(array_map(fn (array $question): int => count($question['products']), $state['questions']));
-        $counts = ['proposals' => $this->waiting(), 'questions' => count($state['questions']), 'changes' => count($changes)];
+        $counts = ['proposals' => $this->waiting(), 'questions' => count($state['questions']), 'confirm' => array_sum(array_map('count', $state['unchecked'])), 'changes' => count($changes)];
         $cell = 'px-3 py-2 text-left align-top text-sm';
         $muted = 'text-sm text-gray-600 dark:text-gray-400';
         $row = 'border-t border-gray-200 dark:border-gray-700';
@@ -88,6 +88,38 @@
             </x-filament::section>
         @empty
             <x-filament::section>{{ __('categories_page.no_questions') }}</x-filament::section>
+        @endforelse
+    @elseif ($tab === 'confirm')
+        <p class="{{ $muted }}">{{ __('categories_page.confirm_hint') }}</p>
+        @forelse ($state['unchecked'] as $category => $products)
+            <x-filament::section :heading="$this->categoryName($category)" :description="__('categories_page.products', ['count' => count($products)])" collapsible collapsed wire:key="confirm-{{ $category }}">
+                <table class="w-full">
+                    <tbody>
+                        @foreach (array_slice($products, 0, static::SHOWN) as $product)
+                            <tr class="{{ $row }}" wire:key="unchecked-{{ $product['id'] }}">
+                                <td class="{{ $cell }}">
+                                    <x-filament::link :href="ProductResource::getUrl('edit', ['record' => $product['id']])">{{ $product['name'] }}</x-filament::link>
+                                    <span class="block {{ $muted }}">{{ $product['sku'] }}</span>
+                                </td>
+                                <td class="{{ $cell }}">
+                                    <label class="flex items-center gap-2">
+                                        <x-filament::input.checkbox wire:model="excluded.{{ $product['id'] }}" />
+                                        {{ __('categories_page.leave_out') }}
+                                    </label>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+                <div class="mt-3 flex flex-wrap items-center gap-3">
+                    <x-filament::button size="sm" wire:click="confirmGroup({{ $category }})">{{ __('categories_page.confirm_group', ['count' => min(count($products), static::SHOWN)]) }}</x-filament::button>
+                    @if (count($products) > static::SHOWN)
+                        <span class="{{ $muted }}">{{ __('ai.names.shown', ['count' => static::SHOWN, 'total' => count($products)]) }}</span>
+                    @endif
+                </div>
+            </x-filament::section>
+        @empty
+            <x-filament::section>{{ __('categories_page.nothing_to_confirm') }}</x-filament::section>
         @endforelse
     @elseif ($tab === 'changes')
         @if ($changes === [])

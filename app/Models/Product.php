@@ -5,6 +5,9 @@ namespace App\Models;
 use App\Casts\LocalizedTextMap;
 use App\Enums\ProductLifecycleStatus;
 use App\Services\Ai\BuyerVoice\BuyerVoiceCardObserver;
+use App\Services\Catalog\Classification\CategoryDecision;
+use App\Services\Catalog\Classification\CategoryHistory;
+use App\Services\Catalog\Classification\CategoryState;
 use App\Services\Localization\ProductLocalizedContentObserver;
 use App\Services\ProductStructure\BasicProductStructureReconciler;
 use App\Services\ProductStructure\ProductTypeByCategory;
@@ -17,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 #[ObservedBy(BuyerVoiceCardObserver::class)]
@@ -63,6 +67,39 @@ class Product extends Model
         'category_confirmed',
         'synced_at',
     ];
+
+    private ?CategoryDecision $categoryDecision = null;
+
+    /** Who chooses the category in the next `save()`. Without it nobody knows, and the category is not confirmed. */
+    public function decideCategory(CategoryDecision $decision): static
+    {
+        $this->categoryDecision = $decision;
+
+        return $this;
+    }
+
+    /** The category, the word of a person about it and the history of both are one transaction, also when events are off. */
+    public function save(array $options = []): bool
+    {
+        $decision = $this->categoryDecision;
+        $this->categoryDecision = null;
+        $isMoved = $this->exists ? $this->isDirty('category_id') : $this->category_id !== null;
+        if (! $isMoved && $decision === null || ! $this->exists && $this->category_id === null) {
+            return parent::save($options);
+        }
+        $decision ??= CategoryDecision::unknown();
+        // The word of a person was about the former category.
+        $this->setAttribute('category_confirmed', $this->category_id !== null && $decision->state === CategoryState::Verified);
+
+        return DB::transaction(function () use ($options, $decision): bool {
+            $saved = parent::save($options);
+            if ($saved) {
+                app(CategoryHistory::class)->record($this, $decision);
+            }
+
+            return $saved;
+        });
+    }
 
     protected static function booted(): void
     {
@@ -124,11 +161,6 @@ class Product extends Model
                 );
             }
 
-            // The word of a person was about the former category.
-            if ($product->isDirty('category_id') && ! $product->isDirty('category_confirmed') && $product->category_confirmed) {
-                $product->setAttribute('category_confirmed', false);
-            }
-
             if ($product->isDirty('product_type_id') && ! $product->isDirty('product_type_source')) {
                 if (app(ProductTypeByCategory::class)->available()) {
                     $product->setAttribute('product_type_source', ProductTypeByCategory::BY_PERSON);
@@ -149,6 +181,7 @@ class Product extends Model
             'images' => 'array',
             'is_active' => 'boolean',
             'category_confirmed' => 'boolean',
+            'category_version' => 'integer',
             'lifecycle_status' => ProductLifecycleStatus::class,
             'synced_at' => 'datetime',
             'min_order_quantity' => 'integer',

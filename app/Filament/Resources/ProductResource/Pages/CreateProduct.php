@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ProductResource\Pages;
 use App\Enums\ProductLifecycleStatus;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\Concerns\HasProductPageClose;
+use App\Services\Catalog\Classification\CategoryDecision;
 use App\Services\Catalog\MasterProductDraftCreator;
 use App\Support\Workspace\WorkspaceContext;
 use Filament\Actions\Action;
@@ -52,6 +53,7 @@ class CreateProduct extends CreateRecord
         return app(MasterProductDraftCreator::class)->create(
             app(WorkspaceContext::class)->current(),
             $data,
+            CategoryDecision::byPerson(auth()->user(), 'card'),
         );
     }
 
