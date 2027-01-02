@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\AiProcessVersionStatus;
 use App\Enums\AttributeDataType;
 use App\Enums\ProductLifecycleStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\ProductResource\Pages\ProductImport;
+use App\Models\AiProcessVersion;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\FieldBinding;
@@ -18,6 +20,7 @@ use App\Models\Workspace;
 use App\Models\WorkspacePermission;
 use App\Models\WorkspaceRole;
 use App\Models\WorkspaceUser;
+use App\Services\Ai\Names\NameSettings;
 use App\Services\ProductImport\ProductImportApplier;
 use App\Services\ProductImport\ProductImportApplyContext;
 use App\Services\ProductImport\ProductImportApplyEngine;
@@ -219,6 +222,25 @@ class ProductImportApplierTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $applier->dispatchApply($this->user, $this->workspace, $sessionId, $signature, $contextFingerprint);
+    }
+
+    public function test_created_products_go_through_the_same_preparation_as_those_of_a_source(): void
+    {
+        $this->grantManageProducts();
+        $this->brandFixture($this->workspace, 'Acme');
+        AiProcessVersion::query()->create([
+            'workspace_id' => $this->workspace->id, 'process' => NameSettings::process(), 'version' => 1, 'status' => AiProcessVersionStatus::Active,
+            'published_by' => $this->user->id, 'published_at' => now(), 'created_by' => $this->user->id,
+            'settings' => ['prepare_since' => now()->subMinute()->toIso8601String(), 'types' => [[
+                ...NameSettings::newWord('дриль'), 'words' => array_fill_keys(NameSettings::languages(), 'дриль'),
+            ]]],
+        ]);
+        $sessionId = $this->stageCsvSession(["SKU;Name\r\n", "PREP-1;\"Дриль модель GSB-13, т.м. Acme\"\r\n"]);
+        $signature = $this->workbench->sessionInfo($this->user, $this->workspace, $sessionId)['mapping_structure_signature'];
+
+        app(ProductImportApplier::class)->dispatchApply($this->user, $this->workspace, $sessionId, $signature, hash('sha256', $sessionId."\0".$signature));
+
+        $this->assertSame('Дриль Acme GSB-13', Product::withoutWorkspaceScope()->where('sku', 'PREP-1')->sole()->name);
     }
 
     public function test_workspace_isolation_for_import_sessions(): void
